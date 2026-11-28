@@ -18,7 +18,9 @@ smoke_commands() {
 
 install_source() {
   local root="${1:?install root}"
-  cargo install --path crates/phantom-cli --locked --bin phantom --root "$root" --force >&2
+  # These installers run in command substitutions, where Bash clears errexit.
+  # Return explicitly on failure so an old binary cannot pass the smoke test.
+  cargo install --path crates/phantom-cli --locked --bin phantom --root "$root" --force >&2 || return
   if [ -x "$root/bin/phantom.exe" ]; then
     printf '%s\n' "$root/bin/phantom.exe"
   else
@@ -44,27 +46,32 @@ release_archive() {
 install_release() {
   local root="${1:?install root}"
   local archive tag url dir
-  archive="$(release_archive)"
+  local -a headers=(-H "Accept: application/vnd.github+json")
+  # Public releases need no token. Keep optional authentication for callers
+  # that supply one, without sending an empty bearer header.
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+  archive="$(release_archive)" || return
   tag="$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error --retry 3 \
-    -H "Accept: application/vnd.github+json" \
-    -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+    "${headers[@]}" \
     "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" \
-    | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s); if(!j.tag_name) process.exit(1); process.stdout.write(j.tag_name);})')"
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s); if(!j.tag_name) process.exit(1); process.stdout.write(j.tag_name);})')" || return
   url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${archive}"
-  dir="$(mktemp -d)"
+  dir="$(mktemp -d)" || return
   curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 \
-    -o "$dir/$archive" "$url"
+    -o "$dir/$archive" "$url" || return
   curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 \
-    -o "$dir/$archive.sha256" "$url.sha256"
+    -o "$dir/$archive.sha256" "$url.sha256" || return
   node --input-type=module -e '
     import { createHash } from "node:crypto";
     import { readFileSync } from "node:fs";
     const expected = readFileSync(process.argv[1], "utf8").trim().split(/\s+/)[0];
     const got = createHash("sha256").update(readFileSync(process.argv[2])).digest("hex");
     if (got !== expected) { process.stderr.write("checksum mismatch\n"); process.exit(1); }
-  ' "$dir/$archive.sha256" "$dir/$archive"
-  mkdir -p "$root"
-  tar -xf "$dir/$archive" -C "$root"
+  ' "$dir/$archive.sha256" "$dir/$archive" || return
+  mkdir -p "$root" || return
+  tar -xf "$dir/$archive" -C "$root" || return
   if [ -x "$root/phantom.exe" ]; then
     printf '%s\n' "$root/phantom.exe"
   else
