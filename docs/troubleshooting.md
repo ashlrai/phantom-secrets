@@ -458,6 +458,15 @@ phantom login
 This is designed to open the configured device flow. A browser page alone does
 not prove that authentication, account linking, or the hosted API completed.
 
+### "PHANTOM_API_URL overrides are disabled"
+
+Phantom Cloud commands refuse to run while `PHANTOM_API_URL` is set, to any
+value. The cloud bearer token and encrypted team-vault payloads may only be sent
+to `https://phm.dev`, and an environment variable is inside what a coding agent
+can change, so the host is not configurable. Unset the variable
+(`unset PHANTOM_API_URL`, or `Remove-Item Env:PHANTOM_API_URL` in PowerShell) and
+rerun the command.
+
 ### Cloud push fails with encryption error
 
 Ensure your OS keychain is accessible. The cloud encryption key is stored in that
