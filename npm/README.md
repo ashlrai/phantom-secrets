@@ -213,6 +213,19 @@ Coding agents make most changes to this repository through normal pull requests
 and CI; see
 [how agents work on this repo](https://github.com/ashlrai/phantom-secrets#how-agents-work-on-this-repo).
 
+## Telemetry
+
+The npm wrapper schedules an install report on first run and an activity
+report seven days after the last successful report. Failed sends may retry
+after one hour. The payload contains schema/event, tool/version, OS/architecture,
+CI/internal classification, and a random installation ID. It excludes secrets,
+placeholders, paths, project names, command arguments, and raw environment
+values. The native binary sends no usage reports.
+
+Opt out with `ASHLR_TELEMETRY=0`, `PHANTOM_TELEMETRY=0`, `DO_NOT_TRACK=1`, or
+`"disabled": true` in `~/.ashlr/usage-telemetry.json`. Details:
+[TELEMETRY.md](https://github.com/ashlrai/phantom/blob/master/docs/TELEMETRY.md).
+
 ## License
 
 MIT

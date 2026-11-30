@@ -16,7 +16,7 @@ catalog for value-free secret workflows. The current release contract enforces
 
 ### Step 1: install Phantom
 
-Install the reviewed `v0.8.7` binary using the platform-specific, checksum-
+Install the reviewed `v0.8.11` binary using the platform-specific, checksum-
 verified path in [getting started](./getting-started.md#install), then run
 `phantom init` in the project.
 
@@ -56,7 +56,7 @@ configuration before starting automated sessions. See the
 The generated command is a machine-local executable path; review it before
 sharing `.mcp.json` with teammates, whose installed paths may differ.
 
-Install both `v0.8.7` release binaries before setup. Version `0.8.7` records the
+Install both `v0.8.11` release binaries before setup. Version `0.8.11` records the
 running `phantom` executable with `mcp serve` when it can resolve that runtime,
 otherwise it looks for a local `phantom-mcp`. Setup has no network
 package-runner fallback and fails closed when neither local runtime is
@@ -118,7 +118,7 @@ keep that JSON as their only text block and now also attach it as
 | `phantom_check` | Scan `.env` files for unprotected real secrets, or scan the runtime environment for phantom tokens without an active proxy. Returns a short summary plus the value-blind `phantom check --json` report (`mode`, `clean`, `findings`, `warnings`, and `indeterminate` when a dotenv could not be judged) as JSON text and MCP `structuredContent`. A symlinked dotenv is never followed; it is listed under `indeterminate` with a reason. |
 | `phantom_sync` | Show sync configuration and which secrets would be pushed to Vercel or Railway. Informational only — does not execute the sync. JSON: `{configured, platform_filter, configured_platforms, vault_secret_count, targets: [{platform, project_id, token_env, environments, service_id, environment_id, secrets}], live_gate_refusal, next_step}`. `live_gate_refusal` is the refusal the live `phantom sync` would return for the selection (overdue enforced rotation, read-only, unreadable metadata; names only), or null. |
 | `phantom_add_secret_interactive` | Return the `phantom add NAME` command for adding a new secret out-of-band, so the real value is typed only into a trusted terminal prompt. Effect-free: takes a name only, never a value, stores nothing, and needs neither `confirm` nor approval, so it works with `PHANTOM_MCP_EFFECTS` unset. |
-| `phantom_doctor` | Run repository-local health checks: config validity, `.env` protection, `.gitignore`, `.env.example`, pre-commit hook. It does not open the vault (use `phantom doctor` in a terminal for vault checks). Pass `fix=true` to auto-fix safe issues (`fix=true` is effectful and needs both gates below). Returns a short summary plus the value-blind `phantom doctor --json` report (`ok`, `issues`, `fixed`, `checks`, `mcp_clients`) as JSON text and MCP `structuredContent`. |
+| `phantom_doctor` | Run repository-local health checks: config validity, `.env` protection, `.gitignore`, `.env.example`, pre-commit hook. Neither this tool nor CLI `phantom doctor` opens the vault. Use `phantom agent doctor --json --vault` in a trusted terminal for an explicit inventory probe. Pass `fix=true` to auto-fix safe issues (`fix=true` is effectful and needs both gates below). Returns a short summary plus the value-blind `phantom doctor --json` report (`ok`, `issues`, `fixed`, `checks`, `mcp_clients`) as JSON text and MCP `structuredContent`. |
 
 #### When a tool refuses: locked vault, not initialized
 
@@ -160,7 +160,7 @@ Claude's shell and PTY authority.
 |------|-------------|
 | `phantom_add_secret` | With `generate: true`, create a new locally generated 256-bit secret and return a value-free `name`/`fingerprint` receipt; otherwise refuses plaintext values passed through MCP. |
 | `phantom_remove_secret` | Transactionally remove the vault value, lifecycle record, and exact managed-dotenv mapping. |
-| `phantom_rotate` | Regenerate all phantom tokens in `.env`. Old tokens become invalid immediately — any running dev server that cached them will break until it reloads. Real secrets are unchanged. |
+| `phantom_rotate` | Regenerate persistent `phm_` mappings in the managed dotenv. Provider credentials and expiry metadata are unchanged. This does not revoke an already running `phantom exec` session, its separate proxy bearer, or the vault values loaded by that proxy. |
 | `phantom_cloud_push` | With a separately commissioned hosted deployment and entitled account, encrypt and upload the local vault. The public hosted service is not currently commissioned for authenticated use. Overwrites the existing cloud copy and requires `phantom login` first. |
 | `phantom_cloud_pull` | With a separately commissioned hosted deployment and entitled account, download and decrypt a vault. The public hosted service is not currently commissioned for authenticated use. With `force=false`, skipped entries preserve the prior merge base and block push until full reconciliation; `force=true` declares overwrites but does not bypass approval. |
 | `phantom_copy_secret` | Copy into another initialized project using exact config/vault/managed-dotenv before-images. Existing target ownership and traversal are refused. |
@@ -311,7 +311,7 @@ never kills a process or deletes the record.
 
 ## Reference
 
-- MCP setup: `phantom setup --client claude` after installing both `v0.8.7` binaries
+- MCP setup: `phantom setup --client claude` after installing both `v0.8.11` binaries
 - Full command list: [getting-started.md](./getting-started.md)
 - Troubleshooting: [troubleshooting.md](./troubleshooting.md)
 - GitHub: [https://github.com/ashlrai/phantom-secrets](https://github.com/ashlrai/phantom-secrets)
