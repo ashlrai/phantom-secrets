@@ -51,6 +51,9 @@ pub(crate) fn run() -> anyhow::Result<()> {
                 }
                 | Commands::Add { generate: true, .. }
         );
+    // Durability stderr is suppressed only inside `env` and `add --generate`,
+    // whose JSON receipts carry the warning. `audit path` has no durability
+    // field, so this dispatch does not arm a suppress guard.
     let result = match cli.command {
         Commands::GitCredential { operation, secret } => {
             commands::git_credential::run(operation, &secret)
@@ -215,7 +218,15 @@ pub(crate) fn run() -> anyhow::Result<()> {
             cmd,
             bind_source,
             scrub_output,
-        } => commands::exec::run(&cmd, None, bind_source.as_deref(), cli.quiet, scrub_output),
+            refs_only,
+        } => commands::exec::run(
+            &cmd,
+            None,
+            bind_source.as_deref(),
+            cli.quiet,
+            scrub_output,
+            refs_only,
+        ),
         Commands::Start { daemon } => commands::start::run(daemon),
         Commands::Stop => commands::stop::run(),
         Commands::Check {

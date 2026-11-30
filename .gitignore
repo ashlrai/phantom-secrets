@@ -25,3 +25,5 @@ seo/reports/
 /.pr-clear-*/
 /pr-clear-*.tsv
 /.test_write.tmp
+/RESULT.md
+/RQ-*.patch

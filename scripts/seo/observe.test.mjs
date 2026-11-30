@@ -708,6 +708,118 @@ test("a complete public fixture produces a deterministic, sanitized passing repo
   });
 });
 
+test("unrelated observation fields do not alter the documented report or summary", async () => {
+  const origin = "https://example.test";
+  const options = {
+    siteOrigin: origin,
+    githubRepositoryApi: `${origin}/github`,
+    networkPolicy: (url) => url.origin === origin,
+    now: new Date("2026-09-05T12:00:00Z"),
+    fetchImpl: async (url) => {
+      if (url.pathname === "/sitemap.xml") {
+        return new Response(`<urlset><url><loc>${origin}/docs</loc></url></urlset>`);
+      }
+      if (url.pathname === "/robots.txt") {
+        return new Response(`User-Agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+      }
+      if (url.pathname === "/docs") {
+        return new Response(html(origin, "/docs"), {
+          headers: { "content-type": "text/html" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  };
+  const expected = await observeProduction(options);
+  assert.equal(expected.verdict, "FAIL");
+  assert.ok(expected.counts.fail > 0);
+  assert.equal(expected.technical.public_routes.find((page) => page.route === "/docs").title, "/docs — Phantom");
+
+  const actual = await observeProduction({
+    ...options,
+    annotation: "Unrelated fixture metadata",
+    run_number: 42,
+    labels: ["regression", "extra-fields"],
+    metadata: { reviewed: false, note: null },
+    verdict: "PASS",
+    counts: { fail: 0, warn: 0 },
+    findings: [],
+  });
+
+  assert.deepEqual(actual, expected);
+  assert.equal(renderSummary(actual), renderSummary(expected));
+});
+
+test("an observation preserves Unicode page text across UTF-8 chunk boundaries", async () => {
+  const pagePath = "/docs/café-日本語-🔐-e\u0301";
+  const encodedPath = encodeURI(pagePath);
+  const title = "Café — 日本語 🔐";
+  const description = "Protégez vos clés · 安全な秘密 · مرحبًا 🌍";
+  const origin = "https://example.test";
+  const responses = new Map([
+    ["/sitemap.xml", ["application/xml", ["/", "/docs", "/security", pagePath]
+      .map((route) => `<loc>${origin}${route}</loc>`).join("")]],
+    ["/robots.txt", ["text/plain", `Disallow: /api/\nSitemap: ${origin}/sitemap.xml`]],
+    ...["/llms.txt", "/llms-full.txt"].map((route) => [route, ["text/plain",
+      `Latest release: \`v9.8.7\`\nhttps://phm.dev/llms-full.txt\nhttps://github.com/ashlrai/phantom-secrets\n${"reference ".repeat(20)}`]]),
+    ["/api/v1/health", ["application/json", "{}"]],
+    ["/api/v1/ready", ["application/json", "{}"]],
+    ["/github", ["application/json", '{"stargazers_count":16,"forks_count":3}']],
+    ["/github/releases/latest", ["application/json", '{"tag_name":"v9.8.7","immutable":true}']],
+  ]);
+  const report = await observeProduction({
+    siteOrigin: origin,
+    githubRepositoryApi: `${origin}/github`,
+    networkPolicy: (url) => url.origin === origin,
+    fetchImpl: async (url) => {
+      if (responses.has(url.pathname)) {
+        const [contentType, body] = responses.get(url.pathname);
+        return new Response(body, { headers: { "content-type": contentType } });
+      }
+      assert.ok(["/", "/docs", "/security", encodedPath].includes(url.pathname));
+      const headers = { "content-type": "text/html; charset=utf-8" };
+      if (url.pathname === "/") {
+        for (const name of ["content-security-policy", "permissions-policy", "referrer-policy",
+          "strict-transport-security", "x-content-type-options", "x-frame-options"]) {
+          headers[name] = "fixture";
+        }
+      }
+      if (url.pathname === encodedPath) return new Response(html(origin, pagePath), { headers });
+      if (url.pathname !== "/docs") return new Response(html(origin, url.pathname), { headers });
+      const pageHtml = html(origin, "/docs")
+        .replace("/docs — Phantom", title)
+        .replace("Description for /docs", description)
+        .replace("Page /docs", title);
+      const bytes = new TextEncoder().encode(pageHtml);
+      // Split every multibyte character to exercise the streaming decoder.
+      let offset = 0;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (offset === bytes.length) controller.close();
+          else {
+            controller.enqueue(bytes.subarray(offset, offset + 1));
+            offset += 1;
+          }
+        },
+      }), { headers });
+    },
+  });
+  const page = report.technical.public_routes.find(({ route }) => route === "/docs");
+  assert.equal(report.verdict, "PASS");
+  assert.equal(page.title, title);
+  assert.equal(page.description, description);
+  assert.equal(page.h1_count, 1);
+  const unicodePage = report.technical.public_routes.find(({ route }) => route === encodedPath);
+  assert.ok(unicodePage, "the non-ASCII page is retained in the observation");
+  assert.equal(unicodePage.status, 200);
+  assert.equal(decodeURI(unicodePage.route), pagePath);
+  assert.equal(unicodePage.canonical, `${origin}${encodedPath}`);
+  assert.equal(unicodePage.title, `${pagePath} — Phantom`);
+  const serializedPage = JSON.parse(JSON.stringify(unicodePage));
+  assert.equal(decodeURI(serializedPage.route), pagePath);
+  assert.ok(!JSON.stringify(report).includes("\uFFFD"), "report has no replacement characters");
+});
+
 test("observing identical input twice renders equivalent summaries", async () => {
   const ledger = {
     schema_version: "phantom-seo-experiments-v1",
@@ -740,6 +852,118 @@ test("observing identical input twice renders equivalent summaries", async () =>
   );
 });
 
+test("out-of-order route observations retain deterministic report and finding order", async () => {
+  const origin = "https://example.test";
+  const options = {
+    siteOrigin: origin,
+    githubRepositoryApi: `${origin}/github`,
+    networkPolicy: (url) => url.origin === origin,
+    now: new Date("2026-09-05T12:00:00Z"),
+  };
+  const fixtures = {
+    "/sitemap.xml": [...publicPaths].filter((route) => !route.endsWith(".txt"))
+      .map((route) => `<loc>${origin}${route}</loc>`).join(""),
+    "/robots.txt": `User-Agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`,
+    "/llms.txt": `# Phantom\nLatest release: \`v9.8.7\`.\nhttps://phm.dev/llms-full.txt\nhttps://github.com/ashlrai/phantom-secrets\n${"boundary ".repeat(20)}`,
+    "/llms-full.txt": `# Phantom full reference\n${"bounded evidence ".repeat(20)}`,
+    "/api/v1/health": '{"status":"ok"}',
+    "/api/v1/ready": '{"status":"ok"}',
+    "/github": '{"stargazers_count":16,"forks_count":3}',
+    "/github/releases/latest": '{"tag_name":"v9.8.7","published_at":"2026-09-05T00:00:00Z","immutable":true,"draft":false,"prerelease":false}',
+  };
+  const fixtureResponse = (route) => new Response(fixtures[route] ?? html(origin, route), {
+    headers: {
+      "content-type": route.endsWith(".txt") ? "text/plain" : "text/html",
+      "content-security-policy": "default-src 'self'",
+      "permissions-policy": "camera=()",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "strict-transport-security": "max-age=63072000",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+    },
+  });
+  const observeInOrder = async (arrivalOrder) => {
+    const arrivals = [];
+    const gates = new Map(arrivalOrder.map((route) => {
+      let release;
+      const promise = new Promise((resolve) => { release = resolve; });
+      return [route, { promise, release }];
+    }));
+    gates.get(arrivalOrder[0]).release();
+    const report = await observeProduction({
+      ...options,
+      fetchImpl: async (url) => {
+        const gate = gates.get(url.pathname);
+        if (!gate) return fixtureResponse(url.pathname);
+        await gate.promise;
+        arrivals.push(url.pathname);
+        const next = arrivalOrder[arrivals.length];
+        if (next) gates.get(next).release();
+        // Supply identical findings in different arrival orders, without timers.
+        const page = html(origin, url.pathname)
+          .replace(/<title>[^<]*<\/title>/, "")
+          .replace(/<meta name="description"[^>]*>/, "");
+        return new Response(page, { headers: { "content-type": "text/html" } });
+      },
+    });
+    assert.deepEqual(arrivals, arrivalOrder);
+    return report;
+  };
+
+  const first = await observeInOrder(["/security", "/docs", "/secrets"]);
+  const second = await observeInOrder(["/secrets", "/security", "/docs"]);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.technical.public_routes.map(({ route }) => route), [
+    "/", "/docs", "/docs/guide", "/secrets", "/security", "/llms.txt", "/llms-full.txt",
+  ]);
+  // The documented finding order is severity, code, route, then message.
+  assert.deepEqual(first.findings, [
+    ...["/docs", "/secrets", "/security"].map((route) => ({
+      severity: "fail", code: "description_missing", message: "Meta description is missing", route,
+    })),
+    ...["/docs", "/secrets", "/security"].map((route) => ({
+      severity: "fail", code: "title_missing", message: "Page title is missing", route,
+    })),
+  ]);
+  assert.equal(first.verdict, "FAIL");
+  assert.deepEqual(first.counts, { fail: 6, warn: 0 });
+  assert.equal(renderSummary(first), renderSummary(second));
+});
+
+test("experiments supplied out of chronological order retain ledger order", () => {
+  const ledger = {
+    schema_version: "phantom-seo-experiments-v1",
+    default_observation_days: 28,
+    experiments: [
+      ["middle", "2026-08-01T00:00:00Z", "2026-08-29T00:00:00Z"],
+      ["latest", "2026-08-20T00:00:00Z", "2026-09-17T00:00:00Z"],
+      ["earliest", "2026-07-29T00:00:00Z", "2026-08-26T00:00:00Z"],
+    ].map(([id, implemented_at, not_before]) => ({
+      id,
+      hypothesis: "A direct answer improves nonbrand impressions.",
+      primary_metric: "gsc_nonbrand_impressions",
+      target_routes: ["/docs"],
+      control_routes: ["/security"],
+      status: "observing",
+      baseline_start: "2026-07-01",
+      baseline_end: "2026-07-28",
+      implementation_sha: "a".repeat(40),
+      deployment_id: `dpl_${"B".repeat(24)}`,
+      implemented_at,
+      not_before,
+      decision_rule: "Review finalized page evidence against the control cohort.",
+      lesson: null,
+    })),
+  };
+  const before = structuredClone(ledger);
+  const validated = validateExperiments(ledger, publicPaths, new Date("2026-09-05T12:00:00Z"));
+  assert.deepEqual(validated.experiments, before.experiments.map((experiment) => ({
+    ...experiment,
+    observed_status: experiment.id === "latest" ? "observing" : "ready_for_review",
+  })));
+  assert.deepEqual(ledger, before);
+});
+
 test("a multi-page sitemap produces exactly one observation per route", async () => {
   await withFixtureServer(async ({ options }) => {
     const report = await observeProduction(options);
@@ -754,6 +978,599 @@ test("a multi-page sitemap produces exactly one observation per route", async ()
       assert.equal(page.title, expectedTitle);
     }
   });
+});
+
+test("an ampersand in a page title survives the saved report without changing adjacent fields", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-ampersand-"));
+  try {
+    await withFixtureServer(async ({ options, origin }) => {
+      const report = await observeProduction(options);
+      const file = path.join(directory, "report.json");
+      await writePrivateReport(file, report);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.equal(saved.verdict, "PASS");
+      assert.deepEqual(saved.technical.public_routes.find(({ route }) => route === "/docs"), {
+        route: "/docs",
+        status: 200,
+        content_type: "text/html; charset=utf-8",
+        title: "Secrets & agents",
+        description: "Description for /docs",
+        canonical: `${origin}/docs`,
+        h1_count: 1,
+        structured_data_types: [],
+      });
+    }, {
+      "/docs": (response, origin) => {
+        response.setHeader("content-type", "text/html; charset=utf-8");
+        response.end(html(origin, "/docs").replace("/docs — Phantom", "Secrets &amp; agents"));
+      },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("quotation marks in a page title survive the saved JSON report", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-quotes-"));
+  const title = 'Phantom "Secrets" and \'agents\'';
+  try {
+    await withFixtureServer(async ({ options }) => {
+      const report = await observeProduction(options);
+      const file = path.join(directory, "report.json");
+      await writePrivateReport(file, report);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.equal(saved.verdict, "PASS");
+      assert.equal(saved.technical.public_routes.find(({ route }) => route === "/docs").title, title);
+      assert.deepEqual(saved, report);
+    }, {
+      "/docs": (response, origin) => {
+        response.setHeader("content-type", "text/html; charset=utf-8");
+        response.end(html(origin, "/docs").replace("/docs — Phantom", 'Phantom &quot;Secrets&quot; and \'agents\''));
+      },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("pages sharing a title remain distinguishable by path in the report", async () => {
+  const origin = "https://example.test";
+  const routes = ["/docs", "/security"];
+  const title = "Phantom documentation";
+  const report = await observeProduction({
+    siteOrigin: origin,
+    githubRepositoryApi: `${origin}/github`,
+    networkPolicy: (url) => url.origin === origin,
+    fetchImpl: async (url) => {
+      if (url.pathname === "/robots.txt") {
+        return new Response(`User-Agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+      }
+      if (url.pathname === "/sitemap.xml") {
+        return new Response(routes.map((route) => `<loc>${origin}${route}</loc>`).join(""));
+      }
+      if (routes.includes(url.pathname)) {
+        return new Response(
+          html(origin, url.pathname).replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`),
+          { headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  const pages = report.technical.public_routes.filter(({ route }) => routes.includes(route));
+  assert.equal(pages.length, 2, "neither page is merged or dropped because of its shared title");
+  assert.deepEqual(
+    pages.map(({ route, status, title, canonical, description }) => ({
+      route, status, title, canonical, description,
+    })),
+    routes.map((route) => ({
+      route, status: 200, title, canonical: `${origin}${route}`,
+      description: `Description for ${route}`,
+    })),
+  );
+});
+
+test("two distinct page observations keep their identities in saved output and summary", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-page-identity-"));
+  try {
+    const origin = "https://example.test";
+    const fixtures = {
+      "/sitemap.xml": [...publicPaths].filter((route) => !route.endsWith(".txt")).map((route) => `<loc>${origin}${route}</loc>`).join(""),
+      "/robots.txt": `User-Agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`,
+      "/docs": html(origin, "/docs").replace('<meta name="description" content="Description for /docs">', ""),
+      "/security": html(origin, "/security").replace("<h1>Page /security</h1>", ""),
+      "/llms.txt": `Latest release: \`v9.8.7\`. https://phm.dev/llms-full.txt https://github.com/ashlrai/phantom-secrets ${"boundary ".repeat(20)}`,
+      "/llms-full.txt": "bounded evidence ".repeat(20),
+      "/api/v1/health": '{"status":"ok"}',
+      "/api/v1/ready": '{"status":"ok"}',
+      "/github": '{"stargazers_count":16,"forks_count":3}',
+      "/github/releases/latest": '{"tag_name":"v9.8.7","immutable":true,"draft":false,"prerelease":false}',
+    };
+    const report = await observeProduction({
+      siteOrigin: origin,
+      githubRepositoryApi: `${origin}/github`,
+      networkPolicy: (url) => url.origin === origin,
+      fetchImpl: async (url) => {
+        assert.ok(Object.hasOwn(fixtures, url.pathname) || publicPaths.has(url.pathname));
+        return new Response(fixtures[url.pathname] ?? html(origin, url.pathname), {
+          headers: {
+            "content-type": url.pathname.endsWith(".txt") ? "text/plain" : "text/html",
+            "content-security-policy": "default-src 'self'",
+            "permissions-policy": "camera=()",
+            "referrer-policy": "strict-origin-when-cross-origin",
+            "strict-transport-security": "max-age=63072000",
+            "x-content-type-options": "nosniff",
+            "x-frame-options": "DENY",
+          },
+        });
+      },
+    });
+    const output = path.join(directory, "report.json");
+    await writePrivateReport(output, report);
+    const saved = JSON.parse(await readFile(output, "utf8"));
+    assert.deepEqual(saved, report);
+    assert.equal(saved.verdict, "FAIL");
+    assert.deepEqual(saved.counts, { fail: 2, warn: 0 });
+    assert.deepEqual(
+      saved.technical.public_routes
+        .filter(({ route }) => ["/docs", "/security"].includes(route))
+        .map(({ route, status, title, description, canonical, h1_count }) => ({
+          route, status, title, description, canonical, h1_count,
+        })),
+      [
+        { route: "/docs", status: 200, title: "/docs — Phantom", description: null,
+          canonical: `${origin}/docs`, h1_count: 1 },
+        { route: "/security", status: 200, title: "/security — Phantom",
+          description: "Description for /security", canonical: `${origin}/security`, h1_count: 0 },
+      ],
+    );
+    assert.deepEqual(
+      saved.technical.public_routes
+        .filter(({ route }) => route === "/" || route === "/docs/guide")
+        .map(({ route, status, title, description, canonical }) => ({
+          route, status, title, description, canonical,
+        })),
+      ["/", "/docs/guide"].map((route) => ({
+        route, status: 200, title: `${route} — Phantom`,
+        description: `Description for ${route}`, canonical: `${origin}${route}`,
+      })),
+    );
+    assert.deepEqual(saved.findings, [
+      { severity: "fail", code: "description_missing", message: "Meta description is missing", route: "/docs" },
+      { severity: "fail", code: "h1_count", message: "Expected one h1; observed 0", route: "/security" },
+    ]);
+    const summary = renderSummary(saved);
+    assert.match(summary, /\*\*FAIL description_missing\*\* \(\/docs\): Meta description is missing/);
+    assert.match(summary, /\*\*FAIL h1_count\*\* \(\/security\): Expected one h1; observed 0/);
+    assert.doesNotMatch(summary, /description_missing\*\* \(\/security\)|h1_count\*\* \(\/docs\)/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("parent and child page observations retain separate records and findings", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-parent-child-"));
+  const routes = ["/docs", "/docs/guide"];
+  try {
+    for (const [index, order] of [routes, [...routes].reverse()].entries()) {
+      const origin = "https://example.test";
+      const requests = [];
+      const otherRoutes = [...publicPaths].filter((route) => !route.endsWith(".txt") && !routes.includes(route));
+      const fixtures = {
+        "/sitemap.xml": `<urlset>${[...order, ...otherRoutes].map((route) => `<url><loc>${origin}${route}</loc></url>`).join("")}</urlset>`,
+        "/robots.txt": `User-Agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`,
+        "/docs": html(origin, "/docs").replace('<meta name="description" content="Description for /docs">', ""),
+        "/docs/guide": html(origin, "/docs/guide").replace("<h1>Page /docs/guide</h1>", ""),
+        "/llms.txt": `Latest release: \`v9.8.7\`. https://phm.dev/llms-full.txt https://github.com/ashlrai/phantom-secrets ${"boundary ".repeat(20)}`,
+        "/llms-full.txt": "bounded evidence ".repeat(20),
+        "/api/v1/health": '{"status":"ok"}',
+        "/api/v1/ready": '{"status":"ok"}',
+        "/github": '{"stargazers_count":16,"forks_count":3}',
+        "/github/releases/latest": '{"tag_name":"v9.8.7","immutable":true,"draft":false,"prerelease":false}',
+      };
+      const report = await observeProduction({
+        siteOrigin: origin,
+        githubRepositoryApi: `${origin}/github`,
+        networkPolicy: (url) => url.origin === origin,
+        fetchImpl: async (url) => {
+          requests.push(url.pathname);
+          assert.ok(Object.hasOwn(fixtures, url.pathname) || publicPaths.has(url.pathname));
+          return new Response(fixtures[url.pathname] ?? html(origin, url.pathname), {
+            headers: {
+              "content-type": url.pathname.endsWith(".txt") ? "text/plain" : "text/html",
+              "content-security-policy": "default-src 'self'",
+              "permissions-policy": "camera=()",
+              "referrer-policy": "strict-origin-when-cross-origin",
+              "strict-transport-security": "max-age=63072000",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "DENY",
+            },
+          });
+        },
+      });
+      const expected = routes.map((route) => ({
+        route, status: 200, content_type: "text/html",
+        title: `${route} — Phantom`,
+        description: route === "/docs" ? null : `Description for ${route}`,
+        canonical: `${origin}${route}`,
+        h1_count: route === "/docs" ? 1 : 0,
+        structured_data_types: route === "/docs" ? [] : ["BreadcrumbList", "TechArticle"],
+      }));
+      assert.deepEqual(report.technical.public_routes.filter(({ route }) => routes.includes(route)), expected);
+      assert.equal(report.technical.public_routes.length, publicPaths.size);
+      assert.deepEqual(report.counts, { fail: 2, warn: 0 });
+      assert.deepEqual(report.findings, [
+        { severity: "fail", code: "description_missing", message: "Meta description is missing", route: "/docs" },
+        { severity: "fail", code: "h1_count", message: "Expected one h1; observed 0", route: "/docs/guide" },
+      ]);
+      const output = path.join(directory, `report-${index}.json`);
+      await writePrivateReport(output, report);
+      const saved = JSON.parse(await readFile(output, "utf8"));
+      assert.deepEqual(saved, report);
+      assert.deepEqual(saved.technical.public_routes.filter(({ route }) => routes.includes(route)), expected);
+      const summary = renderSummary(saved);
+      assert.ok(summary.includes("**FAIL description_missing** (/docs): Meta description is missing"));
+      assert.ok(summary.includes("**FAIL h1_count** (/docs/guide): Expected one h1; observed 0"));
+      for (const route of routes) {
+        assert.equal(requests.filter((request) => request === route).length, 1);
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("page paths sharing a full prefix retain distinct observations in either input order", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-prefix-pages-"));
+  const paths = ["/docs/guide", "/docs/guidebook"];
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const metrics = {
+    gsc: [
+      { brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 },
+      { brand_class: "nonbrand", clicks: 24, impressions: 240, ctr: 0.1, position: 4.2 },
+    ],
+    ga4: [
+      { referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 },
+      { referral_class: "other", sessions: 10, engaged_sessions: 5, engagement_rate: 0.5, key_events: 2 },
+    ],
+    ahrefs: [
+      { estimated_organic_traffic: 42, referring_domains: 7 },
+      { estimated_organic_traffic: 12, referring_domains: 3 },
+    ],
+  };
+  try {
+    for (const [index, order] of [paths, [...paths].reverse()].entries()) {
+      const origin = "https://example.test";
+      const requests = [];
+      const others = [...publicPaths].filter((route) => !route.endsWith(".txt") && !paths.includes(route));
+      const fixtures = {
+        "/sitemap.xml": `<urlset>${[...order, ...others].map((route) => `<url><loc>${origin}${route}</loc></url>`).join("")}</urlset>`,
+        "/robots.txt": `User-Agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`,
+        "/llms.txt": `Latest release: \`v9.8.7\`. https://phm.dev/llms-full.txt https://github.com/ashlrai/phantom-secrets ${"boundary ".repeat(20)}`,
+        "/llms-full.txt": "bounded evidence ".repeat(20),
+        "/api/v1/health": '{"status":"ok"}',
+        "/api/v1/ready": '{"status":"ok"}',
+        "/github": '{"stargazers_count":16,"forks_count":3}',
+        "/github/releases/latest": '{"tag_name":"v9.8.7","immutable":true,"draft":false,"prerelease":false}',
+        [paths[0]]: html(origin, paths[0]).replace(`<meta name="description" content="Description for ${paths[0]}">`, ""),
+        [paths[1]]: html(origin, paths[1]).replace(`<h1>Page ${paths[1]}</h1>`, ""),
+      };
+      const aggregateInputs = Object.fromEntries(Object.entries(metrics).map(([kind, values]) => [kind, {
+        schema_version: `phantom-seo-${kind}-v1`, period,
+        rows: order.map((page_path) => ({ page_path, ...values[paths.indexOf(page_path)] })),
+      }]));
+      const original = structuredClone(aggregateInputs);
+      const report = await observeProduction({
+        siteOrigin: origin, githubRepositoryApi: `${origin}/github`,
+        now: new Date("2026-09-05T12:00:00Z"),
+        networkPolicy: (url) => url.origin === origin,
+        aggregateInputs,
+        fetchImpl: async (url) => {
+          const route = url.pathname;
+          requests.push(route);
+          assert.ok(Object.hasOwn(fixtures, route) || publicPaths.has(route));
+          return new Response(fixtures[route] ?? html(origin, route), {
+            headers: {
+              "content-type": route.endsWith(".txt") ? "text/plain" : "text/html",
+              "content-security-policy": "default-src 'self'",
+              "permissions-policy": "camera=()",
+              "referrer-policy": "strict-origin-when-cross-origin",
+              "strict-transport-security": "max-age=63072000",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "DENY",
+            },
+          });
+        },
+      });
+      const output = path.join(directory, `report-${index}.json`);
+      await writePrivateReport(output, report);
+      const saved = JSON.parse(await readFile(output, "utf8"));
+      assert.deepEqual(saved, report);
+      assert.equal(saved.technical.sitemap.route_count, publicPaths.size + 1);
+      assert.deepEqual(
+        saved.technical.public_routes.filter(({ route }) => paths.includes(route)),
+        paths.map((route, position) => ({
+          route, status: 200, content_type: "text/html",
+          title: `${route} — Phantom`, description: position === 0 ? null : `Description for ${route}`,
+          canonical: `${origin}${route}`, h1_count: position === 0 ? 1 : 0,
+          structured_data_types: ["BreadcrumbList", "TechArticle"],
+        })),
+      );
+      assert.deepEqual(saved.counts, { fail: 2, warn: 0 });
+      assert.deepEqual(saved.findings, [
+        { severity: "fail", code: "description_missing", message: "Meta description is missing", route: paths[0] },
+        { severity: "fail", code: "h1_count", message: "Expected one h1; observed 0", route: paths[1] },
+      ]);
+      const summary = renderSummary(saved);
+      assert.ok(summary.includes(`**FAIL description_missing** (${paths[0]}): Meta description is missing`));
+      assert.ok(summary.includes(`**FAIL h1_count** (${paths[1]}): Expected one h1; observed 0`));
+      for (const route of paths) {
+        assert.equal(requests.filter((request) => request === route).length, 1);
+      }
+      for (const [kind, values] of Object.entries(metrics)) {
+        assert.equal(saved.aggregate_inputs[kind].state, "supplied");
+        assert.deepEqual(saved.aggregate_inputs[kind].rows,
+          paths.map((page_path, position) => ({ page_path, ...values[position] })),
+          `${kind} retains both exact paths and their own metrics`);
+      }
+      assert.equal(saved.aggregate_inputs.ga4.suppressed_rows, 0);
+      assert.deepEqual(aggregateInputs, original, "input observations stay unchanged");
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("unrelated nested paths retain their own page and aggregate observations in either input order", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-unrelated-nested-"));
+  const paths = ["/docs/guide", "/security/overview"];
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const metrics = {
+    gsc: [
+      { brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 },
+      { brand_class: "nonbrand", clicks: 24, impressions: 240, ctr: 0.1, position: 4.2 },
+    ],
+    ga4: [
+      { referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 },
+      { referral_class: "other", sessions: 10, engaged_sessions: 5, engagement_rate: 0.5, key_events: 2 },
+    ],
+    ahrefs: [
+      { estimated_organic_traffic: 42, referring_domains: 7 },
+      { estimated_organic_traffic: 12, referring_domains: 3 },
+    ],
+  };
+  try {
+    for (const [index, order] of [paths, [...paths].reverse()].entries()) {
+      const origin = "https://example.test";
+      const requests = [];
+      const others = [...publicPaths].filter((route) => !route.endsWith(".txt") && !paths.includes(route));
+      const fixtures = {
+        "/sitemap.xml": `<urlset>${[...order, ...others].map((route) => `<url><loc>${origin}${route}</loc></url>`).join("")}</urlset>`,
+        "/robots.txt": `User-Agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`,
+        "/llms.txt": `Latest release: \`v9.8.7\`. https://phm.dev/llms-full.txt https://github.com/ashlrai/phantom-secrets ${"boundary ".repeat(20)}`,
+        "/llms-full.txt": "bounded evidence ".repeat(20),
+        "/api/v1/health": '{"status":"ok"}',
+        "/api/v1/ready": '{"status":"ok"}',
+        "/github": '{"stargazers_count":16,"forks_count":3}',
+        "/github/releases/latest": '{"tag_name":"v9.8.7","immutable":true,"draft":false,"prerelease":false}',
+        [paths[0]]: html(origin, paths[0]).replace(`<meta name="description" content="Description for ${paths[0]}">`, ""),
+        [paths[1]]: html(origin, paths[1]).replace(`<h1>Page ${paths[1]}</h1>`, ""),
+      };
+      const aggregateInputs = Object.fromEntries(Object.entries(metrics).map(([kind, values]) => [kind, {
+        schema_version: `phantom-seo-${kind}-v1`, period,
+        rows: order.map((page_path) => ({ page_path, ...values[paths.indexOf(page_path)] })),
+      }]));
+      const original = structuredClone(aggregateInputs);
+      const report = await observeProduction({
+        siteOrigin: origin, githubRepositoryApi: `${origin}/github`,
+        now: new Date("2026-09-05T12:00:00Z"),
+        networkPolicy: (url) => url.origin === origin,
+        aggregateInputs,
+        fetchImpl: async (url) => {
+          const route = url.pathname;
+          requests.push(route);
+          assert.ok(Object.hasOwn(fixtures, route) || publicPaths.has(route));
+          return new Response(fixtures[route] ?? html(origin, route), {
+            headers: {
+              "content-type": route.endsWith(".txt") ? "text/plain" : "text/html",
+              "content-security-policy": "default-src 'self'",
+              "permissions-policy": "camera=()",
+              "referrer-policy": "strict-origin-when-cross-origin",
+              "strict-transport-security": "max-age=63072000",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "DENY",
+            },
+          });
+        },
+      });
+      const output = path.join(directory, `report-${index}.json`);
+      await writePrivateReport(output, report);
+      const saved = JSON.parse(await readFile(output, "utf8"));
+      assert.deepEqual(saved, report);
+      assert.equal(saved.technical.sitemap.route_count, publicPaths.size + 1);
+      assert.deepEqual(
+        saved.technical.public_routes.filter(({ route }) => paths.includes(route)),
+        paths.map((route, position) => ({
+          route, status: 200, content_type: "text/html",
+          title: `${route} — Phantom`, description: position === 0 ? null : `Description for ${route}`,
+          canonical: `${origin}${route}`, h1_count: position === 0 ? 1 : 0,
+          structured_data_types: position === 0 ? ["BreadcrumbList", "TechArticle"] : [],
+        })),
+      );
+      assert.deepEqual(saved.counts, { fail: 2, warn: 0 });
+      assert.deepEqual(saved.findings, [
+        { severity: "fail", code: "description_missing", message: "Meta description is missing", route: paths[0] },
+        { severity: "fail", code: "h1_count", message: "Expected one h1; observed 0", route: paths[1] },
+      ]);
+      const summary = renderSummary(saved);
+      assert.ok(summary.includes(`**FAIL description_missing** (${paths[0]}): Meta description is missing`));
+      assert.ok(summary.includes(`**FAIL h1_count** (${paths[1]}): Expected one h1; observed 0`));
+      for (const route of paths) {
+        assert.equal(requests.filter((request) => request === route).length, 1);
+      }
+      for (const [kind, values] of Object.entries(metrics)) {
+        assert.equal(saved.aggregate_inputs[kind].state, "supplied");
+        assert.deepEqual(saved.aggregate_inputs[kind].rows,
+          paths.map((page_path, position) => ({ page_path, ...values[position] })),
+          `${kind} retains both exact paths and their own metrics`);
+      }
+      assert.equal(saved.aggregate_inputs.ga4.suppressed_rows, 0);
+      assert.deepEqual(aggregateInputs, original, "input observations stay unchanged");
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("sibling nested page observations retain full paths in saved output and summary", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-sibling-pages-"));
+  const siblings = ["/docs/guide", "/docs/setup"];
+  try {
+    const origin = "https://example.test";
+    const requests = [];
+    const routes = [...publicPaths].filter((route) => !route.endsWith(".txt"));
+    const fixtures = {
+      "/sitemap.xml": [...routes, siblings[1]].reverse().map((route) => `<loc>${origin}${route}</loc>`).join(""),
+      "/robots.txt": `User-Agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`,
+      "/llms.txt": `Latest release: \`v9.8.7\`. https://phm.dev/llms-full.txt https://github.com/ashlrai/phantom-secrets ${"boundary ".repeat(20)}`,
+      "/llms-full.txt": "bounded evidence ".repeat(20),
+      "/api/v1/health": '{"status":"ok"}',
+      "/api/v1/ready": '{"status":"ok"}',
+      "/github": '{"stargazers_count":16,"forks_count":3}',
+      "/github/releases/latest": '{"tag_name":"v9.8.7","immutable":true,"draft":false,"prerelease":false}',
+    };
+    const report = await observeProduction({
+      siteOrigin: origin,
+      githubRepositoryApi: `${origin}/github`,
+      networkPolicy: (url) => url.origin === origin,
+      fetchImpl: async (url) => {
+        const route = url.pathname;
+        requests.push(route);
+        assert.ok(Object.hasOwn(fixtures, route) || publicPaths.has(route) || siblings.includes(route));
+        const page = html(origin, route);
+        return new Response(fixtures[route] ?? (siblings.includes(route)
+          ? page.replace(`<meta name="description" content="Description for ${route}">`, "")
+          : page), {
+          headers: {
+            "content-type": route.endsWith(".txt") ? "text/plain" : "text/html",
+            "content-security-policy": "default-src 'self'",
+            "permissions-policy": "camera=()",
+            "referrer-policy": "strict-origin-when-cross-origin",
+            "strict-transport-security": "max-age=63072000",
+            "x-content-type-options": "nosniff",
+            "x-frame-options": "DENY",
+          },
+        });
+      },
+    });
+    const output = path.join(directory, "report.json");
+    await writePrivateReport(output, report);
+    const saved = JSON.parse(await readFile(output, "utf8"));
+    assert.deepEqual(saved, report);
+    assert.equal(saved.technical.sitemap.route_count, publicPaths.size + 1);
+    assert.deepEqual(
+      saved.technical.public_routes.filter(({ route }) => siblings.includes(route)),
+      siblings.map((route) => ({
+        route, status: 200, content_type: "text/html", title: `${route} — Phantom`,
+        description: null, canonical: `${origin}${route}`, h1_count: 1,
+        structured_data_types: ["BreadcrumbList", "TechArticle"],
+      })),
+    );
+    assert.deepEqual(saved.counts, { fail: 2, warn: 0 });
+    assert.deepEqual(saved.findings, siblings.map((route) => ({
+      severity: "fail", code: "description_missing", message: "Meta description is missing", route,
+    })));
+    const summary = renderSummary(saved);
+    for (const route of siblings) {
+      assert.equal(requests.filter((request) => request === route).length, 1);
+      assert.ok(summary.includes(`**FAIL description_missing** (${route}): Meta description is missing`));
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("sibling nested aggregate observations retain full paths and distinct metrics in saved output", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-sibling-aggregates-"));
+  try {
+    const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+    const now = new Date("2026-09-05T12:00:00Z");
+    const allowedPaths = new Set(["/docs/guide", "/docs/setup"]);
+    const cases = [
+      ["gsc", { brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }, { clicks: 24, ctr: 0.1 }],
+      ["ga4", { referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }, { sessions: 10, engagement_rate: 0.5 }],
+      ["ahrefs", { estimated_organic_traffic: 42, referring_domains: 7 }, { estimated_organic_traffic: 12, referring_domains: 3 }],
+    ];
+    for (const [kind, metrics, otherMetrics] of cases) {
+      const guide = { page_path: "/docs/guide", ...metrics };
+      const setup = { page_path: "/docs/setup", ...metrics, ...otherMetrics };
+      for (const [index, rows] of [[setup, guide], [guide, setup]].entries()) {
+        const original = structuredClone(rows);
+        const result = validateAggregateInput(kind, {
+          schema_version: `phantom-seo-${kind}-v1`, period, rows,
+        }, allowedPaths, now);
+        assert.equal(result.state, "supplied");
+        assert.deepEqual(result.rows, [guide, setup], `${kind} retains both siblings with their own metrics`);
+        const output = path.join(directory, `${kind}-${index}.json`);
+        await writePrivateReport(output, result);
+        const saved = JSON.parse(await readFile(output, "utf8"));
+        assert.deepEqual(saved.rows, [guide, setup], `${kind} saves both full paths without merging`);
+        assert.deepEqual(rows, original, "input observations stay unchanged");
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("root and nested paths retain separate aggregate observations in saved output", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-root-nested-"));
+  try {
+    const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+    const now = new Date("2026-09-05T12:00:00Z");
+    const cases = [
+      ["gsc", { brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }, { clicks: 24, ctr: 0.1 }],
+      ["ga4", { referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }, { sessions: 10, engagement_rate: 0.5 }],
+      ["ahrefs", { estimated_organic_traffic: 42, referring_domains: 7 }, { estimated_organic_traffic: 12, referring_domains: 3 }],
+    ];
+    for (const [kind, metrics, nestedMetrics] of cases) {
+      const root = { page_path: "/", ...metrics };
+      const nested = { page_path: "/docs/guide", ...metrics, ...nestedMetrics };
+      for (const [index, rows] of [[nested, root], [root, nested]].entries()) {
+        const result = validateAggregateInput(kind, {
+          schema_version: `phantom-seo-${kind}-v1`, period, rows,
+        }, publicPaths, now);
+        assert.equal(result.state, "supplied");
+        assert.deepEqual(result.rows, [root, nested], `${kind} retains both paths with their own metrics`);
+        const output = path.join(directory, `${kind}-${index}.json`);
+        await writePrivateReport(output, result);
+        const saved = JSON.parse(await readFile(output, "utf8"));
+        assert.deepEqual(saved.rows, [root, nested], `${kind} saves separate root and nested records`);
+        assert.deepEqual(rows, index === 0 ? [nested, root] : [root, nested], "input order stays unchanged");
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a single aggregate observation with zero metrics remains supplied in report JSON", () => {
+  const observation = {
+    page_path: "/docs",
+    brand_class: "nonbrand",
+    clicks: 0,
+    impressions: 0,
+    ctr: 0,
+    position: 0,
+  };
+  const result = validateAggregateInput("gsc", {
+    schema_version: "phantom-seo-gsc-v1",
+    period: { start: "2026-07-01", end: "2026-07-28", data_state: "final" },
+    rows: [observation],
+  }, publicPaths, new Date("2026-09-05T12:00:00Z"));
+  assert.equal(result.state, "supplied");
+  assert.deepEqual(result.rows, [observation]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)).rows, [observation]);
 });
 
 test("empty aggregate observation inputs remain empty", async () => {
@@ -1450,6 +2267,34 @@ test("aggregate inputs reject empty input with an actionable error", () => {
   }
 });
 
+test("aggregate observation arrays reject null entries without network requests", () => {
+  for (const kind of ["gsc", "ga4", "ahrefs"]) {
+    const value = {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period: { start: "2026-07-01", end: "2026-07-28", data_state: "final" },
+      rows: [null],
+    };
+    assert.throws(
+      () => validateAggregateInput(kind, value, publicPaths, new Date("2026-09-05T00:00:00Z")),
+      { name: "Error", message: `${kind} input.rows[0] must be an object` },
+    );
+  }
+});
+
+test("aggregate observation arrays reject string entries without network requests", () => {
+  for (const kind of ["gsc", "ga4", "ahrefs"]) {
+    const value = {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period: { start: "2026-07-01", end: "2026-07-28", data_state: "final" },
+      rows: ["not an observation object"],
+    };
+    assert.throws(
+      () => validateAggregateInput(kind, value, publicPaths, new Date("2026-09-05T00:00:00Z")),
+      { name: "Error", message: `${kind} input.rows[0] must be an object` },
+    );
+  }
+});
+
 test("Search Console input accepts finalized page aggregates and rejects raw queries", () => {
   const value = {
     schema_version: "phantom-seo-gsc-v1",
@@ -1481,7 +2326,169 @@ test("Search Console input accepts finalized page aggregates and rejects raw que
   );
 });
 
-test("duplicate aggregate records are retained, with GA4 suppression applied per row", () => {
+test("trailing-slash page paths remain distinct observations", () => {
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const rows = [
+    { page_path: "/docs/", estimated_organic_traffic: 42, referring_domains: 7 },
+    { page_path: "/docs", estimated_organic_traffic: 12, referring_domains: 3 },
+  ];
+  const input = { schema_version: "phantom-seo-ahrefs-v1", period, rows };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const result = validateAggregateInput("ahrefs", input, new Set(["/docs", "/docs/"]), now);
+
+  assert.equal(result.rows.length, 2);
+  assert.deepEqual(result.rows, [rows[1], rows[0]]);
+  assert.throws(
+    () => validateAggregateInput("ahrefs", input, new Set(["/docs"]), now),
+    /page_path is not present in the observed sitemap/,
+  );
+});
+
+test("aggregate observations preserve numeric path segments as strings", () => {
+  const pagePath = "/docs/00123/guide";
+  const allowedPaths = new Set([...publicPaths, pagePath]);
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const cases = [
+    ["gsc", { page_path: pagePath, brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }],
+    ["ga4", { page_path: pagePath, referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }],
+    ["ahrefs", { page_path: pagePath, estimated_organic_traffic: 42, referring_domains: 7 }],
+  ];
+  for (const [kind, observation] of cases) {
+    const result = validateAggregateInput(kind, {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period,
+      rows: [observation],
+    }, allowedPaths, now);
+    assert.equal(result.rows.length, 1);
+    assert.equal(typeof result.rows[0].page_path, "string");
+    assert.equal(result.rows[0].page_path, pagePath);
+    assert.deepEqual(result.rows[0], observation);
+  }
+});
+
+test("aggregate observations preserve underscore page paths exactly in report JSON", () => {
+  const pagePath = "/docs/agent_setup_guide";
+  const allowedPaths = new Set([...publicPaths, pagePath]);
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const cases = [
+    ["gsc", { page_path: pagePath, brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }],
+    ["ga4", { page_path: pagePath, referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }],
+    ["ahrefs", { page_path: pagePath, estimated_organic_traffic: 42, referring_domains: 7 }],
+  ];
+  for (const [kind, observation] of cases) {
+    const result = validateAggregateInput(kind, {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period,
+      rows: [observation],
+    }, allowedPaths, now);
+    assert.equal(result.state, "supplied");
+    assert.deepEqual(result.rows, [observation], `${kind} preserves the underscore path and its metrics`);
+    const serialized = JSON.parse(JSON.stringify(result));
+    assert.equal(serialized.rows[0].page_path, pagePath, `${kind} preserves the exact path in report JSON`);
+    assert.deepEqual(serialized.rows, [observation]);
+  }
+});
+
+test("aggregate observations preserve hyphenated page paths exactly in report JSON", () => {
+  const pagePath = "/docs/agent-setup-guide";
+  const allowedPaths = new Set([...publicPaths, pagePath]);
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const cases = [
+    ["gsc", { page_path: pagePath, brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }],
+    ["ga4", { page_path: pagePath, referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }],
+    ["ahrefs", { page_path: pagePath, estimated_organic_traffic: 42, referring_domains: 7 }],
+  ];
+  for (const [kind, observation] of cases) {
+    const result = validateAggregateInput(kind, {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period,
+      rows: [observation],
+    }, allowedPaths, now);
+    assert.equal(result.state, "supplied");
+    assert.deepEqual(result.rows, [observation], `${kind} preserves the hyphenated path and its metrics`);
+    const serialized = JSON.parse(JSON.stringify(result));
+    assert.equal(serialized.rows[0].page_path, pagePath, `${kind} preserves the exact path in report JSON`);
+    assert.deepEqual(serialized.rows, [observation]);
+  }
+});
+
+test("aggregate observations keep page paths containing spaces associated with their metrics", () => {
+  const pagePath = "/docs/agent setup guide";
+  const allowedPaths = new Set([...publicPaths, pagePath]);
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const cases = [
+    ["gsc", { page_path: pagePath, brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }, { clicks: 2 }],
+    ["ga4", { page_path: pagePath, referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }, { sessions: 10, engagement_rate: 0.5 }],
+    ["ahrefs", { page_path: pagePath, estimated_organic_traffic: 42, referring_domains: 7 }, { estimated_organic_traffic: 12 }],
+  ];
+  for (const [kind, observation, otherMetrics] of cases) {
+    const otherObservation = { ...observation, ...otherMetrics, page_path: "/docs" };
+    const result = validateAggregateInput(kind, {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period,
+      rows: [observation, otherObservation],
+    }, allowedPaths, now);
+    assert.equal(result.state, "supplied");
+    assert.deepEqual(result.rows, [otherObservation, observation], `${kind} sorts whole observations without changing their paths or metrics`);
+    const serialized = JSON.parse(JSON.stringify(result));
+    assert.deepEqual(serialized.rows.find((row) => row.page_path === pagePath), observation, `${kind} preserves the spaced path in report JSON`);
+  }
+});
+
+test("aggregate observations preserve percent-encoded spaces exactly in report JSON", () => {
+  const pagePath = "/docs/agent%20setup%20guide";
+  const allowedPaths = new Set([...publicPaths, pagePath]);
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const cases = [
+    ["gsc", { page_path: pagePath, brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }],
+    ["ga4", { page_path: pagePath, referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }],
+    ["ahrefs", { page_path: pagePath, estimated_organic_traffic: 42, referring_domains: 7 }],
+  ];
+  for (const [kind, observation] of cases) {
+    const result = validateAggregateInput(kind, {
+      schema_version: `phantom-seo-${kind}-v1`,
+      period,
+      rows: [observation],
+    }, allowedPaths, now);
+    assert.equal(result.state, "supplied");
+    assert.deepEqual(result.rows, [observation], `${kind} preserves the encoded path and its metrics`);
+    const serialized = JSON.parse(JSON.stringify(result));
+    assert.equal(serialized.rows[0].page_path, pagePath, `${kind} preserves %20 without decoding or double-encoding`);
+    assert.deepEqual(serialized.rows, [observation]);
+  }
+});
+
+test("aggregate observations preserve case-distinct paths in locale comparison order without network requests", () => {
+  const allowedPaths = new Set(["/docs", "/Docs"]);
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const now = new Date("2026-09-05T12:00:00Z");
+  const cases = [
+    ["gsc", { brand_class: "nonbrand", clicks: 12, impressions: 240, ctr: 0.05, position: 8.4 }, { clicks: 2 }],
+    ["ga4", { referral_class: "other", sessions: 20, engaged_sessions: 5, engagement_rate: 0.25, key_events: 1 }, { sessions: 10, engagement_rate: 0.5 }],
+    ["ahrefs", { estimated_organic_traffic: 42, referring_domains: 7 }, { estimated_organic_traffic: 12 }],
+  ];
+  for (const [kind, metrics, otherMetrics] of cases) {
+    const lowercase = { page_path: "/docs", ...metrics };
+    const uppercase = { page_path: "/Docs", ...metrics, ...otherMetrics };
+    for (const rows of [[uppercase, lowercase], [lowercase, uppercase]]) {
+      const result = validateAggregateInput(kind, {
+        schema_version: `phantom-seo-${kind}-v1`,
+        period,
+        rows,
+      }, allowedPaths, now);
+      assert.equal(result.state, "supplied");
+      assert.deepEqual(result.rows, [lowercase, uppercase], `${kind} compares path case and preserves each observation's metrics`);
+      assert.deepEqual(JSON.parse(JSON.stringify(result)).rows, [lowercase, uppercase], `${kind} preserves both path spellings in report JSON`);
+    }
+  }
+});
+
+test("duplicate aggregate records retain identical per-page counts in either input order, with GA4 suppression applied per row", () => {
   const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
   const now = new Date("2026-09-05T12:00:00Z");
   const cases = [
@@ -1491,13 +2498,55 @@ test("duplicate aggregate records are retained, with GA4 suppression applied per
   ];
   for (const [kind, row] of cases) {
     const small = kind === "ga4" ? { ...row, sessions: 9 } : null;
+    const otherPage = { ...row, page_path: "/security" };
+    const observations = [row, otherPage, { ...row }, ...(small ? [small, { ...small }] : [])];
+    const results = [observations, [...observations].reverse()].map((rows) =>
+      validateAggregateInput(kind, {
+        schema_version: `phantom-seo-${kind}-v1`,
+        period,
+        rows,
+      }, publicPaths, now),
+    );
+    for (const result of results) {
+      assert.deepEqual(result.rows, [row, row, otherPage], `${kind} retains each page's records and metrics`);
+      assert.equal(result.rows.filter(({ page_path }) => page_path === "/docs").length, 2);
+      assert.equal(result.rows.filter(({ page_path }) => page_path === "/security").length, 1);
+      if (kind === "ga4") assert.equal(result.suppressed_rows, 2);
+    }
+    assert.deepEqual(results[1], results[0], `${kind} is independent of observation order`);
+  }
+});
+
+test("three observations for one page stay separate from an interleaved page's observation", () => {
+  const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
+  const cases = [
+    ["gsc", (count) => ({ brand_class: "nonbrand", clicks: count, impressions: 100, ctr: count / 100, position: count })],
+    ["ga4", (count) => ({ referral_class: "other", sessions: count * 10, engaged_sessions: count * 5, engagement_rate: 0.5, key_events: count })],
+    ["ahrefs", (count) => ({ estimated_organic_traffic: count * 10, referring_domains: count })],
+  ];
+  for (const [kind, metrics] of cases) {
+    const docs = [1, 2, 3].map((count) => ({ page_path: "/docs", ...metrics(count) }));
+    const security = { page_path: "/security", ...metrics(9) };
+    const rows = [docs[0], security, docs[1], docs[2]];
+    const original = structuredClone(rows);
     const result = validateAggregateInput(kind, {
-      schema_version: `phantom-seo-${kind}-v1`,
-      period,
-      rows: [row, { ...row }, ...(small ? [small, { ...small }] : [])],
-    }, publicPaths, now);
-    assert.deepEqual(result.rows, [row, row], `${kind} retains both duplicate records`);
-    if (kind === "ga4") assert.equal(result.suppressed_rows, 2);
+      schema_version: `phantom-seo-${kind}-v1`, period, rows,
+    }, publicPaths, new Date("2026-09-05T12:00:00Z"));
+
+    for (const aggregate of [result, JSON.parse(JSON.stringify(result))]) {
+      assert.equal(aggregate.state, "supplied");
+      assert.deepEqual(aggregate.rows, [...docs, security], `${kind} retains all four observations`);
+      assert.deepEqual(
+        aggregate.rows.filter(({ page_path }) => page_path === "/docs"), docs,
+        `${kind} keeps all three docs observations and only their metrics`,
+      );
+      assert.deepEqual(
+        aggregate.rows.filter(({ page_path }) => page_path === "/security"), [security],
+        `${kind} keeps the interleaved security observation and only its metrics`,
+      );
+    }
+    if (kind === "ga4") assert.equal(result.suppressed_rows, 0);
+    assert.deepEqual(rows, original, "observation inputs stay unchanged");
   }
 });
 
