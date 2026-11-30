@@ -556,8 +556,9 @@ export function decodeEntities(value) {
   });
 }
 
-function cleanText(value) {
-  return decodeEntities(value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim())
+function cleanText(value, preserveSpaces = false) {
+  const whitespace = preserveSpaces ? /[^\S ]+/g : /\s+/g;
+  return decodeEntities(value.replace(/<[^>]*>/g, " ").replace(whitespace, " ").trim())
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .slice(0, 512);
 }
@@ -660,7 +661,7 @@ function inspectHtml(body) {
   const h1Count = [...body.matchAll(/<h1\b[^>]*>/gi)].length;
   const jsonLd = structuredData(body);
   return {
-    title: titleMatch ? cleanText(titleMatch[1]) : null,
+    title: titleMatch ? cleanText(titleMatch[1], true) : null,
     description: description ? cleanText(description) : null,
     robots,
     canonicals,

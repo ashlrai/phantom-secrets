@@ -2900,6 +2900,29 @@ test("release drift compares the Phantom Secrets SoftwareApplication, not the um
 });
 
 
+test("consecutive spaces in a title survive the saved observation", async () => {
+  const title = "Phantom  Secrets   for agents";
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-title-spaces-"));
+  try {
+    await withFixtureServer(async ({ options }) => {
+      const report = await observeProduction(options);
+      const file = path.join(directory, "report.json");
+      await writePrivateReport(file, report);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.equal(saved.verdict, "PASS");
+      assert.equal(saved.technical.public_routes.find(({ route }) => route === "/docs").title, title);
+      assert.deepEqual(saved, report);
+    }, {
+      "/docs": (response, origin) => {
+        response.setHeader("content-type", "text/html; charset=utf-8");
+        response.end(html(origin, "/docs").replace("/docs — Phantom", title));
+      },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("observed titles preserve Unicode exactly", async () => {
   const title = "Café — 東京 🔐 e\u0301";
   await withFixtureServer(
