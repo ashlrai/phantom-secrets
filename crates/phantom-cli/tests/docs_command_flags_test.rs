@@ -3,6 +3,7 @@
 //! - README.md, AGENTS.md, CLAUDE.md, mcp-registry/README.md, the agent-facing
 //!   llms.txt, docs/llms.txt and docs/llms-full.txt, and top-level docs/*.md:
 //!   `phantom ...` lines inside fenced code blocks.
+//! - docs/llms-full.txt: audit command synopses in the CLI reference.
 //! - Web app sources (apps/web/src/**/*.ts, *.tsx) and the published
 //!   apps/web/public/llms*.txt: every inline `phantom <command> ...` command,
 //!   cut at the first quote, backtick, `<`, `{`, `|`, `;` or `)`.
@@ -297,6 +298,43 @@ fn documented_phantom_commands_match_cli_help() {
         web_checked >= 20,
         "only {web_checked} flags checked in web sources; scan is broken"
     );
+}
+
+#[test]
+fn documented_audit_commands_match_cli_help() {
+    let mut helper = Helper {
+        home: tempfile::tempdir().expect("tempdir"),
+        cache: HashMap::new(),
+    };
+    let mut expected = subcommands(
+        &helper
+            .help(&["audit".into()])
+            .expect("phantom audit --help"),
+    );
+    expected.remove("help");
+    let guide = std::fs::read_to_string(repo_root().join("docs/llms-full.txt"))
+        .expect("read docs/llms-full.txt");
+    let reference = guide
+        .lines()
+        .skip_while(|line| *line != "## CLI Commands")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "));
+    let mut checked = 0;
+    for line in reference {
+        let Some(rest) = line.strip_prefix("- `phantom audit ") else {
+            continue;
+        };
+        let (synopsis, _) = rest.split_once('`').expect("close audit synopsis");
+        let (words, flags) = parse_args(&format!("audit {}", synopsis.replace(['[', ']'], "")));
+        assert!(
+            expected.remove(&words[1]),
+            "unexpected audit synopsis: {line}"
+        );
+        let drift = helper.check(&words, &flags, &mut checked);
+        assert!(drift.is_empty(), "{line}: {}", drift.join(", "));
+    }
+    assert!(expected.is_empty(), "missing audit commands: {expected:?}");
+    assert!(checked > 0, "no audit flags checked");
 }
 
 #[test]
