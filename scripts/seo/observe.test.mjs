@@ -2341,6 +2341,25 @@ test("Search Console input accepts finalized page aggregates and rejects raw que
   );
 });
 
+test("a single aggregate observation produces exactly one identified page in the report", async () => {
+  const observation = { page_path: "/docs", estimated_organic_traffic: 42, referring_domains: 7 };
+  await withFixtureServer(async ({ options }) => {
+    const report = await observeProduction({
+      ...options,
+      aggregateInputs: {
+        ahrefs: {
+          schema_version: "phantom-seo-ahrefs-v1",
+          period: { start: "2026-07-01", end: "2026-07-28", data_state: "final" },
+          rows: [observation],
+        },
+      },
+    });
+    const saved = JSON.parse(JSON.stringify(report));
+    assert.equal(saved.aggregate_inputs.ahrefs.state, "supplied");
+    assert.deepEqual(saved.aggregate_inputs.ahrefs.rows, [observation]);
+  });
+});
+
 test("trailing-slash page paths remain distinct observations", () => {
   const period = { start: "2026-07-01", end: "2026-07-28", data_state: "final" };
   const rows = [
