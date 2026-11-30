@@ -27,23 +27,31 @@ if (command === 'uname') {
   process.stdout.write(args[0] === '-s' ? env.SMOKE_OS : env.SMOKE_ARCH);
 } else if (command === 'curl') {
   const url = args.at(-1);
-  const stage = url.endsWith('/latest') ? 'metadata' : url.endsWith('.sha256') ? 'checksum' : 'archive';
+  const stage = url.endsWith('/latest') ? 'metadata' : url.endsWith('/SHA256SUMS') ? 'checksum' : 'archive';
   const authorization = args.find(arg => arg.startsWith('Authorization:'));
   record({ stage, url, auth: authorization === undefined ? 'none' :
     authorization === 'Authorization: Bearer ' + env.GITHUB_TOKEN ? 'expected' : 'unexpected' });
   if (env.SMOKE_FAILURE === stage) process.exit(22);
+  const out = args[args.indexOf('-o') + 1];
   if (stage === 'metadata') {
-    process.stdout.write(env.SMOKE_METADATA);
+    writeFileSync(out, env.SMOKE_METADATA);
   } else {
     const bytes = 'offline release fixture\\n';
     const digest = createHash('sha256').update(bytes).digest('hex');
-    writeFileSync(args[args.indexOf('-o') + 1], stage === 'archive' ? bytes :
-      (env.SMOKE_FAILURE === 'mismatch' ? '0'.repeat(64) : digest) + '  archive\\n');
+    if (stage === 'archive') writeFileSync(out, bytes);
+    else {
+      const calls = readFileSync(env.SMOKE_CALLS, 'utf8').trim().split('\\n').map(JSON.parse);
+      const archive = calls.filter(call => call.stage === 'archive').pop();
+      const name = archive.url.split('/').pop();
+      writeFileSync(out, (env.SMOKE_FAILURE === 'mismatch' ? '0'.repeat(64) : digest) + '  ' + name + '\\n');
+    }
   }
-} else if (command === 'tar') {
+  process.stdout.write('200');
+} else if (command === 'tar' || command === 'unzip') {
   record({ stage: 'extract' });
   if (env.SMOKE_FAILURE === 'extract') process.exit(23);
-  install(args[args.indexOf('-C') + 1]);
+  const flag = command === 'unzip' ? '-d' : '-C';
+  install(args[args.indexOf(flag) + 1]);
 } else if (command === 'cargo') {
   record({ stage: 'cargo' });
   if (env.SMOKE_FAILURE === 'cargo') process.exit(24);
@@ -63,7 +71,7 @@ function runSmoke({ token, failure = '', metadata = '{"tag_name":"v0.8.11"}',
     for (const path of [bin, root, join(root, 'bin'), join(dir, 'home'), join(dir, 'tmp')]) {
       mkdirSync(path, { recursive: true });
     }
-    for (const command of ['uname', 'curl', 'tar', 'cargo']) {
+    for (const command of ['uname', 'curl', 'tar', 'unzip', 'cargo']) {
       writeFileSync(join(bin, command), mock, { mode: 0o700 });
     }
     // A stale executable must never turn a failed install into a passing smoke.
@@ -116,7 +124,7 @@ for (const [os, arch, target] of [
     assert.equal(result.status, 0, result.stderr);
     const url = `https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11/phantom-${target}`;
     assert.equal(result.calls[1].url, url);
-    assert.equal(result.calls[2].url, url + '.sha256');
+    assert.equal(result.calls[2].url, 'https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11/SHA256SUMS');
     assert.deepEqual(result.commands, ['--help', 'init', 'init --empty']);
   });
 }

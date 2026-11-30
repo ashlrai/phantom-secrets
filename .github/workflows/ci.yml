@@ -1135,8 +1135,9 @@ jobs:
         shell: bash
         run: bash scripts/ci/install-smoke.sh source "${RUNNER_TEMP}/phantom-source"
       - name: Latest published release
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/install-smoke.sh release "${RUNNER_TEMP}/phantom-release"
 
   install-smoke-windows:
@@ -1159,8 +1160,9 @@ jobs:
         shell: bash
         run: bash scripts/ci/install-smoke.sh source "${RUNNER_TEMP}/phantom-source"
       - name: Latest published release
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/install-smoke.sh release "${RUNNER_TEMP}/phantom-release"
 
   install-smoke-macos:
@@ -1183,8 +1185,9 @@ jobs:
         shell: bash
         run: bash scripts/ci/install-smoke.sh source "${RUNNER_TEMP}/phantom-source"
       - name: Latest published release
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/install-smoke.sh release "${RUNNER_TEMP}/phantom-release"
 
   gate-linux:

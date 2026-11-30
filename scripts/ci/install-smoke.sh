@@ -43,35 +43,73 @@ release_archive() {
   esac
 }
 
+# Fail fast. -f makes HTTP errors a non-zero exit, -L follows the release
+# redirect, and --retry covers a dropped connection. The status and URL go to
+# the step log; the token never does.
+http_get() {
+  local url="$1" dest="$2"
+  local -a hdr=()
+  # Only the releases API is rate-limited anonymously. Asset downloads stay
+  # public. An empty token must not be sent as a bearer header.
+  if [ -n "${GITHUB_TOKEN:-}" ] && [[ "$url" == https://api.github.com/* ]]; then
+    hdr=(-H "Accept: application/vnd.github+json" -H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+  local code=""
+  code="$(curl -fSL --retry 3 --silent --show-error -o "$dest" -w '%{http_code}' "${hdr[@]}" "$url")" || {
+    echo "::error::download failed HTTP ${code:-000} ${url}" >&2
+    return 1
+  }
+}
+
 install_release() {
   local root="${1:?install root}"
   local archive tag url dir
-  local -a headers=(-H "Accept: application/vnd.github+json")
-  # Public releases need no token. Keep optional authentication for callers
-  # that supply one, without sending an empty bearer header.
-  if [ -n "${GITHUB_TOKEN:-}" ]; then
-    headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
-  fi
   archive="$(release_archive)" || return
-  tag="$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error --retry 3 \
-    "${headers[@]}" \
-    "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" \
-    | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s); if(!j.tag_name) process.exit(1); process.stdout.write(j.tag_name);})')" || return
-  url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${archive}"
   dir="$(mktemp -d)" || return
-  curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 \
-    -o "$dir/$archive" "$url" || return
-  curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 \
-    -o "$dir/$archive.sha256" "$url.sha256" || return
+  local meta="${dir}/release.json"
+  http_get "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" "$meta" || return
+  tag="$(node -e 'const j=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(!j.tag_name) process.exit(1); process.stdout.write(j.tag_name);' "$meta")" || {
+    echo "::error::releases/latest has no tag_name" >&2
+    return 1
+  }
+  url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${archive}"
+  local sums="${dir}/SHA256SUMS"
+  http_get "$url" "$dir/$archive" || return
+  http_get "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/SHA256SUMS" "$sums" || return
   node --input-type=module -e '
     import { createHash } from "node:crypto";
     import { readFileSync } from "node:fs";
-    const expected = readFileSync(process.argv[1], "utf8").trim().split(/\s+/)[0];
-    const got = createHash("sha256").update(readFileSync(process.argv[2])).digest("hex");
-    if (got !== expected) { process.stderr.write("checksum mismatch\n"); process.exit(1); }
-  ' "$dir/$archive.sha256" "$dir/$archive" || return
+    const name = process.argv[1];
+    const sums = readFileSync(process.argv[2], "utf8");
+    const got = createHash("sha256").update(readFileSync(process.argv[3])).digest("hex");
+    const line = sums.split(/\r?\n/).find((row) => row.split(/\s+/).slice(1).join(" ").replace(/^\*/, "") === name);
+    const expected = line ? line.split(/\s+/)[0].toLowerCase() : "";
+    if (!expected || expected !== got) {
+      process.stderr.write(`::error::SHA256SUMS mismatch for ${name}\n`);
+      process.exit(1);
+    }
+  ' "$archive" "$sums" "$dir/$archive" || return
   mkdir -p "$root" || return
-  tar -xf "$dir/$archive" -C "$root" || return
+  case "$archive" in
+    *.zip)
+      # Git Bash tar is GNU tar and rejects a zip ("This does not look like a
+      # tar archive"). unzip, then Windows bsdtar, both extract zip.
+      if ! unzip -q -o "$dir/$archive" -d "$root"; then
+        if [ -x /c/Windows/System32/tar.exe ]; then
+          /c/Windows/System32/tar.exe -xf "$dir/$archive" -C "$root" || return
+        else
+          echo "::error::could not extract ${url}" >&2
+          return 1
+        fi
+      fi
+      ;;
+    *)
+      tar -xzf "$dir/$archive" -C "$root" || {
+        echo "::error::could not extract ${url}" >&2
+        return 1
+      }
+      ;;
+  esac
   if [ -x "$root/phantom.exe" ]; then
     printf '%s\n' "$root/phantom.exe"
   else
