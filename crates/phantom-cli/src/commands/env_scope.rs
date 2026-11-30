@@ -1,31 +1,45 @@
-#![allow(dead_code)]
-/// Environment selector support used by proxy sessions, plus currently
-/// unrouted environment-management commands.
-use anyhow::{Context, Result};
+#[cfg(test)]
+use anyhow::Context;
+/// Environment selector support used by proxy sessions.
+/// `phantom env list` and `phantom env new` stay callable from the
+/// non-regular-config refusal tests. `phantom env use` and `phantom env copy`
+/// are not CLI commands; their checked helpers remain for those tests.
+use anyhow::Result;
+#[cfg(test)]
 use colored::Colorize;
+#[cfg(test)]
 use phantom_core::config::PhantomConfig;
 #[cfg(test)]
 use phantom_core::env_scope::write_active_env_if_unchanged;
+#[cfg(test)]
 use phantom_core::env_scope::{
     known_envs_from_keys, namespaced_key, split_key, validate_env_name, DEFAULT_ENV,
 };
+#[cfg(test)]
 use phantom_core::fs::{AnchoredRead, TrustedAnchor};
+#[cfg(test)]
 use phantom_vault::{
     InitFile, InitSecret, ProjectDirectoryPreparation, ProjectTransactionLock, SecretMetadata,
     VaultBackend,
 };
+#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, IsTerminal, Read, Write};
+#[cfg(test)]
+use std::io::{BufRead, Read, Write};
+#[cfg(test)]
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use zeroize::Zeroizing;
 
 #[derive(Debug)]
+#[cfg(test)]
 struct EnvironmentCopyPlan {
     mutations: Vec<InitSecret>,
     copied_names: Vec<String>,
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 struct EnvironmentCopyReview {
     project_dir: PathBuf,
     project_anchor: TrustedAnchor,
@@ -34,13 +48,12 @@ struct EnvironmentCopyReview {
     selector_path: PathBuf,
     selector_before: Option<AnchoredRead>,
     vault_id: String,
-    from: String,
-    to: String,
     effect: String,
     challenge: String,
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 struct EnvironmentUsePlan {
     project_dir: PathBuf,
     project_anchor: TrustedAnchor,
@@ -52,6 +65,7 @@ struct EnvironmentUsePlan {
     challenge: String,
 }
 
+#[cfg(test)]
 fn read_project_regular(
     project: &TrustedAnchor,
     relative: &Path,
@@ -69,29 +83,7 @@ fn read_project_regular(
         .with_context(|| format!("Failed to safely snapshot {label}"))
 }
 
-/// `phantom env use <name>` — set the active environment.
-pub fn run_use(name: &str) -> Result<()> {
-    let plan = prepare_environment_use(&std::env::current_dir()?, name)?;
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
-    let mut input = std::io::BufReader::new(std::io::stdin().lock());
-    let mut output = std::io::stderr().lock();
-    apply_environment_use(&plan, attached, &mut input, &mut output)?;
-
-    println!(
-        "{} Active environment set to {}",
-        "ok".green().bold(),
-        name.cyan().bold()
-    );
-    println!(
-        "{} New secrets will be stored under the {} namespace.",
-        "->".blue().bold(),
-        name.cyan()
-    );
-    Ok(())
-}
-
+#[cfg(test)]
 fn prepare_environment_use(
     project_dir: &std::path::Path,
     name: &str,
@@ -140,6 +132,7 @@ fn prepare_environment_use(
     })
 }
 
+#[cfg(test)]
 fn apply_environment_use(
     plan: &EnvironmentUsePlan,
     attached: bool,
@@ -149,6 +142,7 @@ fn apply_environment_use(
     apply_environment_use_with(plan, attached, reader, writer, || {})
 }
 
+#[cfg(test)]
 fn apply_environment_use_with(
     plan: &EnvironmentUsePlan,
     attached: bool,
@@ -198,6 +192,7 @@ fn apply_environment_use_with(
     Ok(())
 }
 
+#[cfg(test)]
 fn replace_active_environment(
     lock: &ProjectTransactionLock,
     expected_before: Option<&AnchoredRead>,
@@ -273,6 +268,7 @@ fn replace_active_environment(
     }
 }
 
+#[cfg(test)]
 fn cleanup_created_directory(preparation: ProjectDirectoryPreparation) -> Result<()> {
     let receipt = match preparation {
         ProjectDirectoryPreparation::Created(receipt) => receipt,
@@ -302,6 +298,7 @@ fn cleanup_created_directory(preparation: ProjectDirectoryPreparation) -> Result
 }
 
 /// `phantom env list` — list known environments extracted from vault keys.
+#[cfg(test)]
 pub fn run_list() -> Result<()> {
     let project_dir = crate::util::project_dir()?;
     let config_path = project_dir.join(".phantom.toml");
@@ -348,6 +345,7 @@ pub fn run_list() -> Result<()> {
 /// Every vault key for `project_id`, for a read-only environment view, with
 /// the [`crate::util::inventory_guard`] note when the keys come from a
 /// keychain-only view beside a locked encrypted-file vault.
+#[cfg(test)]
 fn environment_keys(project_id: &str) -> Result<(Vec<String>, Option<String>)> {
     let vault = crate::util::open_vault(project_id)?;
     let all_keys = vault.list().context("Failed to list vault keys")?;
@@ -360,6 +358,7 @@ fn environment_keys(project_id: &str) -> Result<(Vec<String>, Option<String>)> {
 /// keychain-only listing beside a locked encrypted-file vault would miss
 /// collisions in that file and write the copy into the keychain, so it is
 /// refused, as is an empty one.
+#[cfg(test)]
 fn environment_copy_inventory(project_id: &str) -> Result<(Box<dyn VaultBackend>, Vec<String>)> {
     let vault = crate::util::open_vault(project_id)?;
     let all_keys = vault.list().context("Failed to list vault keys")?;
@@ -374,6 +373,7 @@ fn environment_copy_inventory(project_id: &str) -> Result<(Box<dyn VaultBackend>
 
 /// `phantom env new <name>` — declare a new environment (no-op if it already exists).
 /// Secrets are added per-key via `phantom add --env <name>`.
+#[cfg(test)]
 pub fn run_new(name: &str) -> Result<()> {
     validate_env_name(name).map_err(|e| anyhow::anyhow!("{e}"))?;
 
@@ -424,70 +424,7 @@ pub fn run_new(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// `phantom env copy --from <src> --to <dst>` — copy all secrets from one env to another.
-pub fn run_copy(from: &str, to: &str) -> Result<()> {
-    let review = prepare_environment_copy_review(&std::env::current_dir()?, from, to)?;
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
-    let mut input = std::io::BufReader::new(std::io::stdin().lock());
-    let mut output = std::io::stderr().lock();
-    confirm_environment_copy(&review, attached, &mut input, &mut output)?;
-
-    // Vault creation, listing, and especially value retrieval are deliberately
-    // after the fresh trusted-terminal ceremony and exact local-state recheck.
-    let (vault, all_keys) = environment_copy_inventory(&review.vault_id)?;
-    let config = PhantomConfig::load_from_bytes(&review.config_path, review.config_before.bytes())
-        .context("Failed to load the reviewed .phantom.toml snapshot")?;
-    let plan = prepare_environment_copy(
-        &config,
-        vault.as_ref(),
-        &all_keys,
-        review.from.as_str(),
-        review.to.as_str(),
-        super::rotation_gate::now_secs(),
-    )?;
-    validate_environment_copy_review(&review).context(
-        "Environment copy authority changed after source values were prepared; no destination was written",
-    )?;
-    let copied = plan.copied_names.len();
-    let file_guards = environment_copy_file_guards(&review);
-    phantom_vault::commit_init_if_project_identity(
-        &review.project_dir,
-        review.project_anchor.identity(),
-        vault.as_ref(),
-        plan.mutations,
-        file_guards,
-    )
-    .context(
-        "Environment copy transaction failed; exact transaction-owned writes were rolled back where verifiable. Inspect both environments before retrying.",
-    )?;
-
-    for name in &plan.copied_names {
-        println!(
-            "   {} {} -> {}/{}",
-            "+".green().bold(),
-            name.bold(),
-            review.to.as_str().cyan(),
-            name
-        );
-    }
-
-    println!(
-        "\n{} Copied {} secret(s) to environment '{}'.",
-        "ok".green().bold(),
-        copied,
-        review.to.as_str().cyan().bold()
-    );
-    println!(
-        "{} Switch to it with: {}",
-        "->".blue().bold(),
-        format!("phantom env use {}", review.to).cyan()
-    );
-
-    Ok(())
-}
-
+#[cfg(test)]
 fn environment_copy_file_guards(review: &EnvironmentCopyReview) -> Vec<InitFile> {
     let mut guards = vec![InitFile::replace_if_exact_snapshot(
         &review.config_path,
@@ -504,6 +441,7 @@ fn environment_copy_file_guards(review: &EnvironmentCopyReview) -> Vec<InitFile>
     guards
 }
 
+#[cfg(test)]
 fn prepare_environment_copy_review(
     project_dir: &std::path::Path,
     from: &str,
@@ -555,13 +493,12 @@ fn prepare_environment_copy_review(
         selector_path,
         selector_before,
         vault_id: config.local_project_id().to_string(),
-        from: from.to_string(),
-        to: to.to_string(),
         effect,
         challenge,
     })
 }
 
+#[cfg(test)]
 fn confirm_environment_copy(
     review: &EnvironmentCopyReview,
     attached: bool,
@@ -571,6 +508,7 @@ fn confirm_environment_copy(
     confirm_environment_copy_with(review, attached, reader, writer, || {})
 }
 
+#[cfg(test)]
 fn confirm_environment_copy_with(
     review: &EnvironmentCopyReview,
     attached: bool,
@@ -602,6 +540,7 @@ fn confirm_environment_copy_with(
     validate_environment_copy_review(review)
 }
 
+#[cfg(test)]
 fn validate_environment_copy_review(review: &EnvironmentCopyReview) -> Result<()> {
     let current_project = TrustedAnchor::open(&review.project_dir)
         .context("Failed to retain the current project root before environment copy")?;
@@ -633,6 +572,7 @@ fn validate_environment_copy_review(review: &EnvironmentCopyReview) -> Result<()
     Ok(())
 }
 
+#[cfg(test)]
 fn prepare_environment_copy(
     config: &PhantomConfig,
     vault: &dyn VaultBackend,
