@@ -1945,6 +1945,21 @@ test(
   },
 );
 
+test("report writing preserves a supplied page path and query string", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "phantom-seo-query-report-"));
+  const reportFile = path.join(directory, "observation.json");
+  const pagePath = "/docs/guide?view=compact&section=setup%20steps";
+  const report = { schema_version: "test", findings: [{ route: pagePath }] };
+  try {
+    await writePrivateReport(reportFile, report);
+    const saved = JSON.parse(await readFile(reportFile, "utf8"));
+    assert.equal(saved.findings[0].route, pagePath);
+    assert.deepEqual(saved, report);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("HTML route records distinguish missing and empty metadata", async () => {
   for (const [head, expectedTitle, expectedDescription] of [
     ["", null, null],
