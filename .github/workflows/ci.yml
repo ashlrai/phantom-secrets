@@ -651,7 +651,7 @@ jobs:
           toolchain: 1.95.0
       - name: Restore cargo-deny archive
         id: cargo_deny_cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/phantom-tool-cache/cargo-deny.tar.gz
           key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ env.CARGO_DENY_SHA256 }}
@@ -675,7 +675,7 @@ jobs:
       - name: Save verified cargo-deny archive
         if: ${{ steps.cargo_deny_cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/phantom-tool-cache/cargo-deny.tar.gz
           key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ env.CARGO_DENY_SHA256 }}
@@ -848,7 +848,7 @@ jobs:
         run: git fetch --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*'
       - name: Restore gitleaks archive
         id: gitleaks_cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/phantom-tool-cache/gitleaks.tar.gz
           key: gitleaks-${{ env.GITLEAKS_VERSION }}-${{ env.GITLEAKS_SHA256 }}
@@ -872,7 +872,7 @@ jobs:
       - name: Save verified gitleaks archive
         if: ${{ steps.gitleaks_cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/phantom-tool-cache/gitleaks.tar.gz
           key: gitleaks-${{ env.GITLEAKS_VERSION }}-${{ env.GITLEAKS_SHA256 }}
