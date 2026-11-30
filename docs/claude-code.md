@@ -252,7 +252,10 @@ scrubbing, or processes launched outside `phantom exec`.
 
 ### Deploying to Vercel
 
-Claude can call `phantom_sync` (read-only mode) to show which secrets and targets are configured, then guide you to run `phantom sync --platform vercel --project prj_xxx` in the terminal to execute the actual push.
+Claude can call `phantom_sync` to preview the configured secrets and targets. Run
+`phantom sync --platform vercel --project prj_xxx` in a trusted terminal outside
+Claude's control. Review the value-blind plan and type the exact
+`SYNC <plan-digest> <nonce>` challenge to approve the push.
 
 ### Setting up from a deployment provider
 
@@ -266,7 +269,8 @@ Claude: [calls phantom_status — sees no .phantom.toml]
 
 You: Vercel, project ID is prj_abc123
 
-Claude: Run this to pull secrets from Vercel:
+Claude: Run this in your own trusted terminal to pull secrets from Vercel.
+        Review the plan and type the one-time challenge when prompted.
         phantom pull --from vercel --project prj_abc123
         Then I'll run phantom_doctor to verify everything looks good.
 ```
