@@ -7,6 +7,12 @@ import { decide } from "./os-gate.mjs";
 
 const CI = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
 
+// Escape backslashes first, then parentheses, so a replacement string cannot
+// turn a literal backslash into a regex escape.
+function escapeRegExpLiteral(value) {
+    return value.replace(/[\\()]/g, (ch) => `\\${ch}`);
+}
+
 test("an OS gate passes success and path-gate skips", () => {
     assert.deepEqual(decide({
         lint: { result: "success" },
@@ -32,11 +38,17 @@ test("the first failure keeps file and line", () => {
     assert.equal(annotation(summarize("cargo: command not found\n", 127)), "::error::build failed");
 });
 
+test("check-name regex escapes backslashes before parentheses", () => {
+    assert.equal(escapeRegExpLiteral("a\\b(c)"), "a\\\\b\\(c\\)");
+    const name = "Gate (linux)\\win";
+    assert.match(`name: ${name}`, new RegExp(`name: ${escapeRegExpLiteral(name)}`));
+});
+
 test("OS gates are not CI Gate needs and the check names are exact", () => {
     const gate = CI.slice(CI.indexOf("\n  gate:\n"), CI.indexOf("\n  fixup-queue:\n"));
     for (const name of ["Gate (linux)", "Gate (windows)", "Gate (macos)",
         "install smoke (linux)", "install smoke (windows)", "install smoke (macos)"]) {
-        assert.match(CI, new RegExp(`name: ${name.replace(/[()]/g, "\\$&")}`));
+        assert.match(CI, new RegExp(`name: ${escapeRegExpLiteral(name)}`));
         assert.doesNotMatch(gate, new RegExp(name));
     }
     for (const id of ["affected-windows", "affected-macos", "install-smoke-linux",
