@@ -395,3 +395,120 @@ jobs:
           fi
           node ../scripts/release/qualify-full-ci.mjs verify
           npm publish --provenance --access public
+
+  crates-publish:
+    name: Publish crates.io packages (trusted publishing)
+    # Release tags only, after qualify, the build, and attestation
+    # verification succeed. Skipped (a no-op) unless the repository
+    # variable CRATES_TRUSTED_PUBLISHING is exactly "true", so this job
+    # can merge before trusted publishing is enabled and still fail closed.
+    # No GitHub secrets and no CARGO_REGISTRY_TOKEN secret are used; cargo
+    # receives only the short-lived OIDC token from crates-io-auth-action.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.CRATES_TRUSTED_PUBLISHING == 'true'
+    needs: [qualify, build-and-verify, verify-attestations]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      FULL_CI_SOURCE: ${{ needs.qualify.outputs.source }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source }}
+
+      - name: Confirm checkout is the validated tag source
+        run: |
+          set -euo pipefail
+          test -n "${FULL_CI_SOURCE}"
+          test "$(git rev-parse HEAD)" = "${FULL_CI_SOURCE}"
+          test "${GITHUB_REF}" = "refs/tags/${GITHUB_REF_NAME}"
+          test "${GITHUB_REF_NAME}" = "${RELEASE_TAG}"
+          version="$(python3 -c "import pathlib,re,sys; t=pathlib.Path('Cargo.toml').read_text(); m=re.search(r'(?ms)^\\[workspace\\.package\\].*?^version\\s*=\\s*\\\"([^\\\"]+)\\\"', t); sys.exit('workspace version not found') if not m else print(m.group(1))")"
+          test "v${version}" = "${RELEASE_TAG}"
+          echo "publishing workspace ${version} at ${FULL_CI_SOURCE}"
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (2026-04-24)
+        with:
+          toolchain: 1.95.0
+
+      - name: Authenticate to crates.io with trusted publishing
+        id: crates-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish workspace crates in dependency order
+        env:
+          CRATES_OIDC_TOKEN: ${{ steps.crates-auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "${CRATES_OIDC_TOKEN}"
+          if [ -n "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "::error::CARGO_REGISTRY_TOKEN must not be preconfigured; this job uses OIDC only"
+            exit 1
+          fi
+          VERSION="${RELEASE_TAG#v}"
+          # Same closed publication set and order as scripts/publish-crates.sh.
+          crates=(
+            phantom-secrets-authority
+            phantom-secrets-core
+            phantom-secrets-broker
+            phantom-secrets-evidence
+            phantom-secrets-locus-contract
+            phantom-secrets-proxy
+            phantom-secrets-session
+            phantom-secrets-vault
+            phantom-secrets-workspace
+            phantom-secrets-runtime
+            phantom-secrets-mcp
+            phantom-secrets
+          )
+          ua="phantom-secrets-release (https://github.com/ashlrai/phantom-secrets)"
+          crate_status() {
+            local crate="$1" version="$2" out="$3"
+            curl --proto '=https' --tlsv1.2 --silent --show-error \
+              --connect-timeout 10 --max-time 30 \
+              --user-agent "$ua" \
+              --output "$out" \
+              --write-out '%{http_code}' \
+              "https://crates.io/api/v1/crates/${crate}/${version}" || true
+          }
+          wait_until_indexed() {
+            local crate="$1" version="$2" status
+            local deadline=$((SECONDS + 180))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              status="$(crate_status "$crate" "$version" /tmp/phantom-crates-wait.json)"
+              case "$status" in
+                200) return 0 ;;
+                404) sleep 5 ;;
+                *) echo "crates.io lookup failed for ${crate}@${version} (HTTP ${status:-none})" >&2; return 1 ;;
+              esac
+            done
+            echo "timed out waiting for crates.io to index ${crate}@${version}" >&2
+            return 1
+          }
+          for crate in "${crates[@]}"; do
+            status="$(crate_status "$crate" "$VERSION" /tmp/phantom-crates-lookup.json)"
+            case "$status" in
+              200)
+                echo "${crate}@${VERSION} is already on crates.io; skipping."
+                continue
+                ;;
+              404)
+                ;;
+              *)
+                echo "crates.io lookup failed for ${crate}@${VERSION} (HTTP ${status:-none})" >&2
+                exit 1
+                ;;
+            esac
+            if ! CARGO_REGISTRY_TOKEN="${CRATES_OIDC_TOKEN}" \
+              cargo publish --registry crates-io --locked --no-verify -p "$crate"; then
+              echo "cargo publish failed for ${crate}@${VERSION}" >&2
+              exit 1
+            fi
+            wait_until_indexed "$crate" "$VERSION"
+            echo "Published ${crate}@${VERSION}."
+          done
