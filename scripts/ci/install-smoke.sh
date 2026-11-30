@@ -55,7 +55,9 @@ http_get() {
     hdr=(-H "Accept: application/vnd.github+json" -H "Authorization: Bearer ${GITHUB_TOKEN}")
   fi
   local code=""
-  code="$(curl -fSL --retry 3 --silent --show-error -o "$dest" -w '%{http_code}' "${hdr[@]}" "$url")" || {
+  # macOS ships Bash 3.2, where expanding an empty array under `set -u` is an
+  # "unbound variable" error. Asset downloads send no header, so guard it.
+  code="$(curl -fSL --retry 3 --silent --show-error -o "$dest" -w '%{http_code}' ${hdr[@]+"${hdr[@]}"} "$url")" || {
     echo "::error::download failed HTTP ${code:-000} ${url}" >&2
     return 1
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,7 +60,7 @@ if (command === 'uname') {
 `;
 
 function runSmoke({ token, failure = '', metadata = '{"tag_name":"v0.8.11"}',
-  os = 'Linux', arch = 'x86_64', mode = 'release' } = {}) {
+  os = 'Linux', arch = 'x86_64', mode = 'release', shell = 'bash' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'install smoke-'));
   try {
     const bin = join(dir, 'mock-bin');
@@ -88,7 +88,7 @@ function runSmoke({ token, failure = '', metadata = '{"tag_name":"v0.8.11"}',
     };
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
     if (token !== undefined) env.GITHUB_TOKEN = token;
-    const result = spawnSync('bash', [script, mode, root], { env, encoding: 'utf8' });
+    const result = spawnSync(shell, [script, mode, root], { env, encoding: 'utf8' });
     return { ...result,
       calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse),
       commands: readFileSync(commands, 'utf8').trim().split('\n').filter(Boolean),
@@ -110,6 +110,16 @@ for (const [label, token] of [['unset', undefined], ['empty', ''], ['provided', 
     if (token) assert.ok(!`${result.stdout}${result.stderr}`.includes(token));
   });
 }
+
+// macOS runners ship Bash 3.2 at /bin/bash, where an empty array expanded
+// under `set -u` aborts. The unauthenticated asset downloads hit that path.
+test('release smoke runs under the system /bin/bash (3.2 on macOS)', { skip: !existsSync('/bin/bash') }, () => {
+  for (const token of [undefined, 'offline-fixture']) {
+    const result = runSmoke({ token, shell: '/bin/bash' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.commands, ['--help', 'init', 'init --empty']);
+  }
+});
 
 for (const [os, arch, target] of [
   ['Linux', 'x86_64', 'x86_64-unknown-linux-gnu.tar.gz'],
