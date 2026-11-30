@@ -480,6 +480,18 @@ cloud-key workflow is not currently shipped.
 
 Cloud sync is per-vault. Make sure you pushed from the same project directory. Each project has its own vault and cloud backup.
 
+### Teammates on older Phantom builds cannot read a team push
+
+By default a team push writes the historic untagged blob layout, which every
+build reads. Setting `PHANTOM_BLOB_FORMAT=v2` makes the pusher write tagged
+blobs instead: a `PHMB` header that is bound into the encryption, covering the
+team vault blob and each recipient's key share. Readers accept both layouts, but
+an older build cannot read a tagged blob. If a teammate's pull fails after you
+pushed with that variable set, unset it, upgrade the teammate, and push again.
+Only the value `v2` has an effect; anything else keeps the default. Enable it
+only after every reader has upgraded. Tagged blobs already written stay readable
+by current builds after you unset the variable.
+
 ### "Subscription required" on cloud push
 
 There is no self-service hosted-plan upgrade available today. Keep the vault
