@@ -24,7 +24,7 @@ test("verified tool caches are not saved on pull_request and a denied write does
         const block = stepBlock(name);
         assert.match(block, /github\.event_name != 'pull_request'/, name);
         assert.match(block, /continue-on-error: true/, name);
-        assert.match(block, /uses: actions\/cache\/save@0057852bfaa89a56745cba8c7296529d2fc39830/, name);
+        assert.match(block, /uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/, name);
     }
 });
 

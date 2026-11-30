@@ -116,7 +116,8 @@ phantom add SENDGRID_API_KEY
 # Check that everything is configured correctly
 phantom doctor
 
-# Sync secrets to your deployment platform
+# Sync secrets from your own trusted terminal.
+# Review the plan and type the one-time challenge when prompted.
 phantom sync --platform vercel --project prj_abc123
 ```
 
