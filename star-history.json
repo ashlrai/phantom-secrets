@@ -527,6 +527,23 @@
         "ashlrai/homebrew-phantom": 2,
         "ashlrai/homebrew-tap": 0
       }
+    },
+    {
+      "date": "2026-12-04",
+      "total": 60,
+      "repos": {
+        "ashlrai/phantom-secrets": 21,
+        "ashlrai/phantom": 9,
+        "ashlrai/ashlr-md": 7,
+        "ashlrai/ashlr-plugin": 5,
+        "ashlrai/binshield": 4,
+        "ashlrai/locus": 4,
+        "ashlrai/ashlr-stack": 3,
+        "ashlrai/lexicon": 3,
+        "ashlrai/ashlr-core-efficiency": 2,
+        "ashlrai/homebrew-phantom": 2,
+        "ashlrai/homebrew-tap": 0
+      }
     }
   ]
 }
