@@ -329,6 +329,13 @@ phantom sync --platform railway --project <id>
 phantom pull --from railway --project <id> --environment production
 ```
 
+A live sync or pull requires attached stdin, stdout, and stderr. Run it from a
+trusted terminal outside the requesting agent's control, review the value-blind
+plan, and type the exact `SYNC <plan-digest> <nonce>` or
+`PULL <plan-digest> <nonce>` challenge. Missing terminals or a mismatched
+challenge stop the command before any provider request. Use
+`phantom sync --dry-run --json` for headless previews. See the [sync guide](sync.md).
+
 You can also hard-code filters per `[[sync]]` block in `.phantom.toml` so that `phantom sync` (no flags) always respects them:
 
 ```toml
