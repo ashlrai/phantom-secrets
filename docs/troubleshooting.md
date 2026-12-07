@@ -369,6 +369,8 @@ If using file vault: you need the `PHANTOM_VAULT_PASSPHRASE` to decrypt. If lost
 ```bash
 phantom pull --from vercel --project prj_xxx --force
 ```
+Run the pull in an attached trusted terminal and type the exact
+`PULL <plan-digest> <nonce>` challenge when prompted.
 
 ### Is Phantom safe to use with Claude Code / Cursor?
 
