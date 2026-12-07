@@ -30,7 +30,7 @@ test("verified tool caches are not saved on pull_request and a denied write does
 
 test("Lint does not save the Rust cache on a pull request", () => {
     const lint = CI.slice(CI.indexOf("\n  lint:\n"), CI.indexOf("\n  dependency-policy:\n"));
-    assert.match(lint, /Swatinem\/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32/);
+    assert.match(lint, /Swatinem\/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0/);
     assert.match(lint, /save-if: \$\{\{ github\.event_name != 'pull_request' \}\}/);
 });
 
