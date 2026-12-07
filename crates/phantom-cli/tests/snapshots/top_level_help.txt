@@ -83,3 +83,16 @@ Options:
 
   -V, --version
           Print version
+
+Exit codes:
+  0  success
+  1  command failed (a finding was reported, or an unexpected error)
+  2  bad usage (unknown command, flag, or value), or a --strict report found issues
+  3  not found (no such secret, key, or .phantom.toml)
+  4  refused by policy before any change (trusted-terminal ceremony, positional
+     secret value, cross-owner copy without --allow-cross-owner)
+  5  a needed local service is unavailable (locked vault, proxy could not
+     start, clipboard refused)
+141  the reader of stdout went away (phantom list | head)
+
+phantom exec passes the wrapped command's own exit status through unchanged.
