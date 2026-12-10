@@ -30,12 +30,13 @@ Do not put a vulnerability in a public issue or discussion. Follow the
 5. Redact real credentials, cookies, device codes, vault contents, cloud
    tokens, and `phm_` mappings. Persistent mappings are sensitive metadata.
 
-Release-state snapshot, verified 2026-11-06: the reviewed immutable GitHub
-release is `v0.8.7` at source commit
-`a6a0413991c0bd7f3d6601f467c0b5770d0dce0c`. Its 19 assets, all six native
+Release-state snapshot, verified 2026-11-16: the reviewed immutable GitHub
+release is `v0.8.11` at source commit
+`2c93e578d8d1a8097b32c1cd89292e339681b77c`. Its 19 assets, all six native
 release rows, checksums, archive-specific SPDX SBOMs, and GitHub attestations
-were verified. Both exact npm packages have verified registry signatures and
-provenance. See [distribution status](docs/distribution-status.md) for dated
+were verified. For `v0.8.7` (checked 2026-11-06), both exact npm packages had
+verified registry signatures and provenance; no such receipt is recorded here
+for the `0.8.11` npm packages. See [distribution status](docs/distribution-status.md) for dated
 channel observations. These receipts do not establish a deployed provider
 integration, commissioned hosted entitlement, certification, or customer acceptance.
 
