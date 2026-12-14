@@ -59,7 +59,7 @@ Commands:
   leaks                  Leak response tools (read-only preview)
   audit                  View the opt-in audit log (requires PHANTOM_AUDIT=1 to start logging)
   crypto                 Cryptography inventory: algorithms and format tags Phantom uses
-  open                   Open a closed-catalog Phantom page after an exact trusted-terminal challenge. Aliases: dashboard, billing, team, docs, pricing, github, issues, site. Other words and arbitrary URLs are rejected before browser access
+  open                   Open a closed-catalog Phantom page after an exact trusted-terminal challenge. Aliases: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home). Other words and arbitrary URLs are rejected before browser access
   secrets-expiring-soon  List expired/expiring secrets; optionally remap their local Phantom tokens
   fleet-status           Value-free fleet posture: names, expiry, last validation result, overdue rotations
   expiry                 TTL metadata: exact-terminal set, read-only enforce, and deprecated local remap

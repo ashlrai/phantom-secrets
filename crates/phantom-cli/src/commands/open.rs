@@ -26,7 +26,7 @@ fn resolve_target(target: &str) -> Result<&'static str> {
             )
         }
         _ => anyhow::bail!(
-            "Unknown browser alias. Use one of: dashboard, billing, team, docs, pricing, github, issues, site"
+            "Unknown browser alias. Use one of: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home)"
         ),
     }
 }
@@ -155,6 +155,25 @@ mod tests {
             "https://github.com/ashlrai/phantom-secrets/issues"
         );
         assert_eq!(resolve_target("site").unwrap(), "https://phm.dev");
+        assert_eq!(
+            resolve_target("repo").unwrap(),
+            resolve_target("github").unwrap()
+        );
+        assert_eq!(
+            resolve_target("home").unwrap(),
+            resolve_target("site").unwrap()
+        );
+    }
+
+    #[test]
+    fn unknown_alias_error_lists_working_aliases() {
+        let error = resolve_target("blog").unwrap_err().to_string();
+        for alias in ["teams", "repo", "home"] {
+            assert!(
+                error.contains(alias),
+                "unknown alias error omits {alias}: {error}"
+            );
+        }
     }
 
     #[test]
