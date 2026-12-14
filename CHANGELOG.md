@@ -4,11 +4,21 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.12] - 2026-12-14
+## [0.8.13] - 2026-12-14
 
 ### Breaking changes and migration
 
 No breaking changes since v0.8.11. Existing installations require no migration.
+
+Version 0.8.12 was tagged but never published: release qualification refused it before any artifact was built. Its changes ship in 0.8.13.
+
+### CI (macOS and Windows legs off pull requests and the merge queue)
+
+- Pull requests and the merge queue run Ubuntu jobs only. The `Affected build (macos)` and `Affected build (windows)` jobs are removed, the `install smoke (macos)` and `install smoke (windows)` jobs run on schedule and manual dispatch only, and `Affected tests` runs on Ubuntu. The daily run still tests macOS, Linux, and Windows. `CI Gate` and its needs are unchanged.
+
+### Changed (release qualifier matches the live full CI job inventory)
+
+- The release qualifier now requires the install smoke and OS gate jobs of a full manual CI run, and requires Affected tests to be skipped there. Every existing required job and critical step is unchanged, and any extra, missing or renamed job still refuses the release.
 
 ### CI (affected filter reads its inputs from files)
 
@@ -4980,9 +4990,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.12...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...HEAD
 <!-- fresh:end -->
-[0.8.12]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.12
+[0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.8...v0.8.9
