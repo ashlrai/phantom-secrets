@@ -305,8 +305,9 @@ scripts/fast-check.sh main      # While iterating: fmt check, Clippy, tests for 
 If `cargo` is not on your PATH (a fresh rustup install puts it in `~/.cargo/bin`), run `export PATH="$HOME/.cargo/bin:$PATH"` first.
 
 Before you open a pull request, hosted CI runs affected Rust tests on
-GitHub-hosted runners: Ubuntu for every Rust change, and macOS and Windows
-when platform paths change. Pull request CI does not run the Rust test suite
+GitHub-hosted runners: Ubuntu only. macOS and Windows never run on pull
+requests or the merge queue, so a queued macOS runner cannot hold a merge. The
+daily run tests every OS. Pull request CI does not run the Rust test suite
 for the whole workspace. The daily run still does. A full local
 `cargo test --workspace --all-targets --locked --no-fail-fast` is optional:
 run the affected crates, or skip the tests and rely on CI. Format and Clippy
