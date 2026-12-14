@@ -4,6 +4,956 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-14
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.11. Existing installations require no migration.
+
+### CI (affected filter reads its inputs from files)
+
+- `scripts/ci/affected-filterset.sh` reads the changed paths (NUL-separated)
+  and the Cargo metadata from temporary files instead of interpreter
+  arguments, so a large diff no longer hits the argument-length limit and a
+  path containing unusual characters stays one record.
+
+### Fixed (CI install smoke)
+
+- Allow public release smoke tests to run without a GitHub token, and stop before executing a stale binary when installation, download, checksum verification, or extraction fails.
+
+### CI (Linux, Windows, and macOS gates)
+
+- Pull requests and the merge queue report `Gate (linux)`, `Gate (windows)`,
+  and `Gate (macos)`. Windows and macOS build and test only when the platform
+  path gate selects them. Each gate passes when its jobs succeed or that gate
+  skips them.
+- `install smoke (linux)`, `install smoke (windows)`, and `install smoke (macos)`
+  install the CLI and run `phantom --help`, `phantom init`, and
+  `phantom init --empty`. The daily run also checks the latest published
+  release archive. These jobs are not part of `CI Gate`.
+
+### Security (curve25519-dalek AVX-512 advisory)
+
+- Update `curve25519-dalek` 5.0.0 to 5.1.0 to pick up the RUSTSEC-2026-0620
+  fix. The 4.1.3 copy pulled in by `crypto_box` and `ed25519-dalek` has no 4.x
+  fix; it is only affected by the unstable AVX-512 backend, which Phantom does
+  not enable, so `deny.toml` records a scoped ignore until those crates move to 5.x.
+
+### CI (device polling expiration)
+
+- Cover the full fifteen-minute device polling window and plan expiration before, at, and after the deadline using an offline fake clock.
+
+### Changed (every agent entry point names the docs drift checks)
+
+- `llms.txt`, `docs/llms.txt`, `docs/llms-full.txt`, `.cursorrules`,
+  `.github/copilot-instructions.md`, `.devin/wiki.json`, and step 3 of
+  "Contribute with an agent" in `CONTRIBUTING.md` now list the four docs
+  drift checks that pull request CI skips, and tell a documentation-only
+  change to run them instead of `scripts/fast-check.sh`. Before, only
+  `AGENTS.md`, `CLAUDE.md`, the README, and the pull request template named
+  them. `scripts/agent-entry-points-pre-push.test.mjs` now checks every entry
+  point for all four commands.
+
+### Changed (docs)
+
+- The agent entry points (`llms.txt`, `docs/llms.txt`, `docs/llms-full.txt`,
+  AGENTS.md, the README, the Copilot instructions, and the pull request
+  template) now tell fork contributors to branch from and diff against
+  `upstream/main`, matching the fork setup in CONTRIBUTING.md.
+
+### Changed (every agent entry point lists the pre-push checks)
+
+- `CLAUDE.md`, `llms.txt`, `docs/llms.txt`, `docs/llms-full.txt`, and
+  `.github/copilot-instructions.md` now name the two pre-push checks from
+  `CONTRIBUTING.md`: `node scripts/changelog-fold.mjs --check` and the local
+  form of the required `Secret-shape scan`. Before, only `CONTRIBUTING.md` and
+  `AGENTS.md` listed them, so an agent starting from another entry point could
+  push a malformed fragment or a token-shaped string.
+
+### Changed (agent entry points name the local Rust test gate)
+
+- `.cursorrules` and `.devin/wiki.json` now tell agents that pull request CI
+  does not run the Rust test suite and give the full local gate, matching the
+  Copilot instructions. The README's agent section names the exact
+  `cargo test` command, and `scripts/agent-entry-points-pre-push.test.mjs`
+  checks that every agent entry point says the Rust tests are a local step.
+
+### Fixed (agent quickstart covers every setup client)
+
+- `docs/agent-quickstart.md` now gives the MCP file paths for Windsurf
+  (`~/.codeium/windsurf/mcp_config.json`) and Gemini CLI
+  (`~/.gemini/settings.json`), which share the JSON shape it already showed,
+  links the Windsurf and Gemini CLI guides, and points to
+  `phantom agent status --json` for the value-free MCP approval state.
+
+### Changed (docs: agent key files)
+
+- The Key files list in AGENTS.md now matches the source: command routing is
+  in `crates/phantom-cli/src/dispatch.rs`, not `main.rs`, and the list adds the
+  files the repository conventions name (the CLI inventory guards in `util.rs`,
+  the symlink-safe dotenv reader, the importer dispatcher, the audit log, the
+  proxy service routes, response scrubber, and mock test server, and the MCP
+  parameter and error helpers) plus every `apps/web` API route group.
+
+### Changed (agent instructions cover agents working from a fork)
+
+- `AGENTS.md` has a new "Agents working for an outside contributor" section.
+  Article 1 grants merge rights and names a `publish.sh` push wrapper that
+  only the Ashlr fleet's own agents have; the new section tells an agent
+  working from a fork to push with plain `git push`, open a pull request, and
+  rely on `CI Gate` and the merge queue, with the security floor unchanged.
+- "Contribute with an agent" in `CONTRIBUTING.md` now shows the push command
+  and says that `publish.sh` is not part of this repository.
+
+### Changed (agents see the same pull request gate as contributors)
+
+- `AGENTS.md` "Build and test" now lists the locked, check-mode gate from
+  `CONTRIBUTING.md` (`cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`), the
+  `scripts/fast-check.sh main` iteration loop, and the two pre-push checks
+  (changelog fragment validation and the local `Secret-shape scan`), and links
+  the "Contribute with an agent" path.
+
+### Changed (docs: `PHANTOM_BLOB_FORMAT`)
+
+- Troubleshooting now documents the previously undocumented
+  `PHANTOM_BLOB_FORMAT=v2` opt-in, which makes team pushes write tagged
+  blobs that older builds cannot read, and how to roll it back.
+
+### Changed (changelog fragment rules match the validator)
+
+- `changelog.d/README.md` now lists every rule `node scripts/changelog-fold.mjs --check` enforces (first line must be a section heading, no `#` or `##` headings, at least one bullet, no empty fragment) and shows the success and failure output.
+- New `scripts/changelog-fold.test.mjs` runs the validator against throwaway roots to keep the README's section names, example, messages, and fold order in step with the script.
+
+### Changed (changelog fragment rules)
+
+- `changelog.d/README.md` now states that only files ending in lowercase
+  `.md` are read, so a fragment saved as `512.txt` or `512.MD` is skipped
+  without an error and never reaches `CHANGELOG.md`. It also states that a
+  fragment name starts with a letter or digit and that a bullet needs a space
+  after `-` or `*`. `scripts/changelog-fold.test.mjs` exercises each rule.
+
+### Changed (docs: CI coverage claims)
+
+- README, `docs/litellm.md`, `docs/phantom-with-agents.md`, `examples/README.md`, and the Temporal codec example README no longer say CI runs the Rust tests, the LiteLLM proxy tests, the example recipes, or the Temporal codec tests on every change or every push to `main`. Those run only in the daily full CI run and on manual dispatch; pull requests and the merge queue run only the fast checks.
+- README now lists every file `docs_command_flags_test` reads, and CONTRIBUTING tells `apps/web` contributors to run it when they change a documented `phantom` command.
+
+### Fixed (docs)
+
+- The Codex, Cursor, and Windsurf guides now say that `phantom setup --client`
+  refuses to overwrite a `phantom` entry that differs from what it would write,
+  and that `--replace` overwrites it after writing a backup and a manifest. The
+  Codex guide had said that re-running setup merges a stale entry. The guides
+  also show `--dry-run`, `--undo`, and `phantom setup --status`, as the Gemini
+  CLI guide already did.
+
+### Changed (contributor checks listed by kind of change)
+
+- Step 3 of "Contribute with an agent" in `CONTRIBUTING.md` is now a table
+  that maps each kind of change (Rust source under `src/`, other code paths,
+  documentation, `apps/web`) to the checks to run, followed by the docs drift
+  checks and the suite lookup as copyable command blocks. The commands and
+  facts are unchanged; they were one long paragraph before.
+
+### Changed (docs: reading a failed `CI Gate`)
+
+- CONTRIBUTING.md now explains how to read a failed `CI Gate`: it lists each
+  mismatched job as `<job-id>=<result> (selected=...)`, the reproduce table maps
+  each job ID to its check name and local commands, and a failure in the merge
+  queue removes the pull request from the queue. The merge step also notes
+  that a change to a `.github/CODEOWNERS` path requests a code-owner review.
+
+### Changed (contributing: CodeQL pull request scope)
+
+- `CONTRIBUTING.md` no longer says CodeQL scans every pull request. It now
+  describes what `codeql.yml` does: docs-only pull requests skip analysis,
+  other pull requests analyze only the changed languages (Rust only when a
+  workflow file changes), and pushes to `main`, the weekly security-extended
+  run, and manual dispatch scan all five languages. It also notes that
+  neither CodeQL nor `pair-secrets` is a required check.
+
+### Changed (docs)
+
+- `CONTRIBUTING.md` no longer says the daily full run has an off-peak,
+  affected-only slot. `scripts/ci/daily-matrix.mjs` is described as a proposed
+  refinement that no workflow calls yet: `nightly-full.yml` has one daily
+  schedule and always runs the full matrix. The per-surface checks now sit
+  under their own `Additional checks by surface` heading instead of under
+  `Keyring advisory exceptions`, which moves to the end of `Verification`.
+
+### Changed (contributor docs list every daily-only CI job)
+
+- CONTRIBUTING.md now names the Windows ARM64 source check and the Temporal codec example tests among the jobs that run only in the daily full run, matching `ci.yml`.
+- CONTRIBUTING.md gives the local command for the Temporal codec example tests, which pull request and merge-queue CI never run, so a change to `examples/temporal-codec-python/` has a documented check before it merges.
+
+### Changed (contributing: fork setup)
+
+- The "Contribute with an agent" path in `CONTRIBUTING.md` now shows the fork
+  setup commands: clone your fork, add `ashlrai/phantom-secrets` as
+  `upstream`, and branch from `upstream/main`. It explains that the local
+  checks diff against `main`, so on a fork you pass `upstream/main` (for
+  example `scripts/fast-check.sh upstream/main`) or keep `main` in sync.
+  Development setup now points fork contributors at those steps.
+
+### Changed (docs)
+
+- `CONTRIBUTING.md` "Making a change" now matches the fork path: branch from
+  `upstream/main` in a fork, then add a `changelog.d/` fragment, run the two
+  pre-push checks, and record the commands in the pull request template.
+- `.github/copilot-instructions.md` lists the `scripts/fast-check.sh` iteration
+  step, the full test, format, and Clippy gate, and the changelog fragment rule
+  alongside the pre-push checks.
+
+### Changed (docs)
+
+- CONTRIBUTING.md now says that the merge-queue `pair-secrets` test fails
+  closed until its `ashlrai/phantom` side is wired in, and that only `CI Gate`
+  blocks a merge: a red CodeQL, first-run scorecard, or `pair-secrets` check
+  does not hold a pull request.
+
+### Changed (contributor docs match the npm wrapper and web CI jobs)
+
+- CONTRIBUTING.md now runs each npm wrapper with `npm test` and `npm pack --dry-run`, the same steps as CI's npm wrapper job. The old per-file loop over `npm-mcp/test/` skipped the shared install-source-marker test and never packed the primary wrapper.
+- CONTRIBUTING.md and `apps/web/README.md` list the credential-free steps of the daily web job, including the migration-contract and SEO-observation `node --test` suites, and say when the Supabase migration replay is needed.
+
+### Changed (contributors run the pre-push checks CI relies on)
+
+- `CONTRIBUTING.md` now lists two pre-push checks in the contributor path: the
+  changelog fragment check (`node scripts/changelog-fold.mjs --check`) and the
+  local form of the required `Secret-shape scan` job, with the test-path rule
+  for fake token values.
+- The fragment heading list now matches `scripts/changelog-fold.mjs` (adds
+  `Removed`, `Deprecated`, and `CI`), and the `scripts/fast-check.sh`
+  description names the `scripts/test-sleep-budget.test.mjs` suite it runs.
+
+### Changed (contributor prerequisites name every tool the checks need)
+
+- `CONTRIBUTING.md` said Node.js was needed only for npm wrapper and
+  `apps/web` work. Every change needs Node.js for the pre-push changelog
+  fragment check and the docs drift checks, and Perl for the local
+  `Secret-shape scan` that `CI Gate` requires. `scripts/fast-check.sh` and the
+  affected-package selectors need Bash and Python 3. "Development setup" and
+  step 2 of "Contribute with an agent" now list these tools.
+
+### Changed (docs)
+
+- The provider hard-denial checks in CONTRIBUTING.md now also list
+  `grant_add_denial_test`, which proves `phantom grant add` refuses before it
+  reads the client-secret environment variable or touches project state, and
+  `rotate_provider_test`, which covers `phantom rotate --provider` failing
+  closed. A contributor who changes a grant or rotation path now sees every
+  test that guards it.
+
+### Changed (docs)
+
+- CONTRIBUTING.md's repository map now covers every top-level working directory (`mcp-registry`, `examples`, `integrations`, `eval`, `scripts`, `.github`, `changelog.d`, `seo`, `video`), and the secret-shape scan's test-path list includes `test/`, matching `scrub.pl`.
+
+### Changed (docs: reproduce the required pull request jobs locally)
+
+- `CONTRIBUTING.md` gains "Reproduce the pull request jobs locally", a table
+  that maps each job `CI Gate` requires on a pull request (`Lint`, the npm
+  wrapper tests, `Secret-shape scan`, `Rust dependency policy`, and
+  `Source secret scan`) to the commands `.github/workflows/ci.yml` runs, and
+  lists the docs and web paths that skip the Rust steps. Step 4 of
+  "Contribute with an agent" links to it.
+
+### Changed (docs)
+
+- CONTRIBUTING.md has a Root files map. It says what each root-level file and
+  dot-directory is for, which ones are agent entry points checked by
+  `scripts/agent-entry-points-pre-push.test.mjs`, which are proposals or
+  historical designs rather than shipped behavior, and which are records or
+  external-service configuration that no required check reads.
+
+### Changed (docs: the source secret scan also scans branch history)
+
+- The `Source secret scan` row of "Reproduce the pull request jobs locally" in
+  `CONTRIBUTING.md` now lists every command the job runs: the
+  `validate-gitleaks-ignore` test, the size and timeout flags on
+  `gitleaks dir`, and the `gitleaks git` history scan. A new note explains
+  that a token committed and then deleted on a branch still fails the job,
+  and that the history scan needs a full clone, not a shallow one.
+
+### Fixed (docs)
+
+- The `Source secret scan` row in CONTRIBUTING.md's local reproduction table
+  now matches `ci.yml`: fetch every branch head into `refs/remotes/origin/`
+  first, then run the history scan with `--log-opts='HEAD --remotes=origin'`.
+  The table previously scanned `HEAD` only and omitted the fetch the
+  `.gitleaksignore` validator needs. A note explains that in a fork `origin`
+  is the fork, so the local run only approximates CI.
+
+### Fixed (docs)
+
+- The `Source secret scan` note in CONTRIBUTING.md's "Reproduce the pull
+  request jobs locally" section again says what to do when the history scan
+  finds a token you committed and then deleted: remove it from your branch
+  history and force-push the branch, never `main`. An earlier edit had split
+  that instruction from the sentence it referred to. The note now also says to
+  rotate a real credential that reached a pushed commit, and it is split into
+  separate paragraphs for the CI behavior and the local fork and shallow-clone
+  caveats.
+
+### Changed (docs: what the Secret-shape scan blocks)
+
+- CONTRIBUTING.md now says what the required `Secret-shape scan` blocks, as
+  `scrub.pl` implements it: provider token shapes, PEM private-key blocks, and
+  a password inside a URL. It states the scanner's real output
+  (`<blocked> allowed=<n>`), that it also reads unchanged context lines, that
+  the fixture allowance never covers docs or PEM blocks, and how to find a
+  match locally without printing it.
+
+### Changed (contributor docs)
+
+- `CONTRIBUTING.md` and `CLAUDE.md` now name the two doc checks that the
+  `git grep -l -F <file-name> -- '*.test.*'` search misses and that pull
+  request CI does not run: `bash scripts/test-docs-agents.sh` after editing
+  `docs/agents.md`, and `node scripts/freshness/check.mjs` after editing a
+  file with a generated `fresh:begin` version block.
+
+### Changed (contributor docs)
+
+- `CONTRIBUTING.md` and the pull request template now tell a docs-only
+  contributor that suites in `apps/web/tests/` also check root docs, show the
+  `git grep` command that lists every suite reading an edited file, and note
+  that package-loading web suites need `npm ci` in `apps/web` first.
+
+### Changed (contributor gate commands match CI)
+
+- README.md, AGENTS.md, CLAUDE.md, and the pull request template now give the
+  docs drift test as `cargo test --locked -p phantom-secrets --test docs_command_flags_test`
+  and the lint gate as `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  with `cargo fmt --all -- --check`, the same forms CONTRIBUTING.md and CI use.
+  Without `--locked`, Cargo may rewrite `Cargo.lock`, which then widens
+  `scripts/fast-check.sh` to the whole workspace and adds an unrelated file to
+  the pull request.
+
+### Changed (Copilot instructions match the Cursor rules)
+
+- `.github/copilot-instructions.md` now carries the same safety rules as
+  `.cursorrules`: never put a secret value in a command line, never ask for
+  one in chat, and use `phantom why <KEY>` for a value-free check. A new MCP
+  section says `phantom setup` has no Copilot client (print a snippet with
+  `phantom setup --client claude --print`), that MCP never accepts or returns
+  values, and that mutating tools need `confirm: true`, a one-use
+  `approval_token`, and `PHANTOM_MCP_EFFECTS=trusted-terminal`.
+
+### Changed (Cursor and Devin entry points list the pre-push checks)
+
+- `.cursorrules` and the Devin wiki notes (`.devin/wiki.json`) now name the
+  two pre-push checks (`node scripts/changelog-fold.mjs --check` and the local
+  `Secret-shape scan`), tell fork contributors to diff against
+  `upstream/main`, and point at "Contribute with an agent" in
+  `CONTRIBUTING.md`. The earlier entry-point update missed both files.
+- New `scripts/agent-entry-points-pre-push.test.mjs` checks that every agent
+  entry point keeps naming both checks, `upstream/main`, and the contributor
+  path.
+
+### Fixed (docs no longer say `phantom start` serves custom routes)
+
+- `README.md`, `docs/agents.md`, `docs/troubleshooting.md`, `docs/litellm.md`
+  and `docs/phantom-with-agents.md` said `phantom start` serves a custom route
+  from `.phantom.toml`. It does not: `start` runs the same launch check as
+  `phantom exec` (`validate_routes_for_launch`) before vault access, so both
+  run only Phantom's exact built-in routes. The docs now say so, name
+  `phantom doctor` as the way to find the blocking service, and point to
+  `SECURITY.md` for why custom route approval is not supported yet.
+
+### Changed (docs)
+
+- `docs/delegation-quickstart.md` no longer tells you to keep your own copy of
+  a client config for rollback. Step 3 now describes what setup does for
+  Codex, Cursor, Windsurf, and Gemini CLI: the `--dry-run` diff, the refusal
+  of a differing `phantom` entry and `--replace`, the automatic backup and
+  `~/.phantom/setup-manifest.json` record, and `phantom setup --undo`
+  (`--apply` to perform it). It also names `--status` and says the Claude Code
+  writer is previewed with `--print`. The recovery bullet for a wrong client
+  config now points at `phantom setup --undo`.
+
+### Changed (docs: phantom doctor flags)
+
+- The README command reference, `docs/llms-full.txt`, and the site's
+  `llms-full.txt` now document every `phantom doctor` flag the CLI accepts:
+  `--expiry`, `--json`, `--strict`, `--output PATH`, `--pq`, and `--all`,
+  alongside `--fix`. Before, the README listed only `--fix`.
+
+### Changed (contributor docs)
+
+- Every agent entry point (`AGENTS.md`, `CLAUDE.md`, `README.md`, the three
+  `llms.txt` files, the two site `llms*.txt` copies, `.cursorrules`, the
+  Copilot instructions, and the DeepWiki outline) now tells a docs-only
+  contributor to run every suite that reads the edited file, including those
+  in `apps/web/tests/`, and shows the `git grep` command that lists them.
+  `scripts/agent-entry-points-pre-push.test.mjs` checks that each one keeps it.
+
+### Changed (agent entry points name the doc checks the suite search misses)
+
+- Every agent entry point (`AGENTS.md`, `README.md`, the three `llms` guides, `.cursorrules`, `.github/copilot-instructions.md`, `.devin/wiki.json`, and the pull request template) now names `bash scripts/test-docs-agents.sh` and `node scripts/freshness/check.mjs`, the two doc checks that the `git grep` suite lookup misses, matching `CLAUDE.md` and `CONTRIBUTING.md`. `scripts/agent-entry-points-pre-push.test.mjs` guards it.
+
+### Changed (docs: examples index and MCP entrypoint)
+
+- `examples/README.md` lists the PostHog capture script and the Temporal
+  payload codec sketch, and says which recipes the daily CI run executes:
+  Claude Code, Cursor, and GitHub Actions. The Next.js recipe runs only
+  locally.
+- `INTEGRATION.md` names the bundled MCP entrypoint as `phantom mcp serve`,
+  the command `phantom setup` writes; bare `phantom mcp` needs a subcommand.
+
+### Fixed (exec delivery guidance)
+
+- Remove the headless provider-pull workflow and automatic Docker Compose
+  forwarding claim from troubleshooting. Explain terminal consent, existing
+  vault provisioning, explicit container environments, and loopback boundaries.
+- Align README and machine-readable wrapping guidance with the shared CLI/MCP
+  selection rules, shell-command refusals, and supported-route requirement.
+- Explain why a generated `SESSION_SECRET` with `no_route` does not deliver
+  the stored signing value to an application's environment.
+- Add documentation regressions for CI consent, Compose boundaries, script
+  wrapping, and generated-secret delivery.
+
+### Changed (contributing: fast-check base)
+
+- CONTRIBUTING.md now explains that one-argument `scripts/fast-check.sh BASE`
+  compares with the tip of `BASE`, not the merge base, so a fresh
+  `git fetch upstream` can widen the selection to the whole workspace, and
+  says to rebase first or run `scripts/fast-check.sh upstream/main HEAD`.
+
+### Changed (contributing: fast-check scope)
+
+- `CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, and the `llms.txt` files now
+  state when `scripts/fast-check.sh` actually narrows its checks: only when
+  every changed file is Rust source under a crate's `src/`. A doc, script,
+  manifest, lockfile, `build.rs`, or test/fixture change checks the whole
+  workspace, so docs-only contributors are told to skip it and run the drift
+  checks instead. `CONTRIBUTING.md` also documents which changes each
+  argument form covers (working tree and untracked files for `BASE`, commits
+  only for `BASE HEAD`), matching `scripts/affected-crates.sh` and its
+  fixture tests.
+
+### Fixed (docs list Gemini CLI as a supported MCP client)
+
+- The README MCP section heading and feature list, the architecture trust-boundary
+  table, `docs/mcp-secrets-manager.md`, `docs/llms-full.txt`, and the docs landing
+  page now name Gemini CLI alongside Claude Code, Cursor, Windsurf, and Codex,
+  matching the `phantom setup --client` values (`claude`, `cursor`, `windsurf`,
+  `codex`, `gemini`). The README "MCP setup" anchor follows the new heading.
+
+### Changed (docs: Gemini CLI in every client list)
+
+- The docs index now links the Gemini CLI guide, and the README's first MCP
+  task, the MCP secrets manager overview, the delegation quickstart, and the
+  getting-started readiness note list Gemini CLI next to the other supported
+  `phantom setup` clients.
+
+### Added (docs)
+
+- `docs/gemini-cli.md` is a per-client guide for Gemini CLI, matching the
+  Claude Code, Codex, Cursor, and Windsurf guides. It covers
+  `phantom setup --client gemini` (alias `gemini-cli`), what setup merges into
+  `~/.gemini/settings.json`, the `--print`, `--dry-run`, `--replace`, `--undo`,
+  and `--status` options, the built-in `google_ai` route for `GEMINI_API_KEY`,
+  the MCP effect gates, and troubleshooting. AGENTS.md links it from the
+  per-client setup row, and `scripts/client-setup-docs.test.mjs` now checks
+  the guide's config example and effect-gate wording.
+
+### Changed (docs: code-owner paths)
+
+- GOVERNANCE.md and the merge step of Contribute with an agent now list every
+  path group in `.github/CODEOWNERS`, adding the `CODEOWNERS` file itself, the
+  secret-shape scanner, the device-authorization client, and the Supabase
+  migrations, so contributors know which changes request a code-owner review.
+
+### Changed (docs)
+
+- `GOVERNANCE.md` now describes the release path the workflows implement: a
+  merged `Cargo.toml` version bump with green required checks is tagged by
+  `auto-tag.yml`, and `release.yml` waits at the `release` environment before
+  creating the GitHub release. It no longer says a release needs a separate
+  maintainer decision on a SHA and tag.
+
+### Changed (documentation issue form no longer pins 0.7.x releases)
+
+- The documentation report form's "Which layer" dropdown listed v0.7.5,
+  npm 0.7.4, and 0.7.7 source, several releases behind. Its options are now
+  version-free (GitHub release, Homebrew tap, npm package, current `main`) and
+  ask the reporter to name the exact version or commit SHA.
+- `scripts/issue-templates.test.mjs` fails if any issue-form dropdown option
+  pins a release version again.
+
+### Changed (issue forms point contributors at the pull request path)
+
+- The GitHub issue chooser has a "Fix it yourself, with or without a coding
+  agent" link to "Contribute with an agent" in `CONTRIBUTING.md`, and the
+  documentation report form says a small, evidence-backed docs fix can go
+  straight to a pull request with the docs drift checks run locally.
+- `scripts/issue-templates.test.mjs` checks that both forms keep that link and
+  that the `CONTRIBUTING.md` heading it targets still exists.
+
+### Changed (landing page names every crate and the Ashlr ecosystem)
+
+- The open-source section of the static landing page (`docs/index.html`) now
+  lists all 12 workspace crates its badge counts, not 5, marking the
+  governed-execution foundations as inactive or deny-all. It also describes
+  the Ashlr ecosystem and its open-source recursive self-improvement goal,
+  links each sibling tool, and links the "Contribute with an agent" path and
+  `AGENTS.md`.
+
+### Changed (docs: llms.txt CLI surface matches the CLI source)
+
+- `docs/llms.txt` now lists the flags each command accepts in the source,
+  including `add --generate`, `exec --scrub-output`, `setup --undo`,
+  `doctor --all`, `status --oneline` and `check --json`. The site's
+  `apps/web/public/llms.txt` command list adds the five commands it left
+  out: `redact`, `git-credential`, `fleet-status`, `leaks` and `crypto`.
+
+### Changed (docs: full CLI reference)
+
+- Expanded the full CLI reference with the five MCP setup clients, agent
+  approval status, and the audit command group. Documented options for
+  execution, list and status output, secret management, import and pull,
+  checks, and validation. The reference also explains when audit backfill
+  and report saving require exact trusted-terminal consent.
+
+### Added (versioned `--json` output for `env`, `audit path`, and `add`)
+
+- `phantom env --json`, `phantom audit path --json`, and
+  `phantom add NAME --generate --json` print one JSON object on stdout with a
+  `schema` field (`env.v1`, `audit.path.v1`, `add.v1`). They report names and
+  metadata only, never secret values or persistent mappings.
+- With `--json`, a command failure prints
+  `{"schema":"error.v1","code":"command_failed","message":"..."}` on stderr and
+  exits nonzero. Output without `--json` is unchanged. The README gains a
+  "Machine output" section describing the contract.
+
+### Changed (docs: contributor path in the docs map and SUPPORT.md)
+
+- The documentation map (`docs/README.md`) now links "Contribute with an
+  agent" in `CONTRIBUTING.md` from "Where Phantom Secrets fits", the "Start
+  here" table, and "Community and project health", which also links
+  `AGENTS.md`. `SUPPORT.md` gains a "Contribute a fix or improvement" row
+  that points to the same path.
+
+### Changed (docs)
+
+- The documentation map (`docs/README.md`) now links every tracked guide
+  outside `docs/internal/`. It gains a Phantom workbench section for the six
+  `workbench*.md` pages that phm.dev serves, stating that `phm` is a separate
+  product, and adds the task navigator, the delegation FAQ, the `phantom exec`
+  agent guide, the DeepWiki configuration, five `docs/design/` notes with
+  their status, eight device-code copy and review pages, and nine Unix
+  installer reviews.
+
+### Changed (docs)
+
+- The large MCP output design note now names code by symbol instead of stale
+  line numbers, and its ownership section matches `.github/CODEOWNERS`: the
+  note itself is not code-owned, but an implementation that changes
+  `crates/phantom-mcp/src/server.rs` requests a code-owner review.
+
+### Changed (MCP Registry README publication status)
+
+- `mcp-registry/README.md` now opens its publication status with the current
+  state: `server.json` names the workspace version that the version-parity
+  check enforces, the newest qualified release is `v0.8.7` with verified npm
+  `0.8.7` packages, and no later MCP Registry query is recorded. The
+  2026-09-29 snapshot stays as labeled history.
+
+### Changed (pull request template and README list the pre-push checks)
+
+- The pull request template's "How to verify" section and the README's
+  Contributing section now include the two pre-push checks from
+  `CONTRIBUTING.md`: `node scripts/changelog-fold.mjs --check` and the local
+  form of the required `Secret-shape scan`. Before, the template a contributor
+  fills in offered only the test and docs-drift command blocks.
+
+### Fixed (docs: provider hard-denial is current, not a 0.7.9 claim)
+
+- The grants specification, architecture, platform support, audit index,
+  delegation FAQ, multi-project keys guide, and `docs/llms-full.txt` no longer
+  say provider issuance, enrollment, rotation, and remote revocation are
+  hard-denied "in 0.7.9". The source still hard-denies them before credential
+  access and network I/O, so these docs now describe current releases.
+
+### Changed (docs)
+
+- Provider hard-denial statements in README.md, AGENTS.md, CLAUDE.md, and the
+  docs no longer pin the behavior to 0.8.7; they describe it as current release
+  behavior, which the 0.8.11 source still enforces.
+
+### Changed
+
+- Bound the public GitHub release receipt, README and getting-started install pins, and the in-repo Homebrew formula mirror to the verified `v0.8.11` release.
+- Added the AshlrAI Discord invite to the README and CONTRIBUTING.md.
+
+### Changed (README command reference lists every user-facing flag)
+
+- The README command reference now names the flags that `phantom <command> --help` accepts but the table left out, including `init --from`, `exec --bind-source`, `status --oneline`, `add --multiline`/`--first-line`, `remove --dry-run`, `copy --to`/`--rename`, `why --strict`, `pull`/`sync` platform options, `import --from`/`--file`, `validate --check-all`/`--jobs`, and the `audit`, `expiry enforce`, and `fleet-status` filters. The hard-denied `grant add` enrollment flags stay out.
+
+### Changed (README get-started is five steps and drift-tested)
+
+- The README quick start is now five numbered steps (install, protect `.env`,
+  check, connect an AI client, run through the proxy) and says plainly that
+  step 5 runs your own app, so what it logs is up to that app. It no longer
+  recommends the Homebrew formula, which still serves v0.7.9.
+- New `doc_facts` tests in `phantom-cli` fail when the README or agent docs
+  drift from the code: MCP tool count, tool names and parameters, the command
+  reference, `phantom import` sources, `phantom setup --client` values, and
+  completion shells. They read local files only and spawn no binary.
+
+### Fixed (headless output regression coverage)
+
+- New tests pin that an unknown command exits `2` with a one-line suggestion
+  and no interactive prompt, and that `phantom exec` keeps child stdout and
+  stderr on separate streams.
+
+### Fixed (docs: reveal has no non-interactive default)
+
+- `docs/getting-started.md` and the site `llms-full.txt` said `phantom reveal`
+  is "blocked in non-interactive contexts by default", which implies a way to
+  turn the block off. There is none: reveal needs an attached terminal and the
+  exact typed confirmation, as the README and `docs/llms-full.txt` already say.
+
+### Removed (stray agent scratch files at the repository root)
+
+- `RESULT.md` and `RQ-DRAIN-1474.patch`, a per-PR triage note and an unapplied
+  patch from a fleet drain run, are gone from the repository root. Nothing
+  referenced them. `.gitignore` now ignores root-level `RESULT.md` and
+  `RQ-*.patch` so later agent runs do not commit them again.
+
+### Changed (site llms.txt contributor path)
+
+- The site's `llms.txt` and `llms-full.txt` now name the two doc checks that
+  the `*.test.*` suite search misses, `bash scripts/test-docs-agents.sh` and
+  `node scripts/freshness/check.mjs`, like every repository entry point.
+  `scripts/agent-entry-points-pre-push.test.mjs` now checks both site files
+  for them.
+
+### Changed (docs: `phantom start` shell exports)
+
+- Troubleshooting now explains what `phantom start` prints for you to run
+  (base-URL exports, unset lines for unloaded routes, `PHANTOM_PROXY_PORT`,
+  `PHANTOM_PROXY_TOKEN`, `PHANTOM_SESSION_KEYS`) and how it picks bash/zsh,
+  fish, PowerShell or cmd.exe syntax, including the previously undocumented
+  `PHANTOM_SHELL` override. `docs/llms-full.txt` notes the same.
+
+### Changed (docs)
+
+- The example `phantom status --json` documents in
+  `docs/status-consumer-q8.md` now include the `schemaVersion` field, so they
+  match the CLI test fixtures they claim to mirror. The guide also explains
+  that `schemaVersion` and `schema_version` carry the same number, and lists
+  the `available` and `held` lifecycle-lock states alongside the others.
+
+### Fixed (docs: live sync and pull need a trusted terminal)
+
+- Document the terminal and typed challenge requirements for live deployment-platform sync and pull in the README, setup and recovery guides, and CLI references.
+
+### Changed (docs: live sync needs a trusted terminal)
+
+- `docs/sync.md`, `docs/ci-cd.md`, and the GitHub Actions, Vercel, and Railway
+  integration READMEs now say that a live `phantom sync` needs attached
+  terminals and an exact typed `SYNC <plan-digest> <nonce>` challenge, and
+  refuses to run headlessly before reading any vault value. The GitHub Actions
+  README no longer lists a live sync as a CI option; only
+  `phantom sync --dry-run --json` runs in CI.
+- The Railway integration README gains a current CLI flow: `RAILWAY_TOKEN`,
+  the default `production` environment at the project level, `[[sync]]`
+  `service_id` and `environment_id`, and `phantom pull --from railway`.
+
+### Changed (troubleshooting covers the refused `PHANTOM_API_URL` override)
+
+- `docs/troubleshooting.md` gains a Cloud Sync entry for the
+  `PHANTOM_API_URL overrides are disabled` error: cloud commands refuse any
+  value of that variable so credentials only go to `https://phm.dev`, and the
+  fix is to unset it. The other `PHANTOM_*` variables read only by tests are
+  deliberately left undocumented.
+
+### Added (npm wrapper usage reporting)
+
+- The npm wrapper now schedules an install report on first run and an active
+  report after seven days since the last successful report
+  ([#1586](https://github.com/ashlrai/phantom-secrets/pull/1586)). The payload
+  includes tool/version, platform, CI/internal classification, and a random
+  installation ID; it excludes secret values, placeholders, paths, project
+  names, command arguments, and environment values. Disable reporting with
+  `ASHLR_TELEMETRY=0`, `PHANTOM_TELEMETRY=0`, `DO_NOT_TRACK=1`, or
+  `"disabled": true` in `~/.ashlr/usage-telemetry.json`. This reporting is in
+  the npm wrapper source, not the native binary. Failed sends may retry after
+  one hour.
+
+### Changed (agent contributor entry points)
+
+- `GEMINI.md` imports the canonical `AGENTS.md` instructions, and the pull
+  request template includes an optional "Agent used" field
+  ([#1587](https://github.com/ashlrai/phantom-secrets/pull/1587)).
+
+### CI (first-run release checks)
+
+- The first-run workflow pins its release to `v0.8.11` and adds a Windows
+  x64 archive check that verifies the pinned checksum, the checksum sidecar,
+  and both binary versions. Linux and macOS retain install-to-first-wrapped-exec
+  timing; the Windows row checks installation and versions only
+  ([#1602](https://github.com/ashlrai/phantom-secrets/pull/1602)).
+
+### Fixed (secret-management documentation matches current behavior)
+
+- Give team invitations and expiry enforcement their own command-reference
+  rows so `--role` and `--fail-closed` attach to the commands that accept them.
+- Document the MCP generated-secret operation, which returns a value-free
+  receipt instead of accepting or returning plaintext secret values.
+- Distinguish remapping persistent project placeholders from rotating provider
+  credentials or invalidating an already running `phantom exec` session.
+- Explain that status reports the machine-local lifecycle lock; a held lock
+  does not establish listener health or authentication.
+- Replace walkthrough commands that printed managed mappings or proxy bearers
+  with value-free checks, and reject those values in the walkthrough test log.
+- Correct the doctor output example: local diagnostics do not open the vault;
+  an explicit `phantom agent doctor --json --vault` probes its inventory.
+- Set the shell-test fixture's `NODE_ENV` explicitly so the existing quick-start
+  staging tests pass the web application's strict typecheck.
+- Refresh the platform quickstart reference to the displayed `v0.8.11`
+  installer source commit, SHA-256 digests, and version-check label.
+- Align platform acceptance rows and the CI public-installer assertion with
+  the existing immutable `v0.8.11` receipt. Regression checks reject stale
+  source commits, workflow links, or individual native rows.
+- Preserve exact source package inventories after the npm reporting addition:
+  seven CLI files and six MCP files. Document that the versioned candidate
+  acceptance gate still needs separate reconciliation before publication.
+
+### Changed (docs: web checks run locally)
+
+- `apps/web/README.md` no longer says pull request CI runs the web lint, test,
+  and build steps. The web job runs only in the daily full run, so the guide
+  now lists the full local sequence (`npm ci`, `npm audit`, `npm run lint`,
+  `npm test`, `npm run build`).
+- `CONTRIBUTING.md` adds `npm run lint` to the web application checks and
+  tells `apps/web` contributors in "Contribute with an agent" to run them
+  before opening a pull request.
+
+### Changed (docs: contributor path on the website pages)
+
+- The website's `/docs` hub ("Adopt and contribute") and the landing page's
+  Ashlr ecosystem section now link "Contribute with an agent" in
+  `CONTRIBUTING.md`, the fork-to-merged-pull-request path, and the ecosystem
+  section states that `CI Gate` is the only required check and that fork
+  contributors need no write access or repository secrets. A new
+  `apps/web/tests/contributor-path.test.cjs` keeps the links and the anchor
+  in sync.
+- The README's "How agents work on this repo" no longer says pull request CI
+  runs only format, Clippy, dependency policy, and secret scans: it also runs
+  the npm wrapper tests when a change touches paths outside docs and the web
+  app, as `.github/workflows/ci.yml` and `CONTRIBUTING.md` describe.
+
+### Changed (docs: contributor path on the website)
+
+- The website's `apps/web/public/llms.txt` and `llms-full.txt` now give the
+  fork-to-merged-pull-request path from "Contribute with an agent" that the
+  repository's own `llms.txt` files already carried, written for a fork
+  (`upstream/main` as the base), so agents reading the site find the same
+  gates as agents reading the repository.
+- `docs/llms-full.txt` no longer says CI runs the Rust test suite before
+  release without qualification: the daily full run and the tag release
+  workflow run it, and pull request CI does not.
+- `CONTRIBUTING.md` lists the path-filtered First-run scorecard among the
+  non-required workflows that can run on pull request code.
+
+### Changed (docs)
+
+- The site's `llms.txt` and `llms-full.txt` now give the documentation-only contributor path: skip `scripts/fast-check.sh` and run the four docs drift checks, which pull request CI skips. A new web test, `apps/web/tests/llms-contributor-path.test.cjs`, keeps both files naming the contributor path, the pre-push checks, and every drift check.
+
+### Fixed (web llms guides list Gemini CLI and the current MCP SDK)
+
+- `apps/web/public/llms.txt` and `llms-full.txt` now list
+  `phantom setup --client gemini` (`~/.gemini/settings.json`) wherever they
+  list the other MCP clients, and name `rmcp` 3.9, the SDK version the
+  workspace pins, instead of 3.5.
+
+### Fixed (workbench agent quickstart links work on GitHub)
+
+- `docs/workbench-agents.md` linked the documentation manifest, the two
+  workbench `llms` files, and the Markdown install guide with site-root paths
+  such as `/docs/manifest.json`, which resolve against the repository on
+  GitHub and 404. They now use the absolute `https://phm.dev` URLs, which work
+  on GitHub and on the phm.dev docs page.
+
+### Security (`phantom exec --refs-only`)
+
+- New `phantom exec --refs-only`: the session serves only names passed as
+  `NAME=secret://NAME`. Other dotenv names are not loaded, get no session
+  token or base-URL override, and their proxy routes are refused with no
+  injection. Without a reference the launch is refused. Without the flag,
+  behavior is unchanged. See `docs/design/builtin-vault.md` section 4.6a.
+
+### Added (`secret://NAME` references in `phantom exec`)
+
+- A launcher can pass `NAME=secret://NAME` to `phantom exec`. The name is
+  protected like a dotenv phantom token: the child gets a session token, the
+  proxy holds the value, and an `exec.secret_ref` audit event names the secret.
+  Malformed, mismatched or reserved references stop the launch with a
+  value-free message. Design: `docs/design/builtin-vault.md`.
+
+### CI (fork pull requests)
+
+- A fork pull request no longer fails `CI Gate` when the read-only token cannot write the Actions cache. Tool archives are still verified and the checks still run; the save is skipped on `pull_request` and does not fail the job if a later save is denied.
+- `Lint` does not upload the Rust cache on a pull request. `merge_group` and the nightly run still save it.
+- Pull request classification no longer runs `cargo metadata` to build a nextest filterset the Test job does not use.
+
+### Fixed (versioned JSON on Windows)
+
+- `phantom --json env` and `phantom --json add --generate` no longer write the directory-durability warning to stderr, so a successful receipt stays machine-readable on Windows.
+
+### CI (affected tests on hosted runners)
+
+- Pull requests and the merge queue run affected `cargo nextest` on
+  GitHub-hosted Ubuntu. macOS and Windows run only when the platform path
+  gate selects them. The step uses bash and `cargo` on `PATH`. The first
+  failing test is written to the step summary with its file and line. The
+  daily full suite on all three operating systems is unchanged.
+- A full local `cargo test --workspace --all-targets --locked --no-fail-fast`
+  is optional before a pull request. Affected tests, or CI, cover that run.
+
+### Fixed (install smoke release download)
+
+- macOS and Windows install smokes authenticate the releases API read and
+  extract the published zip with unzip. The download fails fast with the
+  HTTP status and asset URL, and the bytes are checked against `SHA256SUMS`.
+
+### Fixed (versioned JSON keeps the durability warning)
+
+- `phantom env --json` and `phantom add NAME --generate --json` now include
+  `durability_verified` and `warnings` on `env.v1` and `add.v1`. A verified
+  write whose directory crash durability is not provable sets
+  `durability_verified` to false and puts the warning text in `warnings`,
+  instead of dropping it. Stderr stays empty for those two commands.
+- `phantom audit path --json` is unchanged and still prints a durability
+  warning on stderr, because `audit.path.v1` has no durability field.
+
+### Fixed (nightly full matrix)
+
+- Bump the web app to Next.js 15.5.29, which clears the moderate production `npm audit` advisories that failed the web job.
+- The project-lock participant test no longer uses 1 second waits for a contender thread, which flaked on loaded runners.
+
+### Added
+
+- Offline public installer coverage verifies download and extraction arguments and installed binaries when the installation directory contains spaces.
+
+### Removed (agent scratch files at the repository root)
+
+- Removed agent run scratch files that a bridge commit added at the
+  repository root (`notes.md`, `task_plan.md`, `pr-clear-1c.tsv`,
+  `.pr-clear-1c/`, and `handoff/`). Nothing referenced them, and a first-time
+  contributor would mistake them for project docs. Root-anchored
+  `.gitignore` entries keep them out of future commits;
+  `docs/internal/notes.md` and `docs/internal/task_plan.md` are unaffected.
+
+### Removed (stray agent write-probe at the repository root)
+
+- Removed `.test_write.tmp`, an empty file an agent created to test write
+  access, which a bridge commit added at the repository root. `.gitignore`
+  already excludes it, so it was the only tracked file the ignore rules
+  exclude (`git ls-files -ci --exclude-standard` now prints nothing).
+  Nothing referenced it.
+
+### CI (same-major action pin bumps)
+
+- Same-major GitHub Action pins move to the tagged commits from Dependabot
+  #1599. `Swatinem/rust-cache` and the major cache, artifact, and release
+  action jumps stay on their current pins.
+
+### Added (SEO observation tests)
+
+- Verify reversed aggregate observations preserve each page's records, metrics, and GA4 suppression counts.
+
+### Added
+
+- Regression coverage ensuring three SEO observations for one page retain their own metrics when another page's observation is interleaved, across GSC, GA4, and Ahrefs reports.
+
+### Added
+
+- Regression coverage for out-of-order SEO observations and experiment dates, preserving deterministic findings and experiment ledger order.
+
+### Added
+
+- Offline regression coverage for case-distinct SEO observation paths, their existing comparison order, and associated metrics.
+
+### Added (SEO observation tests)
+
+- Verify that root and nested paths keep separate page metadata and aggregate metrics in the saved observation report.
+
+### Added (SEO observation tests)
+
+- Cover string entries in GSC, GA4, and Ahrefs observation arrays, asserting the existing object-validation error without network requests.
+
+### Added
+
+- Regression coverage for non-ASCII page paths in SEO observations and JSON serialization.
+
+### Added
+
+- Regression coverage for Unicode page text in SEO observations, including UTF-8 characters split across response chunks.
+
+### Added (SEO observer tests)
+
+- Verify that GSC, GA4, and Ahrefs observations preserve percent-encoded spaces exactly in page paths and report JSON.
+
+### Added (SEO observer tests)
+
+- Verify that GSC, GA4, and Ahrefs observations preserve complete hyphenated page paths and their metrics in report JSON.
+
+### Added (SEO observer tests)
+
+- Cover null observation rows in GSC, GA4, and Ahrefs aggregate inputs, asserting the existing validation error without network requests.
+
+### Added (SEO observer tests)
+
+- Verify that GSC, GA4, and Ahrefs observations preserve numeric path segments, including leading zeros, as exact strings.
+
+### Added (SEO observer tests)
+
+- Verify that page paths sharing a full prefix retain separate page records, findings, summaries, and GSC, GA4, and Ahrefs metrics in either input order.
+
+### Added (SEO observation tests)
+
+- Verify that pages sharing a title retain distinct paths, canonical URLs, and descriptions in the observation report.
+
+### Added (SEO observer tests)
+
+- Verify that sibling nested paths remain separate in saved page reports, finding summaries, and GSC, GA4, and Ahrefs aggregate observations.
+
+### Added (SEO observer tests)
+
+- Verify that GSC, GA4, and Ahrefs observations preserve underscore page paths and their metrics exactly in report JSON.
+
+### CI (SEO observation regression coverage)
+
+- Verify that unrelated observation options leave the complete report and summary unchanged.
+
+### Added (SEO observer tests)
+
+- Verify that unrelated nested paths keep distinct page observations, findings, and GSC, GA4, and Ahrefs metrics in saved reports in either input order.
+
+### Added (SEO observer tests)
+
+- Verify that a single Search Console observation with all metrics at zero remains supplied and retains its zero values in the report and serialized JSON.
+
+### Added (SEO observation tests)
+
+- Check that two pages retain distinct metadata and findings in the saved JSON report and summary.
+
+### Added (SEO observation tests)
+
+- Verify that a parent page and its nested child keep distinct metadata and findings in the saved report in either sitemap order.
+
+### Security (env.v1 durability warning stays path-free)
+
+- `phantom env --json` puts a fixed sentence in `warnings` when directory
+  crash durability is not provable. The example filename stays in `output`
+  and is not copied into that sentence.
+
+### Security (`url` 2.5.9)
+
+- Bumped the locked `url` dependency from 2.5.8 to 2.5.9 to clear RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested `blob:` URLs). The nightly dependency-policy check was failing on it.
+
 ### Changed (README command reference matches the CLI)
 
 - The README command table now lists every public audit subcommand
@@ -4030,8 +4980,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.12...HEAD
 <!-- fresh:end -->
+[0.8.12]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.12
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.8...v0.8.9
