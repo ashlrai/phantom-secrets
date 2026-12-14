@@ -1008,7 +1008,8 @@ jobs:
           echo "${SCRUB_SHA256}  .github/tests/secret-shape/scrub.pl" | sha256sum --check --strict
           if [ -z "${BASE_SHA}" ]; then BASE_SHA="$(git rev-parse "${HEAD_SHA}^1")"; fi
           base="$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")"
-          git diff --no-color --no-ext-diff "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/candidate.diff"
+          # --text also scans paths git would call binary (a NUL byte, or -diff or binary in .gitattributes); --no-textconv keeps the raw blob.
+          git diff --no-color --no-ext-diff --no-textconv --text "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/candidate.diff"
           perl .github/tests/secret-shape/scrub.pl --check --allow-fixtures < "${RUNNER_TEMP}/candidate.diff"
 
   # The single required status check. Fails if any job failed or was
