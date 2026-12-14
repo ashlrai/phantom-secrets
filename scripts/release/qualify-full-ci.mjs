@@ -21,7 +21,14 @@ export const REQUIRED_JOBS = [
   'Lint', 'Rust dependency policy', 'Windows ARM64 source check', 'npm wrapper tests and package inspection',
   'Web security, tests, and build', 'Source secret scan', 'Secret-shape scan', 'Crate publication contract',
   'Temporal codec example tests', 'CI Gate', 'Upload coverage', 'Daily fixup queue',
+  'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)',
+  'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
 ];
+// Jobs that CI schedules only for pull requests and merge queues. A full manual
+// run must report each of them as skipped, never success and never missing.
+export const SKIPPED_JOBS = ['Docs command check', 'Affected tests (${{ matrix.os }})'];
+const INSTALL_SMOKE = ['This commit', 'Latest published release'];
+const OS_GATE = ['Pass on success or skip'];
 const COMMON_TEST = ['Build', 'Verify examples', 'Verify installed CLI and MCP onboarding',
   'Verify platform and installer mappings', 'Verify MCP platform mappings'];
 export const CRITICAL_STEPS = {
@@ -66,6 +73,8 @@ export const CRITICAL_STEPS = {
   // assertion of extra tests beyond the successful Linux coverage producer.
   'Upload coverage': ['Download coverage report', 'Require the coverage file', 'Upload coverage to Codecov'],
   'Daily fixup queue': ['Checkout scrubber', 'Build fixup-queue.txt', 'Upload fixup queue'],
+  'install smoke (linux)': INSTALL_SMOKE, 'install smoke (windows)': INSTALL_SMOKE, 'install smoke (macos)': INSTALL_SMOKE,
+  'Gate (linux)': OS_GATE, 'Gate (windows)': OS_GATE, 'Gate (macos)': OS_GATE,
 };
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
@@ -109,13 +118,13 @@ export function validateRun(run, source, tag, id, attempt, completed = false) {
   else if (run.status === 'completed') require(run.conclusion === 'success', 'canonical-full-ci-failed');
 }
 export function validateJobs(doc, runId, attempt) {
-  const jobs = list(doc, 'jobs'), expected = [...REQUIRED_JOBS, 'Docs command check'];
+  const jobs = list(doc, 'jobs'), expected = [...REQUIRED_JOBS, ...SKIPPED_JOBS];
   require(jobs.length === expected.length && new Set(jobs.map(job => job.id)).size === jobs.length, 'ci-job-inventory-drift');
   for (const name of expected) {
     const found = jobs.filter(job => job.name === name); require(found.length === 1, 'ci-job-missing-or-duplicated');
     const job = found[0]; integer(job.id);
     require(job.run_id === runId && job.run_attempt === attempt && job.status === 'completed' &&
-      job.conclusion === (name === 'Docs command check' ? 'skipped' : 'success'), 'ci-job-incomplete-failed-or-mixed-attempt');
+      job.conclusion === (SKIPPED_JOBS.includes(name) ? 'skipped' : 'success'), 'ci-job-incomplete-failed-or-mixed-attempt');
     for (const name of CRITICAL_STEPS[job.name] ?? []) {
       const steps = job.steps?.filter(step => step.name === name);
       require(steps?.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success', 'required-full-step-did-not-succeed');

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { CI_WORKFLOW_ID, CRITICAL_STEPS, githubJson, POLICY_FILES, REQUIRED_JOBS, REPO, REPOSITORY_ID,
-  RELEASE_WORKFLOW_ID, releaseEnvironment, resolveAnnotatedTag, runGate, validateJobs, validatePolicy,
+  RELEASE_WORKFLOW_ID, releaseEnvironment, resolveAnnotatedTag, runGate, SKIPPED_JOBS, validateJobs, validatePolicy,
   validateRun, validateVersions } from './qualify-full-ci.mjs';
 
 const C = 'a'.repeat(40), P = 'b'.repeat(40), MAIN = 'c'.repeat(40), TAG_OBJECT = 'd'.repeat(40);
@@ -23,9 +23,9 @@ function run() { return { id: RUN, run_attempt: ATTEMPT, repository: { id: REPOS
   path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_sha: C, head_branch: TAG,
   status: 'completed', conclusion: 'success' }; }
 function jobs() {
-  const names = [...REQUIRED_JOBS, 'Docs command check'];
-  return { total_count: 20, jobs: names.map((name, i) => ({ id: 201 + i, name, run_id: RUN, run_attempt: ATTEMPT,
-    status: 'completed', conclusion: name === 'Docs command check' ? 'skipped' : 'success',
+  const names = [...REQUIRED_JOBS, ...SKIPPED_JOBS];
+  return { total_count: names.length, jobs: names.map((name, i) => ({ id: 201 + i, name, run_id: RUN, run_attempt: ATTEMPT,
+    status: 'completed', conclusion: SKIPPED_JOBS.includes(name) ? 'skipped' : 'success',
     steps: (CRITICAL_STEPS[name] ?? []).map(name => ({ name, status: 'completed', conclusion: 'success' })) })) };
 }
 function policyEvidence() { return {
@@ -66,9 +66,11 @@ test('every repository/workflow/manual tag/source/current-attempt binding is man
     assert.throws(() => validateRun({ ...run(), ...patch }, C, TAG, RUN, ATTEMPT, true));
   }
 });
-test('all twenty exact roles are complete; only the known docs role may be skipped', () => {
-  assert.equal(validateJobs(jobs(), RUN, ATTEMPT).length, 20);
-  for (let index = 0; index < 20; index++) {
+test('every exact role is complete; only the known pull-request-only roles may be skipped', () => {
+  const total = REQUIRED_JOBS.length + SKIPPED_JOBS.length;
+  assert.equal(total, 27);
+  assert.equal(validateJobs(jobs(), RUN, ATTEMPT).length, total);
+  for (let index = 0; index < total; index++) {
     for (const change of [doc => { doc.jobs.splice(index, 1); doc.total_count--; },
       doc => { doc.jobs[index].run_attempt++; }, doc => { doc.jobs[index].status = 'in_progress'; },
       doc => { doc.jobs[index].conclusion = 'cancelled'; }, doc => { doc.jobs[index].name = 'unknown role'; }]) {
@@ -77,7 +79,9 @@ test('all twenty exact roles are complete; only the known docs role may be skipp
   }
   for (const change of [doc => { doc.jobs.push(doc.jobs[0]); doc.total_count++; },
     doc => { doc.jobs[1].id = doc.jobs[0].id; }, doc => { doc.total_count++; },
-    doc => { doc.jobs.find(job => job.name === 'Docs command check').conclusion = 'success'; }]) {
+    ...SKIPPED_JOBS.map(name => doc => { doc.jobs.find(job => job.name === name).conclusion = 'success'; }),
+    ...['install smoke (macos)', 'Gate (windows)'].map(name => doc => { doc.jobs.find(job => job.name === name).conclusion = 'skipped'; }),
+    doc => { doc.jobs.push({ ...doc.jobs[0], id: 9999, name: 'Affected build (macos)' }); doc.total_count++; }]) {
     const doc = jobs(); change(doc); assert.throws(() => validateJobs(doc, RUN, ATTEMPT));
   }
 });
@@ -175,7 +179,7 @@ function harness(options = {}) {
 test('existing exact full proof is reused and rechecked without duplicate dispatch', async () => {
   const h = harness(), result = await runGate('qualify', env, h.deps);
   assert.equal(result.runId, RUN); assert.equal(result.attempt, ATTEMPT); assert.equal(result.source, C);
-  assert.equal(result.jobs.length, 20); assert.equal(h.counts().dispatched, 0);
+  assert.equal(result.jobs.length, REQUIRED_JOBS.length + SKIPPED_JOBS.length); assert.equal(h.counts().dispatched, 0);
 });
 test('one uncertain dispatch reconciles by bounded reads, never resends', async () => {
   const h = harness({ visible: false, uncertain: true });
@@ -290,6 +294,8 @@ test('critical evidence steps are bound to the actual owning CI jobs and manual-
     'npm wrapper tests and package inspection': 'npm-wrappers', 'Web security, tests, and build': 'web',
     'Source secret scan': 'secret-scan', 'Secret-shape scan': 'secret-shape', 'Crate publication contract': 'crate-publication-contract',
     'Temporal codec example tests': 'temporal-codec-example', 'CI Gate': 'gate', 'Upload coverage': 'coverage', 'Daily fixup queue': 'fixup-queue',
+    'install smoke (linux)': 'install-smoke-linux', 'install smoke (windows)': 'install-smoke-windows', 'install smoke (macos)': 'install-smoke-macos',
+    'Gate (linux)': 'gate-linux', 'Gate (windows)': 'gate-windows', 'Gate (macos)': 'gate-macos',
   };
   for (const [name, steps] of Object.entries(CRITICAL_STEPS)) {
     const block = jobBlock(ci, owners[name]);
