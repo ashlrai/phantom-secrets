@@ -693,7 +693,7 @@ enum Commands {
     },
 
     /// Open a closed-catalog Phantom page after an exact trusted-terminal challenge.
-    /// Aliases: dashboard, billing, team, docs, pricing, github, issues, site.
+    /// Aliases: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home).
     /// Other words and arbitrary URLs are rejected before browser access.
     #[command(next_help_heading = "Maintenance")]
     Open {
