@@ -4,9 +4,15 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.15] - 2026-12-15
+### Security (video tooling dependencies)
 
-Version 0.8.14 was tagged but never published: release qualification refused it because a changelog compare link sat inside a generated block. Its changes ship in 0.8.15.
+- `video/` now overrides Remotion's exact pins so `semver` resolves to 6.3.2 or
+  7.8.6 (GHSA-rfgr-cjwv-66j6) and `ws` to 8.23.0 or later
+  (GHSA-37g9-w4hg-h9qr). This clears the failing Dependabot security update.
+
+## [0.8.16] - 2026-12-15
+
+Versions 0.8.14 and 0.8.15 were tagged but never published: 0.8.14 failed release qualification, and 0.8.15 built and passed attestation but main moved before the release was created. Their changes ship in 0.8.16.
 
 ### Breaking changes and migration
 
@@ -5047,9 +5053,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.15...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.16...HEAD
 <!-- fresh:end -->
-[0.8.15]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.15
+[0.8.16]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.16
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
