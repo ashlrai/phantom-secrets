@@ -4,10 +4,15 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// GHSA-mrhx-c7xc-m3w5 (high): zod < 4.6.6 can exhaust memory validating
-// oversized constrained collections. Every zod install recorded in
-// video/package-lock.json must resolve to 4.6.6 or later.
-const FLOOR = "4.6.6";
+// Every install recorded in video/package-lock.json must be at or above the
+// patched release of its major line. video/package.json holds these floors with
+// npm overrides because Remotion pins semver and ws to exact versions, which
+// leaves Dependabot unable to update them on its own.
+const FLOORS = [
+  { name: "semver", floors: ["6.3.2", "7.8.6"], advisory: "GHSA-rfgr-cjwv-66j6" },
+  { name: "ws", floors: ["8.23.0"], advisory: "GHSA-37g9-w4hg-h9qr" },
+  { name: "zod", floors: ["4.6.6"], advisory: "GHSA-mrhx-c7xc-m3w5" },
+];
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const lockPath = join(root, "video", "package-lock.json");
 
@@ -39,17 +44,26 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-export function zodInstalls(lock) {
+// A version passes when it meets the floor of its own major, or is from a major
+// newer than every listed floor.
+export function meetsFloor(version, floors) {
+  const major = v => Number(v.split(".")[0]);
+  const floor = floors.find(f => major(f) === major(version));
+  if (floor) return compareVersions(version, floor) >= 0;
+  return floors.every(f => major(version) > major(f));
+}
+
+export function installsOf(lock, pkg) {
   const installs = [];
   for (const [path, entry] of Object.entries(lock.packages ?? {})) {
-    if (path === "node_modules/zod" || path.endsWith("/node_modules/zod")) {
+    if (path === `node_modules/${pkg}` || path.endsWith(`/node_modules/${pkg}`)) {
       installs.push({ path, version: entry.version });
     }
   }
   const walk = (deps, trail) => {
     for (const [name, entry] of Object.entries(deps ?? {})) {
       const at = trail ? `${trail}>${name}` : name;
-      if (name === "zod" && entry.version) installs.push({ path: `dependencies:${at}`, version: entry.version });
+      if (name === pkg && entry.version) installs.push({ path: `dependencies:${at}`, version: entry.version });
       walk(entry.dependencies, at);
     }
   };
@@ -67,8 +81,18 @@ test("compareVersions orders release and prerelease triples", () => {
   assert.equal(compareVersions("4.6.6-canary.1", "4.6.6"), -1);
 });
 
-test("zodInstalls finds top-level and nested lockfile entries", () => {
-  const installs = zodInstalls({
+test("meetsFloor checks each major line against its own floor", () => {
+  const floors = ["6.3.2", "7.8.6"];
+  assert.equal(meetsFloor("6.3.2", floors), true);
+  assert.equal(meetsFloor("6.3.1", floors), false);
+  assert.equal(meetsFloor("7.5.3", floors), false);
+  assert.equal(meetsFloor("7.8.6", floors), true);
+  assert.equal(meetsFloor("8.0.0", floors), true);
+  assert.equal(meetsFloor("5.7.2", floors), false);
+});
+
+test("installsOf finds top-level and nested lockfile entries", () => {
+  const installs = installsOf({
     packages: {
       "": {},
       "node_modules/zod": { version: "4.6.7" },
@@ -76,7 +100,7 @@ test("zodInstalls finds top-level and nested lockfile entries", () => {
       "node_modules/zod-not": { version: "9.9.9" },
     },
     dependencies: { zod: { version: "4.6.7", dependencies: { zod: { version: "4.0.0" } } } },
-  });
+  }, "zod");
   assert.deepEqual(
     installs.map(i => `${i.path}@${i.version}`).sort(),
     [
@@ -88,11 +112,13 @@ test("zodInstalls finds top-level and nested lockfile entries", () => {
   );
 });
 
-test(`every zod in video/package-lock.json is >= ${FLOOR}`, () => {
-  const lock = JSON.parse(readFileSync(lockPath, "utf8"));
-  const installs = zodInstalls(lock);
-  assert.ok(installs.length > 0, "no zod package entries found in video/package-lock.json");
-  const vulnerable = installs.filter(i => compareVersions(i.version, FLOOR) < 0);
-  assert.deepEqual(vulnerable, [],
-    `zod below ${FLOOR} (GHSA-mrhx-c7xc-m3w5): ${vulnerable.map(i => `${i.path}@${i.version}`).join(", ")}`);
-});
+for (const { name, floors, advisory } of FLOORS) {
+  test(`every ${name} in video/package-lock.json is patched (${floors.join(", ")})`, () => {
+    const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+    const installs = installsOf(lock, name);
+    assert.ok(installs.length > 0, `no ${name} package entries found in video/package-lock.json`);
+    const vulnerable = installs.filter(i => !meetsFloor(i.version, floors));
+    assert.deepEqual(vulnerable, [],
+      `vulnerable ${name} (${advisory}): ${vulnerable.map(i => `${i.path}@${i.version}`).join(", ")}`);
+  });
+}
