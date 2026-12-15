@@ -42,7 +42,7 @@ export function parseWorkbenchRelease(input) {
 }
 
 const npmLatest = 'https://registry.npmjs.org/@ashlr%2Fphantom/latest';
-const githubLatest = 'https://api.github.com/repos/ashlrai/phantom/releases/latest';
+const githubTag = (/** @type {string} */ version) => `https://api.github.com/repos/ashlrai/phantom/releases/tags/v${version}`;
 
 /** @param {typeof fetch} fetchRelease @param {string} url */
 async function readChannel(fetchRelease, url) {
@@ -61,13 +61,14 @@ async function readChannel(fetchRelease, url) {
 
 /** @param {typeof fetch} fetchRelease */
 export async function fetchWorkbenchRelease(fetchRelease) {
-  const [npm, github] = await Promise.all([
-    readChannel(fetchRelease, npmLatest),
-    readChannel(fetchRelease, githubLatest),
-  ]);
+  // npm is the version authority. GitHub is looked up by that exact tag, never via
+  // /releases/latest: a newer GitHub release whose npm publish has not landed
+  // (or the reverse) would otherwise disagree and drop every version claim.
+  const npm = await readChannel(fetchRelease, npmLatest);
   const version = npm?.version;
-  if (npm?.name !== '@ashlr/phantom' || !stableVersion(version) ||
-      github?.tag_name !== `v${version}` || github.draft !== false || github.prerelease !== false) return null;
+  if (npm?.name !== '@ashlr/phantom' || !stableVersion(version)) return null;
+  const github = await readChannel(fetchRelease, githubTag(version));
+  if (github?.tag_name !== `v${version}` || github.draft !== false || github.prerelease !== false) return null;
 
   const { macDownloads, ...links } = releaseLinks(version);
   if (github.html_url !== links.releaseUrl || typeof github.published_at !== 'string' ||
