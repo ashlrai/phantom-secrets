@@ -10,7 +10,7 @@ Phantom Secrets replaces managed secrets in `.env` with `phm_` placeholders. Age
 [![CI](https://img.shields.io/github/actions/workflow/status/ashlrai/phantom-secrets/ci.yml?style=for-the-badge&label=CI&logo=github&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/actions/workflows/ci.yml)
 <!-- fresh:begin readme-release-badges -->
 [![Verified GitHub release](https://img.shields.io/badge/verified_GitHub_release-v0.8.11-2f81f7?style=for-the-badge&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11)
-[![Source version](https://img.shields.io/badge/source_version-v0.8.11-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0811---2026-11-16)
+[![Source version](https://img.shields.io/badge/source_version-v0.8.12-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0812---2026-12-13)
 <!-- fresh:end -->
 
 The independently verified GitHub release is `v0.8.11`, matching the current source version.

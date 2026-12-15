@@ -204,7 +204,7 @@ test("release workflows remain unsigned with read-only attestation verification"
   assert.match(release, /^on:\n  push:\n    tags:\n      - 'v\*'$/m);
   assert.deepEqual(
     [...release.matchAll(/^  ([a-z][a-z0-9-]+):$/gm)].map((match) => match[1]),
-    ["push", "qualify", "build-and-verify", "attest", "verify-attestations", "release", "npm-publish"]
+    ["push", "qualify", "build-and-verify", "attest", "verify-attestations", "release", "npm-publish", "crates-publish"]
   );
   assert.deepEqual(
     [...build.matchAll(/^  ([a-z][a-z0-9_-]+):$/gm)].map((match) => match[1]),
@@ -214,11 +214,16 @@ test("release workflows remain unsigned with read-only attestation verification"
   const idTokenWrites = workflows.match(/id-token:\s*write/g) ?? [];
   assert.equal(
     idTokenWrites.length,
-    2,
-    "only artifact attestation and npm trusted publishing may request OIDC"
+    3,
+    "only artifact attestation and npm and crates.io trusted publishing may request OIDC"
   );
-  const npmPublish = release.slice(release.indexOf("\n  npm-publish:\n"));
+  const npmStart = release.indexOf("\n  npm-publish:\n");
+  const cratesStart = release.indexOf("\n  crates-publish:\n", npmStart);
+  assert.ok(cratesStart > npmStart, "crates-publish follows npm-publish");
+  const npmPublish = release.slice(npmStart, cratesStart);
   assert.match(npmPublish, /id-token: write/);
+  const cratesPublish = release.slice(cratesStart);
+  assert.match(cratesPublish, /id-token: write/);
   const attestStart = release.indexOf("\n  attest:\n");
   const verifyStart = release.indexOf("\n  verify-attestations:\n", attestStart);
   const attest = release.slice(attestStart, verifyStart);
@@ -260,7 +265,9 @@ test("npm publish uses OIDC trusted publishing after the gated release, never a 
   const release = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8");
   const start = release.indexOf("\n  npm-publish:\n");
   assert.ok(start > release.indexOf("\n  release:\n"), "npm-publish follows release");
-  const job = release.slice(start);
+  const cratesStart = release.indexOf("\n  crates-publish:\n", start);
+  assert.ok(cratesStart > start, "crates-publish follows npm-publish");
+  const job = release.slice(start, cratesStart);
   assert.match(job, /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
   assert.match(job, /needs: \[qualify, release\]/);
   assert.match(job, /environment:\n      name: release/);
@@ -271,4 +278,22 @@ test("npm publish uses OIDC trusted publishing after the gated release, never a 
   assert.match(job, /test "v\$\{version\}" = "\$GITHUB_REF_NAME"/);
   assert.doesNotMatch(release, /secrets\.NPM_TOKEN|^\s+NODE_AUTH_TOKEN:/m);
   assert.doesNotMatch(job, /registry-url|cargo publish/);
+});
+
+test("crates.io publish is OIDC-only, tag-bound, and fail closed behind a repository variable", () => {
+  const release = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8");
+  const start = release.indexOf("\n  crates-publish:\n");
+  assert.ok(start > release.indexOf("\n  npm-publish:\n"), "crates-publish follows npm-publish");
+  const job = release.slice(start);
+  assert.match(
+    job,
+    /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\) && vars\.CRATES_TRUSTED_PUBLISHING == 'true'/
+  );
+  assert.match(job, /needs: \[qualify, build-and-verify, verify-attestations\]/);
+  assert.match(job, /^    permissions:\n      contents: read\n      id-token: write$/m);
+  assert.match(job, /uses: rust-lang\/crates-io-auth-action@[0-9a-f]{40} # v/);
+  assert.match(job, /uses: actions\/checkout@[0-9a-f]{40} # v/);
+  assert.match(job, /test "v\$\{version\}" = "\$\{RELEASE_TAG\}"/);
+  assert.match(job, /CARGO_REGISTRY_TOKEN must not be preconfigured/);
+  assert.doesNotMatch(release, /secrets\.CARGO_REGISTRY_TOKEN|secrets\.CRATES/);
 });
