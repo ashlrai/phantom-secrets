@@ -16,6 +16,7 @@ const navigation = [
   { label: "Enterprise", href: "/enterprise" },
   { label: "Security", href: "/security" },
   { label: "Docs", href: "/docs" },
+  { label: "Ecosystem", href: "/ecosystem" },
   { label: "Changelog", href: "/changelog" },
 ] as const;
 
@@ -97,11 +98,11 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
       aria-label="Primary navigation"
       className={[
         "sticky top-0 z-50 w-full",
-        "backdrop-blur-xl supports-[backdrop-filter]:bg-bg/70",
+        "",
         "transition-[border-color,background-color] duration-300",
         scrolled || menuOpen
           ? "border-b border-border/60 bg-bg/95"
-          : "border-b border-transparent bg-bg/65",
+          : "border-b border-transparent bg-bg/80",
       ].join(" ")}
     >
       {/* Dashboard main targets are owned by the authenticated application shell. */}
@@ -120,14 +121,18 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
           className="flex shrink-0 items-center gap-2.5 text-t1 no-underline"
           onClick={() => setMenuOpen(false)}
         >
-          <Image
-            src="/favicon.svg"
-            alt=""
-            width={22}
-            height={22}
-            priority
-          />
-          <span className="font-bold text-[0.95rem] tracking-tight">Phantom</span>
+          {pathname.startsWith("/secrets") ? (
+            <Image src="/secrets-ghost.svg" alt="" width={22} height={22} priority />
+          ) : (
+            <Image
+              src="/favicon.svg"
+              alt=""
+              width={22}
+              height={22}
+              priority
+            />
+          )}
+          <span className="font-bold text-[0.95rem] tracking-tight">{pathname.startsWith("/secrets") ? "Phantom Secrets" : "Phantom"}</span>
         </Link>
 
         <div className="hidden items-center gap-1 lg:flex">

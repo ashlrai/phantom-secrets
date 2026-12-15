@@ -793,9 +793,6 @@ Current offerings:
   Enterprise (written scope): reversible evaluation, environment-specific
   integration, security review, and support terms may be contracted separately
   with Ashlr AI at mason@ashlr.ai.
-  Government (written scope): bounded public-sector evaluation and integration
-  may be contracted separately. No authorization, certification, contract
-  vehicle, procurement schedule, hosted service, or SLA is represented.
 
 Hosted Pro remains on the roadmap. It is not a current public
 offering, has no commissioned self-serve checkout, and has no published price

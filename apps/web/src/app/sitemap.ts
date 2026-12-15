@@ -11,8 +11,8 @@ const pages = [
   { path: "/docs", file: "src/app/docs/page.tsx" },
   { path: "/pricing", file: "src/app/pricing/page.tsx" },
   { path: "/enterprise", file: "src/app/enterprise/page.tsx" },
-  { path: "/government", file: "src/app/government/page.tsx" },
   { path: "/security", file: "src/app/security/page.tsx" },
+  { path: "/ecosystem", file: "src/app/ecosystem/page.tsx" },
   { path: "/changelog", file: "src/app/changelog/page.tsx" },
 ] as const;
 

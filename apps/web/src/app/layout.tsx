@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./local-fonts.css";
 import { PostHogProvider } from "./providers";
+import { SiteBackdrop } from "@/components/landing/SiteBackdrop";
 
 const SITE_URL = "https://phm.dev";
 const TITLE = "Phantom — Engineering agents, together";
@@ -75,7 +76,7 @@ export const metadata: Metadata = {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },
     ],
-    apple: "/favicon.svg",
+    apple: "/apple-touch-icon.png",
   },
   manifest: "/manifest.webmanifest",
   robots: {
@@ -155,6 +156,7 @@ export default function RootLayout({
         />
       </head>
       <body className="bg-bg text-t1 antialiased min-h-svh">
+        <SiteBackdrop />
         <PostHogProvider>{children}</PostHogProvider>
       </body>
     </html>

@@ -26,6 +26,7 @@ export const metadata: Metadata = {
   title: { absolute: title },
   description: "Phantom Secrets is the local credential boundary for supported AI coding-agent workflows. Install the CLI, connect an MCP client and inspect the evidence behind exact-route credential injection.",
   alternates: { canonical: "https://phm.dev/secrets" },
+  icons: { icon: [{ url: "/secrets-ghost.svg", type: "image/svg+xml" }] },
   openGraph: {
     type: "website", siteName: "Phantom", url: "https://phm.dev/secrets",
     title: "Phantom Secrets — API key security for AI coding agents",

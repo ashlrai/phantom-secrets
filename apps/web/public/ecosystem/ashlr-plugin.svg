@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Plugin: compact context">
+  <rect width="64" height="64" rx="14" fill="#1A0F0C"/>
+  <!-- Inward gates condense tool output into a small, readable core. -->
+  <path d="M22 15H15V25L19 32L15 39V49H22M42 15H49V25L45 32L49 39V49H42" fill="none" stroke="#F18A61" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 23H37M29 32H35M27 41H37" fill="none" stroke="#F3EADB" stroke-width="4" stroke-linecap="round"/>
+</svg>

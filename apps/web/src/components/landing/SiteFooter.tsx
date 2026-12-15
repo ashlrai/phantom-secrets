@@ -27,7 +27,7 @@ export function SiteFooter() {
             <a href="https://ashlr.ai" className="text-t2 underline underline-offset-2 hover:text-blue-b">
               AshlrAI
             </a>
-            . Enterprise and government evaluations are scoped by
+            . Enterprise evaluations are scoped by
             written agreement.
           </p>
         </div>
@@ -75,11 +75,6 @@ export function SiteFooter() {
             <li>
               <Link href="/enterprise" className={linkClass}>
                 Enterprise
-              </Link>
-            </li>
-            <li>
-              <Link href="/government" className={linkClass}>
-                Government
               </Link>
             </li>
             <li>

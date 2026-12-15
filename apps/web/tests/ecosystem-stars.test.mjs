@@ -10,7 +10,6 @@ import { recordSnapshot } from "../scripts/record-star-snapshot.mjs";
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 const {
-  chartPoints,
   collectPublicStars,
   deltaFor,
   fetchOrgRepos,
@@ -55,27 +54,32 @@ const older = {
   }],
 };
 
-test("the ecosystem list is one public-repo config", () => {
+test("the ecosystem scope is every public repository in the organization", () => {
   const listed = parseConfig(JSON.parse(readFileSync(path.join(web, "ecosystem-repos.json"), "utf8")));
   assert.ok(listed);
   assert.equal(listed.owner, "ashlrai");
-  for (const name of ["phantom", "phantom-secrets", "ashlr-md", "ashlr-plugin", "locus", "lexicon", "ashlr-stack"]) {
-    assert.ok(listed.repos.includes(name), name);
-  }
-  assert.equal(new Set(listed.repos).size, listed.repos.length);
+  assert.equal(listed.repos, null, "the site must count all public repositories, not a hand-kept list");
+  const all = collectPublicStars({ owner: "ashlrai", repos: "all-public" }, [
+    orgRepo("phantom", 10),
+    orgRepo("morphkit", 5),
+    orgRepo("solar", 1),
+    orgRepo("hidden", 50, { private: true, visibility: "private" }),
+  ]);
+  assert.equal(all.ok, true);
+  assert.equal(all.total, 16);
+  assert.deepEqual(all.repos.map((entry) => entry.name), ["phantom", "morphkit", "solar"]);
   assert.equal(parseConfig({ owner: "ashlrai", repos: ["phantom", "phantom"] }), null);
   assert.equal(parseConfig({ owner: "ashlrai", repos: ["../phantom"] }), null);
   assert.equal(parseConfig({ owner: "", repos: ["phantom"] }), null);
 });
 
-test("bundled history matches the config and never stores a partial total", () => {
-  const listed = parseConfig(JSON.parse(readFileSync(path.join(web, "ecosystem-repos.json"), "utf8")));
+test("bundled history never stores a partial total", () => {
   const history = parseHistory(JSON.parse(readFileSync(path.join(web, "src/lib/star-history.json"), "utf8")));
-  assert.ok(listed);
   assert.ok(history);
   const latest = history.snapshots[history.snapshots.length - 1];
   const names = Object.keys(latest.repos);
-  assert.deepEqual(names.map((fullName) => fullName.split("/")[1]).sort(), [...listed.repos].sort());
+  assert.ok(names.length >= 34, "the latest snapshot covers the whole organization");
+  assert.ok(names.includes("ashlrai/morphkit") && names.includes("ashlrai/ashlrcode"));
   assert.equal(latest.total, names.reduce((sum, name) => sum + latest.repos[name], 0));
   assert.ok(latest.total > 0);
 });
@@ -205,15 +209,16 @@ test("tokens are read from the environment and absent values stay empty", () => 
   assert.equal(githubToken({}), "");
 });
 
-test("the growth chart uses recorded dates and the page hides a missing total", () => {
-  const points = chartPoints(upsertSnapshot(older, {
-    date: "2026-11-02",
-    total: 11,
-    repos: { "ashlrai/phantom": 5, "ashlrai/phantom-secrets": 6, "ashlrai/homebrew-tap": 0 },
-  }).snapshots);
-  assert.equal(points.length, 2);
-  assert.ok(points[1].x > points[0].x);
-  assert.ok(points[1].y < points[0].y);
+test("growth is reported only when positive and only on repositories counted both times", () => {
+  const snap = (date, repos) => ({ date, total: Object.values(repos).reduce((a, b) => a + b, 0), repos });
+  const fall = [snap("2026-12-14", { "ashlrai/a": 60 }), snap("2026-12-15", { "ashlrai/a": 59 })];
+  assert.deepEqual(deltaFor(fall), { since: null, stars: null });
+  const flat = [snap("2026-12-14", { "ashlrai/a": 5 }), snap("2026-12-15", { "ashlrai/a": 5 })];
+  assert.deepEqual(deltaFor(flat), { since: null, stars: null });
+  const widened = [snap("2026-12-01", { "ashlrai/a": 5 }), snap("2026-12-15", { "ashlrai/a": 7, "ashlrai/b": 40 })];
+  assert.deepEqual(deltaFor(widened), { since: "2026-12-01", stars: 2 });
+  const stale = [snap("2026-06-01", { "ashlrai/a": 1 }), snap("2026-12-15", { "ashlrai/a": 9 })];
+  assert.deepEqual(deltaFor(stale), { since: null, stars: null });
   assert.equal(formatStarCount(1046), "1,046");
 
   const source = readFileSync(path.join(web, "src/components/landing/EcosystemStars.tsx"), "utf8");
@@ -244,7 +249,8 @@ test("the growth chart uses recorded dates and the page hides a missing total", 
   assert.match(html, /href="https:\/\/github.com\/ashlrai\/phantom-secrets"/);
   assert.match(html, /href="\/api\/stars"/);
   assert.equal(html.includes('target="_blank"'), false);
-  assert.match(html, /3 more than Oct 12, 2026/);
+  assert.match(html, /\+3 since Oct 12, 2026/);
+  assert.doesNotMatch(html, /fewer than/);
   const unavailable = renderToStaticMarkup(React.createElement(exports.EcosystemStarsView, { data: null }));
   assert.match(unavailable, /temporarily unavailable/);
   assert.equal(unavailable.includes("ecosystem-stars__number"), false);

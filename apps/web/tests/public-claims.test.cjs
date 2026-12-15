@@ -34,7 +34,6 @@ const claimPaths = [
   "src/app/secrets/page.tsx",
   "src/app/pricing/page.tsx",
   "src/app/enterprise/page.tsx",
-  "src/app/government/page.tsx",
   "src/app/security/page.tsx",
   "src/app/sitemap.ts",
   "src/lib/public-release.ts",
@@ -1262,7 +1261,6 @@ test("enterprise claims remain explicitly unavailable or contractual", () => {
 
 test("organization pages preserve written-scope and certification boundaries", () => {
   const enterprise = claims["src/app/enterprise/page.tsx"];
-  const government = claims["src/app/government/page.tsx"];
   const security = claims["src/app/security/page.tsx"];
   const commercialOfferings = read("src/lib/commercial-offerings.ts");
 
@@ -1271,11 +1269,6 @@ test("organization pages preserve written-scope and certification boundaries", (
   assert.match(enterprise, /COMMERCIAL_NON_CLAIMS/);
   assert.match(commercialOfferings, /only as written|written agreement/i);
   assert.match(enterprise, /not represented as shipped, certified, commissioned/i);
-
-  assert.match(government, /not represented as FedRAMP authorized or FIPS validated/i);
-  assert.match(government, /No government contract vehicle/i);
-  assert.match(government, /outside a signed agreement/i);
-  assert.doesNotMatch(government, /FedRAMP authorized(?! or)|FIPS validated(?!\.)/i);
 
   assert.match(security, /not a sandbox/i);
   assert.match(security, /not live integrations/i);
@@ -1563,7 +1556,7 @@ test("public page same-page fragment links resolve in the rendered page", async 
 
   const pages = [
     ["/", "src/app/page.tsx"],
-    ...["secrets", "pricing", "enterprise", "government", "security"].map((slug) =>
+    ...["secrets", "pricing", "enterprise", "security"].map((slug) =>
       [`/${slug}`, `src/app/${slug}/page.tsx`]),
   ];
   const useCases = loadPageModule("src/lib/secret-use-cases.ts", "/").SECRET_USE_CASES;

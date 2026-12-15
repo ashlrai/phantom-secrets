@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Designed for phm.dev: ashlr-core-efficiency has no logo of its own. Same tile, palette and stroke as the Phantom P mark. -->
+  <defs>
+    <linearGradient id="phm-ce" x1="12" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A5F3FC"/>
+      <stop offset=".5" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#818CF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="16" fill="#080E1D"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="15.5" stroke="#8DB8F5" stroke-opacity=".22"/>
+  <path d="M15 20l11 12-11 12M49 20L38 32l11 12" stroke="url(#phm-ce)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 16v32" stroke="#A5F3FC" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 7"/>
+</svg>

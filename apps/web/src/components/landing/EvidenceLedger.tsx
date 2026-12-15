@@ -58,20 +58,20 @@ export function EvidenceLedger() {
 
         <div className="commercial-brief">
           <div>
-            <p className="landing-kicker">Enterprise and public sector</p>
+            <p className="landing-kicker">Enterprise</p>
             <h3>Adopt the open core. Scope the rest in writing.</h3>
           </div>
           <p>
             Organizations can evaluate the MIT-licensed local product without a
-            contract. Hosted, team, deployment, procurement, support, and
-            public-sector requirements are available for bounded evaluation by
+            contract. Hosted, team, deployment, procurement, and support
+            requirements are available for bounded evaluation by
             written agreement with Ashlr AI. No certification or authorization
             is represented. SSO/SAML is not shipped, and no contractual SLA is
             represented as active.
           </p>
           <a
             className="sealed-button sealed-button--primary"
-            href={`mailto:${COMMERCIAL_CONTACT}?subject=Phantom%20enterprise%20or%20public-sector%20evaluation`}
+            href={`mailto:${COMMERCIAL_CONTACT}?subject=Phantom%20enterprise%20evaluation`}
           >
             Scope an evaluation
           </a>

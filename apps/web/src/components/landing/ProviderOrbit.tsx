@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { createOrbitRenderer, orbitPoint, rings } from "./provider-orbit";
 
 const providers = [
-  { id: "openai", name: "Codex", ring: 0, angle: 3.87 },
-  { id: "claude", name: "Claude", ring: 1, angle: 4.1 },
-  { id: "devin", name: "Devin", ring: 0, angle: 0.14 },
-  { id: "gemini", name: "Gemini", ring: 1, angle: 0.31 },
-  { id: "ollama", name: "Local models", ring: 0, angle: 1.8 },
-  { id: "grok", name: "Grok", ring: 1, angle: 2.6 },
+  { id: "openai", name: "Codex", ring: 0, angle: 3.9 },
+  { id: "ollama", name: "Local models", ring: 0, angle: 0.76 },
+  { id: "claude", name: "Claude", ring: 1, angle: 4.19 },
+  { id: "gemini", name: "Gemini", ring: 1, angle: 5.24 },
+  { id: "devin", name: "Devin", ring: 1, angle: 0 },
+  { id: "grok", name: "Grok", ring: 1, angle: 1.05 },
+  { id: "glm", name: "GLM", ring: 1, angle: 2.09 },
+  { id: "qwen", name: "Qwen", ring: 1, angle: 3.14 },
 ].map((provider) => ({ ...provider, origin: orbitPoint(provider.ring, provider.angle) }));
 
 export function ProviderOrbit() {
@@ -155,7 +157,7 @@ export function ProviderOrbit() {
           {providers.map(({ id, name, origin }) => (
             <li key={id} className="provider-orbit__provider" data-provider={id}
               style={{ left: `${origin.x * 100}%`, top: `${origin.y * 100}%` }}>
-              <span className="provider-orbit__label"><span aria-hidden="true" />{name}</span>
+              <span className="provider-orbit__label"><span aria-hidden="true" /><span className="provider-orbit__name">{name}</span></span>
             </li>
           ))}
         </ul>
