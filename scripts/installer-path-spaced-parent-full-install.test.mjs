@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { createStagingFixture } from './lib/installer-staging-fixture.mjs';
 
 // Full installer run (local release fixture, real mktemp/cp/mv) with HOME in a
 // directory whose name has spaces. The PATH entry must land in the intended
 // startup file, and the decoy directories a word-split path would name
 // ("my", "home", "dir", "my home") must stay empty.
+const repositoryInstaller = resolve(import.meta.dirname, 'install.sh');
 const installers = [
-  resolve(import.meta.dirname, 'install.sh'),
+  repositoryInstaller,
   resolve(import.meta.dirname, '../apps/web/public/install.sh'),
 ];
 const shells = [
@@ -69,3 +71,42 @@ for (const installer of installers) {
     });
   }
 }
+
+test('repository installer replaces an existing install at a destination with spaces offline', (t) => {
+  const { root, fixture, shims } = createStagingFixture(t, 'phantom-spaced-destination-');
+  const home = join(root, 'home');
+  const parent = join(root, 'install parent');
+  const install = join(parent, 'phantom bin');
+  const curlLog = join(root, 'curl-called');
+  mkdirSync(home);
+  mkdirSync(install, { recursive: true });
+  writeFileSync(join(install, 'phantom'), '#!/bin/sh\necho "phantom 1.2.2"\n', { mode: 0o755 });
+
+  // Satisfy the installer tool check and block any fallback to the network.
+  writeFileSync(join(shims, 'curl'), '#!/bin/sh\n: > "$TEST_CURL_LOG"\nexit 1\n', { mode: 0o755 });
+  const env = {
+    HOME: home,
+    SHELL: '/bin/bash',
+    PATH: `${shims}:/usr/bin:/bin`,
+    PHANTOM_INSTALL_DIR: install,
+    PHANTOM_TEST_ALLOW_INSTALLER_OVERRIDES: '1',
+    PHANTOM_TEST_LOCAL_RELEASE_DIR: fixture,
+    PHANTOM_TAG: 'v1.2.3',
+    TEST_CURL_LOG: curlLog,
+  };
+  const result = spawnSync('/bin/bash', [repositoryInstaller], {
+    cwd: root, encoding: 'utf8', timeout: 30000, env,
+  });
+  assert.ifError(result.error);
+  assert.equal(existsSync(curlLog), false, 'the installer never invoked curl');
+  assert.equal(result.status, 0, result.stderr);
+
+  for (const name of ['phantom', 'phantom-mcp']) {
+    const version = execFileSync(join(install, name), ['--version'], {
+      cwd: root, encoding: 'utf8', timeout: 30000, env,
+    });
+    assert.equal(version, `${name} 1.2.3\n`);
+  }
+  assert.deepEqual(readdirSync(parent), ['phantom bin']);
+  assert.deepEqual(readdirSync(root).sort(), ['fixture', 'home', 'install parent', 'payload', 'shims']);
+});
