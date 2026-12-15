@@ -4,7 +4,7 @@ import test from 'node:test';
 import { fetchWorkbenchRelease } from '../src/lib/workbench-release-contract.mjs';
 
 const npmUrl = 'https://registry.npmjs.org/@ashlr%2Fphantom/latest';
-const githubUrl = 'https://api.github.com/repos/ashlrai/phantom/releases/latest';
+const githubUrl = (version) => `https://api.github.com/repos/ashlrai/phantom/releases/tags/v${version}`;
 
 function channels(version) {
   const releaseUrl = `https://github.com/ashlrai/phantom/releases/tag/v${version}`;
@@ -20,9 +20,9 @@ function channels(version) {
   };
 }
 
-function fetchChannels(npm, github) {
+function fetchChannels(npm, github, version = npm?.version) {
   return async (url, init) => {
-    assert.ok(url === npmUrl || url === githubUrl, url);
+    assert.ok(url === npmUrl || url === githubUrl(version), url);
     assert.equal(init.redirect, 'error');
     assert.ok(init.signal instanceof AbortSignal);
     const value = url === npmUrl ? npm : github;
@@ -41,6 +41,18 @@ test('each new lookup observes the matching stable npm and GitHub releases', asy
       publishedAt: '2026-12-14T06:15:04.000Z',
     });
   }
+});
+
+test('a newer GitHub release than npm does not hide the npm-published version', async () => {
+  const { npm } = channels('4.0.1');
+  const { github } = channels('4.0.1');
+  const seen = [];
+  const release = await fetchWorkbenchRelease(async (url, init) => {
+    seen.push(url);
+    return fetchChannels(npm, github)(url, init);
+  });
+  assert.equal(release.version, '4.0.1');
+  assert.deepEqual(seen, [npmUrl, githubUrl('4.0.1')]);
 });
 
 test('outages, malformed data and inconsistent channels omit the release', async () => {
