@@ -5,7 +5,7 @@
 Documentation reviewed: 2026-10-13, upstream source 37900cb15b0b07f4f6e81b2eb7f1e99d02d13c05 (3.29.15).
 Published version record: https://phm.dev/docs/manifest.json
 Prerequisites: Node.js >=22.15.0 and Git. CLI: macOS, Linux, Windows. Resident autonomy: macOS only.
-Install changes the machine: npm install -g @ashlr/phantom@3.29.15
+Install changes the machine: npm install -g @ashlr/phantom@4.0.0
 Open local server: phm verse (default http://127.0.0.1:7777/verse/; private read and mutation tokens).
 Read-only discovery: phm --version; phm docs --agent --json; phm authority status --json; phm authority setup --dry-run --json; phm authority resident status --json.
 Provider accounts, subscriptions, APIs and local models keep their own costs and limits. Unknown usage is not zero usage. A configured profile is not provider readiness.
@@ -79,10 +79,10 @@ Use Node.js 22.15 or later and Git. Check the [published workbench release](http
 
 ## Install the reviewed package
 
-The guide is pinned to the 3.29.15 source and published release record:
+This install command pins the currently published 4.0.0 package. The documentation review snapshot is recorded separately:
 
 ```sh
-npm install -g @ashlr/phantom@3.29.15
+npm install -g @ashlr/phantom@4.0.0
 phm --version
 ```
 
