@@ -91,13 +91,23 @@ test('workflow omits all unrelated diagnostics jobs, OIDC coverage and fixup wit
 });
 
 
-test('docs-only pull_request and merge_group still require Lint success and skip npm wrappers', () => {
+test('docs-only pull_request and merge_group require the selected docs check and skip npm wrappers', () => {
   for (const event of ['pull_request', 'merge_group']) {
     const needs = diagnosticNeeds();
     needs.changes.outputs = { scope: 'full', rust: 'false', web: 'false', temporal_example: 'false', docs_commands: 'true', platform: 'false' };
     for (const name of ['lint', 'dependency-policy', 'secret-scan', 'secret-shape']) needs[name].result = 'success';
     needs.test.result = 'skipped';
+    needs['docs-commands'].result = 'success';
     assert.equal(runGate(needs, event).status, 0, runGate(needs, event).stderr);
+    for (const result of ['failure', 'skipped', 'cancelled']) {
+      const docsFailed = structuredClone(needs);
+      docsFailed['docs-commands'].result = result;
+      assert.match(runGate(docsFailed, event).stderr, /docs-commands=.*selected=true/);
+    }
+    const unrelatedDocs = structuredClone(needs);
+    unrelatedDocs.changes.outputs.docs_commands = 'false';
+    unrelatedDocs['docs-commands'].result = 'skipped';
+    assert.equal(runGate(unrelatedDocs, event).status, 0, runGate(unrelatedDocs, event).stderr);
     const wrappersRan = structuredClone(needs);
     wrappersRan['npm-wrappers'].result = 'success';
     assert.notEqual(runGate(wrappersRan, event).status, 0);
@@ -110,9 +120,19 @@ test('actual PR and merge-queue gate selections retain the fast roles and reject
   for (const event of ['pull_request', 'merge_group']) {
     const needs = diagnosticNeeds();
     needs.changes.outputs = { scope: 'full', rust: 'true', web: 'true', temporal_example: 'true', docs_commands: 'true', platform: 'true' };
-    for (const name of ['lint', 'npm-wrappers', 'dependency-policy', 'secret-scan', 'secret-shape', 'affected-tests']) needs[name].result = 'success';
+    for (const name of ['lint', 'npm-wrappers', 'dependency-policy', 'secret-scan', 'secret-shape', 'affected-tests', 'docs-commands']) needs[name].result = 'success';
     needs.test.result = 'skipped';
     assert.equal(runGate(needs, event).status, 0, runGate(needs, event).stderr);
     needs.test.result = 'success'; assert.notEqual(runGate(needs, event).status, 0);
   }
+});
+
+test('workflow forwards docs classification and runs the standalone job when selected', () => {
+  const ci = workflow();
+  assert.ok(jobBlock(ci, 'changes').includes("docs_commands: ${{ steps.platform.outputs.docs_commands }}"));
+  assert.match(jobBlock(ci, 'changes'), /sed -n -e '\/\^platform=\/p' -e '\/\^docs_commands=\/p'/);
+  assert.equal(
+    jobBlock(ci, 'docs-commands').match(/^    if: (.*)$/m)?.[1],
+    "${{ inputs.validation_scope != 'windows-native-diagnostics' && needs.changes.outputs.docs_commands == 'true' }}",
+  );
 });

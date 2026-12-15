@@ -37,66 +37,33 @@ Phantom Secrets is the credential layer in the [AshlrAI open-source ecosystem](h
 
 ## Quick start
 
-Five steps. Phantom itself never prints a secret value in these steps; step 5 runs your own app, so what it logs is up to that app.
-
-### Get started
-
-1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-11-24, the public Homebrew tap still serves v0.7.9, which lacks `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
-2. **Protect your `.env`.** In your project folder, run `phantom init`. You should see `Found N secret(s) to protect:` followed by one line per key name. Each value moves into the local vault, and `.env` keeps a `phm_` placeholder in its place. No `.env` yet? Run `phantom init --empty`.
-3. **Check the result.** Run `phantom list`, which prints secret names only. Then run `phantom agent doctor`, which rates the repo from `unsafe` to `compliance-ready`.
-4. **Connect your AI client.** Run `phantom setup --client claude`. Use `cursor`, `windsurf`, `codex`, or `gemini` for other clients. Restart the client, then ask it to call `phantom_status` and `phantom_list_secrets`. Do not ask it to reveal values.
-5. **Run your app through the proxy.** Run `phantom exec -- npm start`, or any other command. Phantom starts a proxy on `127.0.0.1` and adds a vault value only to the auth header of a matched route.
-
-### Everyday commands
+Download the [v0.8.11 archive and its checksum](#exact-v0811-github-assets) for
+your platform. Verify the checksum and put both executables on your `PATH`.
 
 ```bash
-phantom init
+phantom --version
+phantom-mcp --version
+```
+
+Try the basics from a new, empty project with an available OS credential
+store. If the store is unavailable, follow the
+[encrypted file vault setup](docs/getting-started.md#first-run).
+
+```bash
+phantom init --empty
 phantom status --json
 phantom list --json
-phantom agent doctor --json
-phantom setup --client claude
-phantom setup --client cursor
-phantom setup --client codex
 phantom check
-phantom check --log agent-transcript.jsonl --json
-phantom why OPENAI_API_KEY --json
 ```
 
-`phantom check --log` reads one agent transcript or log and reports the file, the line, and the credential shape. It does not print the secret. The same scan is the MCP tool `phantom_check` with `log_path`.
+`phantom list --json` shows the empty vault's inventory. `phantom check`
+reports whether the project contains unprotected entries.
 
-`phantom status --json`, `phantom list --json`, and `phantom why OPENAI_API_KEY --json` are value-free. `phantom setup` writes that client's MCP config. Install both verified `v0.8.11` binaries first. As of 2026-11-24, the public Homebrew tap still serves `v0.7.9`, which does not support `phantom agent doctor --json`. Version `0.8.11` has no network package-runner fallback and fails closed when neither local runtime is executable.
-
-Machine-readable docs for agents:
-
-- [docs/llms.txt](docs/llms.txt)
-- [docs/llms-full.txt](docs/llms-full.txt)
-- [https://phm.dev/llms.txt](https://phm.dev/llms.txt)
-- [https://phm.dev/llms-full.txt](https://phm.dev/llms-full.txt)
-
-### MCP config
-
-Claude Code writes project `.mcp.json`. Cursor writes `~/.cursor/mcp.json`. Both use this shape. `phantom setup` fills `command` with the absolute path it found. This copy uses `phantom` on `PATH`:
-
-```json
-{
-  "mcpServers": {
-    "phantom": {
-      "command": "phantom",
-      "args": ["mcp", "serve"]
-    }
-  }
-}
-```
-
-Codex writes `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.phantom]
-command = "phantom"
-args = ["mcp", "serve"]
-```
-
-Restart the client, then ask it to call `phantom_status` and `phantom_list_secrets`. Do not ask it to reveal values.
+To protect an existing `.env`, follow [Protecting your secrets](docs/getting-started.md#phantom-init).
+To connect your coding client, follow [MCP setup](#mcp-integration-claude-code-cursor-windsurf-codex-gemini-cli).
+To run your own app with a supported proxy route, see [Running commands with Phantom](docs/exec.md).
+For a credential-free walkthrough with the installed binaries, see the
+[CLI and MCP smoke example](examples/agent-first-five-minutes/README.md).
 
 ![Terminal demo: phantom init replaces .env values with phm_ placeholders and phantom list shows names only](docs/assets/phantom-secrets-demo.gif)
 
@@ -806,7 +773,7 @@ Each tool installs and runs on its own:
 Coding agents make most changes here, through the same pull requests and CI as any contributor.
 
 - [AGENTS.md](AGENTS.md) holds the rules agents follow: autonomy, the security floor, and how to use Phantom itself. [CLAUDE.md](CLAUDE.md) lists the build, test, lint, and format commands.
-- Changes must pass `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --all-targets --locked --no-fail-fast`. Pull request CI (the required `CI Gate`) runs format, Clippy, dependency policy, and secret scans, plus the npm wrapper tests when a change touches paths outside docs and the web app; it does not run the Rust test suite. Run the Rust tests and the docs drift checks listed under [Contributing](#contributing) locally before you open a pull request; [Contribute with an agent](CONTRIBUTING.md#contribute-with-an-agent) is the full path from a fork to a merged pull request.
+- Pull request CI runs affected Rust tests when Rust validation applies and checks documented CLI commands when their source files change. It does not run the Rust test suite across the full workspace on every change. See [Contribute with an agent](CONTRIBUTING.md#contribute-with-an-agent) for local checks and the fork workflow.
 - Agents working here never need a vault value. They use the value-free commands (`phantom status --json`, `phantom why OPENAI_API_KEY --json`). MCP tools that write state are off by default and need approval from a trusted terminal outside the agent.
 - Maintainer roles and decision authority are in [GOVERNANCE.md](GOVERNANCE.md).
 
@@ -839,8 +806,8 @@ The shortest path from a fork to a merged pull request, for a person or a
 coding agent, is
 [Contribute with an agent](CONTRIBUTING.md#contribute-with-an-agent).
 
-Documentation drift checks. Pull request CI does not run them, so run them
-locally after editing docs:
+Run these drift checks locally after editing docs. Pull request CI runs the
+CLI command check when the changed files match its scope.
 
 ```bash
 node --test scripts/release/readme-mcp-catalog.test.mjs   # MCP names vs Rust registrations

@@ -37,13 +37,27 @@ describe("suites", () => {
         assert.deepEqual(suites([], "merge_group").rust, true);
     });
 
-    test("docs-only PR selects no suite", () => {
+    test("docs-only PR selects the docs command check without the other suites", () => {
         const s = suites(["docs/guide.md", "README.md", "LICENSE"], PR);
         assert.equal(s.rust, false);
         assert.equal(s.web, false);
         assert.equal(s.temporal_example, false);
         // README.md and docs/*.md feed the docs-command check.
         assert.equal(s.docs_commands, true);
+    });
+
+    test("each command source selects the docs check on its own", () => {
+        for (const path of [
+            "README.md", "AGENTS.md", "CLAUDE.md", "INTEGRATION.md",
+            "mcp-registry/README.md", "llms.txt", "docs/llms.txt",
+            "docs/llms-full.txt", "docs/guide.md", "apps/web/src/app/page.tsx",
+            "apps/web/public/llms.txt", "apps/web/public/llms-full.txt",
+        ]) {
+            assert.equal(suites([path], PR).docs_commands, true, path);
+        }
+        for (const path of ["CONTRIBUTING.md", "docs/internal/notes.md", "apps/web/public/robots.txt"]) {
+            assert.equal(suites([path], PR).docs_commands, false, path);
+        }
     });
 
     test("web-only diff selects web but not rust", () => {

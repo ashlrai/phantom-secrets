@@ -33,10 +33,10 @@ to merged pull request. In short:
   for only the crates your branch touches plus their dependents. It narrows
   only when every changed file is Rust source under a crate's `src/`; a doc,
   script, manifest, or `tests/` change checks the whole workspace.
-- Before opening the pull request, run the full test, format check, and Clippy
-  gate above. Pull request CI does not run the Rust test
-  suite or the docs drift checks, so your local run is the evidence reviewers
-  see; record the exact commands in the
+- Before opening the pull request, run the verification commands above.
+  Pull request CI runs affected Rust tests and checks CLI examples when their
+  source files change. It does not run the Rust test suite across the whole
+  workspace on every change. Record the exact local commands in the
   [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
 - After editing docs, run the drift checks:
 
