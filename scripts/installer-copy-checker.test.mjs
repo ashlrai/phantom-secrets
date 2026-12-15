@@ -32,11 +32,19 @@ test('platform installer check enforces byte parity outside reviewed release dif
   assert.ifError(accepted.error);
   assert.equal(accepted.status, 0, accepted.stderr);
 
-  writeFileSync(join(sandbox, 'apps/web/public/install.sh'), Buffer.concat([web, Buffer.from('# unreviewed\n')]));
-  const divergent = run();
-  assert.ifError(divergent.error);
-  assert.notEqual(divergent.status, 0);
-  assert.match(divergent.stderr, /diverge outside the reviewed differences/);
+  const replacedByte = Buffer.from(web);
+  replacedByte[0] ^= 1;
+  for (const [change, modifiedWeb] of [
+    ['appended line', Buffer.concat([web, Buffer.from('# unreviewed\n')])],
+    ['same-length byte replacement', replacedByte],
+    ['truncated final byte', web.subarray(0, -1)],
+  ]) {
+    writeFileSync(join(sandbox, 'apps/web/public/install.sh'), modifiedWeb);
+    const divergent = run();
+    assert.ifError(divergent.error);
+    assert.notEqual(divergent.status, 0, change);
+    assert.match(divergent.stderr, /diverge outside the reviewed differences/, change);
+  }
 
   // Both suffixes decode as the same replacement character in UTF-8. The
   // standalone gate must still distinguish the bytes, as requested by #800.
@@ -49,8 +57,7 @@ test('platform installer check enforces byte parity outside reviewed release dif
   assert.match(invalidBytes.stderr, /diverge outside the reviewed differences/);
 });
 
-// Current bytes match, but the source-owned candidate region must still be
-// present exactly once as a complete line on each actual default path.
+// Each installer must contain its reviewed tag exactly once on a complete line.
 const variedWeb = Buffer.from(web.toString().replace('CANDIDATE_TAG="v0.8.11"', 'CANDIDATE_TAG="v0.7.9"'));
 test('a varied tag is refused until that exact source-owned region is reviewed', async () => {
   assert.throws(() => assertInstallerCopyParity(repository, variedWeb), /exactly once|diverge outside/);
