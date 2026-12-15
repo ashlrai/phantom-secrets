@@ -8,7 +8,7 @@ use crate::Cli;
 /// Print a shell-completion script for `shell` to stdout.
 ///
 /// The generated script is meant to be sourced from the user's shell rc.
-/// See the README's "Shell completion" section for the recommended
+/// See the "Shell completion" section in INTEGRATION.md for the recommended
 /// per-shell paths.
 pub fn run(shell: Shell) -> anyhow::Result<()> {
     let mut cmd = Cli::command();

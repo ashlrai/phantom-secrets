@@ -35,6 +35,61 @@ commissioning, or provider activation.
   fail-closed; it cannot construct a grant, activate anything, or reveal a
   credential.
 
+## Shell completion
+
+Use `phantom completion --help` to list the supported shells.
+`phantom completion <shell>` prints the completion script to standard output.
+Choose your shell below. In a new session, type `phantom` followed by a
+space, then press Tab.
+
+### Bash
+
+Add this line to `~/.bashrc`. If you use a login shell, make sure its profile
+loads `~/.bashrc`.
+
+```bash
+eval "$(phantom completion bash)"
+```
+
+### Zsh
+
+Add this line to `~/.zshrc` after `compinit`. If your config doesn't initialize
+completion yet, add `autoload -Uz compinit && compinit` first.
+
+```zsh
+source <(phantom completion zsh)
+```
+
+### Fish
+
+Run these commands in Fish. If you set `XDG_CONFIG_HOME`, use that directory
+in place of `~/.config`.
+
+```fish
+mkdir -p ~/.config/fish/completions
+phantom completion fish > ~/.config/fish/completions/phantom.fish
+```
+
+### PowerShell
+
+Add this line to your PowerShell profile, whose path is in `$PROFILE`.
+Create the profile file and its parent directory if needed.
+
+```powershell
+phantom completion powershell | Out-String | Invoke-Expression
+```
+
+### Elvish
+
+Add this line to `rc.elv`, creating the file and its parent directory if
+needed. The default is `~/.config/elvish/rc.elv` on Unix and
+`%AppData%\elvish\rc.elv` on Windows. If you set `XDG_CONFIG_HOME`, use
+`$XDG_CONFIG_HOME/elvish/rc.elv`. [Elvish startup file lookup](https://elv.sh/ref/command.html#rc-file)
+
+```elvish
+eval (phantom completion elvish | slurp)
+```
+
 ## The delegation model (opt-in)
 
 1. **Human, in a trusted terminal**: `phantom init` stores detected secret
