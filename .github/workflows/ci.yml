@@ -387,6 +387,7 @@ jobs:
           scripts/installer-staging-success.test.mjs
           scripts/installer-staging-tmpdir-spaces.test.mjs
           scripts/installer-staging-unicode-parent.test.mjs
+          scripts/installer-temp-parent-spaces-offline.test.mjs
           scripts/installer-staging-uniqueness.test.mjs
           scripts/installer-temp-environment.test.mjs
           scripts/installer-temporary-paths.test.mjs
