@@ -16,6 +16,7 @@ const navigation = [
   { label: "Enterprise", href: "/enterprise" },
   { label: "Security", href: "/security" },
   { label: "Docs", href: "/docs" },
+  { label: "Changelog", href: "/changelog" },
 ] as const;
 
 const navLinkClass =

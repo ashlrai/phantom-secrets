@@ -13,6 +13,7 @@ const pages = [
   { path: "/enterprise", file: "src/app/enterprise/page.tsx" },
   { path: "/government", file: "src/app/government/page.tsx" },
   { path: "/security", file: "src/app/security/page.tsx" },
+  { path: "/changelog", file: "src/app/changelog/page.tsx" },
 ] as const;
 
 // Generate XML at build time, where Git is available, not in a serverless request.

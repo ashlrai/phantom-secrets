@@ -318,3 +318,7 @@ or entitlement.
 - Claude Code guide: https://github.com/ashlrai/phantom-secrets/blob/main/docs/claude-code.md
 - Security model: https://github.com/ashlrai/phantom-secrets/blob/main/SECURITY.md
 - Architecture: https://github.com/ashlrai/phantom-secrets/blob/main/docs/architecture.md
+
+Install (plain text, always current): https://phm.dev/install
+Install (JSON): https://phm.dev/install.json
+Changelog (Markdown): https://phm.dev/changelog.md
