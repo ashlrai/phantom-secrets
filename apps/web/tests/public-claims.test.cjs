@@ -141,7 +141,7 @@ test("rendered public homepage has unique IDs across the whole document", async 
       if (specifier === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       if (specifier === "next/image") return { __esModule: true, default: ({ priority, ...props }) => React.createElement("img", props) };
       if (specifier === "@/lib/posthog") return { capturePostHog: async () => {} };
-      if (specifier.endsWith("workbench-release-contract.mjs")) return contract;
+      if (specifier === "@/lib/workbench-release") return { getWorkbenchRelease: async () => null, WORKBENCH_INSTALL: contract.WORKBENCH_INSTALL };
       if (specifier.endsWith(".css")) return {};
       if (specifier.startsWith("@/") || specifier.startsWith(".")) {
         const base = specifier.startsWith("@/")
@@ -160,7 +160,7 @@ test("rendered public homepage has unique IDs across the whole document", async 
 
   const Home = load(path.join(webDir, "src/app/page.tsx")).default;
   const Layout = load(path.join(webDir, "src/app/layout.tsx")).default;
-  const dom = new JSDOM(renderToStaticMarkup(React.createElement(Layout, null, React.createElement(Home))));
+  const dom = new JSDOM(renderToStaticMarkup(React.createElement(Layout, null, await Home())));
   try {
     const document = dom.window.document;
     assert.ok(document.querySelector("#main-content"));
@@ -1256,7 +1256,8 @@ test("enterprise claims remain explicitly unavailable or contractual", () => {
   assert.doesNotMatch(allClaims, /guaranteed uptime|uptime SLA/i);
   assert.match(claims["public/llms.txt"], /contractual SLA[^\n]*not shipped/i);
   assert.match(claims["public/llms.txt"], /written agreement with Ashlr AI/i);
-  assert.match(allClaims, /fixed-membership pilots/i);
+  assert.match(allClaims, /fixed-membership evaluations/i);
+  assert.match(claims["public/llms.txt"], /fixed membership and must never be used as an offboarding control/i);
 });
 
 test("organization pages preserve written-scope and certification boundaries", () => {
@@ -1543,7 +1544,7 @@ test("public page same-page fragment links resolve in the rendered page", async 
       if (specifier === "next/navigation") {
         return { usePathname: () => pathname, notFound: () => { throw new Error("Not found"); } };
       }
-      if (specifier === "@/lib/workbench-release") return { WORKBENCH_RELEASE: release };
+      if (specifier === "@/lib/workbench-release") return { getWorkbenchRelease: async () => release, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };
       if (specifier.startsWith("@/") || specifier.startsWith(".")) {
         const base = specifier.startsWith("@/")
           ? path.join(webDir, "src", specifier.slice(2))
@@ -1574,7 +1575,7 @@ test("public page same-page fragment links resolve in the rendered page", async 
 
   for (const [pathname, file, slug] of pages) {
     const Page = loadPageModule(file, pathname).default;
-    const element = slug ? await Page({ params: Promise.resolve({ slug }) }) : React.createElement(Page);
+    const element = slug ? await Page({ params: Promise.resolve({ slug }) }) : pathname === "/" ? await Page() : React.createElement(Page);
     const document = new JSDOM(renderToStaticMarkup(element), { url: `https://phm.dev${pathname}` }).window.document;
     let checked = 0;
     for (const link of document.querySelectorAll("a[href]")) {

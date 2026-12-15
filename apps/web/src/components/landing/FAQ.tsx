@@ -107,7 +107,7 @@ export const QUESTIONS: { q: string; schemaAnswer: string; a: React.ReactNode }[
     a: (
       <>
         The repository includes Pro-gated team-vault source with envelope
-        encryption for fixed-membership pilots. Each member has their own
+        encryption for fixed-membership evaluations. Each member has their own
         keypair; the vault is encrypted to every member&apos;s public key, and the
         service path accepts ciphertext. Hosted availability still requires a
         commissioned Phantom Cloud deployment. Member removal and automatic

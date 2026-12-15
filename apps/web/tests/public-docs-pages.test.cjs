@@ -144,7 +144,7 @@ test("every public documentation page renders a nonempty primary heading", async
     "@/components/landing/AgentQuickstart": { AgentQuickstart: empty },
     "@/components/landing/SecretUseCases": { SecretUseCases: empty },
     "@/components/docs/AskDocumentation": { AskDocumentation: empty },
-    "@/lib/workbench-release": { WORKBENCH_RELEASE: null },
+    "@/lib/workbench-release": { getWorkbenchRelease: async () => null, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" },
     "@/lib/public-release": { PUBLIC_RELEASE_TAG: "test" },
   });
   const renderer = loadComponent("src/components/docs/MarkdownDocument.tsx", {
@@ -160,7 +160,7 @@ test("every public documentation page renders a nonempty primary heading", async
     "@/lib/public-docs": docs,
   });
 
-  assertPrimaryHeading(new JSDOM(renderToStaticMarkup(React.createElement(hub.default))).window.document, "/docs");
+  assertPrimaryHeading(new JSDOM(renderToStaticMarkup(await hub.default())).window.document, "/docs");
   for (const { slug } of catalog) {
     const element = await page.default({ params: Promise.resolve({ slug }) });
     const document = new JSDOM(renderToStaticMarkup(element)).window.document;
@@ -348,7 +348,7 @@ registerPublicDocsLinkLabelTests(async () => {
       "next/link": Link,
       "@/lib/secret-use-cases": loadComponent("src/lib/secret-use-cases.ts", {}),
     }),
-    "@/lib/workbench-release": { WORKBENCH_RELEASE: null },
+    "@/lib/workbench-release": { getWorkbenchRelease: async () => null, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" },
     "@/lib/public-release": { PUBLIC_RELEASE_TAG: "test" },
   });
   const page = loadComponent("src/app/docs/[slug]/page.tsx", {
@@ -357,7 +357,7 @@ registerPublicDocsLinkLabelTests(async () => {
     "@/components/docs/MarkdownDocument": renderer,
     "@/lib/public-docs": docs,
   });
-  const pages = [{ path: "/docs", element: React.createElement(hub.default) }];
+  const pages = [{ path: "/docs", element: await hub.default() }];
   for (const { slug } of catalog) {
     pages.push({ path: `/docs/${slug}`, element: await page.default({ params: Promise.resolve({ slug }) }) });
   }
@@ -387,7 +387,7 @@ function localLinks(element) {
     .filter((href) => href.startsWith("/") && !href.startsWith("//"));
 }
 
-test("rendered documentation navigation points to existing local pages", () => {
+test("rendered documentation navigation points to existing local pages", async () => {
   const empty = () => null;
   const Link = ({ href, children }) => React.createElement("a", { href }, children);
   const { default: DocsPage } = loadComponent("src/app/docs/page.tsx", {
@@ -398,13 +398,13 @@ test("rendered documentation navigation points to existing local pages", () => {
     "@/components/landing/AgentQuickstart": { AgentQuickstart: empty },
     "@/components/docs/AskDocumentation": { AskDocumentation: empty },
     "@/components/landing/SecretUseCases": { SecretUseCases: empty },
-    "@/lib/workbench-release": { WORKBENCH_RELEASE: null },
+    "@/lib/workbench-release": { getWorkbenchRelease: async () => null, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" },
     "@/lib/public-release": { PUBLIC_RELEASE_TAG: "test" },
   });
   const { MarkdownDocument } = loadComponent("src/components/docs/MarkdownDocument.tsx", {
     "@/lib/public-docs": loadDocs().docs,
   });
-  const hubLinks = localLinks(React.createElement(DocsPage));
+  const hubLinks = localLinks(await DocsPage());
   assert.ok(hubLinks.length > catalog.length, "the hub must expose its guide and resource links");
   for (const href of hubLinks) assert.ok(isLocalPage(href), `docs hub links to missing ${href}`);
 
@@ -425,7 +425,7 @@ test("local documentation route checks reject missing guides and accept URL frag
   assert.equal(isLocalPage("/not-a-local-page"), false);
 });
 
-test("documented same-origin links resolve to public routes or assets", () => {
+test("documented same-origin links resolve to public routes or assets", async () => {
   const docs = loadDocs().docs;
   const useCases = loadComponent("src/lib/secret-use-cases.ts", {});
   const sitemap = loadComponent("src/app/sitemap.ts", {
@@ -485,13 +485,13 @@ test("documented same-origin links resolve to public routes or assets", () => {
       "next/link": Link,
       "@/lib/secret-use-cases": useCases,
     }),
-    "@/lib/workbench-release": { WORKBENCH_RELEASE: null },
+    "@/lib/workbench-release": { getWorkbenchRelease: async () => null, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" },
     "@/lib/public-release": { PUBLIC_RELEASE_TAG: "test" },
   });
   const { MarkdownDocument } = loadComponent("src/components/docs/MarkdownDocument.tsx", {
     "@/lib/public-docs": docs,
   });
-  const pages = [{ source: "docs hub", path: "/docs", element: React.createElement(DocsPage) }];
+  const pages = [{ source: "docs hub", path: "/docs", element: await DocsPage() }];
   for (const { slug, file } of catalog) {
     pages.push({
       source: file,

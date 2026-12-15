@@ -35,6 +35,6 @@ An autonomous fleet additionally requires enrolled repositories, eligible resour
 
 ## Documentation evidence
 
-These public guides describe the 3.29.15 source snapshot reviewed on October 13, 2026. The site's release record identifies publication separately. They cannot report a particular user's installed version, account state or service readiness.
+These public guides describe the source snapshot reviewed on October 13, 2026. The site's release record identifies publication separately. They cannot report a particular user's installed version, account state or service readiness.
 
 [Upstream quickstart](https://github.com/ashlrai/phantom/blob/37900cb15b0b07f4f6e81b2eb7f1e99d02d13c05/docs/QUICKSTART.md) and [workbench guide](https://github.com/ashlrai/phantom/blob/37900cb15b0b07f4f6e81b2eb7f1e99d02d13c05/docs/VERSE.md) provide deeper details. Use the installed CLI's help for the exact command surface.

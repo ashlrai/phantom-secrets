@@ -103,7 +103,8 @@ test("landing calls to action have accessible names and destinations", async () 
     const localRequire = name => {
       if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       if (name === "next/image") return { __esModule: true, default: () => null };
-      if (name === "@/lib/workbench-release") return { WORKBENCH_RELEASE: workbenchRelease };
+      if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+      if (name === "@/lib/workbench-release") return { WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };
       if (name === "./BrandLogos") return { EXACT_ROUTE_ENTRIES: [] };
       if (name === "./CarouselPauseButton") return { CarouselPauseButton: () => null };
       if (name === "./SocialProof") return { SocialProof: () => null };
@@ -111,7 +112,7 @@ test("landing calls to action have accessible names and destinations", async () 
       return require(name);
     };
     new Function("exports", "require", output)(exports, localRequire);
-    return new JSDOM(renderToStaticMarkup(React.createElement(exports[exportName]))).window.document;
+    return new JSDOM(renderToStaticMarkup(React.createElement(exports[exportName], { release: workbenchRelease }))).window.document;
   }
 
   function assertActions(document, selector, expected) {
@@ -211,13 +212,12 @@ test("Secrets landing install links reach its quick-start section", () => {
 const decorativeImages = {
   "src/components/landing/Nav.tsx": { "/favicon.svg": 1 },
   "src/components/landing/SiteFooter.tsx": { "/favicon.svg": 1 },
-  "src/components/landing/WorkbenchHero.tsx": { "/favicon.svg": 1 },
   "src/components/landing/phantom-world-markup.json": {
-    "/phantom-world/provider-claude.svg": 1,
-    "/phantom-world/provider-codex.svg": 1,
-    "/phantom-world/provider-grok.svg": 1,
+    "/provider-orbit/claude.svg": 1,
+    "/provider-orbit/openai.svg": 1,
+    "/provider-orbit/grok.png": 1,
     "/phantom-world/devin-mark.svg": 1,
-    "/phantom-world/provider-local.svg": 1,
+    "/provider-orbit/ollama.png": 1,
     "/phantom-world/provider-vercel.svg": 1,
     "/phantom-world/provider-supabase.svg": 1,
     "/phantom-world/phantom-mark.svg": 4,
@@ -291,7 +291,7 @@ test("workbench introduction gives a local first step without implying fleet rea
   const hero = read("src/components/landing/WorkbenchHero.tsx");
 
   assert.match(hero, /Start by installing Phantom on your machine, then connect and configure your tools/);
-  assert.match(hero, /This page is an introduction; a fleet is ready only after local setup and permissions are in place/);
+  assert.match(hero, /A fleet is ready after local setup and permissions are in place/);
   assert.match(hero, /href="\/docs\/workbench-setup">\s*Install and set up Phantom/);
   assert.match(hero, /Illustrated engineering workflow, not live account status/);
 });
@@ -449,7 +449,7 @@ test("on-site docs hub and machine-readable discovery are indexed", () => {
   assert.match(docs, /\/llms\.txt/);
   assert.match(docs, /\/llms-full\.txt/);
   assert.doesNotMatch(docs, /cli-reference\.md/);
-  assert.match(docs, /Workbench \{WORKBENCH_RELEASE\?\.version/);
+  assert.match(docs, /Workbench \{release\?\.version/);
   assert.match(docs, /Phantom Secrets \{PUBLIC_RELEASE_TAG\}/);
   assert.match(
     read("src/components/landing/DocumentationGateway.tsx"),
@@ -629,7 +629,7 @@ test("guided agent choices render ordered next steps with native keyboard contro
   }).outputText;
   const exports = {};
   new Function("exports", "require", output)(exports, name =>
-    name === "./BrandLogos" ? { KEY_ENTRIES: [] } :
+    name === "./CopyButton" ? { CopyButton: ({ text }) => React.createElement("button", { type: "button" }, text) } :
       name === "next/link" ? { default: ({ children, ...props }) => React.createElement("a", props, children) } : require(name));
   const html = renderToStaticMarkup(React.createElement(exports.WorkbenchIntegrations));
   assert.match(html, /id="connect-agent"/);

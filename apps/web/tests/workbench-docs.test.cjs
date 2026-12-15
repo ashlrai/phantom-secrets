@@ -66,8 +66,8 @@ async function publicWorkbenchDestination(href) {
   }
   if (pathname === '/docs/manifest.json') {
     const release = JSON.parse(read('src/lib/workbench-release.json'));
-    const manifest = loadTs('src/app/docs/manifest.json/route.ts', { '@/lib/public-docs': docs, '@/lib/workbench-release': { WORKBENCH_RELEASE: release } });
-    return manifest.GET().status === 200;
+    const manifest = loadTs('src/app/docs/manifest.json/route.ts', { '@/lib/public-docs': docs, '@/lib/workbench-release': { WORKBENCH_RELEASE_EVIDENCE: release, getWorkbenchRelease: async () => release } });
+    return (await manifest.GET()).status === 200;
   }
   if (pathname === '/') return fs.existsSync(path.join(root, 'src/app/page.tsx'));
   if (pathname === '/workbench/llms.txt' || pathname === '/workbench/llms-full.txt') {
@@ -180,10 +180,11 @@ test('raw handlers return exact allowed Markdown and reject arbitrary files', as
 
 test('manifest preserves separate products and exact guide fetch targets', async () => {
   const release = JSON.parse(read('src/lib/workbench-release.json'));
-  const manifest = loadTs('src/app/docs/manifest.json/route.ts', { '@/lib/public-docs': docs, '@/lib/workbench-release': { WORKBENCH_RELEASE: release } });
-  const result = await manifest.GET().json();
+  const manifest = loadTs('src/app/docs/manifest.json/route.ts', { '@/lib/public-docs': docs, '@/lib/workbench-release': { WORKBENCH_RELEASE_EVIDENCE: release, getWorkbenchRelease: async () => release } });
+  const result = await (await manifest.GET()).json();
   assert.equal(result.schemaVersion, 1);
   assert.deepEqual(result.publishedWorkbenchRelease, release);
+  assert.deepEqual(result.currentWorkbenchRelease, release);
   assert.equal(result.documents.length, catalog.length);
   assert.equal(result.documents.filter(({ product }) => product === 'secrets').length, 13);
   for (const doc of result.documents) {

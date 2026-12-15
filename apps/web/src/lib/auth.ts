@@ -168,7 +168,7 @@ export function requirePro(_user: AuthUser): Response | null {
     {
       error: "feature_unavailable",
       message:
-        "This cloud capability is not commissioned. Contact Phantom to register pilot interest.",
+        "This cloud capability is not commissioned. Contact Phantom for availability.",
       interest_url:
         "mailto:mason@ashlr.ai?subject=Phantom%20Cloud%20pilot%20interest",
     },

@@ -14,10 +14,10 @@ test('published workbench record drives version, install links and SEO independe
   assert.equal(record.installCommand, `npm install -g @ashlr/phantom@${record.version}`);
   const hero = fs.readFileSync(path.join(root, 'src/components/landing/WorkbenchHero.tsx'), 'utf8');
   const schema = fs.readFileSync(path.join(root, 'src/components/landing/WorkbenchStructuredData.tsx'), 'utf8');
-  assert.match(hero, /WORKBENCH_RELEASE\.version/);
-  assert.match(hero, /WORKBENCH_RELEASE\.installCommand/);
-  assert.match(hero, /href=\{WORKBENCH_RELEASE\.macDownloadUrl\}/);
-  assert.match(schema, /softwareVersion: WORKBENCH_RELEASE\.version/);
+  assert.match(hero, /release\.version/);
+  assert.match(hero, /release\?\.installCommand/);
+  assert.match(hero, /href=\{release\.macDownloadUrl\}/);
+  assert.match(schema, /softwareVersion: release\.version/);
   assert.doesNotMatch(hero, /@ashlr\/phantom@\d+\.\d+\.\d+/);
   const secrets = fs.readFileSync(path.join(root, 'src/lib/public-release.ts'), 'utf8');
   // Secrets release facts are independent of the workbench record; only

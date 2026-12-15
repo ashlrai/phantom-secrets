@@ -2,7 +2,7 @@
 
 This guide helps security, platform, and engineering leaders evaluate Phantom
 without converting source-level capabilities into production claims. It starts
-with a bounded local pilot and produces evidence that can support a wider
+with a bounded local evaluation and produces evidence that can support a wider
 adoption decision.
 
 Phantom is MIT-licensed and local-first. An organization can evaluate and use
@@ -52,10 +52,10 @@ Do not treat the following as available enterprise controls:
   commissioned; and
 - the repository provides no regulatory certification or contractual SLA.
 
-An organization that requires any blocker above should keep the pilot local or
+An organization that requires any blocker above should keep the evaluation local or
 record the missing control as planned work. Do not compensate with an ambient
 credential, undocumented endpoint, manual database edit, or a promise in the
-pilot report.
+evaluation report.
 
 Do not describe a requested missing control as a licensable edition. The current
 commercial path is written-scope services around the MIT core, not a generally
@@ -63,13 +63,13 @@ available proprietary Enterprise or Government product. Scope, fees,
 deliverables, support commitments, and acceptance criteria exist only in an
 executed agreement.
 
-## Phase 0: approve a bounded pilot
+## Phase 0: approve a bounded evaluation
 
 Choose one non-production repository and one reversible task. Do not begin with
 release credentials, production databases, payment movement, infrastructure
 administration, customer data, or an autonomous deployment.
 
-Complete the [pilot acceptance template](../examples/agent-delegation/PILOT_ACCEPTANCE.md)
+Complete the [evaluation acceptance template](../examples/agent-delegation/PILOT_ACCEPTANCE.md)
 before initialization. Name:
 
 - the repository and owners;
@@ -82,14 +82,14 @@ before initialization. Name:
 - rollback and incident owners; and
 - measurable acceptance criteria.
 
-Recommended first-pilot outcomes are setup time, critical readiness findings,
+Recommended first evaluation outcomes are setup time, critical readiness findings,
 unprotected-secret detection, credential-value exposure incidents, focused test
 completion, and reviewer acceptance. Do not substitute modeled savings or a
-demo for measured pilot evidence.
+demo for measured evaluation evidence.
 
 ## Phase 1: establish the local boundary
 
-Each pilot participant follows the
+Each evaluation participant follows the
 [safe delegation quickstart](delegation-quickstart.md). Capture:
 
 ```bash
@@ -123,8 +123,8 @@ task brief per delegation. Keep client-specific setup in the existing guides:
 - [Cursor](cursor.md)
 - [Windsurf](windsurf.md)
 
-For Copilot, use repository instructions and the supported VS Code MCP
-configuration. Phantom does not currently ship a Copilot setup writer.
+For Coevaluation, use repository instructions and the supported VS Code MCP
+configuration. Phantom does not currently ship a Coevaluation setup writer.
 
 Require a fresh approval for every cloud/team write, deployment-platform sync,
 credential rotation, secret removal, provider consent flow, workspace apply,
@@ -168,11 +168,11 @@ service deployment, configuration, and user acceptance as separate gates.
 ## Phase 5: assemble an evidence packet
 
 Use the [security and audit index](audit-index.md) rather than copying security
-claims into a static questionnaire. A pilot evidence packet should include:
+claims into a static questionnaire. A evaluation evidence packet should include:
 
 1. repository, branch, full source SHA, installed Phantom version, platform,
    and AI client;
-2. pilot scope, owners, approvals, and exclusions;
+2. evaluation scope, owners, approvals, and exclusions;
 3. readiness and secret-check outputs with sensitive metadata handled under
    policy;
 4. test commands, results, ignored checks, and failures;
@@ -187,12 +187,12 @@ external timestamp, or provide an independently signed execution receipt.
 
 ## Enterprise decision record
 
-At the end of the pilot, choose one explicit state:
+At the end of the evaluation, choose one explicit state:
 
 - **Stop:** acceptance criteria failed or the risk owner rejects the boundary.
 - **Extend locally:** continue open-source use on named repositories and
   clients, without hosted/team activation.
-- **Expand the pilot:** add a bounded repository, client, or test provider with
+- **Expand the evaluation:** add a bounded repository, client, or test provider with
   new acceptance criteria.
 - **Evaluate hosted/team use:** begin service, plan, identity, recovery, and
   contractual diligence with Ashlr AI.

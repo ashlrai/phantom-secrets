@@ -17,7 +17,8 @@ Website: https://phm.dev
 GitHub: https://github.com/ashlrai/phantom
 Package: https://www.npmjs.com/package/@ashlr/phantom
 CLI: `phm`; the `ashlr` alias remains compatible.
-Published release metadata and installation instructions: https://phm.dev
+Current published version and pinned install command (`currentWorkbenchRelease`): https://phm.dev/docs/manifest.json
+MCP gateway setup for Claude Code, Cursor and Codex: https://phm.dev/#mcp
 
 Your installed tools, account setup and permissions determine what can run.
 Workbench release facts and Secrets release facts are separate. Refer to the
@@ -353,9 +354,9 @@ After exact trusted-terminal confirmation, copy a secret to another phantom-init
 Options: --rename <newname>
 
 ### phantom team list / create / members / invite / key-publish / vault-push / vault-pull
-Multi-developer fixed-membership shared-vault commands for a planned Pro pilot. Current vault access is member-wide: every team member can read and write the shared vault, and roles do not provide per-vault access control. CLI `list` and `members` are authenticated provider reads requiring attached stdin/stdout/stderr and an exact typed challenge before bearer/network access. CLI team mutations require the same terminal ceremony before provider access. MCP team reads and mutations instead require both `confirm: true` and an out-of-band `approval_token`. The authenticated creator becomes owner; invitations may assign only `member` or `admin`, and invitation management is owner/admin-gated. `key-publish` registers this device's X25519 public key with the team — pubkey only, the private key stays in the OS keychain. `vault-push` wraps the project's secrets with a fresh symmetric key per recipient (X25519 + ChaCha20-Poly1305) and uploads ciphertext only; `vault-pull` is the corresponding download/decrypt.
+Multi-developer fixed-membership shared-vault commands for a planned Pro feature. Current vault access is member-wide: every team member can read and write the shared vault, and roles do not provide per-vault access control. CLI `list` and `members` are authenticated provider reads requiring attached stdin/stdout/stderr and an exact typed challenge before bearer/network access. CLI team mutations require the same terminal ceremony before provider access. MCP team reads and mutations instead require both `confirm: true` and an out-of-band `approval_token`. The authenticated creator becomes owner; invitations may assign only `member` or `admin`, and invitation management is owner/admin-gated. `key-publish` registers this device's X25519 public key with the team — pubkey only, the private key stays in the OS keychain. `vault-push` wraps the project's secrets with a fresh symmetric key per recipient (X25519 + ChaCha20-Poly1305) and uploads ciphertext only; `vault-pull` is the corresponding download/decrypt.
 
-Team member removal and automatic vault-key rotation are not shipped. Use fixed-membership pilots; do not treat team vaults as an offboarding control. Pro is a planned hosted plan, not a generally purchasable or commissioned entitlement evidenced by this repository.
+Team member removal and automatic vault-key rotation are not shipped. Team vaults are limited to fixed membership and must never be used as an offboarding control. Pro is a planned hosted plan, not a generally purchasable or commissioned entitlement evidenced by this repository.
 
 ### phantom open [target]
 Open one closed-catalog Phantom destination only after an exact trusted-terminal
@@ -507,7 +508,7 @@ phantom_apply_expiry_policy
   injected into or cached by a running process.
   Params: also_promote_rotated (bool, default true), confirm (bool, must be true), approval_token (string)
 
-### Team tools (planned Pro pilot, multi-developer fixed-membership shared vaults)
+### Team tools (planned Pro feature, multi-developer fixed-membership shared vaults)
 
 These tools require a separately commissioned Phantom Cloud deployment and
 account entitlement. The public Phantom Cloud/Pro service was not commissioned
@@ -548,7 +549,7 @@ phantom_team_vault_pull
   Use this (not phantom_cloud_pull) when secrets were shared by a teammate via phantom_team_vault_push.
   Params: team_id, confirm (bool, must be true), approval_token (string). Overwrites local secrets.
 
-Team member removal and automatic vault-key rotation are not shipped. Use fixed-membership pilots; do not treat team vaults as an offboarding control.
+Team member removal and automatic vault-key rotation are not shipped. Team vaults are limited to fixed membership and must never be used as an offboarding control.
 
 ### MCP setup by IDE
 
@@ -796,7 +797,7 @@ Current offerings:
   may be contracted separately. No authorization, certification, contract
   vehicle, procurement schedule, hosted service, or SLA is represented.
 
-A Pro hosted pilot remains roadmap direction only. It is not a current public
+Hosted Pro remains on the roadmap. It is not a current public
 offering, has no commissioned self-serve checkout, and has no published price
 or entitlement.
 

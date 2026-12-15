@@ -14,7 +14,8 @@ Machine-readable catalog and publication record: https://phm.dev/docs/manifest.j
 - GitHub: https://github.com/ashlrai/phantom
 - Package: https://www.npmjs.com/package/@ashlr/phantom
 - CLI: `phm`; the `ashlr` alias remains compatible.
-- Published release metadata and installation instructions: https://phm.dev
+- Current published version and pinned install command (`currentWorkbenchRelease`): https://phm.dev/docs/manifest.json
+- MCP gateway setup for Claude Code, Cursor and Codex: https://phm.dev/#mcp
 - Full reference (for ingestion): https://phm.dev/llms-full.txt
 
 Your installed tools, account setup and permissions determine what can run.
@@ -46,6 +47,9 @@ Phantom and Phantom Secrets are two of the open-source tools from Ashlr (https:/
 - Ashlr MD (https://md.ashlr.ai): a Markdown app with an MCP server.
 - Ashlr Stack (`stack`, https://stack.ashlr.ai): provisions services and stores their keys in Phantom Secrets.
 - ashlr-plugin (https://plugin.ashlr.ai/): token-efficiency tools for Claude Code and Codex.
+- WebFetch (https://getwebfetch.com): license-aware image discovery. Source: https://github.com/ashlrai/webfetch
+- Core Efficiency (https://github.com/ashlrai/ashlr-core-efficiency): context compression and budgeting.
+- Binshield (https://github.com/ashlrai/binshield): inspect package install scripts and binaries.
 
 Coding agents make most changes to these repos through normal pull requests and CI. In Phantom Secrets they follow https://github.com/ashlrai/phantom-secrets/blob/main/AGENTS.md and use only value-free commands, so they never need a vault value.
 
@@ -168,7 +172,7 @@ demotes expired entries to `VaultMode::ReadOnly`; vault retrieval and
 a verified lifecycle promotion restores access. Already injected or cached
 values are not recalled.
 
-Teams (multi-developer fixed-membership shared vaults — planned Pro pilot):
+Teams (multi-developer fixed-membership shared vaults — planned Pro feature):
 - Current vault access is member-wide: every team member can read and write the shared vault; roles do not provide per-vault access control.
 - `phantom_team_list` — authenticated provider read; `confirm`, `approval_token`
 - `phantom_team_members` — authenticated provider read; `team_id`, `confirm`, `approval_token`
@@ -178,7 +182,7 @@ Teams (multi-developer fixed-membership shared vaults — planned Pro pilot):
   `admin`), `confirm`, `approval_token`; invitation management is owner/admin-gated
 - `phantom_team_vault_push`, `phantom_team_vault_pull` — each takes `team_id`, `confirm`, `approval_token`. Push wraps a fresh symmetric key per recipient (X25519 + ChaCha20-Poly1305). Server only stores ciphertext.
 
-Team member removal and automatic vault-key rotation are not shipped. Use fixed-membership pilots; do not treat team vaults as an offboarding control. Pro is a planned hosted plan, not a generally purchasable or commissioned entitlement evidenced by this repository.
+Team member removal and automatic vault-key rotation are not shipped. Team vaults are limited to fixed membership and must never be used as an offboarding control. Pro is a planned hosted plan, not a generally purchasable or commissioned entitlement evidenced by this repository.
 
 ## CLI surface
 
@@ -224,7 +228,7 @@ Opt-in audit log:
 ## Dashboard
 
 [`phm.dev/dashboard`](https://phm.dev/dashboard) — source-backed browser design
-for local/pilot access state and available cloud-backed project metadata after
+for access state and available cloud-backed project metadata after
 a hosted deployment and account entitlement are independently commissioned.
 The public hosted service and billing are not currently commissioned for
 authenticated use; the dashboard does not start checkout or collect payment.
@@ -245,7 +249,7 @@ Detection and runtime injection are different capabilities. Database connection 
 
 ## Retained filesystem and evidence boundary
 
-- Governed project/config writers retain the acquisition-time directory,
+- Governed project/config writers retain the directory captured when the operation begins,
   reject outside-root and symlink/reparse traversal, require regular single-link
   sensitive files, and compare exact identity plus bytes. Rename-decoy tests
   verify that a swapped ambient path is not the in-progress effect target.
@@ -304,7 +308,7 @@ Detection and runtime injection are different capabilities. Database connection 
   may be contracted separately. No authorization, certification, contract
   vehicle, procurement schedule, hosted service, or SLA is represented.
 
-A Pro hosted pilot remains roadmap direction only. It is not a current public
+Hosted Pro remains on the roadmap. It is not a current public
 offering, has no commissioned self-serve checkout, and has no published price
 or entitlement.
 

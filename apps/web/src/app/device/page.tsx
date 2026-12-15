@@ -35,7 +35,7 @@ export default function DevicePage() {
             href="mailto:mason@ashlr.ai?subject=Phantom%20Cloud%20pilot%20interest"
             className="mt-6 inline-flex min-h-[44px] items-center rounded-lg border border-[#2a2a3c] px-4 py-2 text-sm font-semibold text-[#f5f5f7] no-underline transition-colors hover:border-blue-b focus-visible:outline-2 focus-visible:outline-blue-b"
           >
-            Request pilot access
+            Ask about availability
           </a>
         </section>
         <Link href="/" className="mt-6 flex min-h-[44px] items-center justify-center text-sm text-t2 hover:text-t1 no-underline focus-visible:outline-2 focus-visible:outline-blue-b">
