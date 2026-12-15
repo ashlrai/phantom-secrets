@@ -3,13 +3,13 @@
   "product": "workbench",
   "repository": "ashlrai/phantom",
   "packageName": "@ashlr/phantom",
-  "version": "3.30.132",
-  "sourceSha": "4c2ce9ce5a41bd978cfacefdd78055e36a8ae85c",
-  "publishedAt": "2026-12-08T22:40:50.000Z",
-  "observedAt": "2026-12-08T23:39:33.000Z",
-  "releaseUrl": "https://github.com/ashlrai/phantom/releases/tag/v3.30.132",
-  "registryUrl": "https://www.npmjs.com/package/@ashlr/phantom/v/3.30.132",
-  "installCommand": "npm install -g @ashlr/phantom@3.30.132",
-  "macDownloadUrl": "https://github.com/ashlrai/phantom/releases/download/v3.30.132/Phantom_3.30.132_aarch64.app.tar.gz",
-  "factsDigest": "48a420a5520931fd4bdabd99b67b36b27a5249879b0e39e34dbbc274aa666de2"
+  "version": "4.0.0",
+  "sourceSha": "ab8a926c9ff7c604847e8c1f3554c339513dfe5d",
+  "publishedAt": "2026-12-14T06:15:04.000Z",
+  "observedAt": "2026-12-15T00:10:12.900Z",
+  "releaseUrl": "https://github.com/ashlrai/phantom/releases/tag/v4.0.0",
+  "registryUrl": "https://www.npmjs.com/package/@ashlr/phantom/v/4.0.0",
+  "installCommand": "npm install -g @ashlr/phantom@4.0.0",
+  "macDownloadUrl": "https://github.com/ashlrai/phantom/releases/download/v4.0.0/Phantom_4.0.0_aarch64.app.tar.gz",
+  "factsDigest": "fcb398fedbf790dad3b378ba3cc75d911b972379d5dc590bb6685be333b71381"
 }
