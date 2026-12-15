@@ -4,6 +4,7 @@
 //!   llms.txt, docs/llms.txt and docs/llms-full.txt, and top-level docs/*.md:
 //!   `phantom ...` lines inside fenced code blocks.
 //! - docs/llms-full.txt: audit command synopses in the CLI reference.
+//! - INTEGRATION.md: shell completion examples are run against the CLI.
 //! - Web app sources (apps/web/src/**/*.ts, *.tsx) and the published
 //!   apps/web/public/llms*.txt: every inline `phantom <command> ...` command,
 //!   cut at the first quote, backtick, `<`, `{`, `|`, `;` or `)`.
@@ -298,6 +299,62 @@ fn documented_phantom_commands_match_cli_help() {
         web_checked >= 20,
         "only {web_checked} flags checked in web sources; scan is broken"
     );
+}
+
+#[test]
+fn documented_completion_targets_generate_scripts() {
+    let mut helper = Helper {
+        home: tempfile::tempdir().expect("tempdir"),
+        cache: HashMap::new(),
+    };
+    let help = helper
+        .help(&["completion".into()])
+        .expect("phantom completion --help");
+    let mut targets: HashSet<_> = help
+        .split_once("[possible values: ")
+        .expect("completion shell choices in help")
+        .1
+        .split_once(']')
+        .expect("end of completion shell choices")
+        .0
+        .split(", ")
+        .collect();
+    let integration =
+        std::fs::read_to_string(repo_root().join("INTEGRATION.md")).expect("read INTEGRATION.md");
+    let examples = integration
+        .split_once("## Shell completion")
+        .expect("shell completion section in INTEGRATION.md")
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    for shell in examples
+        .split("```")
+        .skip(1)
+        .step_by(2)
+        .flat_map(str::lines)
+        .filter_map(|line| line.split_once("phantom completion "))
+        .filter_map(|(_, args)| args.split_whitespace().next())
+        .map(|shell| shell.trim_end_matches([')', '"']))
+    {
+        assert!(targets.remove(shell), "unexpected shell example: {shell}");
+        let output = Command::new(env!("CARGO_BIN_EXE_phantom"))
+            .args(["completion", shell])
+            .env("HOME", helper.home.path())
+            .output()
+            .expect("run phantom completion");
+        assert!(output.status.success(), "completion failed for {shell}");
+        assert!(
+            output.stderr.is_empty(),
+            "completion wrote stderr for {shell}"
+        );
+        let script = String::from_utf8(output.stdout).expect("completion script is UTF-8");
+        assert!(
+            script.contains("phantom") && script.contains("completion"),
+            "completion output for {shell} is missing the phantom completion command"
+        );
+    }
+    assert!(targets.is_empty(), "missing shell examples: {targets:?}");
 }
 
 #[test]
