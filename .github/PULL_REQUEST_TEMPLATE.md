@@ -23,11 +23,11 @@ Authority, values, rollback, and failure-mode notes:
 
 ## How to verify
 
-<!-- Record exact commands, results, platform, and any skipped/blocked gate.
-Pull request CI does not run the Rust test suite or the docs drift checks, so
-the commands you list here are the test evidence reviewers see. Keep the block
-that matches your change and delete the other. See "Contribute with an agent"
-in CONTRIBUTING.md. -->
+<!-- Record exact commands, results, platform, and any blocked checks.
+Pull request CI runs affected Rust tests and the CLI command check when their
+paths are in scope. It does not run the Rust test suite across the full
+workspace on every change. Keep the checks you ran and record their results.
+See "Contribute with an agent" in CONTRIBUTING.md. -->
 
 Rust or other code change:
 

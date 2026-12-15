@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -36,8 +36,10 @@ test('internal notes: every fenced code block has a matching closing fence', () 
 
 test('every repository markdown file keeps fenced code blocks closed', () => {
   const ignored = new Set(['.git', '.next', 'coverage', 'dist', 'node_modules', 'out', 'target']);
-  const files = readdirSync(root, { recursive: true })
-    .filter((name) => name.endsWith('.md') && !name.split(sep).some((part) => ignored.has(part)));
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => relative(root, resolve(entry.parentPath, entry.name)))
+    .filter((name) => !name.split(sep).some((part) => ignored.has(part)));
   const failures = files.flatMap((name) => {
     const line = unclosedFence(readFileSync(resolve(root, name), 'utf8'));
     return line === null ? [] : `${name.split(sep).join('/')}: fence opened at line ${line} is never closed`;

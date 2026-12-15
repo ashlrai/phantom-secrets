@@ -5,20 +5,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to file a bug. Before submitting, please run
-        `phantom --version` and `phantom doctor --all --json` and paste the
-        redacted output below. `--all` is one read-only, value-free report
-        (health checks, post-quantum report, agent readiness, MCP approval
-        status, gateway base-URL environment) and fixes nothing. On older
-        releases without `--all`, paste plain `phantom doctor` output. For a
-        suspected vulnerability, stop here and use GitHub private vulnerability
-        reporting or the private email address in `SECURITY.md`.
+        Include the output of `phantom --version` if the CLI runs.
+        Use [private vulnerability reporting](https://github.com/ashlrai/phantom-secrets/security/advisories/new)
+        for suspected vulnerabilities.
 
   - type: input
     id: version
     attributes:
       label: Phantom version
-      description: Output of `phantom --version`
+      description: Output of `phantom --version`, or the expected install version if the CLI fails to start.
       placeholder: "paste the exact phantom --version output"
     validations:
       required: true
@@ -74,16 +69,16 @@ body:
     id: source_identity
     attributes:
       label: Source identity, if applicable
-      description: For a source build, include the full commit SHA and whether the checkout was dirty. Otherwise write "not a source build."
+      description: For a source build, include the full commit SHA and whether the checkout has local changes.
       placeholder: "0123456789abcdef...; clean"
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `phantom doctor --all --json`
-      description: Run `phantom doctor --all --json` (or `phantom doctor` on releases without `--all`). The report is value-free, but still check it and redact credentials, cookies, device codes, cloud tokens, vault values, persistent `phm_` mappings, and any private paths or project names.
+      label: Relevant diagnostics (optional)
+      description: For setup problems, `phantom doctor --all --json` gives a read-only, value-free report. On older releases use `phantom doctor`. Share only relevant lines and redact private paths, project names, and persistent `phm_` mappings.
       render: shell
     validations:
       required: false

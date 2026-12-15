@@ -1,9 +1,8 @@
 name: CI
 
 on:
-  # PR and merge queue run only the seconds-fast checks (Mason, Oct 28 2026:
-  # merge fast, test later, fix forward daily). Main pushes run nothing; the
-  # full matrix runs daily via nightly-full.yml and on workflow_dispatch.
+  # PRs and the merge queue run affected checks. The full matrix runs daily
+  # via nightly-full.yml and on workflow_dispatch.
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
@@ -40,10 +39,8 @@ env:
   PHANTOM_NPM_AUDIT_VERSION: 11.15.0
 
 jobs:
-  # Path classification. Docs-only changes skip the Rust/web suites; secret
-  # scanning and dependency policy always run. Pushes to main and manual runs
-  # always run everything. The `CI Gate` job below is the single required
-  # check, so skipped jobs never leave a required status pending.
+  # Docs-only changes skip the affected Rust and web suites. Secret scanning
+  # and dependency policy always run. CI Gate enforces the selected checks.
   changes:
     name: Classify changes
     runs-on: ubuntu-latest
@@ -53,7 +50,7 @@ jobs:
       rust: ${{ steps.classify.outputs.rust }}
       web: ${{ steps.classify.outputs.web }}
       temporal_example: ${{ steps.classify.outputs.temporal_example }}
-      docs_commands: ${{ steps.classify.outputs.docs_commands }}
+      docs_commands: ${{ steps.platform.outputs.docs_commands }}
       filterset: ${{ steps.affected.outputs.filterset }}
       platform: ${{ steps.platform.outputs.platform }}
     steps:
@@ -84,12 +81,10 @@ jobs:
           if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "merge_group" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"; echo "web=true" >> "$GITHUB_OUTPUT"
             echo "temporal_example=true" >> "$GITHUB_OUTPUT"
-            # The full Test job already runs the docs command check here.
-            echo "docs_commands=false" >> "$GITHUB_OUTPUT"; exit 0
+            exit 0
           fi
           files="$(git diff --name-only "$BASE...$HEAD")"
           printf '%s\n' "$files"
-          docs='^(docs/|[^/]*\.md$|.*/README\.md$|LICENSE|\.github/ISSUE_TEMPLATE/|\.github/PULL_REQUEST_TEMPLATE)'
           web='^(apps/web/|scripts/supabase/|scripts/seo/|\.github/workflows/)'
           # Rust/CLI suites: anything that is neither docs nor web-only nor the video sandbox.
           # scripts/supabase and scripts/seo are exercised only by the web job.
@@ -101,19 +96,9 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq '^(examples/temporal-codec-python/|\.github/workflows/)'; then temporal=true; fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"; echo "web=$webc" >> "$GITHUB_OUTPUT"
           echo "temporal_example=$temporal" >> "$GITHUB_OUTPUT"
-          # Files docs_command_flags_test reads. Docs-only and web-only PRs skip
-          # the Test job, so run that one test on its own for them.
-          docs_commands=false
-          if printf '%s\n' "$files" | grep -Eq '^(README\.md$|docs/[^/]+\.md$|apps/web/src/|apps/web/public/llms[^/]*\.txt$|\.github/workflows/)'; then docs_commands=true; fi
-          echo "docs_commands=$docs_commands" >> "$GITHUB_OUTPUT"
-          echo "rust=$rust web=$webc temporal_example=$temporal docs_commands=$docs_commands"
-      # macOS/Windows legs (Test macOS/Windows, Windows ARM64 source check):
-      # every non-PR event. PRs run Ubuntu only (runner capacity P0, Oct 26:
-      # Free plan 20 jobs, 5 macOS); the Test job's `if` already skips PRs,
-      # and CI Gate expects these legs skipped there and successful elsewhere.
-      # pull_request and merge_group use the same platform path gate as
-      # scripts/ci/pr-classify.mjs (manifests, lockfiles, workflows, installers,
-      # shell installers, and OS-tagged sources). Other events keep every OS.
+          echo "rust=$rust web=$webc temporal_example=$temporal"
+      # PRs and merge groups use the same classifier for documented commands
+      # and platform paths. Full runs select every OS.
       - id: platform
         env:
           EVENT: ${{ github.event_name }}
@@ -123,11 +108,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
-            p="$(node scripts/ci/pr-classify.mjs --event pull_request --base "$BASE" --head "$HEAD" --labels "$LABELS" | sed -n 's/^platform=//p')"
+            node scripts/ci/pr-classify.mjs --event pull_request --base "$BASE" --head "$HEAD" --labels "$LABELS" |
+              sed -n -e '/^platform=/p' -e '/^docs_commands=/p' | tee -a "$GITHUB_OUTPUT"
           else
-            p=true
+            # The full Test job already runs the docs command check.
+            printf '%s\n' platform=true docs_commands=false >> "$GITHUB_OUTPUT"
           fi
-          echo "platform=$p" >> "$GITHUB_OUTPUT"; echo "platform=$p"
       # The Test job does not run on pull_request or merge_group, and the
       # nightly/manual runs execute the full suite. Resolving an affected
       # nextest filterset here only paid for `cargo metadata` (~9s) on every
@@ -963,7 +949,7 @@ jobs:
   docs-commands:
     name: Docs command check
     needs: changes
-    if: ${{ inputs.validation_scope != 'windows-native-diagnostics' && (github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.changes.outputs.docs_commands == 'true') }}
+    if: ${{ inputs.validation_scope != 'windows-native-diagnostics' && needs.changes.outputs.docs_commands == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -976,6 +962,8 @@ jobs:
         with:
           toolchain: 1.95.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       # Checks every documented `phantom ...` command and flag in README.md,
       # docs/*.md, apps/web sources and llms*.txt against the CLI's --help.
       - name: Documented phantom commands match the CLI
@@ -1070,7 +1058,7 @@ jobs:
             'windows-arm-source-check': full && rust && platform,
             web: full && web,
             'temporal-codec-example': full && temporalExample,
-            'docs-commands': full && docsCommands,
+            'docs-commands': docsCommands,
             'test-ignored': process.env.EVENT === 'workflow_dispatch',
           };
           const bad = [];

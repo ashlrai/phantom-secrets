@@ -29,46 +29,24 @@ requests, and CI as human contributors, and this guide applies to both:
 
 ### Contribute with an agent
 
-The shortest path from a fork to a merged pull request, for a person or a
-coding agent. Each step links to the detail further down.
-
-1. **Fork and clone.** Fork `ashlrai/phantom-secrets` on GitHub, clone your
-   fork, add this repository as `upstream`, and branch from its current
-   `main`. Point your agent at [AGENTS.md](AGENTS.md) and
-   [CLAUDE.md](CLAUDE.md) before it edits anything.
+1. **Fork and branch.** Fork the public repository on GitHub. Replace
+   `YOUR-GITHUB-USER` with the owner of your fork, then run:
 
    ```bash
-   git clone https://github.com/<your-user>/phantom-secrets.git
+   git clone https://github.com/YOUR-GITHUB-USER/phantom-secrets.git
    cd phantom-secrets
    git remote add upstream https://github.com/ashlrai/phantom-secrets.git
    git fetch upstream
    git switch -c my-change upstream/main
    ```
 
-   The later checks diff against `main`. On a fork, pass `upstream/main`
-   instead (for example `scripts/fast-check.sh upstream/main`) or keep your
-   local `main` in sync with it.
-2. **Set up.** Install the toolchain under
-   [Development setup](#development-setup). The workspace is Rust and has no
-   root `package.json`, but every change also needs Node.js and Perl for the
-   two pre-push checks, and `scripts/fast-check.sh` needs Bash and Python 3.
-   npm is needed only for the npm wrappers and `apps/web`.
-3. **Check what you changed.** Pull request CI skips most of these checks,
-   so run the row for each kind of path your branch changes:
-
-   | You changed | Run |
-   |---|---|
-   | Only Rust source under a crate's `src/` | `scripts/fast-check.sh main`: format, Clippy, and tests for the crates you touched plus their dependents |
-   | Any other non-doc path, such as a script, a `Cargo.toml`, or a file under `tests/` | `scripts/fast-check.sh main`, which then checks the whole workspace |
-   | Documentation only | The four docs drift checks below, plus every suite that reads the file you edited. Skip `scripts/fast-check.sh`: a doc path makes it check the whole workspace. |
-   | `apps/web` | The web application commands under [Additional checks by surface](#additional-checks-by-surface). Pull request CI skips the web job, which runs only in the daily full run. When the change shows a `phantom` command in `apps/web/src` or `apps/web/public/llms*.txt`, also run the `docs_command_flags_test` drift check, which checks those commands against the CLI help. |
-
-   `scripts/fast-check.sh` needs Bash, Cargo, Node.js, and Python 3. It
-   includes uncommitted and untracked files, so you can run it before you
-   commit (see [Testing affected Rust packages](#testing-affected-rust-packages)).
-
-   The docs drift checks, which pull request CI also skips (see
-   [README.md](README.md#contributing) for what each one checks):
+   Point your agent at [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md).
+2. **Build and test.** Follow [Development setup](#development-setup). For
+   code changes, run `scripts/fast-check.sh upstream/main` while iterating and
+   the checks under [Verification](#verification) before opening the PR.
+   The script includes staged, unstaged, and untracked changes. For web changes,
+   see [Additional checks by surface](#additional-checks-by-surface).
+3. **Check documentation changes.** Run these checks from the repository root:
 
    ```bash
    node --test scripts/release/readme-mcp-catalog.test.mjs
@@ -77,66 +55,23 @@ coding agent. Each step links to the detail further down.
    cargo test --locked -p phantom-secrets --test docs_command_flags_test
    ```
 
-   Not every suite that reads a doc is under `scripts/`: suites in
-   `apps/web/tests/` also check root files such as `CONTRIBUTING.md`,
-   `README.md`, and the PR template, and only the daily web job runs them.
-   List them by the edited file's name, then run each with
-   `node --test <file>`:
-
-   ```bash
-   git grep -l -F CONTRIBUTING.md -- '*.test.*'
-   ```
-
-   A web suite that loads a package, such as
-   `apps/web/tests/public-claims.test.cjs` (which needs `typescript`), fails
-   with `Cannot find module` until you run `(cd apps/web && npm ci --no-audit)`.
-
-   Two doc checks are not named `*.test.*`, so that search misses them, and
-   pull request CI runs neither:
-
-   - After editing [docs/agents.md](docs/agents.md), run
-     `bash scripts/test-docs-agents.sh`. It runs every `sh` block in the
-     guide against a scratch project with the workspace debug `phantom`
-     binary, which it builds with Cargo when missing.
-   - After editing a file that contains a `<!-- fresh:begin` marker (such as
-     `README.md`, `docs/getting-started.md`, `npm/README.md`,
-     `npm-mcp/README.md`, or `CHANGELOG.md`), run
-     `node scripts/freshness/check.mjs`. It fails when a generated version
-     block differs from what the generators produce; only the daily full run
-     checks it. `node scripts/freshness/sync.mjs` rewrites stale
-     blocks, and [scripts/freshness/README.md](scripts/freshness/README.md)
-     lists the blocks.
-4. **Run the full gate once** before you open the pull request: the three
-   commands under [Verification](#verification). Pull request CI does not run
-   the Rust test suite, so this local run is the test evidence reviewers see.
-   To predict `CI Gate` before you push, see
-   [Reproduce the pull request jobs locally](#reproduce-the-pull-request-jobs-locally).
-5. **Add a changelog fragment** in [`changelog.d/`](changelog.d/README.md)
-   instead of editing `CHANGELOG.md`, and keep shared index files out of the
-   diff per the [hot-file rule](AGENTS.md#hot-file-rule-avoid-merge-conflicts).
-   Before you push, run the two pre-push checks under
-   [Pull requests](#pull-requests): the fragment check and the secret-shape
-   scan that `CI Gate` requires. Then push to your fork with
-   `git push -u origin my-change` and open the pull request against `main`
-   with the
-   [template](.github/PULL_REQUEST_TEMPLATE.md) filled in, including the exact
-   commands you ran. The template has one command block for code changes and
-   one for documentation-only changes; keep the one that applies. The
-   `publish.sh` push wrapper that [AGENTS.md](AGENTS.md) mentions belongs to
-   the Ashlr fleet's own agents and is not in this repository; from a fork,
-   plain `git push` is the whole step (see
-   [Agents working for an outside contributor](AGENTS.md#agents-working-for-an-outside-contributor)).
-6. **Merge.** `CI Gate` is the only required check. A pull request that passes
-   it is merged through the merge queue, which reruns `CI Gate` on the queued
-   merge commit. Someone with merge rights merges it or enables GitHub
-   auto-merge. Fork contributors never need write access or repository
-   secrets. If the gate fails, see [When `CI Gate` fails](#when-ci-gate-fails).
-   A change to a path in [`.github/CODEOWNERS`](.github/CODEOWNERS), such as a
-   workflow, the secret-shape scanner, a security-sensitive crate, the web API
-   and auth code, or a Supabase migration, also requests a review from its
-   code owner;
-   [GOVERNANCE.md](GOVERNANCE.md#roles) explains that whether that review is
-   required is repository state.
+   Also run every suite that reads the file you edited. Find suites with
+   `git grep -l -F CONTRIBUTING.md -- '*.test.*'`, substituting the edited
+   filename. Use `node --test` for JavaScript suites and `python3` for Python
+   suites. Run web suites from `apps/web` after `npm ci --no-audit`. After
+   changing `docs/agents.md`, run
+   `bash scripts/test-docs-agents.sh`. After changing a file with a
+   `<!-- fresh:begin` marker, run `node scripts/freshness/check.mjs`.
+4. **Open the pull request.** Add one [changelog fragment](changelog.d/README.md).
+   Run the [pre-push checks](#pull-requests) against `upstream/main`, push with
+   `git push -u origin my-change`, and open a PR against `main`. Use the
+   [PR template](.github/PULL_REQUEST_TEMPLATE.md) to record what you ran.
+   The fleet's `publish.sh` wrapper is for maintainers. See
+   [outside contributor instructions](AGENTS.md#agents-working-for-an-outside-contributor).
+5. **Follow CI Gate.** `CI Gate` is the only required check. A maintainer
+   merges a passing PR through the merge queue, which reruns the gate. Fork
+   contributors never need write access or repository secrets. See
+   [When CI Gate fails](#when-ci-gate-fails) and [review roles](GOVERNANCE.md#roles).
 
 Current release state changes with every release, so this file does not pin
 it. See the [latest GitHub release](https://github.com/ashlrai/phantom-secrets/releases/latest),
@@ -168,21 +103,19 @@ Prerequisites:
   selectors
 - A platform keychain only for explicitly ignored/manual keychain tests
 
-Clone your fork as shown in
-[Contribute with an agent](#contribute-with-an-agent), or clone this
-repository directly if you only want to build and test:
+From a checkout of this repository, build and smoke-test both executables:
 
 ```bash
-git clone https://github.com/ashlrai/phantom-secrets.git
-cd phantom-secrets
-
-cargo build --workspace --locked
-cargo test --workspace --all-targets --locked --no-fail-fast
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo check --workspace --all-targets --locked
+cargo build --locked --bins
+node examples/agent-first-five-minutes/run.mjs --phantom "$PWD/target/debug/phantom" --mcp "$PWD/target/debug/phantom-mcp"
 ```
 
-On a machine where `cargo` is not on `PATH`, invoke the same commands through your rustup installation (for example, `~/.cargo/bin/cargo` on many Unix systems).
+Use `.exe` on each binary path on Windows. The smoke uses a disposable
+workspace and home directory with no vault or provider credentials. See
+[Verification](#verification) for the test, format, and lint commands used
+before opening a pull request. If `cargo` is missing from your PATH, use
+the executable under your rustup installation (often `~/.cargo/bin/cargo`).
 
 ## Repository map
 
@@ -285,32 +218,20 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-Pull requests and the merge queue run only the fast checks, so run the tests
-above yourself. CI classifies the changed paths first. Every pull request runs
-`Lint` (format and strict Clippy; its Rust steps skip when only docs or web
-paths change), `Rust dependency policy`, `Source secret scan`, and
-`Secret-shape scan`; a change outside docs and web paths also runs the npm
-wrapper tests. The single required `CI Gate` job fails if any selected job did
-not succeed or a deselected job ran. Three other workflows also run on pull
-request code; none is a required check.
-[First-run scorecard](.github/workflows/first-run.yml) runs on a pull request
-only when that workflow or `scripts/bench/first-run.sh` changes.
-[CodeQL](.github/workflows/codeql.yml) classifies each pull request and
-analyzes only the languages whose files changed: a docs-only pull request
-skips analysis, and Rust is analyzed on a pull request only when a workflow
-file changes. Each push to `main`, a weekly security-extended run, and a
-manual dispatch scan all five languages (Actions, JavaScript/TypeScript,
-Python, Ruby, and Rust). In the merge queue,
-[`pair-secrets`](.github/workflows/pair-secrets.yml) runs an integration test
-when `phantom exec`, MCP, or posture code changes. That test fails closed
-until the `ashlrai/phantom` side of it is wired in (the TODO is in
-[`scripts/integration/pair-secrets.sh`](scripts/integration/pair-secrets.sh)),
-so expect it to be red when it runs. Pushes to `main` run no `CI`
-workflow jobs. The full matrix (tests on macOS, Linux, and Windows, the
-Windows ARM64 source check, the web app, crate publication, the Temporal codec
-example tests, and the docs command check) runs daily on `main` through
-[`nightly-full.yml`](.github/workflows/nightly-full.yml) and on manual
-dispatch; a red daily run is fixed forward.
+On pull requests and in the merge queue, `CI Gate` requires the dependency
+policy and both secret scans. For changes in scope for Rust validation, it
+also requires formatting, strict Clippy, npm wrapper checks, and affected Rust
+tests on Ubuntu. It requires the standalone CLI command check when a diff
+touches a command source that the test reads. Pull request CI does not run
+the Rust test suite across the full workspace on every change. The full
+matrix runs on `main` through [Nightly full matrix](.github/workflows/nightly-full.yml)
+and on manual dispatch.
+
+[CodeQL](.github/workflows/codeql.yml) and the
+[first-run scorecard](.github/workflows/first-run.yml) run separately.
+[`pair-secrets`](.github/workflows/pair-secrets.yml) can report a missing
+workbench receipt binary when a merge group touches the integration surface.
+See [When CI Gate fails](#when-ci-gate-fails) for required checks.
 
 ### Reproduce the pull request jobs locally
 
@@ -323,6 +244,8 @@ those two tools yourself to run their commands locally.
 | Job (ID in the `CI Gate` log) | When it runs its checks | Local commands |
 |-------------------------------|-------------------------|----------------|
 | `Lint` (`lint`) | Any change outside docs and web paths | `node --test scripts/installer-syntax.test.mjs scripts/installer-unwritable-tempdir.test.mjs scripts/installer-path-success-cleanup.test.mjs`, then `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| `Affected tests` (`affected-tests`) | Changes in scope for Rust validation | `cargo test --workspace --all-targets --locked --no-fail-fast` covers the selected packages. CI uses nextest and the affected-package filter. |
+| `Docs command check` (`docs-commands`) | Documented command surfaces | `cargo test --locked -p phantom-secrets --test docs_command_flags_test` |
 | `npm wrapper tests and package inspection` (`npm-wrappers`) | Same scope as the Rust steps of `Lint` | `(cd npm && npm test && npm pack --dry-run)` and `(cd npm-mcp && npm test && npm pack --dry-run)`; CI runs the tests on Node 22 and 24 |
 | `Secret-shape scan` (`secret-shape`) | Every pull request | `git diff main...HEAD \| perl .github/tests/secret-shape/scrub.pl --check --allow-fixtures` |
 | `Rust dependency policy` (`dependency-policy`) | Every pull request | `node --test scripts/ci/mcp-registry-publisher.test.mjs .github/tests/mcp-registry-publication.test.mjs`, `git ls-files -z \| node scripts/release/check-dependency-index.mjs`, and `cargo deny --all-features --locked check --deny warnings advisories licenses bans sources` |
@@ -373,11 +296,8 @@ its check name and local commands.
    failed; read its log instead. `gate inventory drift` means a change to
    `ci.yml` added or removed a job without updating the gate's job list.
 
-Only `CI Gate` blocks a merge. A red check from another workflow on the pull
-request or in the merge queue, such as CodeQL, the first-run scorecard, or
-`pair-secrets` (which fails closed today, as described under
-[Verification](#verification)), does not hold the pull request. Read it for
-real findings, but it does not need to be green for the merge.
+Only `CI Gate` blocks a merge. Review findings from separate workflows such
+as CodeQL, the first-run scorecard, and `pair-secrets`.
 
 The merge queue reruns the same jobs on the queued merge commit. If `CI Gate`
 fails there, GitHub removes the pull request from the queue. This usually
@@ -489,6 +409,9 @@ Supabase migration against a local database with a pinned Supabase CLI. Both
 pins are in [`.github/workflows/ci.yml`](.github/workflows/ci.yml); that replay
 needs the Supabase CLI and a container runtime, so run it only when you change
 `apps/web/supabase/`.
+
+The full web test suite needs `pwsh` on PATH to parse the Windows install
+command.
 
 When an MCP catalog intentionally changes, update the server declarations,
 closed parameter schemas, generated/mirrored registry surfaces, and packaged

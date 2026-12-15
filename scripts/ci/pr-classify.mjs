@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // Compute every changed-file classification ci.yml and codeql.yml need, in one
-// tested engine. See scripts/ci/pr-classify.md for the design and the
-// G1-gated workflow patch this powers (reworks #547 on the post-diet main:
-// `.github/` is not touched by this change).
+// tested engine. See scripts/ci/pr-classify.md for the classifier design.
 //
 // Outputs (printed as key=value, optionally appended to $GITHUB_OUTPUT):
-//   rust, web, temporal_example, docs_commands   ci.yml `classify` step
-//   platform                                     ci.yml `platform` step
+//   rust, web, temporal_example                 ci.yml `classify` rules
+//   platform, docs_commands                     ci.yml `platform` step
 //   code, languages                              codeql.yml `classify` step
 //
 // Usage:
@@ -44,11 +42,10 @@ export const CODEQL_LANGUAGES = [
 ];
 
 // ---------------------------------------------------------------------------
-// ci.yml `classify` step: which suites the diff can affect. Each regex is the
-// exact expression the workflow's inline bash uses today; keeping them here
-// makes them unit-testable.
+// Which suites the diff can affect. The workflow uses this module for docs
+// commands and platform selection.
 
-// Docs-only surfaces that never select a suite.
+// Documentation paths excluded from affected Rust package tests.
 const CLASSIFY_DOCS_RE =
     /^(docs\/|[^/]*\.md$|.*\/README\.md$|LICENSE|\.github\/ISSUE_TEMPLATE\/|\.github\/PULL_REQUEST_TEMPLATE)/;
 // Surfaces exercised only by the web job; a docs-or-web-only PR selects no
@@ -56,8 +53,9 @@ const CLASSIFY_DOCS_RE =
 const WEB_ONLY_RE = /^(apps\/web\/|scripts\/supabase\/|scripts\/seo\/|video\/)/;
 const WEB_RE = /^(apps\/web\/|scripts\/supabase\/|scripts\/seo\/|\.github\/workflows\/)/;
 const TEMPORAL_RE = /^(examples\/temporal-codec-python\/|\.github\/workflows\/)/;
+// Inputs read by crates/phantom-cli/tests/docs_command_flags_test.rs.
 const DOCS_COMMANDS_RE =
-    /^(README\.md$|docs\/[^/]+\.md$|apps\/web\/src\/|apps\/web\/public\/llms[^/]*\.txt$|\.github\/workflows\/)/;
+    /^((README|AGENTS|CLAUDE|INTEGRATION)\.md$|llms\.txt$|mcp-registry\/README\.md$|docs\/([^/]+\.md|llms(-full)?\.txt)$|apps\/web\/(src\/|public\/llms(-full)?\.txt$)|\.github\/workflows\/)/;
 const CI_RE = /^\.github\/workflows\//;
 
 export function suites(files, event) {
