@@ -1,8 +1,5 @@
 import Link from "next/link";
-import { KEY_ENTRIES } from "./BrandLogos";
-
-const toolNames = new Set(["GitHub", "Vercel", "Cloudflare", "Supabase", "Stripe", "Slack", "Discord", "Sentry", "PostHog", "Docker", "Notion", "Linear", "Figma"]);
-const tools = KEY_ENTRIES.filter(({ name }) => toolNames.has(name));
+import { CopyButton } from "./CopyButton";
 
 const agents = [
   { name: "Claude Code", next: "Install Claude Code and sign in through its vendor CLI on this machine." },
@@ -31,14 +28,16 @@ export function WorkbenchIntegrations() {
       </div>
       <p>Need help? <Link href="/docs/workbench-troubleshooting" className="phantom-workbench__secondary">Troubleshoot local setup</Link>. Starting a local session does not activate unattended fleet work.</p>
     </section>
-    <section className="phantom-integration-band" aria-labelledby="workbench-tools-title">
-    <h2 id="workbench-tools-title">Your engineering tools, in the same conversation.</h2>
-    <p>Bring configured MCP servers and CLIs for source control, deployment, databases, design and observability. The workbench coordinates tool access; each server, account and permission determines the actions available.</p>
-    <ul aria-label="Illustrative tool identities">
-      {tools.map(({ name, Logo }) => <li key={name}><Logo aria-hidden="true" /><span>{name}</span></li>)}
-    </ul>
-    <p>Logos identify products, not endorsement or automatic connection. Subscription CLI sessions, API credentials, MCP tools and local-model runtimes remain separate resources.</p>
-    <a href="https://verse.ashlr.ai/ecosystem" className="phantom-workbench__secondary">Explore the engineering toolkit</a>
+    <section id="mcp" className="phantom-integration-band workbench-mcp" aria-labelledby="workbench-tools-title">
+      <h2 id="workbench-tools-title">Add Phantom to your editor over MCP.</h2>
+      <p>Install the workbench CLI first. Run the command for your client to back up its configuration and register the local gateway.</p>
+      <dl>
+        <div><dt>Claude Code</dt><dd><CopyButton text="phm wire claude --json" /></dd></div>
+        <div><dt>Cursor</dt><dd><CopyButton text="phm wire cursor --json" /></dd></div>
+        <div><dt>Codex</dt><dd><CopyButton text="phm wire codex --json" /></dd></div>
+      </dl>
+      <p>Restart the client, then run <code>phm mcp doctor --json</code> to check server health. Each connected server keeps its own account and permissions.</p>
+      <Link href="/docs/mcp-secrets-manager" className="phantom-workbench__secondary">Set up the separate Phantom Secrets MCP server</Link>
     </section>
   </>;
 }

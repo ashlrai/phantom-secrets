@@ -223,7 +223,7 @@ Claude: [calls phantom_doctor]
         All checks pass. Config valid, .env fully protected, .env is in
         .gitignore, .env.example exists.
 
-You: after our hosted pilot is commissioned, back up this vault so I can restore
+You: after our hosted service is commissioned, back up this vault so I can restore
      it on this keychain machine later
 
 Claude: I first need to verify that the hosted deployment and your entitlement

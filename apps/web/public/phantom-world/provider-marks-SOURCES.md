@@ -1,10 +1,14 @@
-# Provider and tool marks
+# Provider marks
 
-Marks identify their owners; no affiliation or endorsement is implied.
+Each mark identifies the provider that owns it. The workbench illustrations imply no affiliation or endorsement.
 
-- Claude, OpenAI, Grok and Ollama: existing `src/web-ui/components/primitives/ProviderLogo.tsx` paths from Lobe Icons. MIT notice: `provider-marks-LICENSE.txt`. Geometry source license pinned to Lobe Icons `c385b2b8d1f9e19aa86e628d4e23c91ee1111a47`.
-- Devin: unmodified existing `devin-mark.svg`, from https://devin.ai/favicon.svg. SHA-256 `fe0753d2e3823bc1eb8a37943234fac63733b8c9e8abff0ca0402a6c7ddcd682`.
-- Vercel: unmodified light triangle from https://vercel.com/geist/brands, SVG https://vercel.com/vc-ap-b3331f/_next/static/immutable/media/logo-vercel-light.1xgi91gcqswpt.svg. SHA-256 `27622083391fe7729d41233aa75e24fa6f7ea25b37f43f6cb1b7917f0be0a2dc`.
-- Supabase: unmodified `brand-assets/supabase-logo-icon.svg` from https://supabase.com/brand-assets.zip. SHA-256 `eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3`.
-
-The MIT license on the path collection does not license provider trademarks. Phantom's colors and animation are applied to its own ghosts, panels and paths; vendor marks retain their geometry and brand colors.
+| Mark | Owner and source | SHA-256 of served asset |
+| --- | --- | --- |
+| OpenAI Blossom, used to identify Codex | OpenAI. Black SVG from the [OpenAI logo archive](https://cdn.openai.com/brand/openai-logos.zip), listed in the [OpenAI design guidelines](https://openai.com/brand/). | `75c1e9fffa5e8c437bec1d67197a73992bca45d166c6ff23215185dea8fae92a` |
+| Claude | Anthropic. [Claude site icon](https://claude.com/icon.svg) and [Anthropic trademark guidelines](https://www.anthropic.com/legal/trademark-guidelines). | `b150888bc7257af83e3b85d3c2be4294f88986026f8168f6c12fc1fde6697350` |
+| Devin | Cognition. [Devin site icon](https://devin.ai/favicon.svg). | `fe0753d2e3823bc1eb8a37943234fac63733b8c9e8abff0ca0402a6c7ddcd682` |
+| Gemini | Google. [Gemini app icon](https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png), resized to 96 px at the original aspect ratio. | `1b67e966b7fe0bfd1b09ec37ddbda43417c5fedc1b01487f06b18ac058f7d3a7` |
+| Ollama, used as a local-model example | Ollama. [Ollama site icon](https://ollama.com/public/icon-64x64.png). | `8f38edfb007d7b74f03d2ad7a57c023daa678031795ad11836df593970764a0b` |
+| Grok | xAI. [Grok site icon](https://grok.com/images/apple-touch-icon.png). | `a3487e9bfbe49df853c51c5bdbf980bfb3bec782bfdd398a9bf333bb648b832f` |
+| Vercel | Vercel. [Light triangle SVG](https://vercel.com/vc-ap-b3331f/_next/static/immutable/media/logo-vercel-light.1xgi91gcqswpt.svg) from [Vercel brand assets](https://vercel.com/geist/brands). | `27622083391fe7729d41233aa75e24fa6f7ea25b37f43f6cb1b7917f0be0a2dc` |
+| Supabase | Supabase. `brand-assets/supabase-logo-icon.svg` from the [Supabase brand archive](https://supabase.com/brand-assets.zip). | `eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3` |

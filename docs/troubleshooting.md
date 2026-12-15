@@ -497,10 +497,10 @@ by current builds after you unset the variable.
 ### "Subscription required" on cloud push
 
 There is no self-service hosted-plan upgrade available today. Keep the vault
-local, or request a bounded pilot through
+local, or request a bounded evaluation through
 [Phantom for enterprise](https://phm.dev/enterprise). Hosted-plan eligibility,
 vault and team limits, and pricing are still to be determined and are confirmed
-during pilot onboarding.
+during onboarding.
 
 ## Audit Log
 

@@ -512,11 +512,11 @@ test("workbench and Secrets own distinct schema and social images with script-sa
   assert.match(layout, /"@type": "WebSite"/);
   assert.match(layout, /"@type": "Organization"/);
   assert.doesNotMatch(layout, /"@type": "SoftwareApplication"|"@type": "SoftwareSourceCode"|softwareVersion|SecretsManagement/);
-  assert.match(publicPages["/"], /<WorkbenchStructuredData \/>/);
+  assert.match(publicPages["/"], /<WorkbenchStructuredData release=\{release\} \/>/);
   assert.match(workbenchSchema, /codeRepository: "https:\/\/github\.com\/ashlrai\/phantom"/);
   assert.doesNotMatch(workbenchSchema, /operatingSystem|SecretsManagement|phantom-secrets/);
-  assert.match(workbenchSchema, /softwareVersion: WORKBENCH_RELEASE\.version/);
-  assert.match(workbenchSchema, /WORKBENCH_RELEASE\?\.macDownloadUrl/);
+  assert.match(workbenchSchema, /softwareVersion: release\.version/);
+  assert.match(workbenchSchema, /release\?\.macDownloadUrl/);
   assert.match(publicPages["/secrets"], /<LandingStructuredData \/>/);
   assert.match(landingStructuredData, /const SITE_URL = "https:\/\/phm\.dev\/secrets"/);
   assert.match(landingStructuredData, /softwareVersion: PUBLIC_RELEASE_VERSION/);

@@ -5,9 +5,11 @@ import { SiteFooter } from "@/components/landing/SiteFooter";
 import { AgentQuickstart } from "@/components/landing/AgentQuickstart";
 import { CopyButton } from "@/components/landing/CopyButton";
 import { AskDocumentation } from "@/components/docs/AskDocumentation";
-import { WORKBENCH_RELEASE } from "@/lib/workbench-release";
+import { getWorkbenchRelease, WORKBENCH_INSTALL } from "@/lib/workbench-release";
 import { PUBLIC_RELEASE_TAG } from "@/lib/public-release";
 import { SecretUseCases } from "@/components/landing/SecretUseCases";
+
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "Documentation",
@@ -79,7 +81,8 @@ const COLLECTIONS = [
   },
 ] as const;
 
-export default function DocsPage() {
+export default async function DocsPage() {
+  const release = await getWorkbenchRelease();
   return (
     <>
       <Nav />
@@ -94,10 +97,10 @@ export default function DocsPage() {
               credential paths with the separate Phantom Secrets tools.
             </p>
             <div className="docs-page__command">
-              <CopyButton text={WORKBENCH_RELEASE?.installCommand ?? "npm install -g @ashlr/phantom"} />
+              <CopyButton text={release?.installCommand ?? WORKBENCH_INSTALL} />
             </div>
             <p className="docs-page__release">
-              Workbench {WORKBENCH_RELEASE?.version ?? "release record unavailable"}; Phantom Secrets {PUBLIC_RELEASE_TAG}.
+              Workbench {release?.version ?? "release record unavailable"}; Phantom Secrets {PUBLIC_RELEASE_TAG}.
               Installation, account readiness and autonomous activation are separate steps.
             </p>
             <AskDocumentation path="/docs" />

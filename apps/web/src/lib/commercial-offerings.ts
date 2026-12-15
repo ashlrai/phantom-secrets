@@ -35,7 +35,7 @@ export const COMMERCIAL_OFFERINGS = [
     pitch: "Contract for evaluation, integration, and support around the MIT core.",
     featured: true,
     features: [
-      "Written pilot scope and acceptance criteria",
+      "Written evaluation scope and acceptance criteria",
       "Architecture and security-boundary review",
       "Integration with named repositories and supported clients",
       "Support commitments only as written in the agreement",

@@ -29,7 +29,7 @@ function isCurrentPath(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function Nav() {
+export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
   const pathname = usePathname();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -37,6 +37,7 @@ export function Nav() {
   const menuTrigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    if (!showStars) return;
     let cancelled = false;
     fetch("/api/github-stars")
       .then((response) => (response.ok ? response.json() : null))
@@ -51,7 +52,7 @@ export function Nav() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showStars]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -139,6 +140,7 @@ export function Nav() {
               <Link
                 key={item.label}
                 href={href}
+                prefetch={pathname === "/" ? false : undefined}
                 aria-current={active ? "page" : undefined}
                 className={`${navLinkClass} ${active ? "text-t1" : ""}`}
               >
@@ -151,16 +153,16 @@ export function Nav() {
         <div className="flex items-center gap-2 sm:gap-3">
           <a
             href={githubHref}
-            aria-label={isWorkbenchHome ? "View Phantom workbench source on GitHub" : "View Phantom Secrets source on GitHub"}
+            aria-label={isWorkbenchHome ? "View on GitHub — Phantom workbench source" : "View on GitHub — Phantom Secrets source"}
             className="hidden min-h-10 items-center justify-center gap-2 rounded-md border border-border bg-s2 px-3.5 py-2 text-[0.82rem] font-semibold text-t2 no-underline transition-colors hover:border-blue hover:text-t1 sm:inline-flex"
           >
             <Github aria-hidden className="h-3.5 w-3.5" />
             View on GitHub
           </a>
-          {starTotal !== null && (
+          {showStars && starTotal !== null && (
             <a
               href="https://github.com/ashlrai/phantom-secrets"
-              aria-label={`${starTotal.toLocaleString("en-US")} GitHub stars across Phantom repositories`}
+              aria-label={`${starTotal.toLocaleString("en-US")} stars across Phantom repositories on GitHub`}
               className="hidden min-h-10 items-center rounded-md px-2 text-[0.82rem] font-semibold text-t2 no-underline transition-colors hover:text-t1 sm:inline-flex"
             >
               {starTotal.toLocaleString("en-US")} stars
@@ -169,6 +171,7 @@ export function Nav() {
 
           <Link
             href={installHref}
+            prefetch={pathname === "/" ? false : undefined}
             onClick={() => {
               setMenuOpen(false);
               void capturePostHog("nav_get_started_clicked");
@@ -234,7 +237,7 @@ export function Nav() {
           })}
           <a
             href={githubHref}
-            aria-label={isWorkbenchHome ? "View Phantom workbench source on GitHub" : "View Phantom Secrets source on GitHub"}
+            aria-label={isWorkbenchHome ? "View on GitHub — Phantom workbench source" : "View on GitHub — Phantom Secrets source"}
             onClick={() => setMenuOpen(false)}
             className="flex items-center gap-2 rounded-lg px-3 py-3 text-[0.92rem] font-medium text-t2 no-underline transition-colors hover:bg-s2 hover:text-t1 sm:hidden"
           >

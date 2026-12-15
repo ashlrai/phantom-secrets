@@ -8,10 +8,10 @@ Use Node.js 22.15 or later and Git. Check the [published workbench release](http
 
 ## Install the reviewed package
 
-The guide is pinned to the 3.29.15 source and published release record:
+Install the current stable npm package. For a version-pinned command, check the [current release record](https://phm.dev/docs/manifest.json) in `currentWorkbenchRelease`.
 
 ```sh
-npm install -g @ashlr/phantom@3.29.15
+npm install -g @ashlr/phantom
 phm --version
 ```
 

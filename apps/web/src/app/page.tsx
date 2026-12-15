@@ -6,6 +6,9 @@ import { PhantomWorldScene } from "@/components/landing/PhantomWorldScene";
 import { EcosystemStars } from "@/components/landing/EcosystemStars";
 import { WorkbenchIntegrations } from "@/components/landing/WorkbenchIntegrations";
 import { WorkbenchStructuredData } from "@/components/landing/WorkbenchStructuredData";
+import { getWorkbenchRelease } from "@/lib/workbench-release";
+
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: { absolute: "Phantom — Engineering agents, together" },
@@ -28,11 +31,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Home() {
-  return <><Nav /><WorkbenchStructuredData /><main id="main-content" tabIndex={-1} className="phantom-workbench-surface">
-    <WorkbenchHero />
+export default async function Home() {
+  const release = await getWorkbenchRelease();
+  return <><Nav showStars={false} /><WorkbenchStructuredData release={release} /><main id="main-content" tabIndex={-1} className="phantom-workbench-surface">
+    <WorkbenchHero release={release}><EcosystemStars /></WorkbenchHero>
     <div className="phantom-home-content">
-      <EcosystemStars />
       <PhantomWorldScene />
       <WorkbenchIntegrations />
       <section id="phantom-secrets" className="phantom-secrets-bridge" aria-labelledby="secrets-bridge-title">
@@ -40,7 +43,6 @@ export default function Home() {
         <p>The local-first Secrets CLI and MCP server keep real API keys out of supported agent paths. See its installation, client setup and reviewed release evidence on the dedicated product page.</p>
         <a href="/secrets">Explore Phantom Secrets →</a>
         <a href="/secrets#agent">Agent quickstart</a>
-        <p>Looking for an existing Secrets section?</p>
         <div className="phantom-workbench__actions">
           <a id="how" href="/secrets#how">How it works</a>
           <a id="features" href="/secrets#features">Secrets features</a>

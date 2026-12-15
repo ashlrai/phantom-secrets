@@ -21,7 +21,7 @@ const EVIDENCE = [
   },
   {
     artifact: "Adoption decision",
-    proof: "A bounded pilot, named owners, acceptance criteria, and separate activation gates",
+    proof: "A bounded evaluation, named owners, acceptance criteria, and separate activation gates",
     href: "https://github.com/ashlrai/phantom-secrets/blob/main/docs/enterprise-adoption.md",
     link: "Plan an evaluation",
   },

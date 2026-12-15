@@ -174,7 +174,7 @@ environment-guard/project-lock inversion with other Phantom threads.
 
 `phantom init` additionally binds the exact dotenv/config leaf identity, bytes,
 and permissions during review before vault provisioning. The transaction
-revalidates the retained root after lock acquisition and every reviewed leaf
+revalidates the retained root after taking the lock and every reviewed leaf
 before mutation, so a byte-identical replacement inode/file identity is drift.
 
 - Symlink and Windows reparse-point components are rejected. Sensitive file
@@ -205,7 +205,7 @@ Authorities remain intentionally separate:
 
 | Effect | Retained authority |
 |---|---|
-| Project dotenv, config, guidance, doctor, rotation, and workspace files | The acquisition-time project root held by `ProjectTransactionLock` |
+| Project dotenv, config, guidance, doctor, rotation, and workspace files | The project root retained by `ProjectTransactionLock` when it takes the lock |
 | Project-local or linked-worktree Git hook | The effective Git hook parent resolved from the retained project/Git context |
 | Explicit external `core.hooksPath` | A separately retained hook root plus an exact attached trusted-terminal authorization; project authority is not widened, and MCP refuses the external write |
 | Claude project settings | The retained project root |
@@ -213,7 +213,7 @@ Authorities remain intentionally separate:
 
 These are path-integrity and transaction controls, not same-user isolation.
 Locks serialize cooperating Phantom writers. A process with equivalent user
-filesystem or terminal authority can still mutate state before acquisition or
+filesystem or terminal authority can still mutate state before the lock is taken or
 after handles are released, race ungoverned tools, or defeat a terminal
 ceremony. The Windows implementation has source-contract tests for reparse,
 identity, handle ordering, exact ACL establishment/preservation, and both
