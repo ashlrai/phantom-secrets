@@ -5,6 +5,7 @@ pub mod audit;
 pub mod audit_export;
 pub mod auth;
 pub mod blob_format;
+pub mod checkout_identity;
 pub mod cloud;
 mod cloud_http;
 pub mod config;

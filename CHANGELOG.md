@@ -4,6 +4,13 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+### Added (keychain hygiene)
+
+- Linked git worktrees now share the machine-local project namespace of the main working tree that owns them, so one repository no longer writes one full set of keychain items per worktree. Separate clones keep separate namespaces.
+- `phantom vault doctor` and `phantom vault gc` inventory Phantom keychain items by metadata only (no secret values, no prompts) and report or delete orphaned namespaces. `gc` is a dry run unless `--apply` is given and can write a manifest of deleted service names.
+- Phantom disables Keychain UI for the process when it has no terminal (`PHANTOM_KEYCHAIN_NONINTERACTIVE=1` forces it), so unattended reads fail fast instead of raising password dialogs.
+- A test forbids source files from shelling out to `security find-generic-password` and related commands. See `docs/vault-hygiene.md`.
+
 ## [0.8.13] - 2026-12-14
 
 ### Breaking changes and migration

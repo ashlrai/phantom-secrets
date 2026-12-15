@@ -272,6 +272,10 @@ and still requires attached-terminal consent.
 4. Cloud sync is end-to-end encrypted; server never sees plaintext secrets
 5. Session-scoped tokens: each `phantom exec` generates fresh tokens, invalid after session ends
 
+## Keychain rule (agents)
+
+Never call `security find-generic-password` (or `find-internet-password`, `find-key`, `dump-keychain -d`) on Phantom items, and never loop over keychain items: each unauthorised read raises a password dialog on the owner's screen. Read secrets only through `phantom` (`phantom exec`, MCP). To inspect or clean the keychain use `phantom vault doctor` / `phantom vault gc` (metadata only; dry run by default). See `docs/vault-hygiene.md`. A test enforces this for repository sources.
+
 ## AI behavior rules
 
 - **NEVER** show, log, or write real API key values into code files

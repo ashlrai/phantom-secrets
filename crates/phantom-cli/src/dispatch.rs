@@ -457,6 +457,38 @@ pub(crate) fn run() -> anyhow::Result<()> {
         },
         Commands::Vault { action } => match action {
             VaultAction::MigrateLinux => commands::vault::run_migrate_linux(cli.json),
+            VaultAction::Doctor {
+                roots,
+                paths_file,
+                max_depth,
+            } => commands::vault_hygiene::run_doctor(
+                &commands::vault_hygiene::Scope {
+                    roots,
+                    paths_file,
+                    max_depth,
+                },
+                cli.json,
+            ),
+            VaultAction::Gc {
+                roots,
+                paths_file,
+                max_depth,
+                apply,
+                include_unmapped,
+                manifest,
+            } => commands::vault_hygiene::run_gc(
+                &commands::vault_hygiene::Scope {
+                    roots,
+                    paths_file,
+                    max_depth,
+                },
+                &commands::vault_hygiene::GcOptions {
+                    apply,
+                    include_unmapped,
+                    manifest,
+                },
+                cli.json,
+            ),
         },
         Commands::SecretsExpiringSoon {
             days,
