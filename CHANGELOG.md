@@ -5046,8 +5046,8 @@ For older release notes and downloadable artifacts, see [GitHub Releases](https:
 
 <!-- fresh:begin changelog-unreleased-compare -->
 [Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.14...HEAD
-[0.8.14]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.14
 <!-- fresh:end -->
+[0.8.14]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.14
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
