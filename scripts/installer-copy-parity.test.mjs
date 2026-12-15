@@ -36,10 +36,11 @@ test('installer copies are identical outside the reviewed differences', () => {
   );
   const repository = normalizeInstallerCopy(sources.minus, 'minus');
   const web = normalizeInstallerCopy(sources.plus, 'plus');
-  assert.ok(
-    repository.equals(web),
-    `${repositoryCopy} and ${webCopy} diverge outside the reviewed differences; ` +
-    're-review the copies and update lib/installer-copy-differences.mjs ' +
-    '(see docs/installer-copy-comparison.md):\n' + diffNormalized(repository, web),
-  );
+  if (!repository.equals(web)) {
+    assert.fail(
+      `${repositoryCopy} and ${webCopy} diverge outside the reviewed differences; ` +
+      're-review the copies and update lib/installer-copy-differences.mjs ' +
+      '(see docs/installer-copy-comparison.md):\n' + diffNormalized(repository, web),
+    );
+  }
 });
