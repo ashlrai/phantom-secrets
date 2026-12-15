@@ -171,7 +171,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         with:
           tool: cargo-nextest
       # Coverage tools install only on Linux schedule and workflow_dispatch
@@ -187,7 +187,7 @@ jobs:
           components: llvm-tools-preview
       - name: Install cargo-llvm-cov
         if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         with:
           tool: cargo-llvm-cov@0.9.1
       - name: Build
@@ -499,7 +499,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         with:
           tool: cargo-nextest
       - name: Affected tests, first failure only
