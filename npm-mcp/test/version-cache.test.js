@@ -67,7 +67,7 @@ try {
   mkdirSync(binDir, { recursive: true });
   copyFileSync(join(__dirname, "../bin/package-version.js"), join(binDir, "package-version.js"));
   for (const version of [candidateVersion, ""]) {
-    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ version }));
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "phantom-secrets-mcp", version }));
     const result = spawnSync(process.execPath, [join(binDir, "package-version.js")], {
       encoding: "utf8",
     });

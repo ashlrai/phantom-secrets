@@ -6,12 +6,13 @@ const { join } = require("path");
 
 const fixture = mkdtempSync(join(tmpdir(), "phantom-version-test-"));
 try {
-  mkdirSync(join(fixture, "bin"));
-  const helper = join(fixture, "bin", "package-version.js");
+  const packageDir = join(fixture, "package");
+  mkdirSync(join(packageDir, "bin"), { recursive: true });
+  const helper = join(packageDir, "bin", "package-version.js");
   copyFileSync(join(__dirname, "../bin/package-version.js"), helper);
 
   function check(version) {
-    writeFileSync(join(fixture, "package.json"), JSON.stringify({ version }));
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "phantom-secrets", version }));
     const result = spawnSync(process.execPath, [helper], { encoding: "utf8" });
     assert.ifError(result.error);
     return result;
