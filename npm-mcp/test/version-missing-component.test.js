@@ -7,6 +7,7 @@ const { tmpdir } = require("os");
 const { join } = require("path");
 
 const { parseBinaryVersion } = require("../bin/cli.js");
+const candidateVersion = require("../package.json").version;
 
 const malformedVersions = ["1.2", "1.2.", "1..3", ".1.2", "1.2.x", "1"];
 
@@ -16,13 +17,14 @@ for (const version of malformedVersions) {
 
 const fixtureDir = mkdtempSync(join(tmpdir(), "phantom-mcp-version-test-"));
 try {
-  mkdirSync(join(fixtureDir, "bin"));
-  copyFileSync(join(__dirname, "..", "bin", "package-version.js"), join(fixtureDir, "bin", "package-version.js"));
+  const packageDir = join(fixtureDir, "package");
+  mkdirSync(join(packageDir, "bin"), { recursive: true });
+  copyFileSync(join(__dirname, "..", "bin", "package-version.js"), join(packageDir, "bin", "package-version.js"));
 
   for (const version of [...malformedVersions, "1.2.3"]) {
-    writeFileSync(join(fixtureDir, "package.json"), JSON.stringify({ version }));
-    const result = spawnSync(process.execPath, ["-e", 'require("./bin/package-version.js")'], {
-      cwd: fixtureDir,
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "phantom-secrets-mcp", version }));
+    const result = spawnSync(process.execPath, [join(packageDir, "bin", "package-version.js")], {
+      cwd: packageDir,
       encoding: "utf8",
     });
     if (version === "1.2.3") {
@@ -32,8 +34,33 @@ try {
       assert.match(result.stderr, /invalid packaged Phantom version/, version);
     }
   }
+
+  const installedRoot = join(fixtureDir, "consumer", "node_modules", "phantom-secrets-mcp");
+  mkdirSync(join(installedRoot, "bin"), { recursive: true });
+  copyFileSync(join(__dirname, "..", "bin", "package-version.js"), join(installedRoot, "bin", "package-version.js"));
+  const installedManifest = join(installedRoot, "package.json");
+  writeFileSync(installedManifest, JSON.stringify({ name: "phantom-secrets-mcp", version: candidateVersion }));
+
+  const recovered = spawnSync(process.execPath, [join(installedRoot, "bin", "package-version.js")], {
+    cwd: installedRoot,
+    encoding: "utf8",
+  });
+  assert.strictEqual(recovered.status, 0, recovered.stderr);
+  assert.equal(recovered.stdout, "");
+  assert.equal(recovered.stderr, "");
+
+  rmSync(installedManifest);
+  const missingIndex = spawnSync(process.execPath, [join(installedRoot, "bin", "package-version.js")], {
+    cwd: installedRoot,
+    encoding: "utf8",
+  });
+  assert.notStrictEqual(missingIndex.status, 0, "missing installed package index must fail closed");
+  assert.match(missingIndex.stderr, /dependency-directory-link-or-index-unavailable/);
+  assert.match(missingIndex.stderr, /Reinstall the package so its dependency directory link and package index are restored\./);
+  assert.doesNotMatch(missingIndex.stderr, /phantom-mcp-version-test-|consumer|node_modules/);
+  assert.equal(missingIndex.stdout, "");
 } finally {
   rmSync(fixtureDir, { recursive: true, force: true });
 }
 
-console.log("npm MCP wrapper rejects versions with a missing numeric component");
+console.log("npm MCP wrapper rejects versions with a missing numeric component and recovers only through the exact dependency package");

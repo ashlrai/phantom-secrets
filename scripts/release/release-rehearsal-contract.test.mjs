@@ -238,34 +238,63 @@ test("release defaults and lockfiles are part of the exact version parity contra
   );
 });
 
-test("installed wrappers bind release identity to their own package, independent of cwd and environment", () => {
+test("installed wrappers bind release identity to their own package, recover through the installed dependency, and refuse missing indexes", () => {
   const home = mkdtempSync(join(tmpdir(), "phantom-wrapper-layout-"));
   try {
     const cwd = join(home, "unrelated-project");
     mkdirSync(cwd);
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ version: "9.9.9" }));
-    for (const directory of ["npm", "npm-mcp"]) {
-      const installed = join(home, "consumer", "node_modules", directory);
+    for (const [directory, packageName] of [["npm", "phantom-secrets"], ["npm-mcp", "phantom-secrets-mcp"]]) {
+      const installed = join(home, "consumer", "node_modules", packageName);
       mkdirSync(join(installed, "bin"), { recursive: true });
       const wrapper = join(installed, "bin", "cli.js");
-      writeFileSync(wrapper, readFileSync(join(repoRoot, directory, "bin", "cli.js")));
-      writeFileSync(join(installed, "bin", "package-version.js"), readFileSync(join(repoRoot, directory, "bin", "package-version.js")));
+      const helper = join(installed, "bin", "package-version.js");
       const metadata = join(installed, "package.json");
-      const run = () => spawnSync(process.execPath, ["-e", `
-        const wrapper = require(process.argv[1]);
-        try { wrapper.getPlatformTarget({ platform: "unsupported", arch: "fixture" }); }
-        catch (error) { process.stdout.write(error.message); }
-      `, wrapper], {
+      writeFileSync(wrapper, readFileSync(join(repoRoot, directory, "bin", "cli.js")));
+      writeFileSync(helper, readFileSync(join(repoRoot, directory, "bin", "package-version.js")));
+      const run = (entry = wrapper) => spawnSync(process.execPath, ["-e", `
+        try {
+          const loaded = require(process.argv[1]);
+          if (typeof loaded.getPlatformTarget === "function") {
+            try { loaded.getPlatformTarget({ platform: "unsupported", arch: "fixture" }); }
+            catch (error) { process.stdout.write(error.message); }
+          }
+        } catch (error) {
+          process.stderr.write(String(error && error.message || error));
+          process.exitCode = 1;
+        }
+      `, entry], {
         cwd, encoding: "utf8", timeout: 5_000, maxBuffer: 64 * 1024,
         env: { PATH: process.env.PATH, HOME: home, npm_package_version: "8.8.8", PHANTOM_VERSION: "7.7.7" },
       });
-      writeFileSync(metadata, JSON.stringify({ version: "1.2.3-rc.1+build.7" }));
+      writeFileSync(metadata, JSON.stringify({ name: packageName, version: "1.2.3-rc.1+build.7" }));
       const valid = run();
       assert.equal(valid.status, 0, valid.stderr);
       assert.match(valid.stdout, /releases\/tag\/v1\.2\.3-rc\.1\+build\.7/);
-      assert.doesNotMatch(valid.stdout, /9\.9\.9|8\.8\.8|7\.7\.7/);
+      assert.doesNotMatch(valid.stdout + valid.stderr, /9\.9\.9|8\.8\.8|7\.7\.7/);
+
+      const shimRoot = join(home, "consumer", ".bin", packageName);
+      const shimHelper = join(shimRoot, "bin", "package-version.js");
+      mkdirSync(join(shimRoot, "bin"), { recursive: true });
+      writeFileSync(shimHelper, readFileSync(join(repoRoot, directory, "bin", "package-version.js")));
+      rmSync(metadata);
+      writeFileSync(join(installed, "package.json"), JSON.stringify({ name: packageName, version: "1.2.3-rc.1+build.7" }));
+      const recovered = run(shimHelper);
+      assert.equal(recovered.status, 0, recovered.stderr);
+      assert.equal(recovered.stdout, "");
+      assert.equal(recovered.stderr, "");
+
+      rmSync(join(installed, "package.json"));
+      const missingIndex = run(shimHelper);
+      assert.notEqual(missingIndex.status, 0, `${directory} missing package index must fail closed`);
+      assert.match(missingIndex.stderr, /dependency-directory-link-or-index-unavailable/);
+      assert.match(missingIndex.stderr, /Reinstall the package so its dependency directory link and package index are restored\./);
+      assert.doesNotMatch(missingIndex.stderr, /9\.9\.9|8\.8\.8|7\.7\.7|unrelated-project|consumer|node_modules/);
+      assert.equal(missingIndex.stdout, "");
+
+      writeFileSync(metadata, JSON.stringify({ name: packageName, version: "1.2.3-rc.1+build.7" }));
       for (const version of [null, 123, {}, "01.2.3", "1.2.3-01", "1.2.3\n", "../1.2.3", "1.2.3+bad space"]) {
-        writeFileSync(metadata, JSON.stringify({ version }));
+        writeFileSync(metadata, JSON.stringify({ name: packageName, version }));
         const invalid = run();
         assert.notEqual(invalid.status, 0, `${directory} accepted ${JSON.stringify(version)}`);
         assert.match(invalid.stderr, /invalid packaged Phantom version/);
@@ -305,8 +334,12 @@ test("source parity refuses alternate wrapper version bindings and mismatched pa
     }
     writeFileSync(entrypoint, entrySource);
     const wrapper = join(root, "npm/bin/package-version.js"), source = readFileSync(wrapper, "utf8");
-    for (const alternate of [`"${sourceVersion}"`, "process.env.npm_package_version", 'require(process.cwd() + "/package.json").version']) {
-      writeFileSync(wrapper, source.replace('require("../package.json").version', alternate));
+    for (const [before, alternate] of [
+      ['const PACKAGE_NAME = "phantom-secrets";', 'const PACKAGE_NAME = "unexpected-package";'],
+      ['const PACKAGE_NAME = "phantom-secrets";', 'const PACKAGE_NAME = "phantom-secrets";\nconst LEAK = process.env.npm_package_version;'],
+      ['  VERSION = resolvePackagedVersion();', `  VERSION = "${sourceVersion}";`],
+    ]) {
+      writeFileSync(wrapper, source.replace(before, alternate));
       const invalid = check();
       assert.notEqual(invalid.status, 0);
       assert.match(invalid.stderr, /must bind VERSION to its own packaged package\.json/);

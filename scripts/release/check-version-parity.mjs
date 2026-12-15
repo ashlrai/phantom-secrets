@@ -82,13 +82,25 @@ if (!registryPackage) {
   throw new Error("MCP registry package phantom-secrets-mcp is missing");
 }
 
-function packagedWrapperVersion(path, version) {
+function packagedWrapperVersion(path, version, packageName) {
   // Data-only source validation: never execute candidate wrapper/helper code.
   const imports = read(path).match(/^const \{ VERSION, SEMVER_SOURCE \} = require\("\.\/package-version\.js"\);$/gm) ?? [];
   const helper = read(join(dirname(path), "package-version.js"));
-  const bindings = helper.match(/^const VERSION = require\("\.\.\/package\.json"\)\.version;$/gm) ?? [];
-  const exports = helper.match(/^module\.exports = Object\.freeze\(\{ VERSION, SEMVER_SOURCE \}\);$/gm) ?? [];
-  if (imports.length !== 1 || bindings.length !== 1 || exports.length !== 1) {
+  const packageNames = helper.match(new RegExp(`^const PACKAGE_NAME = "${packageName}";$`, "gm")) ?? [];
+  const directManifestPaths = helper.match(/^  const directManifestPath = join\(helperDir, "\.\.", "package\.json"\);$/gm) ?? [];
+  const dependencyFallbacks = helper.match(/^    const dependencyManifestPath = resolveImpl\(`\$\{PACKAGE_NAME\}\/package\.json`, \{ paths: \[helperDir\] \}\);$/gm) ?? [];
+  const resolverBindings = helper.match(/^  VERSION = resolvePackagedVersion\(\);$/gm) ?? [];
+  const exports = helper.match(/^module\.exports = Object\.freeze\(\{ PACKAGE_NAME, VERSION, SEMVER_SOURCE, resolvePackagedVersion \}\);$/gm) ?? [];
+  const ambientVersionBindings = helper.match(/process\.env|process\.cwd\(|npm_package_version|PHANTOM_VERSION/gm) ?? [];
+  if (
+    imports.length !== 1 ||
+    packageNames.length !== 1 ||
+    directManifestPaths.length !== 1 ||
+    dependencyFallbacks.length !== 1 ||
+    resolverBindings.length !== 1 ||
+    exports.length !== 1 ||
+    ambientVersionBindings.length !== 0
+  ) {
     throw new Error(`${path} must bind VERSION to its own packaged package.json`);
   }
   if (typeof version !== "string" || semverPattern.exec(version)?.[0] !== version) {
@@ -96,8 +108,8 @@ function packagedWrapperVersion(path, version) {
   }
   return version;
 }
-const wrapperVersion = packagedWrapperVersion("npm-mcp/bin/cli.js", npmMcpVersion);
-const cliWrapperVersion = packagedWrapperVersion("npm/bin/cli.js", npmCliVersion);
+const wrapperVersion = packagedWrapperVersion("npm-mcp/bin/cli.js", npmMcpVersion, "phantom-secrets-mcp");
+const cliWrapperVersion = packagedWrapperVersion("npm/bin/cli.js", npmCliVersion, "phantom-secrets");
 const shellInstallerVersion = requireMatch(
   read("scripts/install.sh"),
   /^CANDIDATE_TAG="v([^"]+)"$/m,
