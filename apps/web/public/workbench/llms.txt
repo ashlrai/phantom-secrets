@@ -30,3 +30,4 @@ Source: https://github.com/ashlrai/phantom
 Install (plain text, always current): https://phm.dev/install
 Install (JSON): https://phm.dev/install.json
 Changelog (Markdown): https://phm.dev/changelog.md
+Ecosystem (locus, lexicon, ashlr-plugin, phantom-secrets, ashlr.ai): https://phm.dev/ecosystem

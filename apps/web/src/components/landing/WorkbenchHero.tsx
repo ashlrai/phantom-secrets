@@ -1,7 +1,10 @@
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { WORKBENCH_INSTALL, type WorkbenchRelease } from "@/lib/workbench-release";
 import { ProviderOrbit } from "./ProviderOrbit";
+import { ProjectMark } from "@/components/brand/ProjectMark";
+import { ECOSYSTEM_PROJECTS } from "@/lib/ecosystem-projects";
 
 const resourceTypes = [
   { name: "Subscriptions", detail: "Through signed-in CLIs" },
@@ -9,24 +12,14 @@ const resourceTypes = [
   { name: "Local models", detail: "Your configured runtime" },
 ] as const;
 
-const projects = [
-  { name: "Phantom Secrets", href: "/secrets", detail: "Local credential boundary" },
-  { name: "Locus", href: "https://github.com/ashlrai/locus", detail: "Pin sessions to the right account" },
-  { name: "Lexicon", href: "https://lexicon.ashlr.ai", detail: "Correct dictation as you type" },
-  { name: "Ashlr MD", href: "https://md.ashlr.ai", detail: "Work with Markdown and MCP" },
-  { name: "Ashlr Stack", href: "https://stack.ashlr.ai", detail: "Provision services and vault their keys" },
-  { name: "Ashlr Plugin", href: "https://plugin.ashlr.ai", detail: "Token efficiency for coding agents" },
-  { name: "WebFetch", href: "https://getwebfetch.com", detail: "Find images by license" },
-  { name: "Core Efficiency", href: "https://github.com/ashlrai/ashlr-core-efficiency", detail: "Compress and budget context" },
-  { name: "Binshield", href: "https://github.com/ashlrai/binshield", detail: "Inspect package install scripts and binaries" },
-] as const;
+const projects = ECOSYSTEM_PROJECTS.filter((project) => !["phantom", "ashlr"].includes(project.id));
 
 export function WorkbenchHero({ release, children }: { release: WorkbenchRelease; children?: ReactNode }) {
   return (
     <header className="phantom-workbench" aria-labelledby="workbench-title">
       <div className="phantom-workbench__intro">
-        <p className="phantom-workbench__brand">Phantom <span>by AshlrAI</span></p>
-        <h1 id="workbench-title">One place for your engineering agents.</h1>
+        <p className="phantom-workbench__brand"><Image src="/favicon.svg" alt="" width={30} height={30} priority />Phantom <span>by AshlrAI</span></p>
+        <h1 id="workbench-title">One place for your <span className="phm-gradient-text">engineering agents.</span></h1>
         <p className="phantom-workbench__description">
           Work alongside your agents or give the fleet an outcome. Bring your coding tools,
           separately billed APIs and local models into one workbench for chats, projects and review.
@@ -72,9 +65,9 @@ export function WorkbenchHero({ release, children }: { release: WorkbenchRelease
       <section className="phantom-workbench__ecosystem" aria-labelledby="workbench-projects-title">
         <h2 id="workbench-projects-title">Open-source tools from Ashlr</h2>
         <ul>
-          {projects.map(({ name, href, detail }) => <li key={name}><a href={href}><strong>{name}</strong><span>{detail}</span></a></li>)}
+          {projects.map(({ id, name, href, kind, logo, tile }) => <li key={id}><a href={href}><ProjectMark logo={logo} tile={tile} size={36} /><span className="phantom-workbench__project"><strong>{name}</strong><span>{kind}</span></span></a></li>)}
         </ul>
-        <a href="https://github.com/ashlrai">Browse the Ashlr GitHub organization →</a>
+        <a href="/ecosystem">See the whole ecosystem →</a>{" "}<a href="https://github.com/ashlrai">Browse the Ashlr GitHub organization →</a>
       </section>
     </header>
   );

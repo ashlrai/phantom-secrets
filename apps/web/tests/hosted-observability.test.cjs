@@ -638,11 +638,11 @@ test("documentation redirects are a closed canonical allowlist", async () => {
   const redirects = await configModule.default.redirects();
   assert.deepEqual(
     redirects,
-    docsRoutes.map(({ source, file }) => ({
+    [{ source: "/government", destination: "/", permanent: true }, ...docsRoutes.map(({ source, file }) => ({
       source,
       destination: `https://github.com/ashlrai/phantom-secrets/blob/main/docs/${file}`,
       permanent: false,
-    })),
+    }))],
   );
   assert.equal(redirects.some(({ source }) => source.includes(":")), false);
 });

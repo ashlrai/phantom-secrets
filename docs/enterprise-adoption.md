@@ -15,8 +15,7 @@ enterprise certification, contractual SLA, or completed customer rollout.
 For the business boundary, see [commercial offerings](commercial-offerings.md)
 and [commercial support](commercial-support.md). A paid agreement can define
 evaluation, integration, and support services; it does not replace or narrow
-the rights granted by the MIT License. Public-sector teams should also use the
-[government evaluation guide](government-evaluation.md).
+the rights granted by the MIT License.
 
 ## Know which layer you are evaluating
 
@@ -59,7 +58,7 @@ evaluation report.
 
 Do not describe a requested missing control as a licensable edition. The current
 commercial path is written-scope services around the MIT core, not a generally
-available proprietary Enterprise or Government product. Scope, fees,
+available proprietary Enterprise product. Scope, fees,
 deliverables, support commitments, and acceptance criteria exist only in an
 executed agreement.
 

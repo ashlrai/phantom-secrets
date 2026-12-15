@@ -81,7 +81,11 @@ const nextConfig: NextConfig = {
       permanent: false,
     }));
 
-    return legacyDocs;
+    return [
+      // Retired page: send visitors and old links to the home page.
+      { source: "/government", destination: "/", permanent: true },
+      ...legacyDocs,
+    ];
   },
   async headers() {
     return [

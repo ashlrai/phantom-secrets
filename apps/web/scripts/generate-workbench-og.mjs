@@ -1,11 +1,11 @@
-// Reproduce the workbench card from our exact first-party ghost vector.
+// Reproduce the workbench card from the canonical Phantom P mark (public/favicon.svg).
 // Uses the repository's locked Sharp 0.35.5 dependency; no network inputs.
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 
 const publicDirectory = path.resolve(import.meta.dirname, "../public");
-const ghost = fs.readFileSync(path.join(publicDirectory, "phantom-world/phantom-mark.svg"));
+const ghost = fs.readFileSync(path.join(publicDirectory, "favicon.svg"));
 const ghostUrl = `data:image/svg+xml;base64,${ghost.toString("base64")}`;
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
@@ -41,6 +41,6 @@ async function main() {
   await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(path.join(publicDirectory, "workbench-og.png"));
   const metadata = await sharp(path.join(publicDirectory, "workbench-og.png")).metadata();
   if (metadata.width !== 1200 || metadata.height !== 630) throw new Error("Unexpected card dimensions");
-  console.log("Generated 1200×630 workbench card from the first-party Phantom ghost.");
+  console.log("Generated 1200×630 workbench card from the Phantom P mark.");
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

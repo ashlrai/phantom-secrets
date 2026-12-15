@@ -63,7 +63,7 @@ export default function PricingPage() {
 
             <p className="mt-6 mx-auto max-w-[600px] text-[0.98rem] sm:text-[1.04rem] leading-[1.65] text-t2">
               Use the local-first core under MIT. Contract separately for an
-              enterprise or government evaluation, integration work, and
+              an enterprise evaluation, integration work, and
               support commitments tailored to a named environment.
             </p>
           </div>

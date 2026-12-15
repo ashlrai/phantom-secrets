@@ -304,9 +304,6 @@ Detection and runtime injection are different capabilities. Database connection 
 - Open source ($0): use, modify, and distribute the local vault, proxy, MCP,
   and deployment-sync workflows under MIT; no hosted entitlement is included.
 - Enterprise (written scope): SSO/SAML, centralized enterprise authorization, certification, and contractual SLA are not shipped by this repository. Reversible evaluation, environment-specific integration, security review, and support terms require a separate written agreement with Ashlr AI at `mason@ashlr.ai`.
-- Government (written scope): bounded public-sector evaluation and integration
-  may be contracted separately. No authorization, certification, contract
-  vehicle, procurement schedule, hosted service, or SLA is represented.
 
 Hosted Pro remains on the roadmap. It is not a current public
 offering, has no commissioned self-serve checkout, and has no published price
@@ -322,3 +319,4 @@ or entitlement.
 Install (plain text, always current): https://phm.dev/install
 Install (JSON): https://phm.dev/install.json
 Changelog (Markdown): https://phm.dev/changelog.md
+Ecosystem (locus, lexicon, ashlr-plugin, phantom-secrets, ashlr.ai): https://phm.dev/ecosystem

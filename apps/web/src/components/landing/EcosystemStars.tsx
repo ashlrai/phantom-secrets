@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import historyJson from "@/lib/star-history.json";
 import {
-  chartPoints,
   formatStarCount,
   formatUtcDate,
   formatUtcTimestamp,
@@ -14,12 +13,14 @@ import {
 
 const recorded = payloadFromHistory(historyJson);
 
+// Growth is shown only when it is positive. Flat or falling counts show nothing.
 function deltaCopy(data: StarsResponse): { text: string; tone: string } {
   const { since, stars } = data.delta;
-  if (since === null || stars === null) return { text: `Daily record starts ${formatUtcDate(data.history[0]?.date ?? data.asOf)}.`, tone: "" };
-  if (stars === 0) return { text: `Same as ${formatUtcDate(since)}.`, tone: "" };
-  if (stars > 0) return { text: `${formatStarCount(stars)} more than ${formatUtcDate(since)}.`, tone: "ecosystem-stars__delta--up" };
-  return { text: `${formatStarCount(Math.abs(stars))} fewer than ${formatUtcDate(since)}.`, tone: "ecosystem-stars__delta--down" };
+  if (since !== null && stars !== null && stars > 0) {
+    return { text: `+${formatStarCount(stars)} since ${formatUtcDate(since)}`, tone: "ecosystem-stars__delta--up" };
+  }
+  if (data.history.length < 2) return { text: `Daily record starts ${formatUtcDate(data.history[0]?.date ?? data.asOf)}.`, tone: "" };
+  return { text: "", tone: "" };
 }
 
 function statusCopy(data: StarsResponse): string {
@@ -48,9 +49,6 @@ export function EcosystemStarsView({ data }: { data: StarsResponse | null }) {
   }
 
   const delta = deltaCopy(data);
-  const points = chartPoints(data.history);
-  const chartLabel = points.map((point) => `${formatUtcDate(point.date)}: ${formatStarCount(point.total)}`).join("; ");
-  const line = points.map((point) => `${point.x},${point.y}`).join(" ");
 
   return (
     <section className="ecosystem-stars" aria-labelledby="ecosystem-stars-title">
@@ -61,20 +59,10 @@ export function EcosystemStarsView({ data }: { data: StarsResponse | null }) {
           <span className="ecosystem-stars__number">{formatStarCount(data.total)}</span>
           <span className="ecosystem-stars__sr"> GitHub stars</span>
         </p>
-        <p className="ecosystem-stars__scope">across {formatStarCount(data.repoCount)} public repositories</p>
+        <p className="ecosystem-stars__scope">across all {formatStarCount(data.repoCount)} public repositories in <a href="https://github.com/ashlrai">github.com/ashlrai</a></p>
         <p className={`ecosystem-stars__delta ${delta.tone}`}>{delta.text}</p>
       </div>
-      <figure className="ecosystem-stars__growth">
-        <svg role="img" aria-label={`Star growth. ${chartLabel}.`} viewBox="0 0 320 72" className="ecosystem-stars__chart">
-          <polyline points={line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-          {points.map((point) => <circle key={point.date} cx={point.x} cy={point.y} r="3.5" />)}
-        </svg>
-        <figcaption>
-          <span>{formatUtcDate(points[0].date)}</span>
-          <span>{formatUtcDate(points[points.length - 1].date)}</span>
-        </figcaption>
-        <p className="ecosystem-stars__asof">{statusCopy(data)}</p>
-      </figure>
+      <p className="ecosystem-stars__asof">{statusCopy(data)}</p>
       <details className="ecosystem-stars__repos">
         <summary>Per repository</summary>
         <ul>

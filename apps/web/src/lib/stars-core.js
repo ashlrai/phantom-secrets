@@ -1,6 +1,7 @@
 /**
  * Public GitHub star totals for the Phantom ecosystem.
- * The repo list is apps/web/ecosystem-repos.json. Tokens come from the environment
+ * The scope is apps/web/ecosystem-repos.json: "all-public" counts every public repository in the owner organization,
+ * or a list of names counts only those. Tokens come from the environment
  * at call time and are never written into history or responses.
  */
 
@@ -12,7 +13,9 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const OWNER = /^[A-Za-z0-9-]+$/;
 const REPO = /^[A-Za-z0-9._-]+$/;
 const FULL_NAME = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-const MAX_REPOS = 100;
+const MAX_REPOS = 300;
+const ALL_PUBLIC = "all-public";
+const DELTA_WINDOW_DAYS = 90;
 const MAX_SNAPSHOTS = 4000;
 const MAX_STARS = 10_000_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -49,6 +52,7 @@ function githubToken(env) {
 function parseConfig(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   if (typeof value.owner !== "string" || !OWNER.test(value.owner)) return null;
+  if (value.repos === ALL_PUBLIC || value.repos === null) return { owner: value.owner, repos: null };
   if (!Array.isArray(value.repos) || value.repos.length === 0 || value.repos.length > MAX_REPOS) return null;
   if (value.repos.some((name) => typeof name !== "string" || !REPO.test(name))) return null;
   if (new Set(value.repos).size !== value.repos.length) return null;
@@ -107,11 +111,23 @@ function upsertSnapshot(history, snapshot) {
   return mergeHistories([history, { schemaVersion: STAR_SCHEMA_VERSION, snapshots: [parsed] }]);
 }
 
+/**
+ * Growth since the oldest snapshot inside the window, counted only on repositories present in both
+ * snapshots so that adding a repository never reads as growth. Only positive growth is reported;
+ * flat or falling counts return no delta at all.
+ */
 function deltaFor(snapshots) {
-  if (!Array.isArray(snapshots) || snapshots.length < 2) return { since: null, stars: null };
+  const none = { since: null, stars: null };
+  if (!Array.isArray(snapshots) || snapshots.length < 2) return none;
   const latest = snapshots[snapshots.length - 1];
-  const previous = snapshots[snapshots.length - 2];
-  return { since: previous.date, stars: latest.total - previous.total };
+  const cutoff = Date.parse(latest.date) - DELTA_WINDOW_DAYS * 86_400_000;
+  const base = snapshots.slice(0, -1).find((snapshot) => Date.parse(snapshot.date) >= cutoff);
+  if (!base) return none;
+  let gain = 0;
+  for (const [name, stars] of Object.entries(base.repos)) {
+    if (name in latest.repos) gain += latest.repos[name] - stars;
+  }
+  return gain > 0 ? { since: base.date, stars: gain } : none;
 }
 
 function repoRecord(owner, repo) {
@@ -137,10 +153,15 @@ function collectPublicStars(config, orgRepos) {
     byName.set(repo.name, repo);
   }
   const repos = [];
-  for (const name of parsed.repos) {
-    const repo = byName.get(name);
-    if (!repo) return { ok: false, reason: "incomplete", missing: name };
-    repos.push(repoRecord(parsed.owner, repo));
+  if (parsed.repos === null) {
+    for (const repo of byName.values()) repos.push(repoRecord(parsed.owner, repo));
+    if (repos.length === 0 || repos.length > MAX_REPOS) return { ok: false, reason: "incomplete" };
+  } else {
+    for (const name of parsed.repos) {
+      const repo = byName.get(name);
+      if (!repo) return { ok: false, reason: "incomplete", missing: name };
+      repos.push(repoRecord(parsed.owner, repo));
+    }
   }
   repos.sort((left, right) => right.stars - left.stars || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
   const total = repos.reduce((sum, repo) => sum + repo.stars, 0);
@@ -290,7 +311,7 @@ function isStarsResponse(value) {
   if (!history) return false;
   if (!value.delta || typeof value.delta !== "object") return false;
   const sinceOk = value.delta.since === null || (typeof value.delta.since === "string" && DATE.test(value.delta.since));
-  const starsOk = value.delta.stars === null || Number.isSafeInteger(value.delta.stars);
+  const starsOk = value.delta.stars === null || (Number.isSafeInteger(value.delta.stars) && value.delta.stars > 0);
   return sinceOk && starsOk;
 }
 

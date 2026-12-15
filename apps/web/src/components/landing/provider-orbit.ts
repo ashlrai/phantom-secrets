@@ -2,8 +2,9 @@ const turn = 2 * Math.PI;
 const segments = 72;
 
 export const rings = [
-  { width: 0.39, height: 0.26, tilt: -0.36, speed: 0.24 },
-  { width: 0.41, height: 0.2, tilt: 0.58, speed: -0.29 },
+  // Nested, untilted ellipses never cross, so two resources cannot collide.
+  { width: 0.27, height: 0.2, tilt: 0, speed: 0.3 },
+  { width: 0.42, height: 0.4, tilt: 0, speed: -0.2 },
 ];
 
 export function orbitPoint(ringIndex: number, angle: number) {

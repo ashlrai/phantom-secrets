@@ -1,5 +1,5 @@
 export type CommercialOffering = {
-  id: "community" | "enterprise" | "government";
+  id: "community" | "enterprise";
   name: string;
   price: string;
   pitch: string;
@@ -43,23 +43,6 @@ export const COMMERCIAL_OFFERINGS = [
     cta: {
       label: "Scope an enterprise evaluation",
       href: `mailto:${COMMERCIAL_CONTACT}?subject=Phantom%20enterprise%20evaluation`,
-    },
-  },
-  {
-    id: "government",
-    name: "Government",
-    price: "Scoped",
-    pitch: "Evaluate a local-first workflow against a named public-sector environment.",
-    featured: false,
-    features: [
-      "Bounded technical evaluation with explicit exclusions",
-      "Evidence packet for the reviewed source and test scope",
-      "Environment-specific integration and risk review",
-      "Procurement and support terms only by written agreement",
-    ],
-    cta: {
-      label: "Discuss a government evaluation",
-      href: `mailto:${COMMERCIAL_CONTACT}?subject=Phantom%20government%20evaluation`,
     },
   },
 ] as const satisfies readonly CommercialOffering[];

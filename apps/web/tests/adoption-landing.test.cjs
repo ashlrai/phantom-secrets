@@ -104,6 +104,8 @@ test("landing calls to action have accessible names and destinations", async () 
       if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       if (name === "next/image") return { __esModule: true, default: () => null };
       if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+      if (name === "@/components/brand/ProjectMark") return { ProjectMark: () => null };
+      if (name === "@/lib/ecosystem-projects") return { ECOSYSTEM_PROJECTS: [] };
       if (name === "@/lib/workbench-release") return { WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };
       if (name === "./BrandLogos") return { EXACT_ROUTE_ENTRIES: [] };
       if (name === "./CarouselPauseButton") return { CarouselPauseButton: () => null };
@@ -210,7 +212,8 @@ test("Secrets landing install links reach its quick-start section", () => {
 // These images repeat adjacent text or an already named link/button. Keep the
 // exceptions scoped to their source and count so new images need a review.
 const decorativeImages = {
-  "src/components/landing/Nav.tsx": { "/favicon.svg": 1 },
+  "src/components/landing/Nav.tsx": { "/favicon.svg": 1, "/secrets-ghost.svg": 1 },
+  "src/components/landing/WorkbenchHero.tsx": { "/favicon.svg": 1 },
   "src/components/landing/SiteFooter.tsx": { "/favicon.svg": 1 },
   "src/components/landing/phantom-world-markup.json": {
     "/provider-orbit/claude.svg": 1,

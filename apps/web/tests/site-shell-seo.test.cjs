@@ -26,7 +26,6 @@ const publicPages = {
   "/secrets": read("src/app/secrets/page.tsx"),
   "/pricing": read("src/app/pricing/page.tsx"),
   "/enterprise": read("src/app/enterprise/page.tsx"),
-  "/government": read("src/app/government/page.tsx"),
   "/security": read("src/app/security/page.tsx"),
 };
 
@@ -202,6 +201,7 @@ test("public document declares a nonempty language", () => {
   const localRequire = (name) => {
     if (name.endsWith(".css")) return {};
     if (name === "./providers") return { PostHogProvider: ({ children }) => children };
+    if (name === "@/components/landing/SiteBackdrop") return { SiteBackdrop: () => null };
     return require(name);
   };
   const exports = {};
@@ -229,6 +229,8 @@ test("root metadata supplies a title template without forcing every route canoni
   assert.equal(manifest.theme_color, "#050508");
   assert.deepEqual(manifest.icons, [
     { src: "/favicon.svg", sizes: "any", type: "image/svg+xml" },
+    { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
   ]);
 });
 
@@ -351,7 +353,7 @@ test("each public route owns its canonical and social metadata", () => {
   assert.match(publicPages["/"], /openGraph:\s*\{[\s\S]*?url: "\/"/);
   assert.match(publicPages["/"], /images: \[\{ url: "\/workbench-og\.png"/);
 
-  for (const route of ["/secrets", "/pricing", "/enterprise", "/government", "/security"]) {
+  for (const route of ["/secrets", "/pricing", "/enterprise", "/security"]) {
     const source = publicPages[route];
     const escapedRoute = route.replaceAll("/", "\\/");
     assert.match(source, /title: \{ absolute: title \}/, route);
@@ -375,7 +377,6 @@ test("sitemap contains only canonical same-host public surfaces", () => {
     "/secrets",
     "/pricing",
     "/enterprise",
-    "/government",
     "/security",
     "/docs",
   ]) {
@@ -436,7 +437,7 @@ test("footer exposes product, organization, and open-source paths without live-s
   assert.match(footer, /href="https:\/\/github\.com\/ashlrai\/phantom"[\s\S]{0,100}Phantom workbench on GitHub/);
   assert.match(footer, /href="https:\/\/github\.com\/ashlrai\/phantom-secrets"[\s\S]{0,100}Phantom Secrets on GitHub/);
   assert.match(footer, /href="\/enterprise"/);
-  assert.match(footer, /href="\/government"/);
+  assert.doesNotMatch(footer, /href="\/government"/);
   assert.match(footer, /href="\/security"/);
   assert.match(footer, /written agreement/i);
   assert.match(footer, /Hosted services and support require separate commissioning/i);
@@ -529,7 +530,7 @@ test("workbench and Secrets own distinct schema and social images with script-sa
   const sharp = require("sharp");
   const metadata = await sharp(path.join(webDir, "public/workbench-og.png")).metadata();
   assert.deepEqual([metadata.format, metadata.width, metadata.height], ["png", 1200, 630]);
-  const ghost = fs.readFileSync(path.join(webDir, "public/phantom-world/phantom-mark.svg"));
+  const ghost = fs.readFileSync(path.join(webDir, "public/favicon.svg"));
   assert.ok(read("public/workbench-og.svg").includes(`data:image/svg+xml;base64,${ghost.toString("base64")}`));
   assert.match(read("public/workbench-og-SOURCES.md"), /illustrated product card/);
 });

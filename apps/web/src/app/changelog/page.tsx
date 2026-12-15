@@ -29,7 +29,7 @@ export default async function ChangelogPage() {
       <Nav />
       <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-3xl px-5 pb-24 pt-28">
         <p className="text-sm uppercase tracking-[0.18em] opacity-70">Changelog</p>
-        <h1 className="mt-3 text-4xl font-semibold tracking-tight">What shipped in Phantom</h1>
+        <h1 className="mt-3 text-4xl font-semibold tracking-tight">What shipped in <span className="phm-gradient-text">Phantom</span></h1>
         <p className="mt-4 text-base leading-7 opacity-80">
           Stable workbench releases, newest first, refreshed from{" "}
           <a className="underline underline-offset-4" href="https://github.com/ashlrai/phantom/releases">GitHub Releases</a>{" "}

@@ -1,6 +1,9 @@
 // Mirrors the README's "Part of the Ashlr ecosystem" section. Keep names,
 // commands, and links in sync with it; tests/ashlr-ecosystem.test.cjs checks
 // that every link here also appears in the README.
+import { ProjectMark } from "@/components/brand/ProjectMark";
+import { ECOSYSTEM_PROJECTS } from "@/lib/ecosystem-projects";
+
 const TOOLS = [
   {
     name: "Phantom",
@@ -46,6 +49,11 @@ const TOOLS = [
   },
 ] as const;
 
+function ToolMark({ name }: { name: string }) {
+  const project = ECOSYSTEM_PROJECTS.find((entry) => entry.name === name);
+  return project ? <ProjectMark logo={project.logo} tile={project.tile} size={32} /> : null;
+}
+
 export function AshlrEcosystem() {
   return (
     <section id="ashlr-ecosystem" className="ashlr-ecosystem" aria-labelledby="ashlr-ecosystem-title">
@@ -66,6 +74,7 @@ export function AshlrEcosystem() {
         <ul className="ashlr-ecosystem__list">
           {TOOLS.map((tool) => (
             <li key={tool.name}>
+              <ToolMark name={tool.name} />
               <a href={tool.href}><strong>{tool.name}</strong></a>
               {tool.command && <code>{tool.command}</code>}
               <p>{tool.body}</p>
