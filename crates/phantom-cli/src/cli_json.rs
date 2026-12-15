@@ -41,7 +41,7 @@ pub(crate) fn apply_global_json(command: &mut Commands) -> Result<(), &'static s
         | Commands::Setup { status: true, .. }
         | Commands::Grant { .. }
         | Commands::Vault {
-            action: VaultAction::MigrateLinux,
+            action: VaultAction::MigrateLinux | VaultAction::Doctor { .. } | VaultAction::Gc { .. },
         } => Ok(()),
         Commands::Rotate {
             batch,

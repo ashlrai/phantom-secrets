@@ -97,6 +97,8 @@ fn global_json_is_routed_or_rejected_for_every_command() {
         "validate",
         "validate history",
         "validate schedule",
+        "vault doctor",
+        "vault gc",
         "vault migrate-linux",
         "workspace plan",
         "why",

@@ -1,0 +1,173 @@
+//! `phantom vault doctor` and `phantom vault gc`: keep the OS keychain small.
+//!
+//! Metadata only: no secret value is ever read, and nothing here can raise a
+//! Keychain dialog. See `phantom_vault::sprawl` for the item layouts and the
+//! orphan rules. `gc` is a dry run unless `--apply` is given.
+
+use anyhow::{bail, Context, Result};
+use phantom_vault::sprawl::{self, ItemMeta, Report, Verdict};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub struct Scope {
+    pub roots: Vec<PathBuf>,
+    pub paths_file: Option<PathBuf>,
+    pub max_depth: usize,
+}
+
+fn build_report(scope: &Scope) -> Result<Report> {
+    let items = sprawl::list_items().map_err(anyhow::Error::msg)?;
+    let roots = if scope.roots.is_empty() {
+        vec![dirs_home()?]
+    } else {
+        scope.roots.clone()
+    };
+    let mut paths = sprawl::scan_project_dirs(&roots, scope.max_depth);
+    if let Some(file) = &scope.paths_file {
+        let text = std::fs::read_to_string(file)
+            .with_context(|| format!("cannot read {}", file.display()))?;
+        paths.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(PathBuf::from),
+        );
+    }
+    let known = sprawl::known_namespaces(paths.iter().map(PathBuf::as_path));
+    Ok(sprawl::classify(items, &known))
+}
+
+fn dirs_home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is not set")
+}
+
+fn summary_json(report: &Report) -> serde_json::Value {
+    let (lp, li) = report.count(Report::is_live);
+    let (op, oi) = report.count(Report::is_orphan);
+    let (up, ui) = report.count(Report::is_unmapped);
+    let top: BTreeMap<_, _> = report
+        .copies_by_name
+        .iter()
+        .filter(|(_, n)| **n > 1)
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    serde_json::json!({
+        "total_items": report.total_items(),
+        "foreign_items_untouched": report.foreign_items,
+        "projects": report.projects.len(),
+        "live": {"projects": lp, "items": li},
+        "orphaned": {"projects": op, "items": oi},
+        "unmapped": {"projects": up, "items": ui},
+        "plaintext_names_duplicated_across_projects": top,
+    })
+}
+
+pub fn run_doctor(scope: &Scope, json: bool) -> Result<()> {
+    let report = build_report(scope)?;
+    let summary = summary_json(&report);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(());
+    }
+    println!("Phantom keychain items: {}", summary["total_items"]);
+    println!("  projects:          {}", summary["projects"]);
+    println!(
+        "  live checkouts:    {} projects / {} items",
+        summary["live"]["projects"], summary["live"]["items"]
+    );
+    println!(
+        "  orphaned:          {} projects / {} items (checkout path no longer exists)",
+        summary["orphaned"]["projects"], summary["orphaned"]["items"]
+    );
+    println!(
+        "  unmapped:          {} projects / {} items (no known checkout; not proven orphaned)",
+        summary["unmapped"]["projects"], summary["unmapped"]["items"]
+    );
+    if let Some(dupes) = summary["plaintext_names_duplicated_across_projects"].as_object() {
+        for (name, n) in dupes {
+            println!("  duplicate name:    {name} held by {n} projects");
+        }
+    }
+    println!("Run `phantom vault gc` for a dry run of the cleanup.");
+    Ok(())
+}
+
+pub struct GcOptions {
+    pub apply: bool,
+    pub include_unmapped: bool,
+    pub manifest: Option<PathBuf>,
+}
+
+pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
+    let report = build_report(scope)?;
+    let doomed: Vec<ItemMeta> = sprawl::deletable(&report, opts.include_unmapped)
+        .into_iter()
+        .cloned()
+        .collect();
+    let live_kept: usize = report
+        .projects
+        .iter()
+        .filter(|p| matches!(p.verdict, Verdict::Live(_)))
+        .map(|p| p.items.len())
+        .sum();
+
+    if !opts.apply {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "dry_run": true,
+                    "would_delete": doomed.len(),
+                    "keeping_live": live_kept,
+                    "summary": summary_json(&report),
+                }))?
+            );
+        } else {
+            println!(
+                "Dry run: would delete {} item(s); keeping {} item(s) of live checkouts. Re-run with --apply.",
+                doomed.len(),
+                live_kept
+            );
+        }
+        return Ok(());
+    }
+
+    let manifest_path = opts.manifest.as_deref();
+    let mut manifest = manifest_path.map(open_manifest).transpose()?;
+    let (mut deleted, mut failed) = (0usize, 0usize);
+    for item in &doomed {
+        // Manifest first: a record of intent survives a crash mid-run.
+        if let Some(file) = manifest.as_mut() {
+            writeln!(file, "{}\t{}", item.service, item.account)?;
+        }
+        match sprawl::delete_item(item) {
+            Ok(()) => deleted += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "dry_run": false, "deleted": deleted, "failed": failed, "keeping_live": live_kept,
+            }))?
+        );
+    } else {
+        println!("Deleted {deleted} item(s), {failed} failed; kept {live_kept} item(s) of live checkouts.");
+    }
+    if failed > 0 {
+        bail!("{failed} item(s) could not be deleted");
+    }
+    Ok(())
+}
+
+fn open_manifest(path: &Path) -> Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("cannot open manifest {}", path.display()))
+}

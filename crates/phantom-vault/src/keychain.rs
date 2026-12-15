@@ -976,6 +976,8 @@ impl KeychainVault {
         project_id: &str,
         _project_lock: &ProjectLock,
     ) -> std::result::Result<Self, KeychainOpenError> {
+        // Agents must never raise a Keychain dialog: fail the read instead.
+        crate::noninteractive::enforce();
         let sidecars =
             KeychainSidecars::open(project_id).map_err(KeychainOpenError::Authoritative)?;
         sidecars

@@ -2723,6 +2723,7 @@ dependencies = [
  "linux-keyutils-keyring-store",
  "phantom-secrets-core",
  "rand 0.8.6",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",

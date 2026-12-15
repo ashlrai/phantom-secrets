@@ -999,6 +999,10 @@ impl PhantomConfig {
         // (for example `/var` -> `/private/var` on macOS). For non-existing
         // fixture paths, retain the deterministic lexical fallback.
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        // Linked git worktrees share the namespace of the main working tree
+        // that owns them, so one repository never fans out into one keychain
+        // namespace per worktree (see `checkout_identity`).
+        let canonical = crate::checkout_identity::checkout_identity_root(&canonical);
 
         let mut hasher = Sha256::new();
         hasher.update(b"phantom-local-project-v2\0");
@@ -1026,6 +1030,18 @@ impl PhantomConfig {
         }
 
         hex::encode(hasher.finalize())
+    }
+
+    /// The pre-v0.7.1 machine-local namespace for `path`: a 16-hex-digit
+    /// `DefaultHasher` (SipHash-1-3, zero key) digest of the path.
+    ///
+    /// Only `phantom vault doctor`/`gc` use this, to recognise legacy keychain
+    /// items; nothing creates new state under it.
+    pub fn legacy_project_id_from_path(path: &Path) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
     }
 
     /// Return the canonical-path-derived namespace for machine-local state.
@@ -1529,6 +1545,42 @@ mod tests {
         assert_eq!(loaded.portable_project_id(), victim_local_id);
         assert_eq!(loaded.local_project_id(), attacker_local_id);
         assert_ne!(loaded.local_project_id(), loaded.portable_project_id());
+    }
+
+    #[test]
+    fn linked_worktree_shares_the_main_checkout_project_id() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let main = base.join("main");
+        let admin = main.join(".git").join("worktrees").join("wt");
+        let wt = base.join("wt");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        std::fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", wt.join(".git").display()),
+        )
+        .unwrap();
+        assert_eq!(
+            PhantomConfig::project_id_from_path(&wt),
+            PhantomConfig::project_id_from_path(&main)
+        );
+        let sibling = base.join("sibling");
+        std::fs::create_dir_all(&sibling).unwrap();
+        assert_ne!(
+            PhantomConfig::project_id_from_path(&sibling),
+            PhantomConfig::project_id_from_path(&main)
+        );
+    }
+
+    #[test]
+    fn legacy_project_id_is_sixteen_hex_and_path_specific() {
+        let a = PhantomConfig::legacy_project_id_from_path(Path::new("/home/user/project-a"));
+        let b = PhantomConfig::legacy_project_id_from_path(Path::new("/home/user/project-b"));
+        assert_eq!(a.len(), 16);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 
     #[test]
