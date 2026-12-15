@@ -487,6 +487,26 @@ Command failures print `{"schema":"error.v1","code":"command_failed","message":"
 on stderr and exit nonzero. Without `--json`, output stays the same.
 Other commands keep their existing JSON support and formats.
 
+### Exit codes
+
+Scripts and agents can branch on the process exit status. `phantom --help`
+prints the same table.
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | The command failed: a finding was reported, or an unexpected error |
+| 2 | Bad usage (unknown command, flag, or value), or a `--strict` report found issues |
+| 3 | Not found: no such secret, key, or `.phantom.toml` |
+| 4 | Refused by policy before any change (trusted-terminal ceremony, positional secret value, cross-owner copy without `--allow-cross-owner`) |
+| 5 | A needed local service is unavailable (locked vault, proxy could not start, clipboard refused) |
+| 141 | The reader of stdout went away (`phantom list \| head`) |
+
+Codes 1 and 2 are the statuses the CLI always used. Codes 3 to 5 are defined
+and carried through any error chain, but commands adopt them one at a time, so
+treat a nonzero status you do not recognize as a generic failure. `phantom exec`
+passes the wrapped command's own exit status through unchanged.
+
 ## Scrubbing run logs
 
 Pipe both output streams through the redactor before saving or forwarding logs:
