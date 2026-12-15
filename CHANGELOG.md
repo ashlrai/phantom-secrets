@@ -4,6 +4,54 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.14] - 2026-12-15
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.11. Existing installations require no migration. Linked git worktrees now resolve to the namespace of their main checkout; secrets stored earlier under a worktree-specific namespace stay in the keychain until removed with phantom vault gc.
+
+### Changed (`phantom open` lists every alias)
+
+- The unknown-alias error and the top-level help for `phantom open` now name the `teams`, `repo`, and `home` synonyms alongside `team`, `github`, and `site`. The set of accepted aliases is unchanged, and arbitrary URLs, schemes, credentials, and paths are still rejected before any browser access.
+
+### CI (secret-shape scan covers binary-flagged diffs)
+
+- The `Secret-shape scan` diffs with `git diff --text --no-textconv`, so a path git treats as binary (a NUL byte, or `-diff` or `binary` in `.gitattributes`) is scanned from its raw blob instead of reporting `Binary files differ` and passing unscanned. Removed lines are still dropped as before.
+
+### Added (documented CLI exit-code table)
+
+- `phantom --help` now ends with an "Exit codes" table: 0 success, 1 command
+  failed, 2 bad usage or a `--strict` finding, 3 not found, 4 refused by
+  policy, 5 local service unavailable, 141 stdout reader went away. Codes 1
+  and 2 keep their existing meaning; codes 3 to 5 are defined and travel
+  through any error chain, and commands adopt them one at a time. The README
+  gains an "Exit codes" section with the same table.
+
+### CI (crates.io trusted publishing job)
+
+- `release.yml` gains a `crates-publish` job that publishes the workspace
+  crates through crates.io trusted publishing (short-lived OIDC token, no
+  registry token secret). It runs only on release tags, after qualification,
+  the build, and attestation verification, and stays a no-op until the
+  repository variable `CRATES_TRUSTED_PUBLISHING` is exactly `true`.
+
+### Fixed (yanked pin-project-lite)
+
+- `Cargo.lock` moves `pin-project-lite` from the yanked 0.2.17 to 0.2.19 so
+  `cargo deny` advisories pass again.
+
+### Added
+
+- Document setup for Bash, Zsh, Fish, PowerShell, and Elvish shell completion in INTEGRATION.md.
+
+### Changed (phm.dev workbench)
+
+- The workbench homepage checks npm and GitHub for the current stable release, shows provider resources in an orbit with a static reduced-motion view, and links to the Ashlr ecosystem and editor MCP setup.
+
+### Added
+
+- Test that the displayed macOS and Linux QuickStart commands clean up partial installer downloads from temporary paths containing spaces.
+
 ### Added (keychain hygiene)
 
 - Linked git worktrees now share the machine-local project namespace of the main working tree that owns them, so one repository no longer writes one full set of keychain items per worktree. Separate clones keep separate namespaces.
@@ -4997,7 +5045,8 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.14...HEAD
+[0.8.14]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.14
 <!-- fresh:end -->
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
