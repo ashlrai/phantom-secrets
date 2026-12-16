@@ -585,7 +585,7 @@ fn confirm_team_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Team effect cancelled: typed confirmation did not match");
+        anyhow::bail!("Team effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom team` command and type the challenge exactly as printed.");
     }
     Ok(())
 }

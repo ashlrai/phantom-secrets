@@ -168,7 +168,9 @@ async fn run_async(
                 fully_succeeded: false,
             };
             eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-            anyhow::bail!("Provider pull failed without local mutation: {error}");
+            anyhow::bail!(
+                "Provider pull failed without local mutation: {error}. Check the API token, the --project value, and your network, then retry `phantom pull`."
+            );
         }
     };
 
@@ -185,7 +187,9 @@ async fn run_async(
             fully_succeeded: false,
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-        anyhow::bail!("Provider pull returned no secrets; no local mutation occurred.");
+        anyhow::bail!(
+            "Provider pull returned no secrets; no local mutation occurred. Check that --project (and --environment for Railway) name the project that holds them and that the token can read it, then retry `phantom pull`."
+        );
     }
 
     println!(
@@ -477,13 +481,28 @@ fn provider_token(
     platform: &Platform,
 ) -> Result<Zeroizing<String>> {
     value.map(Zeroizing::new).map_err(|_| {
-        anyhow::anyhow!("{token_env} missing or not valid UTF-8. Export your {platform} API token.")
+        anyhow::anyhow!(
+            "{token_env} missing or not valid UTF-8. Export your {platform} API token in this shell (`export {token_env}=<token>`; keep it out of .env), then retry `phantom pull`."
+        )
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_provider_token_names_the_export_command() {
+        let error = provider_token(
+            Err(std::env::VarError::NotPresent),
+            "VERCEL_TOKEN",
+            &Platform::Vercel,
+        )
+        .expect_err("a missing token must fail")
+        .to_string();
+        assert!(error.contains("`export VERCEL_TOKEN=<token>`"), "{error}");
+        assert!(error.contains("`phantom pull`"), "{error}");
+    }
 
     #[test]
     fn unknown_provider_names_the_supported_ones_with_an_example() {

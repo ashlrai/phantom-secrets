@@ -361,7 +361,7 @@ fn confirm_cloud_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match");
+        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom cloud` command and type the challenge exactly as printed.");
     }
     Ok(())
 }
