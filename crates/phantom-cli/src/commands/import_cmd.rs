@@ -671,10 +671,10 @@ fn import_consent_plan(
     ] {
         export_cmd::validate_consent_names(names)?;
     }
-    let incoming_digest = export_cmd::digest_names(incoming_names);
-    let destination_digest = export_cmd::digest_names(destination_names);
-    let overwrite_digest = export_cmd::digest_names(overwrite_names);
-    let skipped_digest = export_cmd::digest_names(skipped_names);
+    let incoming_digest = phantom_core::digest::names_digest(b"", incoming_names);
+    let destination_digest = phantom_core::digest::names_digest(b"", destination_names);
+    let overwrite_digest = phantom_core::digest::names_digest(b"", overwrite_names);
+    let skipped_digest = phantom_core::digest::names_digest(b"", skipped_names);
     let rendered_incoming = export_cmd::render_names(incoming_names)?;
     let rendered_destinations = export_cmd::render_names(destination_names)?;
     let rendered_overwrites = export_cmd::render_names(overwrite_names)?;

@@ -50,13 +50,9 @@ fn ensure_dotenv_repair_guard(guard: Option<&DotenvRepairGuard>) -> Result<()> {
     let Some((path, expected)) = guard else {
         return Ok(());
     };
-    let current = phantom_core::fs::read_regular_file(path)
-        .context("Failed to re-read managed dotenv before doctor repair")?;
-    let matches = match (expected.as_deref(), current.as_deref()) {
-        (Some(expected), Some(current)) => expected == current,
-        (None, None) => true,
-        _ => false,
-    };
+    let matches =
+        phantom_core::fs::file_unchanged(path, expected.as_ref().map(|bytes| bytes.as_slice()))
+            .context("Failed to re-read managed dotenv before doctor repair")?;
     if !matches {
         anyhow::bail!(
             "Managed dotenv changed after doctor preflight; no further repair was attempted"

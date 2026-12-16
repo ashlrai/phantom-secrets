@@ -287,6 +287,13 @@ fn windows_file_information(
     Ok(information)
 }
 
+/// Whether `path` still names exactly `expected_before` bytes, read as
+/// [`read_regular_file`] reads it. Transactional callers use this for the
+/// "did the reviewed file change" re-check before committing an effect.
+pub fn file_unchanged(path: &Path, expected_before: Option<&[u8]>) -> io::Result<bool> {
+    Ok(read_regular_file(path)?.as_deref() == expected_before)
+}
+
 /// Atomically replace `path` only if its bytes still equal `expected_before`.
 ///
 /// Callers should hold the appropriate Phantom transaction lock from their

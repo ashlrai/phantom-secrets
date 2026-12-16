@@ -8,7 +8,6 @@ use phantom_core::sync::{self, Platform};
 use phantom_core::token::TokenMap;
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -79,7 +78,7 @@ async fn run_async(
         Platform::Railway => "RAILWAY_TOKEN",
     };
 
-    let config_before = snapshot_regular_file(&config_path)?.ok_or_else(|| {
+    let config_before = crate::util::snapshot_regular_file(&config_path)?.ok_or_else(|| {
         anyhow::anyhow!(
             "No safe .phantom.toml found. Run `phantom init --empty` before provider pull."
         )
@@ -89,7 +88,7 @@ async fn run_async(
     let env_path = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv for platform-pull preflight")?
         .path;
-    let env_before = snapshot_regular_file(&env_path)?;
+    let env_before = crate::util::snapshot_regular_file(&env_path)?;
     parse_pull_dotenv(env_before.as_deref()).context(
         "Managed dotenv is malformed; pull stopped before vault, approval, credential, or provider access",
     )?;
@@ -127,7 +126,7 @@ async fn run_async(
             "Managed dotenv resolution changed after approval; no provider credential or network endpoint was accessed"
         );
     }
-    let provider_env_before = snapshot_regular_file(&provider_edge.path)?;
+    let provider_env_before = crate::util::snapshot_regular_file(&provider_edge.path)?;
     parse_pull_dotenv(provider_env_before.as_deref()).context(
         "Managed dotenv became malformed; no provider credential or network endpoint was accessed",
     )?;
@@ -294,10 +293,10 @@ fn local_pull_names(vault: &dyn VaultBackend, project_id: &str) -> Result<Vec<St
 
 fn pull_plan_digest(plan: &PullPlan) -> Result<String> {
     let canonical = serde_json::to_vec(plan).context("Could not serialize pull plan")?;
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.live-pull.v1\0");
-    digest.update(canonical);
-    Ok(hex::encode(digest.finalize()))
+    Ok(phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.live-pull.v1\0",
+        &canonical,
+    ]))
 }
 
 fn require_trusted_terminal_pull(plan: &PullPlan) -> Result<()> {
@@ -468,11 +467,6 @@ fn snapshot_secret(vault: &dyn VaultBackend, name: &str) -> Result<Option<Zeroiz
             "Failed to inspect destination secret '{name}' before platform pull: {error}"
         )),
     }
-}
-
-fn snapshot_regular_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    phantom_core::fs::read_regular_file(path)
-        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
 }
 
 // VarError::NotUnicode owns the rejected environment bytes. Never retain it

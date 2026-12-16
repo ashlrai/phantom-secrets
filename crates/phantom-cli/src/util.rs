@@ -107,9 +107,9 @@ pub use phantom_core::config::{config_presence, ConfigPresence, CONFIG_NOT_REGUL
 pub fn load_config_if_present(
     path: &std::path::Path,
 ) -> phantom_core::error::Result<Option<phantom_core::config::PhantomConfig>> {
-    read_config_if_present(path)?
-        .map(|bytes| phantom_core::config::PhantomConfig::load_from_bytes(path, &bytes))
-        .transpose()
+    phantom_core::config::PhantomConfig::read_regular(path)
+        .map(|found| found.map(|(config, _)| config))
+        .map_err(Into::into)
 }
 
 /// The exact bytes of the project's `.phantom.toml` at `path`, or `None`
@@ -121,6 +121,15 @@ pub fn read_config_if_present(
     phantom_core::fs::read_regular_file(path).map_err(|_| {
         phantom_core::error::PhantomError::Io(std::io::Error::other(CONFIG_NOT_REGULAR))
     })
+}
+
+/// The exact bytes of a file a transaction will compare or replace later,
+/// read only as a regular, non-symlink file. `Ok(None)` when absent; a
+/// symlink, directory or other non-regular object is refused.
+pub fn snapshot_regular_file(path: &std::path::Path) -> anyhow::Result<Option<Vec<u8>>> {
+    use anyhow::Context;
+    phantom_core::fs::read_regular_file(path)
+        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
 }
 
 /// The `.phantom.toml` in `project_dir` for a command that needs one.

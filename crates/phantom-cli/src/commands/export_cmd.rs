@@ -9,15 +9,12 @@ use std::io::Read;
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use phantom_core::digest::sha256_hex;
-use rand::RngCore;
-use sha2::{Digest, Sha256};
+use phantom_core::digest::{names_digest, sha256_hex};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_PASSPHRASE_BYTES: u64 = 4 * 1024;
 const MIN_PASSPHRASE_BYTES: usize = 12;
 pub(crate) const MAX_ENCRYPTED_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
-const TEMP_CREATE_ATTEMPTS: usize = 32;
 const MAX_CONSENT_NAMES: usize = 10_000;
 const MAX_CONSENT_NAME_BYTES: usize = 512;
 const MAX_CONSENT_SET_BYTES: usize = 32 * 1024;
@@ -350,7 +347,7 @@ fn prepare_export(output: &str) -> Result<ExportPlan> {
         EXPORT_ACTION,
         phantom_core::clock::now_unix(),
     )?;
-    let names_digest = digest_names(&names);
+    let names_digest = names_digest(b"", &names);
     let rendered_names = render_names(&names)?;
     let config_digest = sha256_hex(&config_before);
     let output_digest = digest_path(&output_path);
@@ -388,7 +385,7 @@ fn verify_export_plan(plan: &ExportPlan) -> Result<()> {
     current_names.sort();
     current_names.dedup();
     validate_consent_names(&current_names)?;
-    if digest_names(&current_names) != plan.names_digest || current_names != plan.names {
+    if names_digest(b"", &current_names) != plan.names_digest || current_names != plan.names {
         anyhow::bail!(
             "Vault secret-name set changed after export review; no secret values were read"
         );
@@ -533,15 +530,6 @@ pub(crate) fn validate_consent_names(names: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn digest_names(names: &[String]) -> String {
-    let mut hasher = Sha256::new();
-    for name in names {
-        hasher.update((name.len() as u64).to_be_bytes());
-        hasher.update(name.as_bytes());
-    }
-    hex::encode(hasher.finalize())
-}
-
 pub(crate) fn render_names(names: &[String]) -> Result<String> {
     validate_consent_names(names)?;
     serde_json::to_string(names).context("Failed to render the value-blind secret-name set")
@@ -571,10 +559,8 @@ pub(crate) fn digest_path(path: &Path) -> String {
 }
 
 fn recheck_exact_file(path: &Path, before: &[u8], label: &str) -> Result<()> {
-    if phantom_core::fs::read_regular_file(path)
+    if !phantom_core::fs::file_unchanged(path, Some(before))
         .with_context(|| format!("Failed to safely recheck {label}"))?
-        .as_deref()
-        != Some(before)
     {
         anyhow::bail!("{label} changed during secret-transfer review; no transfer was committed");
     }
@@ -656,16 +642,6 @@ fn validate_new_destination(path: &Path) -> Result<()> {
     }
 }
 
-struct TempBackup {
-    path: PathBuf,
-}
-
-impl Drop for TempBackup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
 fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
     validate_new_destination(path)?;
     let parent = path
@@ -673,13 +649,23 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
-    let (mut file, temp) = create_private_temp(parent)?;
-    file.write_all(contents)
+    let mut temp = tempfile::Builder::new()
+        .prefix(".phantom-backup-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
+        .with_context(|| {
+            format!(
+                "Failed to create private backup staging file in {}",
+                parent.display()
+            )
+        })?;
+    temp.write_all(contents)
         .context("Failed to write backup data")?;
-    file.sync_all().context("Failed to sync backup data")?;
-    drop(file);
+    temp.as_file()
+        .sync_all()
+        .context("Failed to sync backup data")?;
 
-    std::fs::hard_link(&temp.path, path).map_err(|error| {
+    std::fs::hard_link(temp.path(), path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             anyhow::anyhow!(
                 "Backup target appeared during creation; refusing to overwrite it: {}",
@@ -693,49 +679,9 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
         }
     })?;
 
-    std::fs::remove_file(&temp.path).context("Failed to remove backup staging link")?;
-    sync_directory(parent).context("Failed to sync backup directory")?;
-    Ok(())
-}
-
-fn create_private_temp(parent: &Path) -> Result<(File, TempBackup)> {
-    for _ in 0..TEMP_CREATE_ATTEMPTS {
-        let mut random = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut random);
-        let path = parent.join(format!(".phantom-backup-{}.tmp", hex::encode(random)));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&path) {
-            Ok(file) => return Ok((file, TempBackup { path })),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "Failed to create private backup staging file in {}",
-                        parent.display()
-                    )
-                })
-            }
-        }
-    }
-    anyhow::bail!("Unable to allocate a unique backup staging file")
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<()> {
-    File::open(path)?.sync_all()?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<()> {
-    // The file itself has already been flushed. Stable Rust does not expose a
-    // portable directory handle with which to durably flush the new link.
+    temp.close()
+        .context("Failed to remove backup staging link")?;
+    phantom_core::fs::sync_parent_dir(parent).context("Failed to sync backup directory")?;
     Ok(())
 }
 
@@ -873,18 +819,6 @@ mod tests {
         assert!(!outside.path().join("escape.enc").exists());
     }
 
-    #[test]
-    fn name_digest_is_order_and_boundary_sensitive() {
-        assert_ne!(
-            digest_names(&["AB".to_string(), "C".to_string()]),
-            digest_names(&["A".to_string(), "BC".to_string()])
-        );
-        assert_ne!(
-            digest_names(&["A".to_string(), "B".to_string()]),
-            digest_names(&["B".to_string(), "A".to_string()])
-        );
-    }
-
     #[cfg(not(windows))]
     #[test]
     fn windows_passphrase_file_contract_is_fail_closed_and_actionable() {
@@ -946,17 +880,6 @@ mod tests {
             0o600
         );
         assert_no_staging_files(dir.path());
-    }
-
-    #[test]
-    fn staging_guard_cleans_abandoned_file() {
-        let dir = tempdir().unwrap();
-        let (file, staging) = create_private_temp(dir.path()).unwrap();
-        let path = staging.path.clone();
-        drop(file);
-        assert!(path.exists());
-        drop(staging);
-        assert!(!path.exists());
     }
 
     fn assert_no_staging_files(dir: &Path) {
