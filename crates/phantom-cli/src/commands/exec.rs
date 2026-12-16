@@ -47,7 +47,9 @@ pub fn run(
     refs_only: bool,
 ) -> Result<()> {
     if cmd.is_empty() {
-        anyhow::bail!("No command specified. Usage: phantom exec -- <command>");
+        anyhow::bail!(
+            "No command to run. Put it after `--`, for example `phantom exec -- npm run dev`"
+        );
     }
 
     let rt = crate::util::oneshot_runtime()?;

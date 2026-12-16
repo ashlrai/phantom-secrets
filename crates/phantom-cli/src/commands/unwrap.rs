@@ -19,7 +19,7 @@ fn run_in(project_dir: &std::path::Path, quiet: bool, after_lock: impl FnOnce())
     let before = target
         .read_regular()
         .context("Failed to inspect package.json")?
-        .ok_or_else(|| anyhow::anyhow!("No package.json found in current directory."))?;
+        .ok_or_else(|| anyhow::anyhow!("No package.json found in this directory, so there is nothing to unwrap. cd to the project root that has one, then run `phantom unwrap`."))?;
     let content = std::str::from_utf8(before.bytes()).context("package.json is not valid UTF-8")?;
     let mut pkg: serde_json::Value =
         serde_json::from_str(content).context("Failed to parse package.json")?;

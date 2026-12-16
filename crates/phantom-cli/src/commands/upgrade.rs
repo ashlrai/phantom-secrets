@@ -337,7 +337,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         let releases = update.get_latest_release()?;
         let latest = releases
             .latest()
-            .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases"))?;
+            .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases (a network proxy or rate limit is the usual cause). Retry shortly, or install the latest release from https://github.com/ashlrai/phantom-secrets/releases"))?;
         let latest_ver = latest.version().trim_start_matches('v');
         if releases.is_update_available()? {
             println!(
@@ -379,7 +379,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
     let releases = update.get_latest_release()?;
     let latest = releases
         .latest()
-        .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases"))?;
+        .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases (a network proxy or rate limit is the usual cause). Retry shortly, or install the latest release from https://github.com/ashlrai/phantom-secrets/releases"))?;
     if !releases.is_update_available()? {
         println!(
             "{} phantom {} is already at the latest version.",
@@ -485,7 +485,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                 guidance.yellow(),
             );
             report_failed_upgrade_state(&reviewed_plan);
-            anyhow::bail!("Upgrade was not completed because the install target was not writable");
+            anyhow::bail!("Upgrade was not completed because the install target was not writable. Nothing was changed; follow the guidance above (for example re-run with sudo, or reinstall with your package manager), then run `phantom upgrade` again");
         }
         Err(self_update::errors::Error::InstallPathNotWritable { .. }) => {
             let guidance = permission_denied_guidance(source, &latest_version);
@@ -495,7 +495,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                 guidance.yellow(),
             );
             report_failed_upgrade_state(&reviewed_plan);
-            anyhow::bail!("Upgrade was not completed because the install target was not writable");
+            anyhow::bail!("Upgrade was not completed because the install target was not writable. Nothing was changed; follow the guidance above (for example re-run with sudo, or reinstall with your package manager), then run `phantom upgrade` again");
         }
         Err(error) => {
             let state = failed_upgrade_state(&reviewed_plan);

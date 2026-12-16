@@ -58,7 +58,7 @@ fn dry_run_remove(
     name: &str,
 ) -> Result<()> {
     if name.len() > 128 {
-        anyhow::bail!("invalid managed secret name; expected a bounded environment variable name");
+        anyhow::bail!("Invalid secret name: it is longer than 128 characters. Use the environment-variable name shown by `phantom list`");
     }
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])
         .context("Failed to resolve the managed dotenv")?;

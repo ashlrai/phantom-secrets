@@ -152,7 +152,7 @@ fn review_and_confirm(
         .read_line(&mut response)
         .context("Could not read the bounded approval response")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Approval cancelled: the fresh confirmation challenge did not match.");
+        anyhow::bail!("Approval cancelled: the typed confirmation did not match the fresh challenge, so nothing was approved. Re-run the same `phantom mcp-approve` command and type the challenge exactly as shown.");
     }
 
     Ok(())
