@@ -30,11 +30,11 @@ function compile(file, localRequire) {
 test("submitting an empty or cleared device code shows validation without starting authorization", async () => {
   let clientCalls = 0;
   let fetchCalls = 0;
-  const documentedCopy = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-code-validation-copy.md"), "utf8")
-    .split("\n").filter((line) => line.startsWith("> ")).map((line) => line.slice(2));
-  const errorCopyPage = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-code-error-copy.md"), "utf8");
-  const errorPageQuotes = errorCopyPage.split("\n").filter((line) => line.startsWith("> ")).map((line) => line.slice(2));
-  const review = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-form-error-review.md"), "utf8");
+  // The validation-copy, error-copy and error-review pages were folded into the
+  // format page (copy) and the UI guide's manual review section.
+  const errorCopyPage = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-code-format.md"), "utf8");
+  const documentedCopy = errorCopyPage.split("\n").filter((line) => line.startsWith("> ")).map((line) => line.slice(2));
+  const review = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-code-ui.md"), "utf8");
   const reviewError = review.match(/^\s*> (.+)$/m);
   assert.ok(reviewError, "review should record the visible error");
   for (const target of ["../apps/web/src/app/device/device-authorization-client.tsx", "../apps/web/tests/device-validation-interaction.test.cjs"]) {
@@ -42,7 +42,7 @@ test("submitting an empty or cleared device code shows validation without starti
     assert.ok(fs.statSync(path.resolve(__dirname, "../../../docs", target)).isFile());
   }
   assert.equal(documentedCopy.length, 2);
-  assert.deepEqual(errorPageQuotes, documentedCopy);
+  assert.equal(reviewError[1], documentedCopy[1], "the UI guide and format page must quote the same length message");
   const originalFetch = global.fetch;
   const dependencies = {
     "next/image": { __esModule: true, default: () => null },

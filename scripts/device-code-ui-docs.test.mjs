@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
@@ -116,4 +116,43 @@ test('device UI guide is indexed and every relative link resolves', () => {
       `${DOC} links to missing ${target}`,
     );
   }
+});
+
+// The format reference absorbed the former readability, readable-format,
+// display-example, display-contract, format-reference, input-hint,
+// copy-checklist, error-copy and validation-copy pages.
+const FORMAT_DOC = 'docs/device-code-format.md';
+
+test('device code format doc matches the Device Auth Wave notes and cites them', () => {
+  const doc = read(FORMAT_DOC);
+  const notes = read('docs/internal/notes.md');
+
+  assert.match(notes, /### Device Auth Wave\n[\s\S]*?eight uppercase letters or digits/);
+  assert.match(notes, /`XXXX-XXXX`: two groups of four code characters separated by a hyphen/);
+  assert.match(doc, /eight uppercase letters or digits\s+in two groups of four/);
+  assert.match(doc, /`XXXX-XXXX`: two groups of four code\s+characters separated by a hyphen for readability/);
+  assert.match(doc, /eight code characters and nine displayed characters/);
+  assert.match(doc, /extra characters are not\s+silently truncated/i);
+  assert.match(doc, /\]\(internal\/notes\.md#device-auth-wave\)/);
+  assert.ok(
+    read('docs/README.md').includes('[Device authorization code format](device-code-format.md)'),
+    'docs/README.md does not index device-code-format.md',
+  );
+
+  const example = doc.match(/fictional display `([A-Z0-9]{4}-[A-Z0-9]{4})`/)?.[1];
+  assert.ok(example, 'include a readable example');
+  assert.equal(example.length, 9);
+  assert.equal(example.replace('-', '').length, 8);
+});
+
+test('documented format agrees with the shared helper', () => {
+  const src = read('apps/web/src/lib/device-code.ts');
+  assert.match(src, /DEVICE_USER_CODE_LENGTH = 8/);
+  assert.match(src, /slice\(0, 4\)\}-\$\{normalized\.slice\(4\)/);
+});
+
+test('device code docs are consolidated into the format and UI pages', () => {
+  const docs = readdirSync(resolve(root, 'docs')).filter((name) => /^device-/.test(name)).sort();
+  assert.deepEqual(docs, ['device-code-format.md', 'device-code-ui.md'],
+    'put device authorization docs in device-code-format.md or device-code-ui.md instead of a new page');
 });
