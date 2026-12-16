@@ -32,6 +32,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use crate::analytics::{csv_escape, unix_to_iso8601};
+use crate::home::home_dir;
 use crate::leak_correlation::LeakIncident;
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -752,10 +753,6 @@ fn load_hmac_key(audit_log_path: &Path) -> std::io::Result<Vec<u8>> {
     let hex_str = std::fs::read_to_string(&key_path)?;
     hex::decode(hex_str.trim())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
-}
-
-fn home_dir() -> std::io::Result<PathBuf> {
-    crate::home::home_dir()
 }
 
 fn now_unix() -> u64 {

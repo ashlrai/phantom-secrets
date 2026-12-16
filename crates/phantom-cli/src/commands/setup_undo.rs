@@ -37,7 +37,7 @@ fn hash_of(path: &Path) -> std::result::Result<Option<String>, String> {
         Err(e) => return Err(format!("cannot be inspected ({})", e.kind())),
     }
     match phantom_core::fs::read_regular_file(path) {
-        Ok(Some(b)) => Ok(Some(setup_backup::sha256_hex(&b))),
+        Ok(Some(b)) => Ok(Some(phantom_core::digest::sha256_hex(&b))),
         Ok(None) => Ok(None),
         Err(e) => Err(format!("cannot be read ({})", e.kind())),
     }
@@ -231,7 +231,8 @@ pub(crate) fn run_at(home: &Path, apply: bool, force: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::setup_backup::{record, sha256_hex};
+    use crate::commands::setup_backup::record;
+    use phantom_core::digest::sha256_hex;
     use tempfile::tempdir;
 
     /// Simulate setup replacing `cfg` (holding `before`) with `after`.

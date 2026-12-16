@@ -99,11 +99,11 @@ fn cursor_writer_replaces_a_differing_entry_with_replace_after_a_backup() {
     assert_eq!(entry.backup.as_deref(), Some(backups[0].as_path()));
     assert_eq!(
         entry.sha256_before.as_deref(),
-        Some(setup_backup::sha256_hex(original).as_str())
+        Some(phantom_core::digest::sha256_hex(original).as_str())
     );
     assert_eq!(
         entry.sha256_after,
-        setup_backup::sha256_hex(&std::fs::read(&path).unwrap())
+        phantom_core::digest::sha256_hex(&std::fs::read(&path).unwrap())
     );
 }
 

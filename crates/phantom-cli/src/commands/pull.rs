@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
+use phantom_core::digest::sha256_hex;
 use phantom_core::dotenv::DotenvFile;
 use phantom_core::error::PhantomError;
 use phantom_core::sync::{self, Platform};
@@ -105,11 +106,11 @@ async fn run_async(
         force,
         local_project: project_dir.display().to_string(),
         local_vault_id: config.local_project_id().to_string(),
-        config_sha256: sha256_bytes(&config_before),
+        config_sha256: sha256_hex(&config_before),
         managed_dotenv: phantom_core::managed_dotenv::dotenv_basename(&project_dir, &env_path)?,
         managed_dotenv_sha256: env_before
             .as_deref()
-            .map(sha256_bytes)
+            .map(sha256_hex)
             .unwrap_or_else(|| "absent".to_string()),
         token_env: token_env.to_string(),
     };
@@ -297,10 +298,6 @@ fn pull_plan_digest(plan: &PullPlan) -> Result<String> {
     digest.update(b"phantom.live-pull.v1\0");
     digest.update(canonical);
     Ok(hex::encode(digest.finalize()))
-}
-
-fn sha256_bytes(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
 }
 
 fn require_trusted_terminal_pull(plan: &PullPlan) -> Result<()> {

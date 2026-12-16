@@ -862,7 +862,7 @@ mod tests {
     }
 
     fn digest(label: &str) -> String {
-        hex::encode(Sha256::digest(label.as_bytes()))
+        crate::digest::sha256_hex(label.as_bytes())
     }
 
     fn summary() -> SanitizedActionSummary {

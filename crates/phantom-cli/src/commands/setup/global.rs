@@ -660,8 +660,8 @@ fn gate_and_backup(
         backup,
         timestamp_ms: setup_backup::now_ms(),
         action: action_name.to_string(),
-        sha256_before: before.map(|read| setup_backup::sha256_hex(read.bytes())),
-        sha256_after: setup_backup::sha256_hex(new_bytes),
+        sha256_before: before.map(|read| phantom_core::digest::sha256_hex(read.bytes())),
+        sha256_after: phantom_core::digest::sha256_hex(new_bytes),
         undone_ms: None,
     }))
 }

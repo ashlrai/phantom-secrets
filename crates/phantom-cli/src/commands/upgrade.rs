@@ -1,4 +1,5 @@
 use colored::Colorize;
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Read, Seek, Write};
@@ -638,7 +639,7 @@ fn build_upgrade_plan(
             if receipt.len() > 4096 || !verified_standalone_source(install_path) {
                 anyhow::bail!("Standalone ownership receipt is invalid or changed");
             }
-            Some(hex::encode(Sha256::digest(&receipt)))
+            Some(sha256_hex(&receipt))
         }
         _ => None,
     };
@@ -705,7 +706,7 @@ fn prompt_upgrade(
 }
 
 fn upgrade_challenge(plan_json: &str, phase: &str, nonce: &str) -> String {
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
+    let digest = sha256_hex(plan_json.as_bytes());
     format!("upgrade {phase} {nonce} {digest}")
 }
 
@@ -1065,7 +1066,7 @@ mod tests {
     }
 
     fn sums_for(archive: &[u8], name: &str) -> Vec<u8> {
-        format!("{}  {name}\n", hex::encode(Sha256::digest(archive))).into_bytes()
+        format!("{}  {name}\n", sha256_hex(archive)).into_bytes()
     }
 
     /// Writes `archive` as the expected Windows asset inside a fresh staging
@@ -1136,7 +1137,7 @@ mod tests {
             ("phantom.exe", &binary),
         ]);
         let asset = release_archive_name(WINDOWS_TARGET);
-        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&archive)));
+        let digest = format!("sha256:{}", sha256_hex(&archive));
         let (_staging, archive_path, extract_dir) = stage_archive(&archive);
 
         let staged = stage_verified_zip_binary(
@@ -1167,7 +1168,7 @@ mod tests {
             (vec![0xff, 0xfe], None),
             (
                 sums_for(&archive, &asset),
-                Some(format!("sha256:{}", hex::encode(Sha256::digest(&other)))),
+                Some(format!("sha256:{}", sha256_hex(&other))),
             ),
         ];
         for (sums, digest) in cases {

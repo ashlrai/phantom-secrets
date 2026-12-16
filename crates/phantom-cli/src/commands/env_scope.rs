@@ -106,11 +106,11 @@ fn prepare_environment_use(
         "active environment selector",
     )?;
     let project_digest = super::export_cmd::digest_path(&project_dir);
-    let config_digest = super::export_cmd::digest_bytes(config_before.bytes());
+    let config_digest = phantom_core::digest::sha256_hex(config_before.bytes());
     let before_digest = env_before
         .as_ref()
         .map(AnchoredRead::bytes)
-        .map(super::export_cmd::digest_bytes)
+        .map(phantom_core::digest::sha256_hex)
         .unwrap_or_else(|| "absent".to_string());
     let effect = format!(
         "Set active Phantom environment to '{name}' for project SHA-256 {project_digest} and local vault {} (config SHA-256 {config_digest}; selector before {before_digest})",
@@ -471,11 +471,11 @@ fn prepare_environment_copy_review(
         "active environment selector",
     )?;
     let project_digest = super::export_cmd::digest_path(&project_dir);
-    let config_digest = super::export_cmd::digest_bytes(config_before.bytes());
+    let config_digest = phantom_core::digest::sha256_hex(config_before.bytes());
     let selector_digest = selector_before
         .as_ref()
         .map(AnchoredRead::bytes)
-        .map(super::export_cmd::digest_bytes)
+        .map(phantom_core::digest::sha256_hex)
         .unwrap_or_else(|| "absent".to_string());
     let effect = format!(
         "Copy every non-colliding secret owned by Phantom environment '{from}' into '{to}' for project SHA-256 {project_digest} and local vault {} (config SHA-256 {config_digest}; active-selector {selector_digest}); source values remain unchanged and existing destinations are never overwritten",

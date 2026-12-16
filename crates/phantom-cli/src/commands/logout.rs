@@ -1,8 +1,8 @@
 use anyhow::Result;
 use colored::Colorize;
 use phantom_core::auth;
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
 
 pub fn run() -> Result<()> {
@@ -59,7 +59,7 @@ fn prompt_logout(
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
     let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
+    let digest = sha256_hex(plan_json.as_bytes());
     let expected = format!("logout {nonce} {digest}");
     writeln!(
         diagnostic,
@@ -89,7 +89,7 @@ mod tests {
 
     fn challenge(plan: &LogoutPlan, nonce: &str) -> String {
         let json = serde_json::to_string_pretty(plan).unwrap();
-        let digest = hex::encode(Sha256::digest(json.as_bytes()));
+        let digest = sha256_hex(json.as_bytes());
         format!("logout {nonce} {digest}")
     }
 

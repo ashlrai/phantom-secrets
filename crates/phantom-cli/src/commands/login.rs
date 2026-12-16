@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use indicatif::{ProgressBar, ProgressStyle};
 use phantom_core::auth;
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
 use std::time::Duration;
 
@@ -275,7 +275,7 @@ fn prompt_login(
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
     let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
+    let digest = sha256_hex(plan_json.as_bytes());
     let expected = format!("login {phase} {nonce} {digest}");
     writeln!(
         diagnostic,
@@ -424,7 +424,7 @@ mod tests {
         let reviewed_json = serde_json::to_string_pretty(&reviewed).unwrap();
         let expected = format!(
             "login open-and-poll {nonce} {}",
-            hex::encode(Sha256::digest(reviewed_json.as_bytes()))
+            sha256_hex(reviewed_json.as_bytes())
         );
 
         assert!(prompt_login(

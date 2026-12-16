@@ -1,7 +1,7 @@
 use crate::{Result, WorkspaceError};
+use phantom_core::digest::sha256_hex;
 use phantom_core::dotenv::{classify, SecretClassification};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -113,7 +113,7 @@ pub fn inspect_workspace(root: impl AsRef<Path>) -> Result<WorkspaceInspection> 
     let git = inspect_git_identity(&canonical_root)?;
     let place_hints = build_place_hints(git.as_ref());
     let workspace_root = canonical_root.to_string_lossy().into_owned();
-    let workspace_fingerprint = digest_hex(workspace_root.as_bytes());
+    let workspace_fingerprint = sha256_hex(workspace_root.as_bytes());
 
     Ok(WorkspaceInspection {
         schema_version: INSPECTION_SCHEMA_VERSION,
@@ -569,10 +569,6 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .map(|component| component.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-pub(crate) fn digest_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
 }
 
 #[cfg(test)]

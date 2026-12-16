@@ -196,7 +196,7 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     let canonical_path = path
         .canonicalize()
         .with_context(|| format!("Failed to canonicalize {label}: {}", path.display()))?;
-    let digest = export_cmd::digest_bytes(&bytes);
+    let digest = phantom_core::digest::sha256_hex(&bytes);
     Ok(ImportSource {
         requested_path: path.to_path_buf(),
         canonical_path,
@@ -679,9 +679,9 @@ fn import_consent_plan(
     let rendered_destinations = export_cmd::render_names(destination_names)?;
     let rendered_overwrites = export_cmd::render_names(overwrite_names)?;
     let rendered_skipped = export_cmd::render_names(skipped_names)?;
-    let config_digest = export_cmd::digest_bytes(&project.config_before);
+    let config_digest = phantom_core::digest::sha256_hex(&project.config_before);
     let source_path_digest = export_cmd::digest_path(&source.canonical_path);
-    let source_binding = export_cmd::digest_bytes(
+    let source_binding = phantom_core::digest::sha256_hex(
         format!(
             "{}\0{}\0{}",
             source_path_digest, source.identity, source.digest

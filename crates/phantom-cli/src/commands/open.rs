@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
 
 /// Resolve a friendly target through the closed, reviewed browser catalog.
@@ -91,7 +91,7 @@ fn prompt_open(
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
     let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
+    let digest = sha256_hex(plan_json.as_bytes());
     let expected = format!("open {nonce} {digest}");
     writeln!(
         diagnostic,
@@ -223,10 +223,7 @@ mod tests {
         };
         let nonce = crate::util::fresh_confirmation_nonce();
         let reviewed_json = serde_json::to_string_pretty(&reviewed).unwrap();
-        let expected = format!(
-            "open {nonce} {}",
-            hex::encode(Sha256::digest(reviewed_json.as_bytes()))
-        );
+        let expected = format!("open {nonce} {}", sha256_hex(reviewed_json.as_bytes()));
         let mut reader = std::io::Cursor::new(format!("{expected}\n"));
 
         assert!(prompt_open(

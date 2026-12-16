@@ -9,6 +9,7 @@ use std::io::Read;
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
+use phantom_core::digest::sha256_hex;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
@@ -351,7 +352,7 @@ fn prepare_export(output: &str) -> Result<ExportPlan> {
     )?;
     let names_digest = digest_names(&names);
     let rendered_names = render_names(&names)?;
-    let config_digest = digest_bytes(&config_before);
+    let config_digest = sha256_hex(&config_before);
     let output_digest = digest_path(&output_path);
     let effect = format!(
         "Export {} secret name(s) (set sha256 {}) from project {} at {} to a new encrypted file {}. Exact secret-name set: {}. Passphrase source: hidden trusted-terminal entry only.",
@@ -546,15 +547,11 @@ pub(crate) fn render_names(names: &[String]) -> Result<String> {
     serde_json::to_string(names).context("Failed to render the value-blind secret-name set")
 }
 
-pub(crate) fn digest_bytes(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
 #[cfg(unix)]
 pub(crate) fn digest_path(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
 
-    digest_bytes(path.as_os_str().as_bytes())
+    sha256_hex(path.as_os_str().as_bytes())
 }
 
 #[cfg(windows)]
@@ -565,12 +562,12 @@ pub(crate) fn digest_path(path: &Path) -> String {
     for unit in path.as_os_str().encode_wide() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
-    digest_bytes(&bytes)
+    sha256_hex(&bytes)
 }
 
 #[cfg(all(not(unix), not(windows)))]
 pub(crate) fn digest_path(path: &Path) -> String {
-    digest_bytes(path.as_os_str().to_string_lossy().as_bytes())
+    sha256_hex(path.as_os_str().to_string_lossy().as_bytes())
 }
 
 fn recheck_exact_file(path: &Path, before: &[u8], label: &str) -> Result<()> {

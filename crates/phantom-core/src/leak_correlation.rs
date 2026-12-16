@@ -53,6 +53,8 @@ use std::io::BufRead;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::home::home_dir;
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Contextual Leak Profiles — Adaptive Scrubbing Intelligence
 // ──────────────────────────────────────────────────────────────────────────────
@@ -939,10 +941,6 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-fn home_dir() -> std::io::Result<PathBuf> {
-    crate::home::home_dir()
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

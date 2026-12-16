@@ -35,7 +35,9 @@
 //!
 //! The approval key is machine-local and is generated on first use.
 
+use crate::digest::constant_time_eq;
 use crate::fs::PrivateStateDir;
+use crate::home::home_dir;
 use hmac::{Hmac, Mac};
 use lazy_static::lazy_static;
 use rand::RngCore;
@@ -78,10 +80,6 @@ lazy_static! {
 }
 
 // ── Paths ──────────────────────────────────────────────────────────────────────
-
-fn home_dir() -> std::io::Result<PathBuf> {
-    crate::home::home_dir()
-}
 
 /// Returns `~/.phantom/mcp-approvals.jsonl`.
 pub fn approvals_path() -> std::io::Result<PathBuf> {
@@ -1036,18 +1034,6 @@ fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
     mac.update(data);
     hex::encode(mac.finalize().into_bytes())
-}
-
-/// Constant-time byte slice comparison to prevent timing attacks.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff: u8 = 0;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 fn now_unix() -> u64 {
