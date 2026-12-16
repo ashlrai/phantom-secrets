@@ -122,7 +122,7 @@ lifecycle metadata; an **authority grant** is the inactive execution-kernel
 authority type. Neither confers Locus authority, broker leases, or execution
 permission. Exact `cfg(test)` mocks are local transaction evidence only. The
 [grant specification](grants-spec.md) records the design-era target. The root
-[issuance contract](../ISSUANCE_CONTRACT.md) is the original design contract
+[issuance contract](design/issuance-contract.md) is the original design contract
 and retains historical design-status language.
 
 ## Phantom workbench
@@ -169,8 +169,8 @@ and the published site can be newer than the copies on `main`.
 - [Security and audit index](audit-index.md)
 - [Platform support and native acceptance matrix](platform-support.md)
 - [Design-era provider-grant lifecycle specification](grants-spec.md)
-- [Design note: agent claims](design-agent-claims.md) (proposal only, not implemented)
-- [Design note: large MCP output as a file path plus summary](design-mcp-large-output-to-file.md) (proposal only, not implemented)
+- [Design note: agent claims](design/agent-claims.md) (proposal only, not implemented)
+- [Design note: large MCP output as a file path plus summary](design/mcp-large-output-to-file.md) (proposal only, not implemented)
 - [Design note: agent onboarding with a dry-run diff](design/agent-onboarding.md) (docs only, no code change)
 - [Design note: leak response and rotation flow on leases](design/leak-response-rotation-flow.md) (proposal for security review, not implemented)
 - [Design note: model-blind agent secrets job graph](design/model-blind-agent-secrets.md) (planning note, checked by `scripts/agent-secrets-plan.test.mjs`)
@@ -190,7 +190,7 @@ and the published site can be newer than the copies on `main`.
 - [Unix installer PATH update steps](installer-path-update-steps.md)
 - [Unix installer PATH temporary files](installer-path-review.md)
 - [Unix installer PATH temporary-file failures](installer-temp-failure-reference.md)
-- [Original provider-issuance design contract](../ISSUANCE_CONTRACT.md)
+- [Original provider-issuance design contract](design/issuance-contract.md)
 - [Contributing guide](../CONTRIBUTING.md)
 - [Roadmap and milestone gates](../ROADMAP.md)
 - [Project governance](../GOVERNANCE.md)
