@@ -4,9 +4,9 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.19] - 2026-12-15
+## [0.8.20] - 2026-12-15
 
-Versions 0.8.14 through 0.8.18 were tagged but never published. Their changes ship in 0.8.19.
+Versions 0.8.14 through 0.8.19 were tagged or prepared but never published. Their changes ship in 0.8.20.
 
 ### Breaking changes and migration
 
@@ -5057,9 +5057,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.19...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.20...HEAD
 <!-- fresh:end -->
-[0.8.19]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.19
+[0.8.20]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.20
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
