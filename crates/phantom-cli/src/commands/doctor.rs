@@ -7,6 +7,17 @@ use phantom_core::report::{DoctorMcpClient as McpClientState, DoctorReport};
 use std::cell::RefCell;
 use zeroize::Zeroizing;
 
+/// How to clear a `.gitignore` that is a symlink or not a regular file; shared
+/// with `phantom agent setup`, which edits the same file.
+pub(crate) const UNSAFE_GITIGNORE_FIX: &str = "Phantom edits .gitignore only as a regular file in the project root, never through a link. Replace it with a regular file (for a symlink: `cp -L .gitignore .gitignore.tmp && mv .gitignore.tmp .gitignore`), then rerun the command";
+
+/// `.gitignore` is not UTF-8, so Phantom cannot add the dotenv line to it.
+pub(crate) fn non_utf8_gitignore_message(dotenv_name: &str) -> String {
+    format!(
+        "Refusing to rewrite non-UTF-8 .gitignore: Phantom edits it as text and will not rewrite bytes it cannot decode. Re-save .gitignore as UTF-8, or add a `{dotenv_name}` line to it yourself, then rerun the command"
+    )
+}
+
 fn doctor_can_open_vault(_fix: bool) -> bool {
     // Diagnostics and repository-local repairs must not provision keychain or
     // vault state merely because --fix was supplied. Commands that explicitly
@@ -55,7 +66,7 @@ fn ensure_dotenv_repair_guard(guard: Option<&DotenvRepairGuard>) -> Result<()> {
             .context("Failed to re-read managed dotenv before doctor repair")?;
     if !matches {
         anyhow::bail!(
-            "Managed dotenv changed after doctor preflight; no further repair was attempted"
+            "Managed dotenv changed after doctor preflight; no further repair was attempted. Another process or an editor wrote to it while doctor ran: let that finish, then rerun `phantom doctor --fix`"
         );
     }
     Ok(())
@@ -442,11 +453,13 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
         .and_then(|name| name.to_str())
         .unwrap_or(".env");
     let gitignore_path = project_dir.join(".gitignore");
-    let gitignore_before = phantom_core::fs::read_regular_file(&gitignore_path)
-        .map_err(|error| anyhow::anyhow!("Refusing unsafe .gitignore target: {error}"))?;
+    let gitignore_before =
+        phantom_core::fs::read_regular_file(&gitignore_path).map_err(|error| {
+            anyhow::anyhow!("Refusing unsafe .gitignore target: {error}. {UNSAFE_GITIGNORE_FIX}")
+        })?;
     if let Some(bytes) = gitignore_before.as_deref() {
         let content = String::from_utf8(bytes.to_vec())
-            .map_err(|_| anyhow::anyhow!("Refusing to rewrite non-UTF-8 .gitignore"))?;
+            .map_err(|_| anyhow::anyhow!("{}", non_utf8_gitignore_message(dotenv_name)))?;
         let state = phantom_core::gitignore::dotenv_ignore_state(&content, dotenv_name);
         if state == phantom_core::gitignore::DotenvIgnore::Ignored {
             check_pass(&format!("{dotenv_name} is in .gitignore"));
@@ -1232,6 +1245,16 @@ mod tests {
     }
 
     #[test]
+    fn gitignore_refusals_say_why_and_how_to_fix() {
+        let message = super::non_utf8_gitignore_message(".env.local");
+        assert!(message.starts_with("Refusing to rewrite non-UTF-8 .gitignore"));
+        assert!(message.contains("Re-save .gitignore as UTF-8"));
+        assert!(message.contains("add a `.env.local` line"));
+        assert!(super::UNSAFE_GITIGNORE_FIX
+            .contains("`cp -L .gitignore .gitignore.tmp && mv .gitignore.tmp .gitignore`"));
+    }
+
+    #[test]
     fn doctor_repair_guard_rejects_dotenv_drift() {
         let project = tempfile::tempdir().unwrap();
         let env_path = project.path().join(".env");
@@ -1242,6 +1265,7 @@ mod tests {
         let error = super::ensure_dotenv_repair_guard(Some(&guard)).unwrap_err();
 
         assert!(error.to_string().contains("changed after doctor preflight"));
+        assert!(error.to_string().contains("rerun `phantom doctor --fix`"));
         assert!(!project.path().join(".gitignore").exists());
     }
 

@@ -130,3 +130,21 @@ fn replace_is_rejected_with_dry_run_and_claude() {
             .failure();
     }
 }
+
+#[test]
+fn replace_with_claude_names_the_command_to_rerun() {
+    let dir = common::canonical_tempdir();
+    let output = Command::cargo_bin("phantom")
+        .unwrap()
+        .args(["setup", "--client", "claude", "--replace"])
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Rerun without it: `phantom setup --client claude`"),
+        "{stderr}"
+    );
+}

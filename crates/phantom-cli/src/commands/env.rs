@@ -192,11 +192,14 @@ pub(super) fn resolve_dotenv_anchored(
     let protected_state = !config.phantom.secrets.is_empty();
     if let Some(name) = config.phantom.dotenv_path.as_deref() {
         let name = phantom_core::managed_dotenv::validate_dotenv_basename(name)?;
-        let (path, dotenv) = read_dotenv_anchored(lock, project_dir.join(name))?;
+        let (path, dotenv) = read_dotenv_anchored(lock, project_dir.join(&name), &name)?;
         if protected_state && !has_tokens(&dotenv) {
             anyhow::bail!(
-                "Protected vault/config state exists, but {} contains no phantom tokens; refusing an unprotected direct launch",
-                path.display()
+                "{}",
+                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
+                    &name,
+                    phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
+                )
             );
         }
         return Ok((path, Some(dotenv)));
@@ -232,13 +235,16 @@ pub(super) fn resolve_dotenv_anchored(
     }
     if token_bearing.len() > 1 {
         anyhow::bail!(
-            "Legacy config has {} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename",
-            token_bearing.len()
+            "{}",
+            phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(token_bearing.len())
         );
     }
     if protected_state {
         anyhow::bail!(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing an unprotected direct launch. Rerun `phantom init --from <file>` to persist the protected filename"
+            "{}",
+            phantom_core::managed_dotenv::unresolved_protected_dotenv_message(
+                phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
+            )
         );
     }
     Ok(existing
@@ -258,11 +264,12 @@ fn has_tokens(dotenv: &DotenvFile) -> bool {
 fn read_dotenv_anchored(
     lock: &phantom_vault::ProjectTransactionLock,
     path: std::path::PathBuf,
+    name: &str,
 ) -> Result<(std::path::PathBuf, DotenvFile)> {
     let bytes = lock.target(&path)?.read_regular()?.ok_or_else(|| {
         anyhow::anyhow!(
-            "Configured protected dotenv does not exist: {}",
-            path.display()
+            "{}",
+            phantom_core::managed_dotenv::missing_configured_dotenv_message(name)
         )
     })?;
     let content = std::str::from_utf8(bytes.bytes())

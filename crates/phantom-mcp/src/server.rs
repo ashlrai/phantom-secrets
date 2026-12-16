@@ -7245,6 +7245,10 @@ fn sync_target_selection(names: &[String], only: &[String]) -> (Vec<String>, Vec
     (selected.into_keys().collect(), skipped)
 }
 
+/// What the MCP managed-dotenv resolver refuses when the protected file
+/// cannot be found.
+const UNPROTECTED_OPERATION: &str = "an unprotected operation";
+
 fn resolve_env_path_anchored(
     transaction_lock: &phantom_vault::ProjectTransactionLock,
     project_dir: &Path,
@@ -7285,20 +7289,21 @@ fn resolve_env_path_anchored(
 
     let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
     if let Some(configured) = config.phantom.dotenv_path.as_deref() {
+        // A bad config or a missing/unprotected dotenv is project state the
+        // user fixes, not a server fault: `state_err` (-32600) with the fix.
         let basename = phantom_core::managed_dotenv::validate_dotenv_basename(configured)
-            .map_err(|error| internal_err(error.to_string()))?;
-        let path = project_dir.join(basename);
+            .map_err(|error| state_err(error.to_string()))?;
+        let path = project_dir.join(&basename);
         let dotenv = read_candidate(transaction_lock, &path)?.ok_or_else(|| {
-            internal_err(format!(
-                "Configured protected dotenv does not exist: {}",
-                path.display()
-            ))
+            state_err(phantom_core::managed_dotenv::missing_configured_dotenv_message(&basename))
         })?;
         if protected_state && !has_tokens(&dotenv) {
-            return Err(internal_err(format!(
-                "Protected vault/config state exists, but {} contains no phantom tokens; refusing an unprotected operation",
-                path.display()
-            )));
+            return Err(state_err(
+                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
+                    &basename,
+                    UNPROTECTED_OPERATION,
+                ),
+            ));
         }
         return Ok(path);
     }
@@ -7322,15 +7327,17 @@ fn resolve_env_path_anchored(
     match token_bearing.len() {
         1 => return Ok(token_bearing.pop().expect("length checked")),
         count if count > 1 => {
-            return Err(internal_err(format!(
-                "Legacy config has {count} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename"
-            )));
+            return Err(state_err(
+                phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(count),
+            ));
         }
         _ => {}
     }
     if protected_state {
-        return Err(internal_err(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing an unprotected operation. Rerun `phantom init --from <file>` to persist the protected filename",
+        return Err(state_err(
+            phantom_core::managed_dotenv::unresolved_protected_dotenv_message(
+                UNPROTECTED_OPERATION,
+            ),
         ));
     }
     Ok(existing
@@ -9089,6 +9096,39 @@ mod tests {
             std::fs::read(project.join(".env")).unwrap(),
             b"TARGET=decoy-owner\n"
         );
+    }
+
+    /// A missing or token-free managed dotenv is project state the user fixes,
+    /// so MCP returns -32600 with the same fix the CLI gives, not -32603.
+    #[test]
+    fn mcp_unresolvable_managed_dotenv_is_a_fixable_state_error() {
+        let container = canonical_temp_dir();
+        let project = container.path().to_path_buf();
+        let names = ["TARGET".to_string()];
+        let mut config = PhantomConfig::new_with_defaults("a".repeat(64));
+        let transaction_lock = phantom_vault::acquire_project_transaction_lock(&project).unwrap();
+
+        let error =
+            resolve_env_path_anchored(&transaction_lock, &project, &config, &names).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(error.message.contains("refusing an unprotected operation"));
+        assert!(error.message.contains("`phantom init --from <file>`"));
+
+        config.phantom.dotenv_path = Some(".env".to_string());
+        let error =
+            resolve_env_path_anchored(&transaction_lock, &project, &config, &names).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(error
+            .message
+            .starts_with("Configured protected dotenv does not exist: .env."));
+        assert!(!error.message.contains(&project.display().to_string()));
+
+        std::fs::write(project.join(".env"), b"TARGET=plaintext\n").unwrap();
+        let error =
+            resolve_env_path_anchored(&transaction_lock, &project, &config, &names).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(error.message.contains(".env contains no phantom tokens"));
+        assert!(error.message.contains("`phantom init --from .env`"));
     }
 
     #[cfg(unix)]

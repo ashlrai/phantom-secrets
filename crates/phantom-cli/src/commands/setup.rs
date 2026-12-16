@@ -110,7 +110,7 @@ pub fn run(
     let client = client.unwrap_or(Client::ClaudeCode);
     if replace && client == Client::ClaudeCode {
         anyhow::bail!(
-            "--replace applies to Cursor, Windsurf, Gemini CLI and Codex; the Claude Code setup merges into its files and does not use it"
+            "--replace applies to Cursor, Windsurf, Gemini CLI and Codex; the Claude Code setup merges into its files and does not use it. Rerun without it: `phantom setup --client claude`"
         );
     }
     // Resolve the MCP executable before touching any client configuration. A
@@ -233,6 +233,20 @@ fn display(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refused before any client file or MCP runtime is touched.
+    #[test]
+    fn replace_with_claude_names_the_command_to_rerun() {
+        let error = run(Some(Client::ClaudeCode), false, None, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("does not use it"), "{error}");
+        assert!(
+            error.contains("Rerun without it: `phantom setup --client claude`"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn audit_mode_profile_command_uses_native_fish_syntax() {
         assert_eq!(
