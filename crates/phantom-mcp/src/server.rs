@@ -222,8 +222,8 @@ impl PhantomMcpServer {
     /// it through [`read_project_config`] and refuses it.
     fn config_present(&self) -> bool {
         !matches!(
-            std::fs::symlink_metadata(self.config_path()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            phantom_core::config::config_presence(&self.config_path()),
+            phantom_core::config::ConfigPresence::Absent
         )
     }
 
@@ -6492,21 +6492,13 @@ fn validate_mcp_secret_name(name: &str) -> Result<(), McpError> {
             "Secret names must be at most {MAX_MCP_SECRET_NAME_BYTES} bytes"
         )));
     }
-    let mut bytes = name.bytes();
-    if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !phantom_core::dotenv::is_canonical_env_name(name) {
         return Err(invalid_params_err(
             "Secret names must match [A-Za-z_][A-Za-z0-9_]*",
         ));
     }
     Ok(())
 }
-
-/// `.phantom.toml` that is not a readable regular, non-symlink file. The text
-/// is fixed so a refusal never names an absolute or outside path.
-const UNSAFE_CONFIG_REFUSAL: &str =
-    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
 
 /// Why [`read_project_config`] refused `.phantom.toml`.
 enum ProjectConfigError {
@@ -6519,7 +6511,9 @@ enum ProjectConfigError {
 impl std::fmt::Display for ProjectConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unsafe => f.write_str(UNSAFE_CONFIG_REFUSAL),
+            // The text is fixed so a refusal never names an absolute or
+            // outside path.
+            Self::Unsafe => f.write_str(phantom_core::config::CONFIG_NOT_REGULAR),
             Self::Invalid(error) => error.fmt(f),
         }
     }
@@ -6812,11 +6806,8 @@ fn bounded_validation_name_plan(names: &[String]) -> Result<(String, Vec<String>
     digest.update(b"phantom-validation-names-v1\0");
     let mut previous: Option<&str> = None;
     for name in names {
-        let mut bytes = name.bytes();
-        if name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        if name.len() > MAX_NAME_BYTES
+            || !phantom_core::dotenv::is_canonical_env_name(name)
             || previous == Some(name.as_str())
         {
             return Err(invalid_params_err(

@@ -327,7 +327,7 @@ pub(crate) fn refuse_invalid_names<'a>(
     const MAX_LISTED: usize = 10;
     let invalid: Vec<&str> = names
         .into_iter()
-        .filter(|name| !is_env_var_name(name))
+        .filter(|name| !crate::dotenv::is_canonical_env_name(name))
         .collect();
     if invalid.is_empty() {
         return Ok(());
@@ -351,12 +351,6 @@ pub(crate) fn refuse_invalid_names<'a>(
          ([A-Za-z_][A-Za-z0-9_]*); nothing was imported: {listed}{more}. \
          Rename them in the export to the variable your app reads and retry."
     )
-}
-
-fn is_env_var_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// `"name" (rename to "suggestion")`, with long names shortened so a

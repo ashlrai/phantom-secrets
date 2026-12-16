@@ -366,10 +366,7 @@ fn prepare_add_plan(
 }
 
 pub(super) fn validate_secret_name(name: &str) -> Result<()> {
-    let mut bytes = name.bytes();
-    if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !phantom_core::dotenv::is_canonical_env_name(name) {
         anyhow::bail!(
             "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
         );
