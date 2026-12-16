@@ -112,9 +112,7 @@ pub fn run_report(
     println!("{}", json);
 
     if save {
-        let home = std::env::var("HOME")
-            .or_else(|_| std::env::var("USERPROFILE"))
-            .map(std::path::PathBuf::from)
+        let home = phantom_core::home::home_dir()
             .map_err(|_| anyhow::anyhow!("Cannot resolve home directory"))?;
         let plan = serde_json::json!({
             "action": "audit-report-save",

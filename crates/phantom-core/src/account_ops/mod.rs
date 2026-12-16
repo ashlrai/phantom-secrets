@@ -34,8 +34,8 @@ pub mod github_app;
 #[cfg(test)]
 mod tests;
 
+use crate::digest::sha256_hex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::OpenOptions;
@@ -436,7 +436,7 @@ impl OpsLedger {
         let mut unsigned = entry.clone();
         unsigned.sha256 = String::new();
         let bytes = serde_json::to_vec(&unsigned).unwrap_or_default();
-        hex::encode(Sha256::digest(&bytes))
+        sha256_hex(&bytes)
     }
 
     fn read_entries(file: &mut std::fs::File) -> std::io::Result<Vec<LedgerEntry>> {

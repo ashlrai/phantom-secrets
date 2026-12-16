@@ -1,9 +1,10 @@
-use crate::discovery::{digest_hex, WorkspaceInspection};
+use crate::discovery::WorkspaceInspection;
 use crate::plan::{build_setup_plan, plan_has_valid_id};
 use crate::{inspect_workspace, Result, SetupAction, SetupActionKind, SetupPlan, WorkspaceError};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use phantom_core::config::PhantomConfig;
+use phantom_core::digest::{constant_time_eq, sha256_hex};
 use phantom_core::fs::FileIdentity;
 use phantom_core::precommit_hook;
 use rand::RngCore;
@@ -281,7 +282,7 @@ impl SetupTransactionReceipt {
     /// Stable SHA-256 digest of the value-free serialized receipt.
     pub fn digest_hex(&self) -> Result<String> {
         let bytes = serde_json::to_vec(self)?;
-        Ok(hex::encode(Sha256::digest(bytes)))
+        Ok(sha256_hex(&bytes))
     }
 }
 
@@ -1943,17 +1944,6 @@ fn hmac_field(hasher: &mut Sha256, label: &[u8], value: &[u8]) {
     hasher.update(value);
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0_u8;
-    for (left, right) in left.iter().zip(right) {
-        difference |= left ^ right;
-    }
-    difference == 0
-}
-
 fn resolve_target(root: &Path, target: &str) -> Result<PathBuf> {
     let relative = Path::new(target);
     if relative.is_absolute()
@@ -2147,7 +2137,7 @@ fn acquire_workspace_lock(root: &Path) -> Result<WorkspaceLock> {
     let lock_directory = std::env::temp_dir().join("phantom-workspace-locks");
     let lock_path = lock_directory.join(format!(
         "{}.lock",
-        digest_hex(root.to_string_lossy().as_bytes())
+        sha256_hex(root.to_string_lossy().as_bytes())
     ));
     let lock = open_workspace_lock_file(&lock_directory, &lock_path)?;
     fs2::FileExt::lock_exclusive(&lock).map_err(|source| WorkspaceError::Io {

@@ -10,6 +10,7 @@ pub mod cloud;
 mod cloud_http;
 pub mod config;
 pub mod crypto_registry;
+pub mod digest;
 pub mod dotenv;
 pub mod env_scope;
 pub mod error;

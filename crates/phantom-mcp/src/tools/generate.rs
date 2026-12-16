@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
+use phantom_core::digest::sha256_hex;
 use phantom_core::{config::PhantomConfig, dotenv::DotenvFile, token::TokenMap};
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
 use rand::RngCore;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -90,7 +90,7 @@ pub fn generate_secret(
         .try_fill_bytes(entropy.as_mut())
         .map_err(|_| anyhow::anyhow!("OS random source unavailable; nothing stored"))?;
     let value = Zeroizing::new(hex::encode(entropy.as_ref()));
-    let fingerprint = format!("sha256:{}", hex::encode(Sha256::digest(value.as_bytes())));
+    let fingerprint = format!("sha256:{}", sha256_hex(value.as_bytes()));
     let committed = phantom_vault::commit_init(
         project,
         vault,
@@ -157,7 +157,7 @@ mod tests {
         assert!(!output.contains("phm_"), "receipt leaked mapping");
         assert_eq!(
             first.fingerprint,
-            format!("sha256:{}", hex::encode(Sha256::digest(value.as_bytes())))
+            format!("sha256:{}", sha256_hex(value.as_bytes()))
         );
         let after = std::fs::read(&path).unwrap();
         assert!(generate_secret(&project, &vault, &after, "GENERATED_KEY").is_err());

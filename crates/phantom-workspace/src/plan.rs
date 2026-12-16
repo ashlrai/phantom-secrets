@@ -1,5 +1,6 @@
-use crate::discovery::{digest_hex, PlaceHint, WorkspaceInspection};
+use crate::discovery::{PlaceHint, WorkspaceInspection};
 use crate::Result;
+use phantom_core::digest::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 const PLAN_SCHEMA_VERSION: u8 = 1;
@@ -204,7 +205,7 @@ fn calculate_plan_id(
         actions,
         blockers,
     };
-    Ok(digest_hex(&serde_json::to_vec(&basis)?))
+    Ok(sha256_hex(&serde_json::to_vec(&basis)?))
 }
 
 fn action(
@@ -222,7 +223,7 @@ fn action(
     });
     let id = format!(
         "action_{}",
-        &digest_hex(&serde_json::to_vec(&id_basis).expect("action basis is serializable"))[..16]
+        &sha256_hex(&serde_json::to_vec(&id_basis).expect("action basis is serializable"))[..16]
     );
     SetupAction {
         id,

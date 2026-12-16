@@ -10,7 +10,6 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub(crate) const MANIFEST_RELATIVE: &str = ".phantom/setup-manifest.json";
@@ -38,10 +37,6 @@ pub(crate) struct ManifestEntry {
 pub(crate) struct Manifest {
     pub version: u32,
     pub entries: Vec<ManifestEntry>,
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
 }
 
 pub(crate) fn manifest_path(home: &Path) -> PathBuf {
@@ -128,6 +123,7 @@ pub(crate) fn write_backup(config: &Path, bytes: &[u8]) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phantom_core::digest::sha256_hex;
     use tempfile::tempdir;
 
     #[test]

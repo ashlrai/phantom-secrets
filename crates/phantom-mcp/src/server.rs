@@ -1,4 +1,5 @@
 use phantom_core::config::PhantomConfig;
+use phantom_core::digest::{constant_time_eq, sha256_hex};
 use phantom_core::dotenv::{classify_with_reason, DotenvFile, SecretClassification};
 use phantom_core::fs::{AnchoredEffect, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::precommit_hook::{self, HookChange};
@@ -1869,7 +1870,7 @@ impl PhantomMcpServer {
                 "canonical_project": self.project_id(),
                 "local_project_id": config.local_project_id(),
                 "portable_project_id": config.portable_project_id(),
-                "config_sha256": hex::encode(Sha256::digest(&config_before)),
+                "config_sha256": sha256_hex(&config_before),
                 "vault_backend": vault.backend_name(),
                 "expected_remote_version": version,
                 "secret_count": names.len(),
@@ -1979,7 +1980,7 @@ impl PhantomMcpServer {
                 "canonical_project": self.project_id(),
                 "local_project_id": config.local_project_id(),
                 "portable_project_id": config.portable_project_id(),
-                "config_sha256": hex::encode(Sha256::digest(&config_before)),
+                "config_sha256": sha256_hex(&config_before),
                 "vault_backend": vault.backend_name(),
                 "local_merge_version": config.cloud.as_ref().map(|cloud| cloud.version).unwrap_or(0),
             }
@@ -4672,9 +4673,7 @@ impl PhantomMcpServer {
             AlertingConfig, HttpAlertDispatch, LeakCorrelationEngine, LeakIncidentAlerter,
         };
 
-        let home = std::env::var("HOME")
-            .or_else(|_| std::env::var("USERPROFILE"))
-            .map(std::path::PathBuf::from)
+        let home = phantom_core::home::home_dir()
             .map_err(|_| internal_err("Cannot resolve home directory"))?;
         let alerts_path = home.join(".phantom").join("leak-alerts.jsonl");
 
@@ -4711,12 +4710,12 @@ impl PhantomMcpServer {
                 "confirm": params.confirm,
                 "plan": {
                     "canonical_project": self.project_id(),
-                    "config_sha256": config_before.as_deref().map(|bytes| hex::encode(Sha256::digest(bytes))),
+                    "config_sha256": config_before.as_deref().map(sha256_hex),
                     "alerting_enabled": alerting_config.enabled,
                     "minimum_confidence": alerting_config.min_confidence,
                     "backend_kinds": backend_kinds,
                     "destination_origins": destination_origins,
-                    "alert_state_path_sha256": hex::encode(Sha256::digest(alerts_path.to_string_lossy().as_bytes())),
+                    "alert_state_path_sha256": sha256_hex(alerts_path.to_string_lossy().as_bytes()),
                 }
             }))
             .map_err(|error| internal_err(format!("Failed to bind alert approval: {error}")))?;
@@ -5166,7 +5165,7 @@ impl PhantomMcpServer {
                 "canonical_project": self.project_id(),
                 "local_project_id": config.local_project_id(),
                 "portable_project_id": &project_id,
-                "config_sha256": hex::encode(Sha256::digest(&config_before)),
+                "config_sha256": sha256_hex(&config_before),
                 "vault_backend": vault.backend_name(),
             }
         }))
@@ -5358,7 +5357,7 @@ impl PhantomMcpServer {
         }
         let jobs = params.jobs.clamp(1, 16);
         let timeout_secs = 10_u64;
-        let config_digest = hex::encode(Sha256::digest(&config_before));
+        let config_digest = sha256_hex(&config_before);
         let params_json = serde_json::to_string(&serde_json::json!({
             "request": &params,
             "canonical_project": canonical_project,
@@ -5523,9 +5522,9 @@ impl PhantomMcpServer {
                 "request": &params,
                 "canonical_project": canonical_project,
                 "local_project_id": config.local_project_id(),
-                "config_sha256": hex::encode(Sha256::digest(&config_before)),
+                "config_sha256": sha256_hex(&config_before),
                 "state_path": state_path,
-                "state_before_sha256": before.as_ref().map(|bytes| hex::encode(Sha256::digest(bytes))),
+                "state_before_sha256": before.as_deref().map(sha256_hex),
                 "parsed_schedule": &sched,
             }))
             .map_err(|error| internal_err(format!("Failed to bind schedule approval: {error}")))?;
@@ -6601,7 +6600,7 @@ fn team_push_approval_params_json(
             "canonical_project": canonical_project,
             "local_project_id": config.local_project_id(),
             "portable_project_id": config.portable_project_id(),
-            "config_sha256": hex::encode(Sha256::digest(config_before)),
+            "config_sha256": sha256_hex(config_before),
             "vault_backend": vault_backend,
             "secret_count": names.len(),
             "secret_names_sha256": bounded_name_digest(names)?,
@@ -7545,17 +7544,6 @@ fn iso8601(secs: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, hh, mm, ss)
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0_u8;
-    for (left, right) in left.iter().zip(right.iter()) {
-        difference |= left ^ right;
-    }
-    difference == 0
 }
 
 /// The identity clients display and log for this server. rmcp's default is

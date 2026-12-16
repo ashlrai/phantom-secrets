@@ -1,5 +1,6 @@
 use crate::metadata::SecretMetadata;
 use crate::traits::{MetadataCas, ValidationMetadataCas, VaultBackend};
+use phantom_core::digest::sha256_hex;
 use phantom_core::error::{PhantomError, Result};
 use phantom_core::fs::{AnchoredEffect, AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::validator::ValidationMetadata;
@@ -202,7 +203,7 @@ fn legacy_project_name_is_unambiguous(project_id: &str) -> bool {
 }
 
 fn project_digest(project_id: &str) -> String {
-    hex::encode(Sha256::digest(project_id.as_bytes()))
+    sha256_hex(project_id.as_bytes())
 }
 
 fn stable_lock_name(project_id: &str) -> String {
@@ -1280,7 +1281,7 @@ pub struct LinuxMigrationReceipt {
 fn migration_state_id(names: &[String]) -> Result<String> {
     let bytes = serde_json::to_vec(names)
         .map_err(|error| PhantomError::VaultError(format!("Serialize index error: {error}")))?;
-    Ok(hex::encode(Sha256::digest(bytes)))
+    Ok(sha256_hex(&bytes))
 }
 
 #[cfg(target_os = "linux")]
