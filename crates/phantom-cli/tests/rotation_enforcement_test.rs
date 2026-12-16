@@ -83,10 +83,7 @@ fn backdate_entry(project: &Path, home: &Path, days: u64) {
         .find(|name| name.ends_with("OPENAI_API_KEY"))
         .expect("init vaulted OPENAI_API_KEY");
     let mut metadata = vault.get_metadata(entry).unwrap().unwrap_or_default();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = phantom_core::time::unix_secs();
     metadata.created_at = Some(now - days * DAY);
     metadata.rotated_at = None;
     vault.set_metadata(entry, metadata).unwrap();

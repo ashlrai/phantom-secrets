@@ -21,6 +21,7 @@ use super::{
     IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
+use crate::time::unix_secs;
 
 /// Default consent window (RFC 8252 leaves this to the client; 5 min matches
 /// `gh auth`). The loopback listener enforces it.
@@ -176,7 +177,7 @@ pub(crate) fn build_refresh_outcome(
     let expires_at = body
         .get("refresh_token_expires_in")
         .and_then(|v| v.as_u64())
-        .map(|secs| now_unix().saturating_add(secs));
+        .map(|secs| unix_secs().saturating_add(secs));
 
     let phm_name = refresh_token_name(provider);
     let material = IssuedMaterial {
@@ -233,14 +234,6 @@ pub(crate) fn refresh_token_name(provider: &str) -> String {
         })
         .collect();
     format!("{sanitized}_REFRESH_TOKEN")
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-pub(crate) fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// 32 random bytes, base64url-nopad (43 chars — within RFC 7636's 43–128).

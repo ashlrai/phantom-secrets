@@ -53,6 +53,7 @@ use super::{
     IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
+use crate::time::unix_secs;
 
 /// Reserved prospective vault name for a Stripe refresh token. Shipped builds
 /// do not enroll or refresh it.
@@ -290,7 +291,7 @@ fn build_stripe_outcome(
         display_name: "Phantom Stripe App".to_string(),
         account,
         scopes: scope,
-        expires_at: Some(now_unix().saturating_add(STRIPE_REFRESH_TTL_SECS)),
+        expires_at: Some(unix_secs().saturating_add(STRIPE_REFRESH_TTL_SECS)),
         notes,
         ..Default::default()
     };
@@ -344,16 +345,6 @@ impl ConsentEngine for StripeRestrictedKeyFlow {
             reason: STRIPE_RAK_NOT_SUPPORTED_REASON.to_string(),
         })
     }
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -509,7 +500,7 @@ mod tests {
         );
         assert_eq!(outcome.metadata.account.as_deref(), Some("acct_MOCK123"));
         // The 1-year refresh expiry is stamped for expiry tooling.
-        assert!(outcome.metadata.expires_at.unwrap() > now_unix());
+        assert!(outcome.metadata.expires_at.unwrap() > unix_secs());
 
         // The authorize URL the browser saw is a code flow with a CSRF state and
         // the app client id — never the developer secret key.

@@ -87,15 +87,9 @@ fn validation_metadata_never_checked_default() {
 
 #[test]
 fn validation_metadata_mark_valid_sets_timestamp() {
-    let before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let before = phantom_core::time::unix_secs();
     let m = ValidationMetadata::mark_valid("openai");
-    let after = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let after = phantom_core::time::unix_secs();
     assert!(m.last_check_ts >= before && m.last_check_ts <= after);
     assert!(m.is_valid);
     assert!(m.failure_reason.is_none());
@@ -477,17 +471,11 @@ fn pipeline_parallel_variant_invalid_detected() {
 
 #[test]
 fn pipeline_report_timestamps_are_recent() {
-    let now_before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now_before = phantom_core::time::unix_secs();
     let secrets = vec![("OPENAI_API_KEY".to_string(), zs("sk-test"))];
     let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
     let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
-    let now_after = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now_after = phantom_core::time::unix_secs();
     assert!(
         report.generated_at >= now_before && report.generated_at <= now_after,
         "generated_at={} not in [{now_before}, {now_after}]",

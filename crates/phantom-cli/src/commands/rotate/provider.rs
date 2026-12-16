@@ -123,19 +123,6 @@ pub(super) fn persist_provider_rotation_metadata(
         })
 }
 
-/// Current Unix timestamp in seconds.
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
-/// Format a Unix timestamp as an ISO-8601 UTC string for display.
-fn chrono_iso(secs: u64) -> String {
-    phantom_core::analytics::unix_to_iso8601(secs)
-}
-
 /// Reject the legacy shadow-candidate path.
 ///
 /// It generated only a local `phm_cand_` placeholder, not a provider-issued
@@ -443,7 +430,7 @@ pub fn run_with_provider(
             // real short TTL instead of leaving a dead token looking fresh.
             let expires_override = if effective_provider.eq_ignore_ascii_case("github") {
                 Some(
-                    now_unix()
+                    phantom_core::time::unix_secs()
                         + phantom_core::rotation_provider::GITHUB_INSTALLATION_TOKEN_TTL_SECS,
                 )
             } else {
@@ -536,7 +523,7 @@ pub fn run_with_provider(
                     println!("   The phm_ token for {name} in .env was refreshed.");
                 }
                 if let Some(ts) = expires_at {
-                    println!("   Expires at: {}", chrono_iso(ts));
+                    println!("   Expires at: {}", phantom_core::time::rfc3339_utc(ts));
                 }
                 match stages.cleanup_outcome {
                     Some(phantom_core::rotation_provider::CleanupOutcome::Succeeded) => {
@@ -645,10 +632,7 @@ pub fn run_batch(
         return Ok(());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = phantom_core::time::unix_secs();
 
     // Build the scan input: (name, expires_at, provider_config)
     let mut scan_input: Vec<(
@@ -744,11 +728,11 @@ pub fn run_batch(
         for outcome in &outcomes {
             let old_exp = outcome
                 .old_expires_at
-                .map(chrono_iso)
+                .map(phantom_core::time::rfc3339_utc)
                 .unwrap_or_else(|| "none".to_string());
             let new_exp = outcome
                 .new_expires_at
-                .map(chrono_iso)
+                .map(phantom_core::time::rfc3339_utc)
                 .unwrap_or_else(|| "none".to_string());
             let status = if let Some(ref err) = outcome.error {
                 format!(
@@ -814,9 +798,18 @@ mod consolidation_tests {
     use super::*;
     #[test]
     fn expiry_columns_print_the_real_calendar_date() {
-        assert_eq!(chrono_iso(1_793_016_000), "2026-10-26T12:00:00Z");
-        assert_eq!(chrono_iso(1_798_718_400), "2026-12-31T12:00:00Z");
-        assert_eq!(chrono_iso(1_835_481_599), "2028-02-29T23:59:59Z");
+        assert_eq!(
+            phantom_core::time::rfc3339_utc(1_793_016_000),
+            "2026-10-26T12:00:00Z"
+        );
+        assert_eq!(
+            phantom_core::time::rfc3339_utc(1_798_718_400),
+            "2026-12-31T12:00:00Z"
+        );
+        assert_eq!(
+            phantom_core::time::rfc3339_utc(1_835_481_599),
+            "2028-02-29T23:59:59Z"
+        );
     }
     #[test]
     fn empty_batch_json_stdout_is_an_empty_array() {

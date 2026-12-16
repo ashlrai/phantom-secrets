@@ -342,10 +342,7 @@ impl ValidationScheduleConfig {
         if last_check_ts == 0 {
             return true; // never checked
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = crate::time::unix_secs();
         now.saturating_sub(last_check_ts) >= interval
     }
 }
@@ -2451,10 +2448,7 @@ strategy = { interval = 90 }
 
     #[test]
     fn validation_schedule_fresh_check_not_due() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = crate::time::unix_secs();
         let cfg = ValidationScheduleConfig::default(); // daily
                                                        // Checked just now — not due.
         assert!(!cfg.is_due(now));

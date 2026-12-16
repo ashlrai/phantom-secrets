@@ -32,7 +32,7 @@ pub fn run(operation: Operation, secret: &str) -> Result<()> {
         &config,
         vault.as_ref(),
         secret,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
     phantom_core::audit::log_result("vault.git_credential", Some(secret))
         .context("Failed to audit Git credential access")?;

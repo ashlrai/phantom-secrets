@@ -254,8 +254,7 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
         days_ttl: days,
         auto_rotate: false,
     });
-    let expires_at =
-        phantom_vault::metadata::now_secs().saturating_add(days.saturating_mul(86_400));
+    let expires_at = phantom_core::time::unix_secs().saturating_add(days.saturating_mul(86_400));
     after.expires_at = Some(expires_at);
     if !vault
         .compare_and_swap_metadata(key, before.as_ref(), Some(after))
@@ -420,7 +419,7 @@ fn enforce_report(fail_closed: bool) -> Result<phantom_vault::metadata::ExpiryEn
     let project_dir = crate::util::project_dir()?;
     let config = crate::util::load_project_config(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
-    let now = phantom_vault::metadata::now_secs();
+    let now = phantom_core::time::unix_secs();
 
     let entries = vault
         .list_with_metadata()
@@ -524,7 +523,7 @@ mod tests {
 
     #[test]
     fn recently_expired_secret_reports_negative_days_and_expired() {
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let meta = |expires_at| {
             Some(phantom_vault::SecretMetadata {
                 expires_at: Some(expires_at),
@@ -554,7 +553,7 @@ mod tests {
     /// expires later today has 0 whole days left and was listed with them.
     #[test]
     fn zero_day_window_lists_only_expired_secrets() {
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let meta = |expires_at| {
             Some(phantom_vault::SecretMetadata {
                 expires_at: Some(expires_at),
@@ -603,7 +602,7 @@ mod enforce_report_tests {
             "encrypted-file"
         }
         fn get_metadata(&self, name: &str) -> phantom_core::error::Result<Option<SecretMetadata>> {
-            let now = phantom_vault::metadata::now_secs();
+            let now = phantom_core::time::unix_secs();
             let expires_at = match name {
                 "EXPIRED_ONE" => now - 90_000,
                 "FRESH_ONE" => now + 90_000,

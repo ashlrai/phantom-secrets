@@ -565,36 +565,12 @@ fn write_event(line: &str, out: &mut dyn Write, err: &mut dyn Write) -> std::io:
 
 /// Format a Unix epoch (seconds) as `YYYY-MM-DD HH:MM:SS` using only std.
 fn format_unix_ts(secs: u64) -> String {
-    // Days since Unix epoch
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-
-    // Gregorian calendar computation (valid for dates after 1970)
-    let (year, month, day) = days_to_ymd(days);
-
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        year, month, day, hh, mm, ss
-    )
-}
-
-/// Convert days-since-Unix-epoch to (year, month, day).
-fn days_to_ymd(days: u64) -> (u32, u32, u32) {
-    // Algorithm from http://howardhinnant.github.io/date_algorithms.html
-    let z = days as i64 + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as u32, m as u32, d as u32)
+    // The shared UTC formatter is `YYYY-MM-DDTHH:MM:SSZ`; the human-readable
+    // audit views use the same instant rendered with a space and no `Z`.
+    phantom_core::time::rfc3339_utc(secs)
+        .replacen('T', " ", 1)
+        .trim_end_matches('Z')
+        .to_string()
 }
 
 #[cfg(test)]

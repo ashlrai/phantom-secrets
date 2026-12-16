@@ -92,10 +92,7 @@ pub fn run_stats(
     );
     println!("  {}", "-".repeat(name_w + 38));
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::time::unix_secs();
 
     for s in secrets {
         let age = if s.last_seen_ts > 0 {
@@ -341,10 +338,7 @@ pub fn run_analytics(
 
     // One read of the log against one clock reading, so the summary and the
     // records describe the same events.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::time::unix_secs();
     let phantom_core::analytics::AnalyticsExport { report, records } =
         export_analytics(period, min_anomaly_score, now)
             .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;
@@ -365,7 +359,7 @@ pub fn run_analytics(
             std::collections::BTreeMap<String, u64>,
         > = std::collections::BTreeMap::new();
         for rec in &records {
-            let iso = phantom_core::analytics::unix_to_iso8601(rec.ts / 86400 * 86400);
+            let iso = phantom_core::time::rfc3339_utc(rec.ts / 86400 * 86400);
             let day_key = iso[..10].to_string(); // YYYY-MM-DD
             *daily_buckets
                 .entry(rec.name.clone())

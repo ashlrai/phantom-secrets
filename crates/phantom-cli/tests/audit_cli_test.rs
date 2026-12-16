@@ -250,10 +250,7 @@ fn audit_incidents_reports_leak_events_not_yet_persisted() {
     let tmp = common::canonical_tempdir();
     let phantom_dir = tmp.path().join(".phantom");
     std::fs::create_dir_all(&phantom_dir).unwrap();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = phantom_core::time::unix_secs();
     let line = |ts: u64| {
         format!(
             "{{\"ts\":{ts},\"op\":\"proxy.response_leak\",\"name\":\"OPENAI_API_KEY\",\"pid\":1,\"process\":\"phantom\"}}\n"
@@ -331,10 +328,7 @@ fn audit_analytics_window_is_the_exact_lookback() {
     let tmp = common::canonical_tempdir();
     let phantom_dir = tmp.path().join(".phantom");
     std::fs::create_dir_all(&phantom_dir).unwrap();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = phantom_core::time::unix_secs();
     let day = 86_400_u64;
     let line = |ts: u64, entry_name: &str| {
         format!(
@@ -386,10 +380,7 @@ fn audit_score_flags_clamp_and_refuse_nan() {
     let tmp = common::canonical_tempdir();
     let phantom_dir = tmp.path().join(".phantom");
     std::fs::create_dir_all(&phantom_dir).unwrap();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = phantom_core::time::unix_secs();
     std::fs::write(
         phantom_dir.join("audit.log"),
         format!(

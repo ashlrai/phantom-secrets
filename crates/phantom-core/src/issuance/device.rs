@@ -6,16 +6,17 @@
 //! `ghr_` that rotates on every use). This is the fallback the CLI names when
 //! PKCE loopback is unreachable.
 //!
-//! Shares the `refresh_token_name` / `now_unix` / `map_oauth_error` helpers with
+//! Shares the `refresh_token_name` / `map_oauth_error` helpers with
 //! [`super::pkce`] so both OAuth engines emit an identical `OauthRefresh`
 //! outcome shape.
 
-use super::pkce::{map_oauth_error, now_unix, refresh_token_name};
+use super::pkce::{map_oauth_error, refresh_token_name};
 use super::{
     guard_test_only_issuance, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
     IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
+use crate::time::unix_secs;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -177,7 +178,7 @@ fn build_device_outcome(
     let expires_at = body
         .get("refresh_token_expires_in")
         .and_then(|v| v.as_u64())
-        .map(|secs| now_unix().saturating_add(secs));
+        .map(|secs| unix_secs().saturating_add(secs));
 
     let phm_name = refresh_token_name(provider);
     let materials = vec![IssuedMaterial {

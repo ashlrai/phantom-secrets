@@ -35,7 +35,7 @@ pub fn grant_state(rp: &RotationProviderConfig, expires_at: Option<u64>) -> Stri
     }
     match expires_at {
         Some(ts) => {
-            let now = now_unix();
+            let now = phantom_core::time::unix_secs();
             if ts <= now {
                 "broken".to_string()
             } else if ts.saturating_sub(now) <= 7 * 86_400 {
@@ -46,13 +46,6 @@ pub fn grant_state(rp: &RotationProviderConfig, expires_at: Option<u64>) -> Stri
         }
         None => "active".to_string(),
     }
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Grant rows for every secret with a rotation chain, optionally limited to
@@ -132,7 +125,7 @@ mod tests {
     use phantom_core::config::PhantomConfig;
 
     fn now() -> u64 {
-        now_unix()
+        phantom_core::time::unix_secs()
     }
 
     fn rp(provider: &str, enabled: bool) -> RotationProviderConfig {

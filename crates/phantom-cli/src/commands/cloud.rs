@@ -27,7 +27,7 @@ fn gate_cloud_push(
         CLOUD_PUSH_ACTION,
         "Rotate or promote them before pushing to the cloud vault.",
         "No vault plaintext was read and nothing was sent to Phantom Cloud.",
-        super::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )
 }
 
@@ -495,7 +495,7 @@ fn apply_cloud_pull_transaction(
         vault,
         written,
         CLOUD_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
 
     update_cloud_reconciliation(&mut config, remote_version, skipped);

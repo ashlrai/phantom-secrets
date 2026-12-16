@@ -7,13 +7,6 @@ use assert_cmd::Command;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for e in std::fs::read_dir(dir).unwrap() {
@@ -34,7 +27,7 @@ fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
 fn seed(home: &Path, secret: &str, confidence: f64) {
     let dir = home.join(".phantom");
     std::fs::create_dir_all(&dir).unwrap();
-    let now = now_unix();
+    let now = phantom_core::time::unix_secs();
     let line = format!(
         r#"{{"incident_id":"abc123","secret_name":"{secret}","location_label":"body","first_seen_ts":{},"last_seen_ts":{},"event_count":4,"confidence":{confidence},"remediation":"rk_live_value_that_must_not_be_printed"}}"#,
         now - 120,

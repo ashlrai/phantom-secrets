@@ -38,6 +38,7 @@
 use crate::digest::constant_time_eq;
 use crate::fs::PrivateStateDir;
 use crate::home::home_dir;
+use crate::time::unix_secs;
 use hmac::{Hmac, Mac};
 use lazy_static::lazy_static;
 use rand::RngCore;
@@ -50,7 +51,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -280,7 +281,7 @@ impl ApprovalRecord {
     /// True if the record is no longer usable. Missing expiry metadata fails
     /// closed, including legacy approved records that previously lived forever.
     pub fn is_expired(&self) -> bool {
-        self.is_expired_at(now_unix())
+        self.is_expired_at(unix_secs())
     }
 
     fn is_expired_at(&self, now: u64) -> bool {
@@ -290,14 +291,14 @@ impl ApprovalRecord {
     /// Seconds remaining before this record expires.
     pub fn remaining_secs(&self) -> Option<u64> {
         self.expires_at
-            .map(|expires_at| expires_at.saturating_sub(now_unix()))
+            .map(|expires_at| expires_at.saturating_sub(unix_secs()))
     }
 }
 
 impl StoredApprovalRecord {
     fn is_expired(&self) -> bool {
         self.expires_at
-            .is_none_or(|expires_at| now_unix() >= expires_at)
+            .is_none_or(|expires_at| unix_secs() >= expires_at)
     }
 
     fn has_informed_summary(&self) -> bool {
@@ -655,7 +656,7 @@ pub fn generate_pending_approval(
         }
     };
     let arg_hash = compute_arg_hash(params_json, &key);
-    let now = now_unix();
+    let now = unix_secs();
 
     let record = StoredApprovalRecord {
         nonce: nonce.clone(),
@@ -760,7 +761,7 @@ pub fn approve_nonce(nonce_hex: &str) -> std::io::Result<ApprovalOutcome> {
     }
 
     // Mark approved.
-    let now = now_unix();
+    let now = unix_secs();
     records[idx].approved = true;
     records[idx].approved_at = Some(now);
     records[idx].expires_at = Some(now.saturating_add(APPROVED_USE_TTL_SECS));
@@ -1034,13 +1035,6 @@ fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
     mac.update(data);
     hex::encode(mac.finalize().into_bytes())
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 // ── Public query helpers ───────────────────────────────────────────────────────
@@ -1366,7 +1360,7 @@ mod tests {
             let mut records = load_all_records(&path).unwrap();
             for record in records.iter_mut() {
                 if record.nonce.to_string() == expired {
-                    record.expires_at = Some(now_unix().saturating_sub(1));
+                    record.expires_at = Some(unix_secs().saturating_sub(1));
                 }
             }
             rewrite_records(&path, &records).unwrap();
@@ -1589,8 +1583,8 @@ mod tests {
                 project_id: "proj".to_string(),
                 effect_summary: String::new(),
                 parameter_summary: String::new(),
-                created_at: now_unix(),
-                expires_at: Some(now_unix() + APPROVAL_TTL_SECS),
+                created_at: unix_secs(),
+                expires_at: Some(unix_secs() + APPROVAL_TTL_SECS),
                 approved: false,
                 approved_at: None,
             };
@@ -1678,7 +1672,7 @@ mod tests {
         assert!(expired.is_expired());
 
         // A non-expired unapproved record.
-        let future_exp = now_unix() + 9999;
+        let future_exp = unix_secs() + 9999;
         let fresh = ApprovalRecord {
             expires_at: Some(future_exp),
             ..expired.clone()
@@ -1758,8 +1752,8 @@ mod tests {
             project_id: "project".to_string(),
             effect_summary: "effect".to_string(),
             parameter_summary: "{}".to_string(),
-            created_at: now_unix(),
-            expires_at: Some(now_unix() + APPROVAL_TTL_SECS),
+            created_at: unix_secs(),
+            expires_at: Some(unix_secs() + APPROVAL_TTL_SECS),
             approved: false,
             approved_at: None,
         };
@@ -1788,8 +1782,8 @@ mod tests {
                 "project_id": "project",
                 "effect_summary": "effect",
                 "parameter_summary": "{}",
-                "created_at": now_unix(),
-                "expires_at": now_unix() + APPROVAL_TTL_SECS,
+                "created_at": unix_secs(),
+                "expires_at": unix_secs() + APPROVAL_TTL_SECS,
                 "approved": false
             });
             std::fs::write(&path, format!("{record}\n")).unwrap();

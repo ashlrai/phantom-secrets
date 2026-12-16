@@ -52,6 +52,7 @@ use super::{
     MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
+use crate::time::unix_secs;
 
 /// Vault name for the JWT-bearer **seed** — the packed `client_id` +
 /// `client_secret` app identity that [`crate::rotation_provider::SentryRotationProvider`]
@@ -306,7 +307,7 @@ pub fn mint_install_jwt(
         exp: u64,
     }
 
-    let now = now_unix();
+    let now = unix_secs();
     let claims = Claims {
         iss: client_id.to_string(),
         iat: now.saturating_sub(60),
@@ -367,14 +368,6 @@ fn build_install_url(origin: &str, slug: &str, params: &[(&str, &str)]) -> Strin
         return base;
     }
     format!("{base}?{query}")
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

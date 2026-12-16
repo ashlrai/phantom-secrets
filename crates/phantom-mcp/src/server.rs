@@ -1707,10 +1707,7 @@ impl PhantomMcpServer {
 
                 // Persist rotation metadata (rotated_at + recomputed
                 // expires_at). GitHub App installation tokens expire in 1 h.
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
+                let now = phantom_core::time::unix_secs();
                 let expires_override = if effective_provider.eq_ignore_ascii_case("github") {
                     Some(now + phantom_core::rotation_provider::GITHUB_INSTALLATION_TOKEN_TTL_SECS)
                 } else {
@@ -1849,7 +1846,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             CLOUD_PUSH_ACTION,
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         )?;
         // A pulled copy is stored read-write: a secret demoted to read-only
         // must not reach the cloud snapshot either.
@@ -1894,7 +1891,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             CLOUD_PUSH_ACTION,
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         )?;
         crate::tools::helpers::refuse_read_only_entries(
             vault.as_ref(),
@@ -2188,7 +2185,7 @@ impl PhantomMcpServer {
                 source_vault.as_ref(),
                 [params.name.as_str()],
                 "copy",
-                phantom_vault::rotation_gate::now_secs(),
+                phantom_core::time::unix_secs(),
             )?;
         }
 
@@ -2222,7 +2219,7 @@ impl PhantomMcpServer {
             source_vault.as_ref(),
             [params.name.as_str()],
             "copy",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         )?;
         // Read before the value, so the rotation anchor the destination
         // inherits is never newer than the copied value.
@@ -3377,7 +3374,7 @@ impl PhantomMcpServer {
             selections
                 .iter()
                 .flat_map(|(selected, _)| selected.iter().map(String::as_str)),
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         );
         let target_reports: Vec<serde_json::Value> = targets
             .iter()
@@ -3765,7 +3762,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             "push the team vault",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         )?;
         // A secret demoted to read-only is not handed to team members either.
         crate::tools::helpers::refuse_read_only_entries(
@@ -3808,7 +3805,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             "push the team vault",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         )?;
         crate::tools::helpers::refuse_read_only_entries(
             vault.as_ref(),
@@ -4177,7 +4174,7 @@ impl PhantomMcpServer {
                     format!(
                         "Secret accessed after a dormant period (>=7 quiet days). \
                          Last access: {}. Total accesses: {}.",
-                        phantom_core::analytics::unix_to_iso8601(s.last_access),
+                        phantom_core::time::rfc3339_utc(s.last_access),
                         s.access_count
                     )
                 } else {
@@ -4192,7 +4189,7 @@ impl PhantomMcpServer {
                     "anomaly_type": anomaly_type,
                     "anomaly_score": s.anomaly_score,
                     "access_count": s.access_count,
-                    "last_access": phantom_core::analytics::unix_to_iso8601(s.last_access),
+                    "last_access": phantom_core::time::rfc3339_utc(s.last_access),
                     "daily_avg": s.daily_avg,
                     "max_daily": s.max_daily,
                     "context": context,
@@ -4275,14 +4272,11 @@ impl PhantomMcpServer {
             })
             .collect();
 
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::time::unix_secs();
 
         // Already highest score first: the cut keeps the strongest findings.
         let base = serde_json::json!({
-            "checked_at": phantom_core::analytics::unix_to_iso8601(now_ts),
+            "checked_at": phantom_core::time::rfc3339_utc(now_ts),
             "threshold": threshold,
             "name_filter": params.name,
             "total_findings": findings.len(),
@@ -4373,17 +4367,14 @@ impl PhantomMcpServer {
             alerts.retain(|a| a.ack_status == HotspotAckStatus::Unacked);
         }
 
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::time::unix_secs();
 
         let alert_records: Vec<serde_json::Value> = alerts.iter().map(|a| a.to_json()).collect();
 
         // Unacked first, then fastest: the cut keeps the most urgent alerts.
         // ack=true above acknowledged every matching alert, listed or not.
         let base = serde_json::json!({
-            "generated_at": phantom_core::analytics::unix_to_iso8601(now_ts),
+            "generated_at": phantom_core::time::rfc3339_utc(now_ts),
             "total_alerts": alert_records.len(),
             "ack_performed": params.ack,
             "snooze_seconds": params.snooze_seconds,
@@ -4434,10 +4425,7 @@ impl PhantomMcpServer {
 
         // One read of the log against one clock reading, so the summary and
         // the records describe the same events.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::time::unix_secs();
         let export = export_analytics(period, min_anomaly_score, now)
             .map_err(|e| internal_err(format!("Failed to compute analytics: {e}")))?;
 
@@ -4481,7 +4469,7 @@ impl PhantomMcpServer {
             std::collections::BTreeMap<String, u64>,
         > = std::collections::BTreeMap::new();
         for rec in records {
-            let day = phantom_core::analytics::unix_to_iso8601(rec.ts / 86400 * 86400);
+            let day = phantom_core::time::rfc3339_utc(rec.ts / 86400 * 86400);
             let day_key = &day[..10]; // YYYY-MM-DD
             *daily_buckets
                 .entry(rec.name.as_str())
@@ -5094,7 +5082,7 @@ impl PhantomMcpServer {
                 }));
                 continue;
             };
-            let expires_iso = m.expires_at.map(phantom_core::analytics::unix_to_iso8601);
+            let expires_iso = m.expires_at.map(phantom_core::time::rfc3339_utc);
             let has_rotation_policy = m.rotation_policy.is_some();
             // One clock read per entry: negative days_remaining is exactly
             // "expired", so the bucket and the reported number agree.
@@ -5409,7 +5397,7 @@ impl PhantomMcpServer {
         let timeout = std::time::Duration::from_secs(timeout_secs);
         let validators = phantom_core::validator::default_validators();
 
-        let started_at = phantom_vault::metadata::now_secs();
+        let started_at = phantom_core::time::unix_secs();
         let mut report =
             phantom_core::validator::run_validation_pipeline(secrets, &validators, jobs, timeout);
 
@@ -5765,7 +5753,7 @@ impl PhantomMcpServer {
         let entries = vault
             .list_with_metadata()
             .map_err(|e| vault_read_err("Failed to read vault lifecycle metadata", e))?;
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         // One builder for this tool and `phantom expiry enforce --json`.
         let report =
             phantom_vault::metadata::expiry_enforce_report(&entries, params.fail_closed, now);
@@ -5813,7 +5801,7 @@ impl PhantomMcpServer {
             ));
         }
 
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
 
         let mut schedule = config
             .get_rotation_schedule(&params.name)
@@ -5839,8 +5827,8 @@ impl PhantomMcpServer {
             }
         };
 
-        let next_iso = next_unix.map(phantom_core::analytics::unix_to_iso8601);
-        let last_iso = last_rotated_unix.map(phantom_core::analytics::unix_to_iso8601);
+        let next_iso = next_unix.map(phantom_core::time::rfc3339_utc);
+        let last_iso = last_rotated_unix.map(phantom_core::time::rfc3339_utc);
 
         let out = serde_json::json!({
             "name": params.name,
@@ -5878,7 +5866,7 @@ impl PhantomMcpServer {
         use phantom_vault::metadata::VaultMode;
 
         let (config, vault) = self.load_config_and_vault()?;
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
 
         let entries = vault
             .list_with_metadata()
@@ -6256,7 +6244,7 @@ fn gate_validation_mcp(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> (Vec<String>, Vec<(String, String)>) {
-    let now = phantom_vault::rotation_gate::now_secs();
+    let now = phantom_core::time::unix_secs();
     let mut allowed = Vec::new();
     let mut refused = Vec::new();
     for name in names {
@@ -6967,7 +6955,7 @@ fn apply_team_vault_pull_transaction(
         vault,
         changed,
         TEAM_PULL_ACTION,
-        phantom_vault::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
     let written = mutations.len();
     let config_guard = phantom_vault::InitFile::replace_if_unchanged(
@@ -7176,7 +7164,7 @@ fn apply_cloud_pull_transaction(
         vault,
         written,
         CLOUD_PULL_ACTION,
-        phantom_vault::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
 
     update_cloud_reconciliation_mcp(&mut config, remote_version, skipped);
@@ -11511,10 +11499,7 @@ mod tests {
         );
         config.save(&config_path).unwrap();
         let vault = phantom_vault::try_create_vault(config.local_project_id()).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::time::unix_secs();
         let created_at = now - age_days * 86_400;
         let mut stamped = 0;
         for entry in vault.list().unwrap() {
@@ -11634,7 +11619,7 @@ mod tests {
                 ..phantom_core::config::SecretOverride::default()
             },
         );
-        let in_two_days = phantom_vault::rotation_gate::now_secs() + 2 * 86_400;
+        let in_two_days = phantom_core::time::unix_secs() + 2 * 86_400;
         let refusals = phantom_vault::rotation_gate::rotation_refusals(
             &target_config,
             target_vault.as_ref(),
@@ -11664,7 +11649,7 @@ mod tests {
         let source_config = PhantomConfig::load(&source_dir.path().join(".phantom.toml")).unwrap();
         let source_vault =
             phantom_vault::try_create_vault(source_config.local_project_id()).unwrap();
-        let now = phantom_vault::rotation_gate::now_secs();
+        let now = phantom_core::time::unix_secs();
         let protected = phantom_vault::SecretMetadata {
             created_at: Some(now - 40 * 86_400),
             rotated_at: Some(now - 35 * 86_400),
@@ -11859,7 +11844,7 @@ mod tests {
         let _home = TestHome::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let read_only = |rotated_at: u64, expires_at: u64| phantom_vault::SecretMetadata {
             created_at: Some(1_000),
             rotated_at: Some(rotated_at),
@@ -11907,7 +11892,7 @@ mod tests {
         let _home = TestHome::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let with_expiry = |expires_at: u64| phantom_vault::SecretMetadata {
             created_at: Some(1_000),
             expires_at: Some(expires_at),
@@ -15593,10 +15578,7 @@ mod tests {
 
         // Build a spike: 2 accesses/day baseline × 7 days, then 30 in the last 24h.
         // 30 > 5 × 2 = 10 → velocity spike fires.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::time::unix_secs();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
@@ -15669,10 +15651,7 @@ mod tests {
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::time::unix_secs();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
@@ -15712,10 +15691,7 @@ mod tests {
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::time::unix_secs();
 
         // Two spiking keys.
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -15759,10 +15735,7 @@ mod tests {
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::time::unix_secs();
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
             entries.push((now - day * 86400, "vault.retrieve", Some("OPENAI_API_KEY")));
@@ -15852,10 +15825,7 @@ mod tests {
         let (server, _dir) = setup_initialized_project();
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::time::unix_secs();
         let day = 86_400_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15955,10 +15925,7 @@ mod tests {
         let (server, _dir) = setup_initialized_project();
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::time::unix_secs();
         let entries: Vec<(u64, &str, Option<&str>)> = (0..30_u64)
             .map(|i| (now - 1000 + i, "vault.retrieve", Some("CAPPED_ENTRY")))
             .collect();
@@ -16033,10 +16000,7 @@ mod tests {
         let (server, _dir) = setup_initialized_project();
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::time::unix_secs();
         let long_name = format!("LONG_ENTRY_{}", "X".repeat(240));
         let entries: Vec<(u64, &str, Option<&str>)> = (0..6000_u64)
             .map(|i| (now - 7000 + i, "vault.retrieve", Some(long_name.as_str())))
@@ -16079,10 +16043,7 @@ mod tests {
         let (server, _dir) = setup_initialized_project();
         let home = canonical_temp_dir();
         unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::time::unix_secs();
         write_synthetic_audit_log(
             home.path(),
             &[(now - 100, "vault.retrieve", Some("SCORED_ENTRY"))],
@@ -16766,7 +16727,7 @@ mod tests {
     fn write_leak_events(home: &std::path::Path, names: &[&str]) {
         let dir = home.join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let mut lines = String::new();
         for (offset, name) in names.iter().enumerate() {
             lines.push_str(&format!(
@@ -17519,7 +17480,7 @@ mod tests {
         let (server, dir) = setup_initialized_project();
         set_rotate_every(&dir, "OPENAI_API_KEY", "90d", false);
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let next = |rotated_at: u64| {
             let mut metadata = vault
                 .get_metadata("OPENAI_API_KEY")
@@ -17720,7 +17681,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let expires_at = phantom_vault::metadata::now_secs() + 30 * 86_400;
+        let expires_at = phantom_core::time::unix_secs() + 30 * 86_400;
         for entry_name in vault.list().unwrap() {
             vault
                 .set_metadata(
@@ -17842,7 +17803,7 @@ mod tests {
     fn test_rotation_due_classifies_expiry_without_rotation_policy() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17873,7 +17834,7 @@ mod tests {
     fn test_rotation_due_warns_on_expiry_without_rotation_policy() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17902,7 +17863,7 @@ mod tests {
     fn test_expiry_check_recently_expired_is_negative_and_flagged() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17931,7 +17892,7 @@ mod tests {
     fn test_expiry_check_zero_days_omits_secret_expiring_later_today() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::time::unix_secs();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {

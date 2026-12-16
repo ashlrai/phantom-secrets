@@ -51,9 +51,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::home::home_dir;
+use crate::time::unix_secs;
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Contextual Leak Profiles — Adaptive Scrubbing Intelligence
@@ -253,7 +253,7 @@ impl ContextualLeakProfileStore {
         json_path: &str,
         ctx: &RequestContext,
     ) -> std::io::Result<()> {
-        let ts = now_unix();
+        let ts = unix_secs();
         let key = (
             secret_name.to_string(),
             json_path.to_string(),
@@ -682,7 +682,7 @@ impl LeakCorrelationEngine {
     /// `proxy.response_leak` events and each secret's latest `vault.store`
     /// time. A missing log is an empty scan.
     pub fn scan_audit_log(&self) -> std::io::Result<AuditLeakScan> {
-        let now = now_unix();
+        let now = unix_secs();
         let mut scan = AuditLeakScan {
             now,
             ..AuditLeakScan::default()
@@ -934,13 +934,6 @@ fn build_remediation(secret_name: &str) -> String {
             secret_name
         )
     }
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1225,7 +1218,7 @@ fn webhook_payload(incident: &LeakIncident) -> serde_json::Value {
         "first_seen_ts": incident.first_seen_ts,
         "last_seen_ts": incident.last_seen_ts,
         "remediation": incident.remediation,
-        "alerted_at": now_unix()
+        "alerted_at": unix_secs()
     })
 }
 
@@ -1361,7 +1354,7 @@ impl LeakIncidentAlerter {
                 location_label: incident.location_label.clone(),
                 confidence: incident.confidence,
                 event_count: incident.event_count,
-                alerted_at: now_unix(),
+                alerted_at: unix_secs(),
                 backends_notified,
                 remediation: incident.remediation.clone(),
             };
@@ -1449,7 +1442,7 @@ impl LeakIncidentAlerter {
             return Ok(ids);
         };
         let reader = std::io::BufReader::new(bytes.as_slice());
-        let now = now_unix();
+        let now = unix_secs();
         let hour_start = (now / 3600) * 3600;
 
         for line in reader.lines() {
@@ -1711,7 +1704,7 @@ mod tests {
     fn single_leak_detected_and_stored() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
 
         let engine = make_engine(tmp.path());
         write_audit_log(
@@ -1747,7 +1740,7 @@ mod tests {
     fn multiple_same_secret_leaks_cluster_to_high_confidence() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         // 4 events within the same hour for the same secret.
         let base = (now / 3600) * 3600; // start of current hour
         let engine = make_engine(tmp.path());
@@ -1779,7 +1772,7 @@ mod tests {
     fn different_secrets_not_clustered() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
         write_audit_log(
             &engine.audit_log_path,
@@ -1805,7 +1798,7 @@ mod tests {
     fn old_incidents_not_reported_by_active_incidents() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
 
         // Write an incident that is 25 h old directly to the incidents file.
@@ -1845,7 +1838,7 @@ mod tests {
     fn rotation_clears_related_incidents() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
 
         // Write a recent leak incident for SECRET_KEY.
@@ -1880,7 +1873,7 @@ mod tests {
     fn uncorrelated_incidents_reports_unpersisted_events_without_writing() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
         // correlate() groups by calendar hour (ts / 3600). Keep both events in
         // the current hour so a run in the first 20 s of an hour does not
@@ -1924,7 +1917,7 @@ mod tests {
     fn uncorrelated_incidents_honours_window_and_rotation_clearing() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
         write_audit_log(
             &engine.audit_log_path,
@@ -1952,7 +1945,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
         write_audit_log(
             &engine.audit_log_path,
@@ -2020,7 +2013,7 @@ mod tests {
     fn deduplication_prevents_duplicate_incidents() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
         write_audit_log(
             &engine.audit_log_path,
@@ -2080,7 +2073,7 @@ mod tests {
     }
 
     fn make_incident(secret: &str, confidence: f64, event_count: usize) -> LeakIncident {
-        let now = now_unix();
+        let now = unix_secs();
         let hour = now / 3600;
         LeakIncident {
             incident_id: compute_incident_id(secret, "body", hour),
@@ -2290,7 +2283,7 @@ mod tests {
         };
         // Write 5 alerts directly
         let alerter = make_alerter_with_spy(tmp.path(), config, SpyDispatch::default());
-        let now = now_unix();
+        let now = unix_secs();
         for i in 0..5u64 {
             let alert = LeakAlert {
                 incident_id: format!("inc_{i}"),
@@ -2446,7 +2439,7 @@ mod tests {
     fn integration_four_leaks_trigger_one_slack_alert_at_0_95() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let base = (now / 3600) * 3600;
 
         // Write 4 proxy leak events to audit log
@@ -2612,7 +2605,7 @@ mod tests {
     fn active_incidents_min_confidence_filter() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let now = now_unix();
+        let now = unix_secs();
         let engine = make_engine(tmp.path());
 
         engine
@@ -2670,7 +2663,7 @@ mod tests {
             location_label: incident.location_label.clone(),
             confidence: incident.confidence,
             event_count: incident.event_count,
-            alerted_at: now_unix(),
+            alerted_at: unix_secs(),
             backends_notified: vec![],
             remediation: incident.remediation.clone(),
         };

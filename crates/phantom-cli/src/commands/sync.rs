@@ -249,7 +249,7 @@ async fn run_async(
         return run_dry_run(
             &config,
             vault.as_ref(),
-            super::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
             &secret_names,
             &targets,
             &cli_only,
@@ -314,7 +314,7 @@ async fn run_async(
         &config,
         vault.as_ref(),
         &plans,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
     require_trusted_terminal_sync(&plans)?;
 

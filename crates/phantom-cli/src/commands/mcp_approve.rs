@@ -182,7 +182,7 @@ mod tests {
     use std::io::{BufRead, Cursor, Read};
     use std::process::Command;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant};
 
     use phantom_core::mcp_approval;
     use rand::RngCore;
@@ -195,10 +195,7 @@ mod tests {
     }
 
     fn reviewed_record() -> mcp_approval::ApprovalRecord {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::time::unix_secs();
         mcp_approval::ApprovalRecord {
             nonce: random_hex::<32>(),
             tool_name: "phantom_rotate".to_string(),

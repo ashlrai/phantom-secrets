@@ -201,7 +201,7 @@ impl ResponseLeakAnalyzer {
         let marker = format!("[REDACTED:{}]", format_pattern_label(""));
         let mut output = Vec::with_capacity(input.len());
         let mut cursor = 0;
-        let now = now_unix();
+        let now = phantom_core::time::unix_secs();
         for (mut start, mut end, index) in runs {
             if let Some(text) = char_boundary {
                 while start > 0 && !text.is_char_boundary(start) {
@@ -309,7 +309,7 @@ impl ResponseLeakAnalyzer {
     fn scan_str(&self, input: &str, location: LeakLocation) -> (String, Vec<LeakEvent>) {
         let mut result = input.to_string();
         let mut events: Vec<LeakEvent> = Vec::new();
-        let now = now_unix();
+        let now = phantom_core::time::unix_secs();
 
         // 1. Vault-value match (highest priority — confirmed live credential).
         for (secret_val, secret_name) in &self.vault_values {
@@ -414,7 +414,7 @@ impl ResponseLeakAnalyzer {
     ) -> (Vec<u8>, Vec<LeakEvent>) {
         let mut result = input.to_vec();
         let mut events = Vec::new();
-        let now = now_unix();
+        let now = phantom_core::time::unix_secs();
 
         for (secret_val, secret_name) in &self.vault_values {
             let secret_val = secret_val.as_str();
@@ -566,13 +566,6 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> 
         }
     }
     result
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// The interceptor injects configured route-owned secrets into fixed auth

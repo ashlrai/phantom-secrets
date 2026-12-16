@@ -183,7 +183,7 @@ pub fn run_vault_push(team_id: &str) -> Result<()> {
             &config,
             vault.as_ref(),
             &names,
-            super::rotation_gate::now_secs(),
+            phantom_core::time::unix_secs(),
         )?;
     }
     require_trusted_terminal_team(&team_consent_plan(
@@ -275,7 +275,7 @@ fn vault_push_after_consent(
         config,
         vault.as_ref(),
         &secret_names,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
 
     let outcome = rt
@@ -413,7 +413,7 @@ fn apply_team_vault_pull_transaction(
         vault,
         changed,
         TEAM_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::unix_secs(),
     )?;
     let written = mutations.len();
     phantom_vault::commit_init(project_dir, vault, mutations, files).map_err(|error| {
