@@ -207,7 +207,9 @@ pub fn setup(dry_run: bool, apply: bool) -> Result<()> {
 }
 
 fn readiness_report(project_dir: &std::path::Path) -> AgentReadinessReport {
-    let base = agent::build_report(
+    // The probe resolves inside the report, after the dotenv scan clears
+    // parse errors — one scan per call instead of a throwaway first pass.
+    agent::build_report_with_vault_probe(
         project_dir,
         AgentReadinessOptions {
             vault: None,
@@ -215,22 +217,7 @@ fn readiness_report(project_dir: &std::path::Path) -> AgentReadinessReport {
             audit_enabled: phantom_core::audit::enabled(),
             vault_probe_skipped: false,
         },
-    );
-    if base
-        .findings
-        .iter()
-        .any(|finding| finding.id == "env-parse-error")
-    {
-        return base;
-    }
-    agent::build_report(
-        project_dir,
-        AgentReadinessOptions {
-            vault: vault_probe(project_dir),
-            cloud_logged_in: phantom_core::auth::load_token().is_some(),
-            audit_enabled: phantom_core::audit::enabled(),
-            vault_probe_skipped: false,
-        },
+        || vault_probe(project_dir),
     )
 }
 

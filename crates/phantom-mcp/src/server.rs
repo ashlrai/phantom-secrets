@@ -78,13 +78,30 @@ fn commit_mcp_precommit_repair(project_dir: &Path) -> Result<Option<HookChange>,
 }
 // ── MCP Server ───────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PhantomMcpServer {
     // rmcp's #[tool_router] / #[tool_handler] macros consume this field via
     // generated code that clippy's dead-code pass can't see through.
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
     project_dir: PathBuf,
+    /// One backend handle per local project id for the server's lifetime, so
+    /// repeat tool calls skip backend selection and — for the encrypted-file
+    /// vault — re-running the KDF the passphrase already paid once.
+    vaults: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Arc<dyn phantom_vault::VaultBackend>>,
+        >,
+    >,
+}
+
+// `dyn VaultBackend` has no Debug, so derive cannot cover the vault map.
+impl std::fmt::Debug for PhantomMcpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PhantomMcpServer")
+            .field("project_dir", &self.project_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +153,7 @@ impl PhantomMcpServer {
         Ok(Self {
             tool_router: Self::tool_router(),
             project_dir,
+            vaults: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         })
     }
 
@@ -145,6 +163,7 @@ impl PhantomMcpServer {
         Self {
             tool_router: Self::tool_router(),
             project_dir,
+            vaults: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -521,12 +540,39 @@ impl PhantomMcpServer {
     fn open_project_vault(
         &self,
         config: &PhantomConfig,
-    ) -> Result<Box<dyn phantom_vault::VaultBackend>, McpError> {
+    ) -> Result<std::sync::Arc<dyn phantom_vault::VaultBackend>, McpError> {
+        self.session_vault(config.local_project_id())
+    }
+
+    /// One backend handle per local project id for the server's lifetime.
+    /// Backend selection — which resolves the passphrase and arms the
+    /// encrypted-file vault's per-instance unlock cache — runs once per
+    /// session instead of once per tool call, so a session's second vault
+    /// call does not re-derive the key. Every operation still re-locks,
+    /// re-reads, and re-authenticates the current ciphertext, so external
+    /// writes and a stale passphrase surface exactly as on a fresh open.
+    /// Tests serve a per-call stub with `TestVault`; it never enters the
+    /// cache, so a test can swap stubs mid-scenario.
+    fn session_vault(
+        &self,
+        project_id: &str,
+    ) -> Result<std::sync::Arc<dyn phantom_vault::VaultBackend>, McpError> {
         #[cfg(test)]
         if let Some(make) = TEST_VAULT.with(std::cell::Cell::get) {
-            return Ok(make());
+            return Ok(std::sync::Arc::from(make()));
         }
-        phantom_vault::try_create_vault(config.local_project_id()).map_err(vault_init_err)
+        let mut vaults = self
+            .vaults
+            .lock()
+            .map_err(|_| internal_err("Session vault lock poisoned"))?;
+        if let Some(vault) = vaults.get(project_id) {
+            return Ok(std::sync::Arc::clone(vault));
+        }
+        let vault: std::sync::Arc<dyn phantom_vault::VaultBackend> = std::sync::Arc::from(
+            phantom_vault::try_create_vault(project_id).map_err(vault_init_err)?,
+        );
+        vaults.insert(project_id.to_string(), std::sync::Arc::clone(&vault));
+        Ok(vault)
     }
 
     /// Reject a malformed managed dotenv before approval consumption, vault
@@ -551,7 +597,13 @@ impl PhantomMcpServer {
 
     fn load_config_and_vault(
         &self,
-    ) -> Result<(PhantomConfig, Box<dyn phantom_vault::VaultBackend>), McpError> {
+    ) -> Result<
+        (
+            PhantomConfig,
+            std::sync::Arc<dyn phantom_vault::VaultBackend>,
+        ),
+        McpError,
+    > {
         let config = self.require_config()?;
         let vault = self.open_project_vault(&config)?;
         Ok((config, vault))
@@ -596,7 +648,7 @@ impl PhantomMcpServer {
         (
             phantom_vault::ProjectTransactionLock,
             PhantomConfig,
-            Box<dyn phantom_vault::VaultBackend>,
+            std::sync::Arc<dyn phantom_vault::VaultBackend>,
         ),
         McpError,
     > {
@@ -610,7 +662,7 @@ impl PhantomMcpServer {
         (
             phantom_vault::ProjectTransactionLock,
             PhantomConfig,
-            Box<dyn phantom_vault::VaultBackend>,
+            std::sync::Arc<dyn phantom_vault::VaultBackend>,
         ),
         McpError,
     > {
@@ -637,15 +689,7 @@ impl PhantomMcpServer {
             ));
         }
         // Tests serve a stub with `TestVault`, as `open_project_vault` does.
-        #[cfg(test)]
-        let test_vault = TEST_VAULT.with(std::cell::Cell::get).map(|make| make());
-        #[cfg(not(test))]
-        let test_vault: Option<Box<dyn phantom_vault::VaultBackend>> = None;
-        let vault = match test_vault {
-            Some(vault) => vault,
-            None => phantom_vault::try_create_vault(&reviewed_local_project_id)
-                .map_err(vault_init_err)?,
-        };
+        let vault = self.session_vault(&reviewed_local_project_id)?;
 
         before_project_lock();
         let transaction_lock =
@@ -1368,16 +1412,7 @@ impl PhantomMcpServer {
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
-        // Tests serve a stub with `TestVault`, as `open_project_vault` does.
-        #[cfg(test)]
-        let test_vault = TEST_VAULT.with(std::cell::Cell::get).map(|make| make());
-        #[cfg(not(test))]
-        let test_vault: Option<Box<dyn phantom_vault::VaultBackend>> = None;
-        let vault = match test_vault {
-            Some(vault) => vault,
-            None => phantom_vault::try_create_vault(config.local_project_id())
-                .map_err(vault_init_err)?,
-        };
+        let vault = self.session_vault(config.local_project_id())?;
         let plan = phantom_vault::ManagedRemovePlan::prepare(
             &canonical_project,
             config_before,
@@ -8051,7 +8086,7 @@ mod tests {
             .next()
             .unwrap();
         let anchor = loader.find("TrustedAnchor::open").unwrap();
-        let vault = loader.find("try_create_vault").unwrap();
+        let vault = loader.find("session_vault").unwrap();
         let project_lock = loader.find("acquire_project_transaction_lock").unwrap();
         let identity = loader.find("project_identity_at_acquisition").unwrap();
         let config_read = identity + loader[identity..].find("read_regular").unwrap();
@@ -10970,6 +11005,70 @@ mod tests {
         assert_state_error(error, "PHANTOM_VAULT_PASSPHRASE");
         let error = server.phantom_list_secrets().unwrap_err();
         assert_state_error(error, "restart the MCP server");
+    }
+
+    /// Repeat tool calls in one session reuse the same backend handle: the
+    /// encrypted-file vault's key derivation runs once per session, not once
+    /// per call. The handle is no frozen snapshot — each op re-reads the
+    /// current ciphertext, so a write from another instance is visible
+    /// through the cached one.
+    #[test]
+    fn session_vault_reuses_one_backend_and_sees_external_writes() {
+        let _environment = TestEnvironment::new();
+        let _home = TestHome::new();
+        let (server, dir) = setup_initialized_project();
+        let project = dir.path().canonicalize().unwrap();
+        let config = PhantomConfig::load(&project.join(".phantom.toml")).unwrap();
+
+        let first = server.open_project_vault(&config).unwrap();
+        let second = server.open_project_vault(&config).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+
+        phantom_vault::try_create_vault(config.local_project_id())
+            .unwrap()
+            .store("SESSION_EXTERNAL_KEY", "written-outside-the-session")
+            .unwrap();
+        assert!(first
+            .list()
+            .unwrap()
+            .iter()
+            .any(|name| name == "SESSION_EXTERNAL_KEY"));
+    }
+
+    /// A `TestVault` stub is served per call and never cached: tests swap
+    /// stubs between calls on one server, and a stub wins even after a real
+    /// backend was cached for the same project.
+    #[test]
+    fn session_vault_serves_test_stubs_per_call_not_from_the_cache() {
+        let _environment = TestEnvironment::new();
+        let _home = TestHome::new();
+        let (server, dir) = setup_initialized_project();
+        let project = dir.path().canonicalize().unwrap();
+        let config = PhantomConfig::load(&project.join(".phantom.toml")).unwrap();
+
+        // First open caches the real backend for the session.
+        assert_eq!(
+            server.open_project_vault(&config).unwrap().backend_name(),
+            "encrypted-file"
+        );
+
+        {
+            let _vault = TestVault::serve(|| Box::new(EmptyKeychain));
+            let vault = server.open_project_vault(&config).unwrap();
+            assert_eq!(vault.backend_name(), "keychain");
+            assert!(vault.list().unwrap().is_empty());
+        }
+        {
+            let _vault = TestVault::serve(|| Box::new(KeychainWithOne));
+            let vault = server.open_project_vault(&config).unwrap();
+            assert_eq!(vault.list().unwrap().len(), 1);
+        }
+
+        // Stub dropped: the cached real backend is served again.
+        assert_eq!(
+            server.open_project_vault(&config).unwrap().backend_name(),
+            "encrypted-file"
+        );
     }
 
     /// An empty backend that is not the encrypted-file vault, as the OS
