@@ -840,6 +840,39 @@ const DEFAULT_PROXY_SERVICE_NAMES: &[&str] = &[
     "google_ai",
 ];
 
+/// What is at a `.phantom.toml` path, judged as [`config_presence`] judges
+/// it, without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigPresence {
+    /// Nothing is there.
+    Absent,
+    /// A regular, non-symlink file.
+    Regular,
+    /// Something that is refused: a symlink (dangling or not), directory,
+    /// FIFO or device, or a path whose metadata cannot be read.
+    NotRegular,
+}
+
+/// Classify the `.phantom.toml` at `path` without following a symlink.
+///
+/// Only [`ConfigPresence::Absent`] means "not initialized"; anything else
+/// that exists and is not a regular file is refused by the config readers,
+/// so callers must not treat it as either a project or a missing config.
+pub fn config_presence(path: &Path) -> ConfigPresence {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
+            ConfigPresence::Regular
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigPresence::Absent,
+        _ => ConfigPresence::NotRegular,
+    }
+}
+
+/// Refusal for a `.phantom.toml` that is not a readable regular file. It
+/// names no path: a symlink target may lie outside the project.
+pub const CONFIG_NOT_REGULAR: &str =
+    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
+
 impl PhantomConfig {
     /// Load config from a file path.
     pub fn load(path: &Path) -> Result<Self> {

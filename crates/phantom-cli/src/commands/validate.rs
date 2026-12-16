@@ -120,8 +120,7 @@ fn retrieve_validation_values(
 
 /// Path to the validation report file written by `--watch`.
 pub fn watch_report_path() -> PathBuf {
-    let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join(".phantom").join("validation-report.json")
+    phantom_core::home::phantom_dir().join("validation-report.json")
 }
 
 /// The validation report written to disk by `--watch` (and readable by MCP tools).
@@ -579,12 +578,7 @@ fn validate_consent_names(names: &[String]) -> Result<()> {
         anyhow::bail!("validation name set is too large to authorize safely");
     }
     for name in names {
-        let mut bytes = name.bytes();
-        if name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
+        if name.len() > MAX_NAME_BYTES || !phantom_core::dotenv::is_canonical_env_name(name) {
             anyhow::bail!(
                 "vault contains a name that cannot be represented safely in validation authority"
             );

@@ -40,10 +40,8 @@ pub fn generate_secret(
     config_before: &[u8],
     name: &str,
 ) -> Result<GenerationReceipt> {
-    let mut chars = name.bytes();
     anyhow::ensure!(
-        matches!(chars.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+        phantom_core::dotenv::is_canonical_env_name(name),
         "Invalid secret name"
     );
     let config_path = project.join(".phantom.toml");

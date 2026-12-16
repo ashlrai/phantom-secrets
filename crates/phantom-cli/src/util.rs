@@ -87,38 +87,9 @@ pub fn missing_config_error(project_dir: &std::path::Path) -> anyhow::Error {
 }
 
 /// What is at a `.phantom.toml` path, judged as [`read_config_if_present`]
-/// judges it, without reading it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigPresence {
-    /// Nothing is there.
-    Absent,
-    /// A regular, non-symlink file.
-    Regular,
-    /// Something that is refused: a symlink (dangling or not), directory,
-    /// FIFO or device, or a path whose metadata cannot be read.
-    NotRegular,
-}
-
-/// Classify the `.phantom.toml` at `path` without following a symlink.
-///
-/// Only [`ConfigPresence::Absent`] means "not initialized"; anything else
-/// that exists and is not a regular file is refused by
-/// [`load_project_config`], so callers must not treat it as either a
-/// project or a missing config.
-pub fn config_presence(path: &std::path::Path) -> ConfigPresence {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
-            ConfigPresence::Regular
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigPresence::Absent,
-        _ => ConfigPresence::NotRegular,
-    }
-}
-
-/// Refusal for a `.phantom.toml` that is not a readable regular file. It
-/// names no path: a symlink target may lie outside the project.
-pub const CONFIG_NOT_REGULAR: &str =
-    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
+/// judges it, without reading it. Canonical classifier and refusal text live
+/// in `phantom_core::config`; re-exported here for command callers.
+pub use phantom_core::config::{config_presence, ConfigPresence, CONFIG_NOT_REGULAR};
 
 /// The project's `.phantom.toml` at `path`, or `None` only when nothing
 /// exists there.

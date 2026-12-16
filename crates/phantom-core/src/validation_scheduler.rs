@@ -262,8 +262,7 @@ pub fn record_run(path: &Path, record: ValidationRunRecord) -> anyhow::Result<()
 /// The file lives at `~/.phantom/<project_id>/validation-state.json`, which
 /// mirrors the layout used by the vault and shadow-store.
 pub fn state_file_path(project_id: &str) -> PathBuf {
-    let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join(".phantom")
+    crate::home::phantom_dir()
         .join(project_id)
         .join("validation-state.json")
 }

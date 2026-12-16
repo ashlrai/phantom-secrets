@@ -138,11 +138,7 @@ impl ManagedRemovePlan {
 }
 
 fn validate_managed_name(name: &str) -> Result<()> {
-    let mut bytes = name.bytes();
-    if name.len() > 128
-        || !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if name.len() > 128 || !phantom_core::dotenv::is_canonical_env_name(name) {
         return Err(PhantomError::Other(
             "invalid managed secret name; expected a bounded environment variable name".to_string(),
         ));
