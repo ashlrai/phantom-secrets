@@ -252,28 +252,43 @@ async fn run_async(
             .filter(|name| !from_dotenv.contains(name)),
     );
 
-    for key in session_keys {
+    // Per-use, names-only audit before any value read. With
+    // PHANTOM_AUDIT=required an unwritable log stops the launch.
+    for key in session_keys
+        .iter()
+        .filter(|key| launcher_refs.contains(**key))
+    {
+        phantom_core::audit::log_result("exec.secret_ref", Some(key)).context(
+            "Failed to write the audit event for a secret:// reference; child launch stopped",
+        )?;
+    }
+    // Read every namespaced entry in one vault round trip (one lock and
+    // unlock, not one per key). Only successes are kept: a missing entry, a
+    // read-only secret, or a backend error falls through to the per-key read
+    // below, which keeps the legacy bare-name fallback and its refusal text.
+    let namespaced_keys: Vec<String> = session_keys
+        .iter()
+        .map(|key| phantom_core::env_scope::namespaced_key(&active_env, key))
+        .collect();
+    let mut prefetched = prefetch_session_secrets(vault.as_ref(), &namespaced_keys);
+
+    for (key, namespaced) in session_keys.into_iter().zip(&namespaced_keys) {
         if !never_reintroduce.contains(key) {
             session_names.push(key.to_string());
-        }
-        if launcher_refs.contains(key) {
-            // Per-use, names-only audit before the value read. With
-            // PHANTOM_AUDIT=required an unwritable log stops the launch.
-            phantom_core::audit::log_result("exec.secret_ref", Some(key)).context(
-                "Failed to write the audit event for a secret:// reference; child launch stopped",
-            )?;
         }
         // Build the vault key for this env: try namespaced first, then bare (legacy).
         // Backend errors are distinct from a missing key and must abort
         // before a partially mapped proxy session can start.
-        let namespaced = phantom_core::env_scope::namespaced_key(&active_env, key);
-        let real_value = retrieve_required_secret(
-            vault.as_ref(),
-            config.local_project_id(),
-            &namespaced,
-            key,
-            &active_env,
-        )?;
+        let real_value = match prefetched.remove(namespaced) {
+            Some(value) => value,
+            None => retrieve_required_secret(
+                vault.as_ref(),
+                config.local_project_id(),
+                namespaced,
+                key,
+                &active_env,
+            )?,
+        };
 
         // Generate a fresh session token for this secret.
         let session_token = PhantomToken::generate();
@@ -602,6 +617,27 @@ fn launcher_secret_refs(
         names.insert(key.to_string());
     }
     Ok(names)
+}
+
+/// Best-effort batch read of namespaced session secrets. Keeps only the
+/// entries that read cleanly; every failure is left for the per-key path to
+/// re-read and report.
+fn prefetch_session_secrets(
+    vault: &dyn phantom_vault::VaultBackend,
+    namespaced: &[String],
+) -> HashMap<String, zeroize::Zeroizing<String>> {
+    if namespaced.len() < 2 {
+        return HashMap::new();
+    }
+    let names: Vec<&str> = namespaced.iter().map(String::as_str).collect();
+    let Ok(results) = vault.retrieve_many_for_injection(&names) else {
+        return HashMap::new();
+    };
+    namespaced
+        .iter()
+        .zip(results)
+        .filter_map(|(name, result)| result.ok().map(|value| (name.clone(), value)))
+        .collect()
 }
 
 fn retrieve_required_secret(
