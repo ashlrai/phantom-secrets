@@ -35,7 +35,6 @@ open = "5"
 which = "6"
 dirs = "5"
 directories = "5"
-arboard = { version = "3", default-features = false }
 indicatif = "0.18"
 base64 = { workspace = true }
 notify = "8.2"
@@ -52,6 +51,11 @@ rand = { workspace = true }
 hex = { workspace = true }
 sha2 = "0.10"
 fs2 = "0.4"
+
+# macOS shells out to pbcopy/pbpaste (see reveal.rs), so arboard and the
+# AppKit it links stay off the macOS binary's launch path.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard = { version = "3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

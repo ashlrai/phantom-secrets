@@ -107,9 +107,80 @@ fn require_clipboard_copy(copied: bool) -> Result<()> {
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
-    match arboard::Clipboard::new() {
-        Ok(mut clipboard) => clipboard.set_text(text.to_string()).is_ok(),
-        Err(_) => false,
+    SystemClipboard::new().is_ok_and(|mut clipboard| clipboard.set_text(text).is_ok())
+}
+
+/// The platform clipboard. macOS shells out to the system `pbcopy`/`pbpaste`
+/// instead of linking `arboard`: arboard pulls AppKit, CoreGraphics and
+/// Foundation into the binary, and dyld loads all of them on every launch of
+/// every command (about 5 ms of a 13 ms cold start), though only
+/// `reveal --copy` ever touches the clipboard. Absolute paths keep a
+/// hijacked `PATH` from receiving the value, which travels over a pipe.
+#[cfg(target_os = "macos")]
+struct SystemClipboard;
+
+#[cfg(target_os = "macos")]
+impl SystemClipboard {
+    fn new() -> Result<Self> {
+        Ok(Self)
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        let mut child = std::process::Command::new("/usr/bin/pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("Failed to start pbcopy")?;
+        let written = child
+            .stdin
+            .take()
+            .context("pbcopy did not provide an input pipe")?
+            .write_all(text.as_bytes());
+        let status = child.wait().context("Failed to wait for pbcopy")?;
+        written.context("Failed to write to pbcopy")?;
+        anyhow::ensure!(status.success(), "pbcopy failed");
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl ClipboardAccess for SystemClipboard {
+    fn read_text(&mut self) -> Result<String> {
+        // A non-text clipboard reads as empty, which differs from the copied
+        // value, so the conditional clear leaves it alone.
+        let output = std::process::Command::new("/usr/bin/pbpaste")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .context("Failed to read clipboard for conditional clear")?;
+        anyhow::ensure!(
+            output.status.success(),
+            "Failed to read clipboard for conditional clear"
+        );
+        String::from_utf8(output.stdout)
+            .context("Failed to read clipboard for conditional clear: not UTF-8")
+    }
+
+    fn clear_text(&mut self) -> Result<()> {
+        self.set_text("")
+            .context("Failed to conditionally clear clipboard")
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+struct SystemClipboard(arboard::Clipboard);
+
+#[cfg(not(target_os = "macos"))]
+impl SystemClipboard {
+    fn new() -> Result<Self> {
+        Ok(Self(
+            arboard::Clipboard::new().context("Failed to access clipboard")?,
+        ))
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        Ok(self.0.set_text(text.to_string())?)
     }
 }
 
@@ -234,14 +305,17 @@ trait ClipboardAccess {
     fn clear_text(&mut self) -> Result<()>;
 }
 
-impl ClipboardAccess for arboard::Clipboard {
+#[cfg(not(target_os = "macos"))]
+impl ClipboardAccess for SystemClipboard {
     fn read_text(&mut self) -> Result<String> {
-        self.get_text()
+        self.0
+            .get_text()
             .context("Failed to read clipboard for conditional clear")
     }
 
     fn clear_text(&mut self) -> Result<()> {
-        self.clear()
+        self.0
+            .clear()
             .context("Failed to conditionally clear clipboard")
     }
 }
@@ -263,7 +337,7 @@ fn clear_if_unchanged(
 }
 
 fn clear_system_clipboard_if_unchanged(expected: &str) -> Result<ClearOutcome> {
-    let mut clipboard = arboard::Clipboard::new().context("Failed to access clipboard")?;
+    let mut clipboard = SystemClipboard::new()?;
     clear_if_unchanged(&mut clipboard, expected)
 }
 
