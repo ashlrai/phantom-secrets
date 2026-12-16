@@ -1,6 +1,6 @@
 # Unix installer PATH update: failure-reporting questions
 
-This review concerns the checked-in [`scripts/install.sh`](../scripts/install.sh#L305),
+This review concerns the checked-in [`scripts/install.sh`](../scripts/install.sh),
 not the web-served copy or Windows installer. It records questions for a future
 change; it does not propose that the current installer already answers them.
 

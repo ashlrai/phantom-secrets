@@ -3,7 +3,8 @@
 Reviewed 2026-12-14 against the checked-in [repository installer](../scripts/install.sh)
 and [web installer](../apps/web/public/install.sh). This maps source files,
 not a deployed website or a release asset. Line links are a snapshot; update
-them and this comparison when either copy changes.
+them and this comparison when either copy changes. Other installer docs link
+here instead of citing line numbers, so this is the only map to update.
 
 | Purpose | Repository copy | Web copy |
 | --- | --- | --- |

@@ -59,8 +59,6 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Reference the repository installer's staging directory | [Installer staging directory reference](installer-staging-directory-reference.md) |
 | Interpret the Unix installer staging prefix | [Installer staging prefix](installer-staging-prefix.md) |
 | Identify the staging prefix and parent in each Unix installer copy | [Installer staging prefixes](installer-staging-prefixes.md) |
-| Follow the public Unix installer staging and cleanup flow | [Public installer staging flow](public-installer-staging-flow.md) |
-| Review cleanup questions for the public Unix installer | [Public installer staging questions](public-installer-staging-questions.md) |
 | See a measured Linux install and the agent-CLI audit | [First run](FIRST-RUN.md) |
 | Compare install, exec, and memory with dotenvx and SOPS | [Benchmarks](BENCHMARKS.md) |
 | Delegate one bounded task to an AI coding client | [Safe delegation quickstart](delegation-quickstart.md) |
