@@ -57,8 +57,13 @@ impl FormatSpec {
     /// input is supported without lossy decoding.
     pub fn match_ranges(self, input: &[u8]) -> Vec<std::ops::Range<usize>> {
         let mut ranges = Vec::new();
+        let first = self.prefix[0];
         let mut cursor = 0;
-        while cursor < input.len() {
+        // A match must begin with the public prefix, so jump straight to the
+        // next byte equal to its first byte instead of grammar-checking every
+        // position (the common clean body has few such bytes).
+        while let Some(offset) = input[cursor..].iter().position(|byte| *byte == first) {
+            cursor += offset;
             if let Some(len) = self.complete_prefix_len(&input[cursor..]) {
                 ranges.push(cursor..cursor + len);
                 cursor += len;

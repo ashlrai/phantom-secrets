@@ -231,3 +231,32 @@ fn staged_large_repeated_prefix_run_retains_every_nested_match() {
         assert_eq!(found.span, index * prefix.len()..input.len());
     }
 }
+
+#[test]
+fn match_ranges_equals_a_per_position_scan_on_adversarial_input() {
+    // The first-byte skip in `match_ranges` must find exactly what testing
+    // every position finds, including prefixes at the very edges and
+    // near-misses that restart one byte later.
+    let token = corpus::all_tokens();
+    let mut input = Vec::new();
+    for (index, token) in token.iter().enumerate() {
+        input.extend_from_slice(b"sk-sk-ghp_");
+        input.extend_from_slice(token.as_bytes());
+        input.extend_from_slice(&[0xff, b's', b'k', b'-', b'x'][..1 + index % 4]);
+    }
+    input.extend_from_slice(b"sk-");
+    for spec in phantom_core::redact::response::FORMAT_SPECS {
+        let mut naive = Vec::new();
+        let mut cursor = 0;
+        while cursor < input.len() {
+            match spec.complete_prefix_len(&input[cursor..]) {
+                Some(len) => {
+                    naive.push(cursor..cursor + len);
+                    cursor += len;
+                }
+                None => cursor += 1,
+            }
+        }
+        assert_eq!(spec.match_ranges(&input), naive, "{}", spec.label);
+    }
+}
