@@ -356,12 +356,6 @@ impl Drop for ApprovalStorageLock {
 
 // ── Approval key management ────────────────────────────────────────────────────
 
-/// Load the approval HMAC key, generating + persisting it on first call.
-pub fn load_or_create_approval_key() -> std::io::Result<Vec<u8>> {
-    let lock = acquire_storage_lock()?;
-    load_or_create_approval_key_locked(&lock)
-}
-
 fn load_or_create_approval_key_locked(lock: &ApprovalStorageLock) -> std::io::Result<Vec<u8>> {
     match lock.dir.open_file(APPROVAL_KEY_FILE, false) {
         Ok(file) => read_key(file),
@@ -676,15 +670,6 @@ pub fn generate_pending_approval(
 }
 
 // ── Approval token computation ─────────────────────────────────────────────────
-
-/// Compute the approval token: `HMAC-SHA256(key, nonce_hex || ":" || arg_hash_hex)`.
-///
-/// This ties the token to both the specific nonce and the exact params that were
-/// approved, preventing token reuse across different operations.
-pub fn compute_approval_token(nonce: &str, arg_hash: &str, key: &[u8]) -> String {
-    let message = format!("{nonce}:{arg_hash}");
-    hmac_sha256_hex(key, message.as_bytes())
-}
 
 fn compute_typed_approval_token(nonce: &ApprovalNonce, arg_hash: &str, key: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
@@ -1436,7 +1421,9 @@ mod tests {
                 std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();
                 std::fs::hard_link(&shared, home.join(entry)).unwrap();
 
-                let error = load_or_create_approval_key().unwrap_err();
+                let error =
+                    generate_pending_approval("phantom_add_secret", STORAGE_PARAMS, "proj-1")
+                        .unwrap_err();
                 assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
                 assert_eq!(mode(&shared), 0o644, "{entry}");
                 assert_eq!(std::fs::read(&shared).unwrap(), contents);
@@ -1711,7 +1698,7 @@ mod tests {
     #[test]
     fn test_arg_hash_deterministic() {
         with_temp_home(|| {
-            let key = load_or_create_approval_key().unwrap();
+            let key = generate_32_bytes();
             // Different key ordering should produce same hash (BTreeMap sorts).
             let h1 = compute_arg_hash(r#"{"b":2,"a":1}"#, &key);
             let h2 = compute_arg_hash(r#"{"a":1,"b":2}"#, &key);
@@ -1733,10 +1720,6 @@ mod tests {
         assert_eq!(
             compute_typed_approval_token(&nonce, &arg_hash, &key),
             hmac_sha256_hex(&key, legacy_message.as_bytes())
-        );
-        assert_eq!(
-            compute_approval_token(&nonce, &arg_hash, &key),
-            compute_typed_approval_token(&nonce, &arg_hash, &key)
         );
     }
 
@@ -1771,7 +1754,8 @@ mod tests {
         );
         assert_eq!(ApprovalRecord::from(stored).nonce, public.nonce);
         assert_eq!(
-            compute_approval_token(&public.nonce, &public.arg_hash, &generate_32_bytes()).len(),
+            compute_typed_approval_token(&test_nonce(), &public.arg_hash, &generate_32_bytes())
+                .len(),
             64
         );
     }
@@ -1803,7 +1787,7 @@ mod tests {
     #[test]
     fn test_arg_hash_ignores_approval_transport_fields() {
         with_temp_home(|| {
-            let key = load_or_create_approval_key().unwrap();
+            let key = generate_32_bytes();
             let base = compute_arg_hash(r#"{"name":"API_KEY","confirm":true}"#, &key);
             let with_null = compute_arg_hash(
                 r#"{"name":"API_KEY","confirm":true,"approval_token":null}"#,

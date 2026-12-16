@@ -1465,16 +1465,6 @@ pub struct BatchRotationItem {
     pub provider_label: String,
 }
 
-impl BatchRotationItem {
-    /// Returns `true` if this item has a vendor provider (not manual).
-    pub fn is_vendor(&self) -> bool {
-        self.provider_config
-            .as_ref()
-            .map(|c| c.enabled && c.provider != "manual")
-            .unwrap_or(false)
-    }
-}
-
 /// The outcome of a single item inside a batch rotation run.
 pub struct BatchItemOutcome {
     /// The secret name.
@@ -2954,12 +2944,15 @@ typo_field = "oops"
 
         assert_eq!(stripe_item.provider_label, "stripe");
         assert!(
-            stripe_item.is_vendor(),
+            stripe_item
+                .provider_config
+                .as_ref()
+                .is_some_and(|c| c.enabled && c.provider != "manual"),
             "STRIPE_SECRET_KEY with provider config must be vendor"
         );
         assert_eq!(manual_item.provider_label, "manual");
         assert!(
-            !manual_item.is_vendor(),
+            manual_item.provider_config.is_none(),
             "key without provider config must not be vendor"
         );
     }

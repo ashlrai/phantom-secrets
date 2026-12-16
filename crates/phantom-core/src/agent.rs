@@ -968,9 +968,12 @@ mod tests {
         std::fs::write(dir.path().join(".env"), "OPENAI_API_KEY=phm_test\n").unwrap();
         std::fs::write(dir.path().join(".env.example"), "OPENAI_API_KEY=<secret>\n").unwrap();
         std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
+        let plan = crate::precommit_hook::prepare_install_plan(dir.path())
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            crate::precommit_hook::install(dir.path()).unwrap(),
-            Some(crate::precommit_hook::HookChange::Installed)
+            crate::precommit_hook::commit_prepared_install(dir.path(), &plan, None).unwrap(),
+            crate::precommit_hook::HookChange::Installed
         );
         std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
         let current_exe = std::env::current_exe().unwrap();
