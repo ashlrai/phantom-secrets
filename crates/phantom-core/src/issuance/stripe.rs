@@ -45,6 +45,7 @@
 //! like `STRIPE_KOALA_TEST`, a one-time sandbox restricted key (always
 //! revealable, never expires) stored via `phantom add` is the pragmatic floor.
 
+use crate::clock::now_unix;
 use zeroize::Zeroizing;
 
 use super::{
@@ -346,14 +347,6 @@ impl ConsentEngine for StripeRestrictedKeyFlow {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
 fn build_query_url(base: &str, params: &[(&str, &str)]) -> String {

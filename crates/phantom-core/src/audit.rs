@@ -50,6 +50,7 @@
 //! `phantom audit verify --with-context` to decrypt and display the stored
 //! context metadata.
 
+use crate::clock::now_unix;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fs2::FileExt;
 use hmac::{Hmac, Mac};
@@ -60,7 +61,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -1727,13 +1727,6 @@ pub fn head_checkpoint_path() -> std::io::Result<PathBuf> {
 
 fn dirs_home_dir() -> Option<PathBuf> {
     crate::home::home_dir().ok()
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn process_name() -> String {

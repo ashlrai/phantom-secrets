@@ -29,13 +29,7 @@ use zeroize::Zeroize;
 /// Unix-epoch seconds.
 pub type Timestamp = u64;
 
-/// Returns current Unix-epoch seconds.
-pub fn now_secs() -> Timestamp {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
+pub use phantom_core::clock::now_unix as now_secs;
 
 // ── PromotionStatus ───────────────────────────────────────────────────────────
 

@@ -45,7 +45,7 @@ fn gate_validation(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> ValidationGate {
-    let now = super::rotation_gate::now_secs();
+    let now = phantom_core::clock::now_unix();
     let mut gate = ValidationGate::default();
     for name in names {
         match super::rotation_gate::enforce_lifecycle_on_propagation(

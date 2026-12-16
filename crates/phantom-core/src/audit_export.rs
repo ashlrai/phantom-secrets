@@ -26,6 +26,7 @@
 //! | `vault.delete` | medium |
 //! | everything else | low |
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -784,13 +785,6 @@ fn load_hmac_key(audit_log_path: &Path) -> std::io::Result<Vec<u8>> {
 
 fn home_dir() -> std::io::Result<PathBuf> {
     crate::home::home_dir()
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Parse `YYYY-MM-DD` into a Unix timestamp at midnight UTC.

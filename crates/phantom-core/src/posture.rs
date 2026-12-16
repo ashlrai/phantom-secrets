@@ -14,6 +14,7 @@
 //! the caller: [`PostureLedger::load`] reports a [`HistoryError`], and
 //! [`PostureLedger::record`] sets a corrupted file aside and starts fresh.
 
+use crate::clock::now_unix;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -73,7 +74,7 @@ impl PostureCounts {
         let count = |f: fn(&PostureEntry) -> bool| entries.iter().filter(|e| f(e)).count() as u32;
         Self {
             schema: SCHEMA_VERSION,
-            recorded_at: rfc3339_utc(now_secs()),
+            recorded_at: rfc3339_utc(now_unix()),
             project,
             wrapped: count(|e| e.wrapped),
             unwrapped: count(|e| !e.wrapped),
@@ -402,13 +403,6 @@ pub fn project_id(key: &HostKey, identity: &str) -> String {
 
 // ---- time ----
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Format Unix seconds as RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
 pub fn rfc3339_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
@@ -664,7 +658,7 @@ impl PostureLedger {
     }
 
     fn set_aside_corrupt(&self) -> io::Result<()> {
-        let base = format!("history.jsonl.corrupt-{}", now_secs());
+        let base = format!("history.jsonl.corrupt-{}", now_unix());
         for n in 0..100u32 {
             let name = if n == 0 {
                 base.clone()

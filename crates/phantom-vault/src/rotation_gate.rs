@@ -207,13 +207,7 @@ pub fn read_only_refusal<'e>(
     ))
 }
 
-/// Current Unix time in seconds.
-pub fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
+pub use phantom_core::clock::now_unix as now_secs;
 
 #[cfg(test)]
 mod tests {

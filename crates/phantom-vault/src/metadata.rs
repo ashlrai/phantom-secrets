@@ -10,13 +10,7 @@ use serde::{Deserialize, Serialize};
 /// ISO-8601 timestamp stored as seconds since the Unix epoch (u64).
 pub type Timestamp = u64;
 
-/// Returns the current time as seconds since the Unix epoch.
-pub fn now_secs() -> Timestamp {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
+pub use phantom_core::clock::now_unix as now_secs;
 
 /// Per-secret rotation / TTL configuration stored alongside the vault entry.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

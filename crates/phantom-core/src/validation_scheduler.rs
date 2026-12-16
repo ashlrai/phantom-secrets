@@ -18,9 +18,10 @@
 //! [`SchedulerState`] record to `.phantom/validation-state.json` via an atomic
 //! write so the file is never half-written on a crash.
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 // ── Schedule ─────────────────────────────────────────────────────────────────
 
@@ -155,7 +156,7 @@ impl ValidationRunRecord {
     pub fn from_report(started_at: u64, report: &crate::validator::ValidationReport) -> Self {
         Self {
             started_at,
-            finished_at: now_secs(),
+            finished_at: now_unix(),
             total: report.total,
             pass: report.valid,
             fail: report.invalid,
@@ -169,7 +170,7 @@ impl ValidationRunRecord {
     pub fn error_record(started_at: u64, err: impl Into<String>) -> Self {
         Self {
             started_at,
-            finished_at: now_secs(),
+            finished_at: now_unix(),
             total: 0,
             pass: 0,
             fail: 0,
@@ -255,14 +256,14 @@ impl SchedulerState {
         if self.last_run_at == 0 {
             return true;
         }
-        now_secs().saturating_sub(self.last_run_at) > threshold_secs
+        now_unix().saturating_sub(self.last_run_at) > threshold_secs
     }
 
     /// Returns the number of seconds until the next scheduled run, or `None`
     /// if there is no schedule or next run is overdue.
     pub fn secs_until_next_run(&self) -> Option<u64> {
         let interval = self.schedule.as_ref()?.interval()?;
-        let elapsed = now_secs().saturating_sub(self.last_run_at);
+        let elapsed = now_unix().saturating_sub(self.last_run_at);
         let interval_secs = interval.as_secs();
         if elapsed >= interval_secs {
             None // overdue
@@ -374,7 +375,7 @@ pub fn spawn_scheduler(config: SchedulerConfig) -> anyhow::Result<SchedulerHandl
 
 /// Execute one tick synchronously: call the tick_fn, then persist state.
 fn run_one_tick_sync(project_id: &str, tick_fn: &TickFn) {
-    let started_at = now_secs();
+    let started_at = now_unix();
     let state_path = state_file_path(project_id);
 
     // A corrupt/unsafe state path must never be overwritten by a fresh state.
@@ -397,13 +398,6 @@ fn run_one_tick_sync(project_id: &str, tick_fn: &TickFn) {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -571,10 +565,7 @@ mod tests {
 
     #[test]
     fn state_recent_run_not_stale() {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = now_unix();
         let state = SchedulerState {
             last_run_at: now,
             ..Default::default()

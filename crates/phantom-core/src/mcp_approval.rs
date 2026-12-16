@@ -35,6 +35,7 @@
 //!
 //! The approval key is machine-local and is generated on first use.
 
+use crate::clock::now_unix;
 use crate::fs::PrivateStateDir;
 use hmac::{Hmac, Mac};
 use lazy_static::lazy_static;
@@ -48,7 +49,6 @@ use std::io::{BufRead, BufReader, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -1048,13 +1048,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 // ── Public query helpers ───────────────────────────────────────────────────────

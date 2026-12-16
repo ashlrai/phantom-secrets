@@ -106,11 +106,6 @@ pub(crate) fn enforce_lifecycle_on_propagation<'e>(
     }
 }
 
-/// Current Unix time in seconds.
-pub(crate) fn now_secs() -> u64 {
-    phantom_vault::rotation_gate::now_secs()
-}
-
 /// Fixtures for the per-command rotation-gate tests.
 #[cfg(test)]
 pub(crate) mod fixtures {

@@ -45,7 +45,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
         &config,
         vault.as_ref(),
         name,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     phantom_core::audit::log_result("vault.reveal", Some(name))
