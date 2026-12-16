@@ -31,8 +31,8 @@ fn resolve_home_dir(platform_fallback: Option<PathBuf>) -> io::Result<PathBuf> {
     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "cannot resolve home directory"))
 }
 
-/// `~/.phantom`, the machine-local state directory holding vaults, shadow
-/// stores, scheduler state and reports. Falls back to `./.phantom` when the
+/// `~/.phantom`, the machine-local state directory holding vaults, scheduler
+/// state and reports. Falls back to `./.phantom` when the
 /// platform home cannot be resolved so state paths still build.
 pub fn phantom_dir() -> PathBuf {
     dirs::home_dir()

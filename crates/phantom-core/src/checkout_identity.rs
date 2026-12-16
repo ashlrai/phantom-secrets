@@ -1,6 +1,6 @@
 //! Stable checkout identity for machine-local namespaces.
 //!
-//! Every machine-local namespace (vault items, shadow state, scheduler state)
+//! Every machine-local namespace (vault items, scheduler state)
 //! is keyed by a hash of the canonical checkout directory. Before this module a
 //! `git worktree` of a repository hashed to a *different* namespace than the
 //! repository it was created from, so each worktree (and each fleet agent
