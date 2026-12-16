@@ -25,10 +25,7 @@ pub fn terminals_attached() -> bool {
 /// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
 /// one prompt, so a challenge captured from an earlier run cannot be replayed.
 pub fn fresh_confirmation_nonce() -> String {
-    use rand::RngCore;
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    phantom_core::digest::random_hex::<16>()
 }
 
 /// The async runtime for a one-shot command that `block_on`s one future.
