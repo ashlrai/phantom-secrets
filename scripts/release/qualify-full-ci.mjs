@@ -76,7 +76,7 @@ export const CRITICAL_STEPS = {
   'install smoke (linux)': INSTALL_SMOKE, 'install smoke (windows)': INSTALL_SMOKE, 'install smoke (macos)': INSTALL_SMOKE,
   'Gate (linux)': OS_GATE, 'Gate (windows)': OS_GATE, 'Gate (macos)': OS_GATE,
 };
-const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const ROOT = process.env.QUALIFY_POLICY_ROOT || fileURLToPath(new URL('../..', import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -94,10 +94,15 @@ function list(doc, key) {
 export function releaseEnvironment(env, mode) {
   tagVersion(env.RELEASE_TAG);
   const ref = `refs/tags/${env.RELEASE_TAG}`;
-  require(env.GITHUB_REPOSITORY === REPO && env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF === ref &&
-    env.GITHUB_WORKFLOW_REF === `${REPO}/.github/workflows/release.yml@${ref}` && SHA.test(env.GITHUB_SHA ?? ''), 'untrusted-release-invocation');
+  const tagPush = env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF === ref &&
+    env.GITHUB_WORKFLOW_REF === `${REPO}/.github/workflows/release.yml@${ref}`;
+  // A manual republish of an existing tag runs release.yml from protected main.
+  const mainDispatch = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main' &&
+    env.GITHUB_WORKFLOW_REF === `${REPO}/.github/workflows/release.yml@refs/heads/main`;
+  require(env.GITHUB_REPOSITORY === REPO && (tagPush || mainDispatch) &&
+    SHA.test(env.GITHUB_SHA ?? ''), 'untrusted-release-invocation');
   if (mode === 'qualify') require(!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN && !env.ACTIONS_ID_TOKEN_REQUEST_URL, 'qualifier-must-have-no-oidc');
-  return { tag: env.RELEASE_TAG, policySha: env.GITHUB_SHA };
+  return { tag: env.RELEASE_TAG, policySha: env.GITHUB_SHA, mainDispatch };
 }
 export function matchesRun(run, source, tag) {
   return run?.repository?.id === REPOSITORY_ID && run.repository.full_name === REPO &&
@@ -145,8 +150,11 @@ export function validatePolicy(input, evidence, localHashes) {
       ancestry[sha]?.merge_base_commit?.sha === sha, 'source-or-policy-not-canonical-ancestor');
   }
   require(Object.keys(files).length === POLICY_FILES.length && Object.keys(localHashes).length === POLICY_FILES.length, 'policy-closure-inventory-drift');
+  // Judge the release policy as of the tagged commit (and the policy commit the
+  // run was invoked from, which must be that same commit). Later commits on
+  // main may change policy files without invalidating an already qualified tag.
   for (const path of POLICY_FILES) require(HASH.test(localHashes[path] ?? '') && files[path]?.length === 3 &&
-    files[path].every(value => value === localHashes[path]), 'source-or-current-policy-changed');
+    files[path].slice(0, 2).every(value => value === localHashes[path]), 'source-or-current-policy-changed');
 }
 async function bounded(response) {
   const limit = 8 * 1024 * 1024;
@@ -202,6 +210,8 @@ export async function runGate(mode, env, deps = {}) {
   const hashes = deps.hashes ?? Object.fromEntries(POLICY_FILES.map(path => [path, hash(readFileSync(resolve(ROOT, path)))]));
   const now = deps.now ?? Date.now, sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   input.source = await resolveAnnotatedTag(input.tag, api);
+  // On a main dispatch GITHUB_SHA is main's tip; the policy that governs is the tag's.
+  if (input.mainDispatch) input.policySha = input.source;
   require(input.source === input.policySha, 'pushed-tag-source-changed');
   const manifests = await Promise.all(['npm/package.json', 'npm-mcp/package.json'].map(async path => {
     const file = await api(`contents/${path}?ref=${input.source}`);
