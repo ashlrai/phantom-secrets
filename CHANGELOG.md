@@ -4,6 +4,14 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.17] - 2026-12-15
+
+Versions 0.8.14, 0.8.15 and 0.8.16 were tagged but never published: 0.8.14 failed release qualification, 0.8.15 built and passed attestation but main moved before the release was created, and 0.8.16 failed the release web dependency audit on a newly disclosed moderate semver advisory. Their changes ship in 0.8.17.
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.11. Existing installations require no migration. Linked git worktrees now resolve to the namespace of their main checkout; secrets stored earlier under a worktree-specific namespace stay in the keychain until removed with phantom vault gc.
+
 ### Security (web dependency audit)
 
 - Updated the phm.dev web lockfile to semver 7.8.6 (and the nested semver 6.3.2 copies), which fixes the moderate range-parsing ReDoS advisory GHSA-rfgr-cjwv-66j6 that failed the release audit.
@@ -13,14 +21,6 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 - `video/` now overrides Remotion's exact pins so `semver` resolves to 6.3.2 or
   7.8.6 (GHSA-rfgr-cjwv-66j6) and `ws` to 8.23.0 or later
   (GHSA-37g9-w4hg-h9qr). This clears the failing Dependabot security update.
-
-## [0.8.17] - 2026-12-15
-
-Versions 0.8.14, 0.8.15 and 0.8.16 were tagged but never published: 0.8.14 failed release qualification, 0.8.15 built and passed attestation but main moved before the release was created, and 0.8.16 failed the release web dependency audit on a newly disclosed moderate semver advisory. Their changes ship in 0.8.17.
-
-### Breaking changes and migration
-
-No breaking changes since v0.8.11. Existing installations require no migration. Linked git worktrees now resolve to the namespace of their main checkout; secrets stored earlier under a worktree-specific namespace stay in the keychain until removed with phantom vault gc.
 
 ### Changed (`phantom open` lists every alias)
 
