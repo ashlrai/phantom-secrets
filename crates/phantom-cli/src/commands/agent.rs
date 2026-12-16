@@ -286,7 +286,7 @@ fn apply_setup(project_dir: &std::path::Path, before: &AgentReadinessReport) -> 
         .any(|finding| finding.id == "env-parse-error")
     {
         anyhow::bail!(
-            "Managed dotenv is malformed; agent setup made no gitignore, example, config, vault, or client changes"
+            "Managed dotenv is malformed; agent setup made no gitignore, example, config, vault, or client changes. Run `phantom doctor` to see the line that does not parse, fix it, then rerun `phantom agent setup --apply`"
         );
     }
 
@@ -404,7 +404,7 @@ fn ensure_agent_dotenv_unchanged(
     };
     if !matches {
         anyhow::bail!(
-            "Managed dotenv changed after agent setup preflight; no further change was attempted"
+            "Managed dotenv changed after agent setup preflight; no further change was attempted. Another process or an editor wrote to it during setup: let that finish, then rerun `phantom agent setup --apply`"
         );
     }
     Ok(())
@@ -423,13 +423,16 @@ fn ensure_gitignore(project_dir: &std::path::Path) -> Result<bool> {
         .context("Failed to load .phantom.toml; agent setup made no changes")?;
     let (dotenv_target, dotenv_before) = agent_dotenv_guard(&lock, project_dir, config.as_ref())?;
     let target = lock.target(&path)?;
-    let before = target
-        .read_regular()
-        .with_context(|| format!("Refusing unsafe .gitignore target {}", path.display()))?;
+    let before = target.read_regular().with_context(|| {
+        format!(
+            "Refusing unsafe .gitignore target {}. {}",
+            path.display(),
+            super::doctor::UNSAFE_GITIGNORE_FIX
+        )
+    })?;
     let mut content = match before.as_ref().map(phantom_core::fs::AnchoredRead::bytes) {
-        Some(bytes) => {
-            String::from_utf8(bytes.to_vec()).context("Refusing to rewrite non-UTF-8 .gitignore")?
-        }
+        Some(bytes) => String::from_utf8(bytes.to_vec())
+            .with_context(|| super::doctor::non_utf8_gitignore_message(".env"))?,
         None => String::new(),
     };
     // A literal `.env` line means these patterns were written before; skip

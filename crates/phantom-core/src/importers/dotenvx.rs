@@ -96,7 +96,7 @@ fn refuse_encrypted_values(map: &SecretMap) -> Result<()> {
 fn parse_flat_json(input: &[u8]) -> Result<SecretMap> {
     let obj = parse_json_object_entries(input).map_err(|e| {
         anyhow::anyhow!(
-            "dotenvx JSON parse error: {}",
+            "dotenvx JSON parse error: {}. Nothing was imported. Expected a flat JSON object ({{\"KEY\": \"value\", ...}}); or import a plain dotenv instead: `dotenvx decrypt --stdout > .env.decrypted`, then `phantom import --from dotenvx --file .env.decrypted`",
             crate::error::value_blind_json_error(&e)
         )
     })?;
@@ -240,5 +240,18 @@ mod tests {
         }
         let map = DotenvxImporter::parse(br#"{"NULL_KEY": null, "REAL_KEY": "v"}"#).unwrap();
         assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn malformed_json_says_nothing_was_imported_and_how_to_re_export() {
+        let error = DotenvxImporter::parse(b"{\"KEY\": ")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("JSON parse error"), "{error}");
+        assert!(error.contains("Nothing was imported"), "{error}");
+        assert!(
+            error.contains("`phantom import --from dotenvx --file .env.decrypted`"),
+            "{error}"
+        );
     }
 }
