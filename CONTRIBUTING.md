@@ -108,7 +108,9 @@ coding agent. Each step links to the detail further down.
      lists the blocks.
 4. **Run the full gate once** before you open the pull request: the three
    commands under [Verification](#verification). Pull request CI does not run
-   the Rust test suite, so this local run is the test evidence reviewers see.
+   the Rust test suite across every crate and OS (only Ubuntu affected-crate
+   tests via `affected-tests`, stopping on the first failure), so this local
+   run is the test evidence reviewers see.
    To predict `CI Gate` before you push, see
    [Reproduce the pull request jobs locally](#reproduce-the-pull-request-jobs-locally).
 5. **Add a changelog fragment** in [`changelog.d/`](changelog.d/README.md)
@@ -235,11 +237,11 @@ changes touch none of them.
 
 | File | Purpose |
 |------|---------|
-| `README.md`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `llms.txt` | Entry points for people and agents. `scripts/agent-entry-points-pre-push.test.mjs` checks that each one names the contributor path and the pre-push checks. |
+| `README.md`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `GEMINI.md`, `llms.txt` | Entry points for people and agents. `scripts/agent-entry-points-pre-push.test.mjs` checks that each one names the contributor path and the pre-push checks. |
 | `SECURITY.md`, `THREAT_MODEL.md`, `GOVERNANCE.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, `LICENSE` | Project policy. A documentation pull request does not change what a policy means. |
 | `CHANGELOG.md`, `ROADMAP.md`, `CITATION.cff` | Release history (add a `changelog.d/` fragment instead of editing it), the roadmap and its evidence gates, and citation metadata. |
 | `INTEGRATION.md` | How this repository connects to the Phantom workbench through the CLI, the MCP server, and versioned JSON contracts. |
-| `ISSUANCE_CONTRACT.md`, `DESIGN-connector-packs.md`, `DESIGN-onboarding-wizard.md` | A historical design contract and two proposals. None of them describes shipped behavior. |
+| `ISSUANCE_CONTRACT.md` | Historical provider-issuance design contract. It does not describe shipped behavior; other design proposals live under `docs/design/`. |
 | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `Makefile` | The workspace, the pinned toolchain, the `cargo deny` policy, and the `make test-affected` shortcut. |
 | `.cursorrules`, `.devin/wiki.json` | The Cursor agent entry point and the DeepWiki outline; the same test checks both, along with `.github/copilot-instructions.md`. |
 | `.pre-commit-hooks.yaml` | The `phantom-check` hook that other repositories install with pre-commit. It is not a hook for developing this repository. |
@@ -247,7 +249,6 @@ changes touch none of them.
 | `.coderabbit.yaml`, `.sonarcloud.properties`, `codecov.yml`, `renovate.json`, `socket.yml` | Configuration for external review, analysis, coverage, dependency-update, and supply-chain services. None of them is a required check. |
 | `glama.json`, `smithery.yaml` | MCP directory listing metadata. |
 | `ashlr.verify.json` | A verification command list for the Ashlr fleet's own tooling. No workflow in this repository reads it; `CI Gate` and [Verification](#verification) are the contract. |
-| `CODEOWNERS` | Inactive. GitHub reads [`.github/CODEOWNERS`](.github/CODEOWNERS) first; see [GOVERNANCE.md](GOVERNANCE.md#roles). |
 | `.security/` | Point-in-time security audit snapshots. They are records, not instructions or release attestations. |
 
 ## Making a change
@@ -285,14 +286,18 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-Pull requests and the merge queue run only the fast checks, so run the tests
-above yourself. CI classifies the changed paths first. Every pull request runs
-`Lint` (format and strict Clippy; its Rust steps skip when only docs or web
-paths change), `Rust dependency policy`, `Source secret scan`, and
-`Secret-shape scan`; a change outside docs and web paths also runs the npm
-wrapper tests. The single required `CI Gate` job fails if any selected job did
-not succeed or a deselected job ran. Three other workflows also run on pull
-request code; none is a required check.
+Pull requests and the merge queue run only the fast checks, so run the full
+workspace tests above yourself. CI classifies the changed paths first. Every
+pull request runs `Lint` (format and strict Clippy; its Rust steps skip when
+only docs or web paths change), `Rust dependency policy`, `Source secret scan`,
+and `Secret-shape scan`; a change outside docs and web paths also runs
+`Affected tests (ubuntu-latest)` (only crates affected by the diff, stopping on
+the first failure) and the npm wrapper tests. The single required `CI Gate` job
+fails if any selected job did not succeed or a deselected job ran. Inside
+`ci.yml`, `install smoke (linux)` (when Rust paths change) and the OS
+`Gate (linux)`, `Gate (windows)`, and `Gate (macos)` jobs also run outside
+`CI Gate`. Three other workflows also run on pull request code; none is a
+required check.
 [First-run scorecard](.github/workflows/first-run.yml) runs on a pull request
 only when that workflow or `scripts/bench/first-run.sh` changes.
 [CodeQL](.github/workflows/codeql.yml) classifies each pull request and
@@ -323,9 +328,10 @@ those two tools yourself to run their commands locally.
 | Job (ID in the `CI Gate` log) | When it runs its checks | Local commands |
 |-------------------------------|-------------------------|----------------|
 | `Lint` (`lint`) | Any change outside docs and web paths | `node --test scripts/installer-syntax.test.mjs scripts/installer-unwritable-tempdir.test.mjs scripts/installer-path-success-cleanup.test.mjs`, then `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| `Affected tests (ubuntu-latest)` (`affected-tests`) | Same scope as the Rust steps of `Lint` | `fs="$(bash scripts/ci/affected-filterset.sh main HEAD)"` (use `upstream/main` on a fork), then `cargo nextest run --workspace --all-targets --locked --max-fail 1 -E "$fs"` (or run the full `cargo test` gate above without `cargo-nextest`) |
 | `npm wrapper tests and package inspection` (`npm-wrappers`) | Same scope as the Rust steps of `Lint` | `(cd npm && npm test && npm pack --dry-run)` and `(cd npm-mcp && npm test && npm pack --dry-run)`; CI runs the tests on Node 22 and 24 |
 | `Secret-shape scan` (`secret-shape`) | Every pull request | `git diff main...HEAD \| perl .github/tests/secret-shape/scrub.pl --check --allow-fixtures` |
-| `Rust dependency policy` (`dependency-policy`) | Every pull request | `node --test scripts/ci/mcp-registry-publisher.test.mjs .github/tests/mcp-registry-publication.test.mjs`, `git ls-files -z \| node scripts/release/check-dependency-index.mjs`, and `cargo deny --all-features --locked check --deny warnings advisories licenses bans sources` |
+| `Rust dependency policy` (`dependency-policy`) | Every pull request | `node --test scripts/ci/mcp-registry-publisher.test.mjs .github/tests/mcp-registry-publication.test.mjs scripts/ci/fork-pr-cache.test.mjs`, `git ls-files -z \| node scripts/release/check-dependency-index.mjs`, and `cargo deny --all-features --locked check --deny warnings advisories licenses bans sources` |
 | `Source secret scan` (`secret-scan`) | Every pull request | `node --test scripts/ci/verified-download.test.mjs`, `gitleaks dir . --config .gitleaks.toml --redact --no-banner --max-target-megabytes 5 --timeout 60`, `git fetch --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*'`, `node --test scripts/release/validate-gitleaks-ignore.test.mjs`, `node scripts/release/validate-gitleaks-ignore.mjs .gitleaksignore HEAD`, and the history scan `gitleaks git . --log-opts='HEAD --remotes=origin' --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore --redact --no-banner --max-target-megabytes 5 --timeout 120` |
 
 "Docs and web paths" are the ones `scripts/ci/rust-scope.sh` excludes:
@@ -373,10 +379,11 @@ its check name and local commands.
    failed; read its log instead. `gate inventory drift` means a change to
    `ci.yml` added or removed a job without updating the gate's job list.
 
-Only `CI Gate` blocks a merge. A red check from another workflow on the pull
-request or in the merge queue, such as CodeQL, the first-run scorecard, or
+Only `CI Gate` blocks a merge. A red check outside `CI Gate` on the pull
+request or in the merge queue — such as `install smoke (linux)`, the OS
+`Gate (linux|windows|macos)` jobs, CodeQL, the first-run scorecard, or
 `pair-secrets` (which fails closed today, as described under
-[Verification](#verification)), does not hold the pull request. Read it for
+[Verification](#verification)) — does not hold the pull request. Read it for
 real findings, but it does not need to be green for the merge.
 
 The merge queue reruns the same jobs on the queued merge commit. If `CI Gate`
@@ -480,9 +487,8 @@ cargo test --locked -p phantom-secrets --test rotate_provider_test
 Pull request and merge-queue CI never run the Temporal codec example job,
 so run its tests yourself when you change `examples/temporal-codec-python/`.
 The daily job installs the hash-pinned `requirements-ci.txt` instead and fails
-if any test is skipped, so check the `unittest` output for skips. The
-repository does not ignore that directory's `.venv/` or `__pycache__/`; leave
-them out of your commit.
+if any test is skipped, so check the `unittest` output for skips. `.gitignore`
+ignores `.venv/` and `__pycache__/`.
 
 The daily web job also pins its npm audit CLI version and then replays every
 Supabase migration against a local database with a pinned Supabase CLI. Both

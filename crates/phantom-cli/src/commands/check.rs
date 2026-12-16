@@ -1263,8 +1263,12 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
+        // Isolate test repositories from contributor global gitignore
+        // (`core.excludesfile`), commit signing, and system git config.
         let status = std::process::Command::new("git")
             .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "")
             .args(args)
             .status()
             .unwrap();
@@ -1458,6 +1462,8 @@ mod tests {
         use std::io::Write;
         let mut child = std::process::Command::new("git")
             .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "")
             .args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
