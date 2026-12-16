@@ -105,6 +105,58 @@ mod tests {
         );
     }
 
+    /// An empty or relative override is skipped, not resolved against the
+    /// current directory, so state never lands in `./relative/.phantom`. The
+    /// platform resolver is the last resort and obeys the same rule; with no
+    /// absolute candidate at all, resolution fails instead of guessing.
+    #[test]
+    fn selection_skips_empty_and_relative_candidates_and_fails_closed() {
+        let user_profile = tempdir().unwrap();
+        let platform = tempdir().unwrap();
+
+        assert_eq!(
+            select_home_dir(
+                Some(OsString::new()),
+                Some(user_profile.path().as_os_str().to_owned()),
+                None,
+            )
+            .unwrap(),
+            user_profile.path()
+        );
+        assert_eq!(
+            select_home_dir(
+                Some(OsString::from("relative-home")),
+                Some(OsString::new()),
+                Some(platform.path().to_path_buf()),
+            )
+            .unwrap(),
+            platform.path()
+        );
+        assert_eq!(
+            select_home_dir(
+                Some(OsString::from("relative-home")),
+                Some(OsString::from("./profile")),
+                Some(PathBuf::from("relative-platform")),
+            ),
+            None
+        );
+        assert_eq!(select_home_dir(None, None, None), None);
+    }
+
+    /// A sibling directory that merely shares the home path as a string
+    /// prefix (`/home/al` vs `/home/alice`) is not under home.
+    #[test]
+    fn tilde_path_matches_whole_components_only() {
+        let parent = tempdir().unwrap();
+        let home = parent.path().join("al");
+        let sibling = parent.path().join("alice").join(".phantom");
+        assert_eq!(tilde_path(&sibling, &home), None);
+        assert_eq!(
+            tilde_path(&home.join(".phantom"), &home).as_deref(),
+            Some("~/.phantom")
+        );
+    }
+
     #[test]
     fn tilde_path_uses_forward_slashes_under_home() {
         let home = tempdir().unwrap();

@@ -73,8 +73,12 @@ fn covers_root_file(pattern: &str, name: &str) -> bool {
 /// Read a `.gitignore` body and report what it does to the root file `name`.
 ///
 /// Git applies the last matching rule, so the file is read in order and the
-/// final verdict wins.
+/// final verdict wins. Like Git, one leading UTF-8 byte-order mark is skipped:
+/// editors on Windows write one, and without this a BOM-prefixed first rule
+/// (often `.env` itself) reads as uncovered, so doctor warns about a safe
+/// project and `--fix` appends a duplicate line.
 pub fn dotenv_ignore_state(content: &str, name: &str) -> DotenvIgnore {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut state = DotenvIgnore::NotCovered;
     for line in content.lines() {
         // Git drops trailing spaces (not tabs) unless escaped.
@@ -178,5 +182,71 @@ mod tests {
             dotenv_ignore_state(".env\n", ".env.development"),
             DotenvIgnore::NotCovered
         );
+    }
+
+    /// Git skips a leading UTF-8 BOM (`git check-ignore` ignores `.env` for
+    /// `\xEF\xBB\xBF.env\n`), so the first rule must still apply. Only the
+    /// leading mark is skipped: a BOM inside a later line is a literal byte.
+    #[test]
+    fn a_leading_byte_order_mark_does_not_hide_the_first_rule() {
+        assert_eq!(
+            dotenv_ignore_state("\u{feff}.env\n", ".env"),
+            DotenvIgnore::Ignored
+        );
+        assert_eq!(
+            dotenv_ignore_state("\u{feff}.env\n!.env\n", ".env"),
+            DotenvIgnore::Negated
+        );
+        assert_eq!(
+            dotenv_ignore_state("node_modules\n\u{feff}.env\n", ".env"),
+            DotenvIgnore::NotCovered
+        );
+    }
+
+    /// A `.gitignore` saved with Windows line endings behaves like Git: the
+    /// `\r` ending a rule is not part of the pattern.
+    #[test]
+    fn crlf_line_endings_do_not_change_the_verdict() {
+        assert_eq!(
+            dotenv_ignore_state("node_modules\r\n.env\r\n", ".env"),
+            DotenvIgnore::Ignored
+        );
+        assert_eq!(
+            dotenv_ignore_state(".env\r\n!.env\r\n", ".env"),
+            DotenvIgnore::Negated
+        );
+    }
+
+    /// The verdict is per file name: doctor judges the managed dotenv by its
+    /// own name, so `.env.production` is not cleared by a `.env` rule and a
+    /// negation of a sibling leaves it ignored.
+    #[test]
+    fn verdict_is_for_the_named_file_only() {
+        let body = ".env\n.env.*\n!.env.example\n";
+        assert_eq!(dotenv_ignore_state(body, ".env"), DotenvIgnore::Ignored);
+        assert_eq!(
+            dotenv_ignore_state(body, ".env.production"),
+            DotenvIgnore::Ignored
+        );
+        assert_eq!(
+            dotenv_ignore_state(body, ".env.example"),
+            DotenvIgnore::Negated
+        );
+        assert_eq!(
+            dotenv_ignore_state("*.env\n", ".env"),
+            DotenvIgnore::Ignored,
+            "`*` matches the empty string, as in Git"
+        );
+    }
+
+    /// A pathological pattern full of stars is answered in linear-ish time
+    /// rather than backtracking exponentially (doctor reads untrusted repos).
+    #[test]
+    fn many_stars_do_not_backtrack_exponentially() {
+        let pattern = format!("{}x\n", "*".repeat(4096));
+        let name = ".".repeat(4096);
+        let started = std::time::Instant::now();
+        assert_eq!(dotenv_ignore_state(&pattern, &name), DotenvIgnore::NotCovered);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
