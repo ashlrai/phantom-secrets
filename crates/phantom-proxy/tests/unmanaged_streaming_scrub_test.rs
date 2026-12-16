@@ -422,3 +422,47 @@ fn golden_buffered_shapes_preserve_unicode_and_count_repeated_embedded_matches()
         assert!(leak.secret_name.is_none());
     }
 }
+
+/// The clean-run fast path must not change output: bytes that cannot start a
+/// match are forwarded in bulk, but every managed or unmanaged credential in
+/// mixed text is still redacted identically at any chunk size.
+#[test]
+fn clean_run_fast_path_matches_whole_body_output_at_every_chunk_size() {
+    // Managed values starting with bytes no built-in prefix uses.
+    let mappings = HashMap::from([
+        (
+            "OPENAI_API_KEY".to_string(),
+            "~managed-value-ZZ-1234567890".to_string(),
+        ),
+        (
+            "OTHER".to_string(),
+            "é-managed-non-ascii-start-0987654321".to_string(),
+        ),
+    ]);
+    let scrubber = ResponseScrubber::from_named_map(&mappings);
+    let unmanaged = format!("ghp_{}", "a1B2c3D4".repeat(5));
+    let body = format!(
+        "plain words only. ~managed-value-ZZ-1234567890 and é-managed-non-ascii-start-0987654321, \
+         then {unmanaged} then ~~ tilde noise sk- short, done.\n"
+    )
+    .repeat(4)
+    .into_bytes();
+
+    let chunked = |size: usize| {
+        let chunks: Vec<Vec<u8>> = body.chunks(size).map(<[u8]>::to_vec).collect();
+        run_stream(&scrubber, "text/event-stream", &chunks).0
+    };
+    let whole = chunked(body.len());
+    let text = String::from_utf8_lossy(&whole);
+    assert!(!text.contains("~managed-value-ZZ"), "managed value leaked");
+    assert!(
+        !text.contains("é-managed-non-ascii"),
+        "managed value leaked"
+    );
+    assert!(!text.contains(&unmanaged), "unmanaged key leaked");
+    assert!(text.contains("tilde noise sk- short"), "clean text altered");
+
+    for size in [1, 2, 3, 5, 8, 13, 64] {
+        assert_eq!(chunked(size), whole, "output differs at chunk size {size}");
+    }
+}

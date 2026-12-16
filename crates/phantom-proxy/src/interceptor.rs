@@ -54,6 +54,10 @@ pub struct ResponseLeakAnalyzer {
     /// Holds hash bits only, never window plaintext; every bitset hit is
     /// verified against the value itself before anything is redacted.
     partial_filter: Option<Box<[u64]>>,
+    /// Bytes that can begin a managed value or an unmanaged credential
+    /// prefix. A streamed byte outside this set, with nothing pending, cannot
+    /// start a match, so it is forwarded without running the matchers.
+    candidate_starts: Box<[bool; 256]>,
 }
 
 impl ResponseLeakAnalyzer {
@@ -103,10 +107,25 @@ impl ResponseLeakAnalyzer {
                 any = true;
             }
         }
+        let mut candidate_starts = Box::new([false; 256]);
+        for spec in FORMAT_SPECS {
+            candidate_starts[spec.prefix[0] as usize] = true;
+        }
+        for (value, _) in &vault_values {
+            if let Some(&first) = value.as_str().as_bytes().first() {
+                candidate_starts[first as usize] = true;
+            }
+        }
         Self {
             vault_values,
             partial_filter: any.then(|| bits.into_boxed_slice()),
+            candidate_starts,
         }
+    }
+
+    /// Whether `byte` can begin a managed value or unmanaged credential prefix.
+    pub(crate) fn can_start_candidate(&self, byte: u8) -> bool {
+        self.candidate_starts[byte as usize]
     }
 
     /// Whether any managed value is eligible for partial-run redaction.

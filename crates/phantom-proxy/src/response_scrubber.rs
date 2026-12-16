@@ -413,7 +413,24 @@ impl ResponseScrubber {
         let mut output = Vec::with_capacity(input.len());
         let mut events = Vec::new();
 
-        for &byte in input {
+        let mut index = 0;
+        while index < input.len() {
+            let byte = input[index];
+            index += 1;
+            if state.suppressing.is_none()
+                && state.pending.is_empty()
+                && !self.analyzer.can_start_candidate(byte)
+            {
+                // Nothing pending and this byte cannot begin any match: forward
+                // it and the whole run of such bytes without per-byte matching.
+                let run = input[index..]
+                    .iter()
+                    .take_while(|b| !self.analyzer.can_start_candidate(**b))
+                    .count();
+                output.extend_from_slice(&input[index - 1..index + run]);
+                index += run;
+                continue;
+            }
             if let Some(spec_index) = state.suppressing {
                 if FORMAT_SPECS[spec_index].continuation_contains(byte) {
                     continue;
