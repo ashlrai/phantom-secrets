@@ -152,7 +152,10 @@ fn review_and_confirm(
         .read_line(&mut response)
         .context("Could not read the bounded approval response")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Approval cancelled: the fresh confirmation challenge did not match.");
+        anyhow::bail!(
+            "Approval cancelled: the fresh confirmation challenge did not match. {}",
+            crate::util::challenge_retry("phantom mcp-approve <NONCE>")
+        );
     }
 
     Ok(())
@@ -428,6 +431,7 @@ mod tests {
         .to_string();
 
         assert!(error.contains("cancelled"));
+        assert!(error.contains("`phantom mcp-approve <NONCE>`"), "{error}");
         assert!(!diagnostic.is_empty());
         assert!(output.is_empty());
         let state = state.into_inner();

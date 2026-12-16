@@ -102,7 +102,10 @@ fn prompt_open(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Browser open cancelled: the fresh exact challenge did not match");
+        anyhow::bail!(
+            "Browser open cancelled: the fresh exact challenge did not match. {}",
+            crate::util::challenge_retry("phantom open <TARGET>")
+        );
     }
     Ok(())
 }
@@ -226,13 +229,16 @@ mod tests {
         let expected = format!("open {nonce} {}", sha256_hex(reviewed_json.as_bytes()));
         let mut reader = std::io::Cursor::new(format!("{expected}\n"));
 
-        assert!(prompt_open(
+        let error = prompt_open(
             &changed,
             &nonce,
             &mut reader,
             &mut Vec::new(),
-            &mut Vec::new()
+            &mut Vec::new(),
         )
-        .is_err());
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom open <TARGET>`"), "{error}");
     }
 }

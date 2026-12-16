@@ -124,8 +124,11 @@ fn provider_name_for(secret_name: &str) -> Option<String> {
 /// default policy (`plan`). A present but invalid policy is an error.
 fn load_policy() -> Result<OnLeak> {
     let path = crate::util::project_dir()?.join(".phantom.toml");
-    let Some(config) = crate::util::load_config_if_present(&path)
-        .map_err(|e| anyhow::anyhow!("Cannot read .phantom.toml: {e}"))?
+    let Some(config) = crate::util::load_config_if_present(&path).map_err(|e| {
+        anyhow::anyhow!(
+            "Cannot read .phantom.toml: {e}. Fix or restore it — `phantom doctor` diagnoses common problems — then retry."
+        )
+    })?
     else {
         return Ok(OnLeak::default());
     };
@@ -295,6 +298,19 @@ mod tests {
         let plan = build_plan(&[inc("TOTALLY_UNRELATED_NAME", 0.9)], provider_name_for);
         assert_eq!(plan[0].manual_rotation_location, None);
         assert_eq!(plan[0].live_rotation, None);
+    }
+
+    #[test]
+    fn unreadable_config_names_the_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".phantom.toml"), "[phantom\nversion = ").unwrap();
+        let _project = crate::util::test_seam::TestProject::install(
+            dir.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        let error = load_policy().unwrap_err().to_string();
+        assert!(error.contains("Cannot read .phantom.toml"), "{error}");
+        assert!(error.contains("`phantom doctor`"), "{error}");
     }
 
     #[test]

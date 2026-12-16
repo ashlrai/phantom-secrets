@@ -361,7 +361,10 @@ fn confirm_cloud_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match");
+        anyhow::bail!(
+            "Cloud effect cancelled: typed confirmation did not match. {}",
+            crate::util::challenge_retry("the same `phantom cloud` command")
+        );
     }
     Ok(())
 }
@@ -1216,6 +1219,19 @@ mod tests {
         assert!(error.to_string().contains("trusted terminal"));
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn cloud_challenge_mismatch_names_the_retry() {
+        let config = cloud_test_config(0);
+        let plan =
+            cloud_consent_plan("push", Path::new("/reviewed/project"), &config, false).unwrap();
+        let mut reader = std::io::Cursor::new(b"CLOUD SOMETHING ELSE\n");
+        let mut output = Vec::new();
+
+        let error = confirm_cloud_effect(&plan, true, &mut reader, &mut output).unwrap_err();
+        assert!(error.to_string().contains("did not match"), "{error}");
+        assert!(error.to_string().contains("phantom cloud"), "{error}");
     }
 }
 

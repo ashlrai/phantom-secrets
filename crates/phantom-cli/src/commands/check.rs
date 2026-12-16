@@ -781,10 +781,10 @@ fn staged_added_lines_all(cwd: &Path, entries: &[StagedEntry]) -> Result<Vec<Str
         ])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate")
+            anyhow::anyhow!("Failed to inspect staged additions: could not run git (is it on PATH?); clean status is indeterminate")
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate");
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git status` to see git's error, fix it, then run `phantom check --staged` again.");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
     if !diff.starts_with("diff --git ") {
@@ -867,10 +867,10 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
         ])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate")
+            anyhow::anyhow!("Failed to inspect staged additions: could not run git (is it on PATH?); clean status is indeterminate")
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate");
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git status` to see git's error, fix it, then run `phantom check --staged` again.");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
     Ok(added_lines_of(&diff))
@@ -1297,6 +1297,16 @@ mod tests {
             .filter(|finding| finding.kind == "staged_code")
             .filter_map(|finding| finding.label)
             .collect()
+    }
+
+    #[test]
+    fn staged_additions_failure_names_the_git_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = staged_added_lines(dir.path(), "a.ts")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("indeterminate"), "{error}");
+        assert!(error.contains("`git status`"), "{error}");
     }
 
     #[test]

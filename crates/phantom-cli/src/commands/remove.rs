@@ -141,7 +141,8 @@ fn require_trusted_terminal_remove(plan: &phantom_vault::ManagedRemovePlan) -> R
         .context("Failed to read trusted-terminal removal confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "Removal confirmation did not match exactly. No secret value was read and no state changed."
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. {}",
+            crate::util::challenge_retry("phantom remove <NAME>")
         );
     }
     Ok(())
@@ -182,6 +183,15 @@ mod source_tests {
         assert!(!dry_fn.contains("acquire_project_lock"));
         assert!(!dry_fn.contains("get_or_create_passphrase"));
         assert!(!dry_fn.contains("prepare_remove"));
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("remove.rs");
+        assert!(source.contains(
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. {}"
+        ));
+        assert!(source.contains("challenge_retry(\"phantom remove <NAME>\")"));
     }
 }
 

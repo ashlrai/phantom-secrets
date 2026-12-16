@@ -97,7 +97,7 @@ fn prepare_environment_use(
     let config_path = project_dir.join(".phantom.toml");
     let config_before =
         read_project_regular(&project_anchor, Path::new(".phantom.toml"), ".phantom.toml")?
-            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run phantom init first."))?;
+            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
     let config = PhantomConfig::load_from_bytes(&config_path, config_before.bytes())
         .context("Failed to load the exact .phantom.toml snapshot")?;
     let env_before = read_project_regular(
@@ -166,7 +166,8 @@ fn apply_environment_use_with(
         .context("Failed to read the environment selection confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != plan.challenge {
         anyhow::bail!(
-            "Environment selection confirmation did not match exactly; the active environment was not changed"
+            "Environment selection confirmation did not match exactly; the active environment was not changed. {}",
+            crate::util::challenge_retry(&format!("phantom env use {}", plan.name))
         );
     }
 
@@ -450,7 +451,9 @@ fn prepare_environment_copy_review(
     validate_env_name(from).map_err(|error| anyhow::anyhow!("{error}"))?;
     validate_env_name(to).map_err(|error| anyhow::anyhow!("{error}"))?;
     if from == to {
-        anyhow::bail!("--from and --to must be different environments.");
+        anyhow::bail!(
+            "--from and --to must be different environments. Pass two distinct names, e.g. `phantom env copy --from dev --to prod`."
+        );
     }
 
     let project_dir = project_dir
@@ -461,7 +464,7 @@ fn prepare_environment_copy_review(
     let config_path = project_dir.join(".phantom.toml");
     let config_before =
         read_project_regular(&project_anchor, Path::new(".phantom.toml"), ".phantom.toml")?
-            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run phantom init first."))?;
+            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
     let config = PhantomConfig::load_from_bytes(&config_path, config_before.bytes())
         .context("Failed to load the exact .phantom.toml snapshot")?;
     let selector_path = project_dir.join(".phantom").join("env");
@@ -532,7 +535,8 @@ fn confirm_environment_copy_with(
         .context("Failed to read the environment copy confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != review.challenge {
         anyhow::bail!(
-            "Environment copy confirmation did not match exactly; no vault values were retrieved and no destination was written"
+            "Environment copy confirmation did not match exactly; no vault values were retrieved and no destination was written. {}",
+            crate::util::challenge_retry("phantom env copy --from <ENV> --to <ENV>")
         );
     }
 
@@ -780,6 +784,12 @@ mod tests {
 
         assert!(error.to_string().contains("did not match exactly"));
         assert!(error.to_string().contains("no vault values were retrieved"));
+        assert!(
+            error
+                .to_string()
+                .contains("`phantom env copy --from <ENV> --to <ENV>`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -971,6 +981,10 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("did not match exactly"));
+        assert!(
+            error.to_string().contains("`phantom env use prod`"),
+            "{error}"
+        );
         assert!(!dir.path().join(".phantom/env").exists());
     }
 

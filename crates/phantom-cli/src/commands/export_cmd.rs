@@ -119,7 +119,10 @@ pub(crate) fn acquire_passphrase(
                 .context("Failed to confirm passphrase from terminal")?,
         );
         if passphrase.as_str() != confirmation.as_str() {
-            anyhow::bail!("Backup passphrases did not match");
+            anyhow::bail!(
+                "Backup passphrases did not match; nothing was written. {}",
+                crate::util::challenge_retry("phantom export")
+            );
         }
     }
 
@@ -501,7 +504,10 @@ pub(crate) fn confirm_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Secret transfer cancelled: typed confirmation did not match");
+        anyhow::bail!(
+            "Secret transfer cancelled: typed confirmation did not match. {}",
+            crate::util::challenge_retry("the same command")
+        );
     }
     Ok(())
 }
@@ -590,12 +596,14 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
     {
         anyhow::bail!(
-            "Backup output must be a relative path inside the current project without '..'"
+            "Backup output must be a relative path inside the current project without '..'. Pass a file path inside this project, e.g. `phantom export --output backups/phantom-backup.enc`"
         );
     }
-    let file_name = relative
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("Backup output must name a file"))?;
+    let file_name = relative.file_name().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Backup output must name a file, e.g. `phantom export --output backups/phantom-backup.enc`"
+        )
+    })?;
     let mut current = project_dir.to_path_buf();
     if let Some(parent) = relative.parent() {
         for component in parent.components() {
@@ -605,13 +613,14 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             current.push(component);
             let metadata = std::fs::symlink_metadata(&current).with_context(|| {
                 format!(
-                    "Backup parent directory does not exist: {}",
-                    current.display()
+                    "Backup parent directory does not exist: {}. Create it first (`mkdir -p {parent}`) or choose a different --output path inside the project",
+                    current.display(),
+                    parent = relative.parent().map(|p| p.display().to_string()).unwrap_or_default()
                 )
             })?;
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 anyhow::bail!(
-                    "Backup parent components must be real directories, not symlinks: {}",
+                    "Backup parent components must be real directories, not symlinks: {}. Choose a different --output path inside the project",
                     current.display()
                 );
             }
@@ -619,7 +628,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
     }
     let canonical_parent = current.canonicalize()?;
     if !canonical_parent.starts_with(project_dir) {
-        anyhow::bail!("Backup output must remain inside the current project");
+        anyhow::bail!("Backup output must remain inside the current project. Pass a file path inside this project, e.g. `phantom export --output backups/phantom-backup.enc`");
     }
     let path = canonical_parent.join(file_name);
     validate_new_destination(&path)?;
@@ -633,22 +642,28 @@ fn validate_new_destination(path: &Path) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
     let parent_meta = std::fs::metadata(parent).with_context(|| {
         format!(
-            "Backup parent directory does not exist: {}",
+            "Backup parent directory does not exist: {}. Create it first or choose a different --output path inside the project",
             parent.display()
         )
     })?;
     if !parent_meta.is_dir() {
-        anyhow::bail!("Backup parent is not a directory: {}", parent.display());
+        anyhow::bail!(
+            "Backup parent is not a directory: {}. Choose a different --output path inside the project",
+            parent.display()
+        );
     }
     if path.file_name().is_none() {
-        anyhow::bail!("Backup output must name a file");
+        anyhow::bail!("Backup output must name a file, e.g. `phantom export --output backups/phantom-backup.enc`");
     }
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            anyhow::bail!("Refusing symlink backup target: {}", path.display())
+            anyhow::bail!(
+                "Refusing symlink backup target: {}. Choose a different --output path inside the project",
+                path.display()
+            )
         }
         Ok(_) => anyhow::bail!(
-            "Backup target already exists; refusing to overwrite it: {}",
+            "Backup target already exists; refusing to overwrite it: {}. Choose a different --output path, or move the existing file aside first — it may hold secrets you still need",
             path.display()
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -839,6 +854,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match"));
+        assert!(error.to_string().contains("the same command"), "{error}");
         let output = String::from_utf8(writer).unwrap();
         assert!(output.contains("same-user shell"));
         assert!(!output.contains("different challenge"));
@@ -848,7 +864,13 @@ mod tests {
     fn export_destination_must_be_new_and_inside_project() {
         let dir = tempdir().unwrap();
         let project = dir.path().canonicalize().unwrap();
-        assert!(resolve_export_destination(&project, "../escape.enc").is_err());
+        let escape = resolve_export_destination(&project, "../escape.enc").unwrap_err();
+        assert!(
+            escape
+                .to_string()
+                .contains("--output backups/phantom-backup.enc"),
+            "{escape}"
+        );
         assert!(resolve_export_destination(&project, "/tmp/escape.enc").is_err());
 
         let nested = project.join("backups");
@@ -856,7 +878,17 @@ mod tests {
         let resolved = resolve_export_destination(&project, "backups/safe.enc").unwrap();
         assert_eq!(resolved, nested.canonicalize().unwrap().join("safe.enc"));
         std::fs::write(&resolved, b"existing").unwrap();
-        assert!(resolve_export_destination(&project, "backups/safe.enc").is_err());
+        let existing = resolve_export_destination(&project, "backups/safe.enc").unwrap_err();
+        assert!(
+            existing.to_string().contains("already exists"),
+            "{existing}"
+        );
+        assert!(
+            existing
+                .to_string()
+                .contains("move the existing file aside"),
+            "{existing}"
+        );
     }
 
     #[cfg(unix)]
@@ -870,7 +902,18 @@ mod tests {
         let project = dir.path().canonicalize().unwrap();
         let error = resolve_export_destination(&project, "linked/escape.enc").unwrap_err();
         assert!(error.to_string().contains("not symlinks"));
+        assert!(error.to_string().contains("--output"), "{error}");
         assert!(!outside.path().join("escape.enc").exists());
+    }
+
+    #[test]
+    fn export_destination_missing_parent_names_the_fix() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let error = resolve_export_destination(&project, "missing/safe.enc").unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("mkdir -p missing"), "{text}");
+        assert!(text.contains("--output"), "{text}");
     }
 
     #[test]

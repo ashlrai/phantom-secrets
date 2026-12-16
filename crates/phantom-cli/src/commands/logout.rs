@@ -70,7 +70,10 @@ fn prompt_logout(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Logout cancelled: the fresh exact challenge did not match");
+        anyhow::bail!(
+            "Logout cancelled: the fresh exact challenge did not match. {}",
+            crate::util::challenge_retry("phantom logout")
+        );
     }
     Ok(())
 }
@@ -146,13 +149,16 @@ mod tests {
         let input = format!("{}\n", challenge(&reviewed, &nonce));
         let mut reader = std::io::Cursor::new(input);
 
-        assert!(prompt_logout(
+        let error = prompt_logout(
             &changed,
             &nonce,
             &mut reader,
             &mut Vec::new(),
-            &mut Vec::new()
+            &mut Vec::new(),
         )
-        .is_err());
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom logout`"), "{error}");
     }
 }

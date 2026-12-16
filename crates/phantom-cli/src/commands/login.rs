@@ -286,7 +286,10 @@ fn prompt_login(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Login cancelled: the fresh exact challenge did not match");
+        anyhow::bail!(
+            "Login cancelled: the fresh exact challenge did not match. {}",
+            crate::util::challenge_retry("phantom login")
+        );
     }
     Ok(())
 }
@@ -352,6 +355,27 @@ mod tests {
         assert!(network_consent < source.find("auth::initiate_device_flow").unwrap());
         assert!(browser_consent < source.find("open::that(&flow.verification_uri)").unwrap());
         assert!(browser_consent < source.find("auth::poll_for_token").unwrap());
+    }
+
+    #[test]
+    fn login_challenge_mismatch_names_the_retry() {
+        let plan = serde_json::json!({"phase": "browser", "nonce": "abc"});
+        let mut reader = std::io::Cursor::new(b"login wrong\n");
+        let mut prompt = Vec::new();
+        let mut diagnostic = Vec::new();
+
+        let error = prompt_login(
+            &plan,
+            "browser",
+            "nonce-value",
+            &mut reader,
+            &mut prompt,
+            &mut diagnostic,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom login`"), "{error}");
     }
 
     #[test]
