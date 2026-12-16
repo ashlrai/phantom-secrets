@@ -73,3 +73,34 @@ test("feature request editor integration option lists every setup client", () =>
     assert.match(editorLine, new RegExp(`\\b${client}\\b`, "i"), `feature_request.yml omits setup client ${client}`);
   }
 });
+
+test("bug report source identity is optional because its label says if applicable", () => {
+  const bug = readFileSync(join(dir, "bug_report.yml"), "utf8");
+  const block = bug.split("id: source_identity")[1]?.split("\n  - type:")[0];
+  assert.ok(block, "bug_report.yml is missing source_identity field");
+  assert.match(block, /required:\s*false\b/);
+});
+
+test("every issue form defines metadata and unique field ids", () => {
+  for (const f of forms) {
+    const text = readFileSync(join(dir, f), "utf8");
+    for (const key of ["name:", "description:", "labels:", "body:"]) {
+      assert.match(text, new RegExp(`^${key}`, "m"), `${f} is missing top-level ${key}`);
+    }
+    const ids = [...text.matchAll(/^\s+id:\s+(\S+)\s*$/gm)].map((match) => match[1]);
+    assert.equal(new Set(ids).size, ids.length, `${f} has duplicate field ids`);
+  }
+});
+
+test("pull request template covers change scope, trust boundary, verification, and checklist", () => {
+  const template = readFileSync(resolve(dir, "../PULL_REQUEST_TEMPLATE.md"), "utf8");
+  for (const heading of [
+    "## What this changes",
+    "## Change and trust boundary",
+    "## How to verify",
+    "## Checklist",
+    "## Agent used",
+  ]) {
+    assert.ok(template.includes(heading), `PULL_REQUEST_TEMPLATE.md is missing ${heading}`);
+  }
+});

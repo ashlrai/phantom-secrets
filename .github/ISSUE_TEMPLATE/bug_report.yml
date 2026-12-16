@@ -74,10 +74,10 @@ body:
     id: source_identity
     attributes:
       label: Source identity, if applicable
-      description: For a source build, include the full commit SHA and whether the checkout was dirty. Otherwise write "not a source build."
+      description: For a source build, include the full commit SHA and whether the checkout was dirty. Leave blank otherwise.
       placeholder: "0123456789abcdef...; clean"
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: doctor

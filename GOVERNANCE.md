@@ -42,10 +42,7 @@ the `CODEOWNERS` file itself, the secret-shape scanner in
 `.github/tests/secret-shape/`, the vault, proxy, broker, authority, session,
 evidence, and workspace crates, the MCP server registration file, the web API,
 auth, and device-authorization code, the Supabase migrations, and the core
-files that make keyed or network requests. GitHub uses only the first `CODEOWNERS`
-file it finds and checks `.github/` first, so the root
-[`CODEOWNERS`](CODEOWNERS) (release and publish paths) is not the active
-mapping. Whether a
+files that make keyed or network requests. Whether a
 code-owner review is required, and other branch-protection settings, are
 external repository state and must not be inferred from this document.
 

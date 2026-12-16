@@ -68,4 +68,4 @@ Default 64 KiB of pretty JSON (about 16k tokens at 4 bytes per token, an estimat
 
 ## Ownership
 
-[`.github/CODEOWNERS`](../.github/CODEOWNERS) is the active code-owner file; GitHub reads it before the root `CODEOWNERS` (see [GOVERNANCE.md](../GOVERNANCE.md#roles)). It lists `crates/phantom-mcp/src/server.rs` but not `crates/phantom-mcp/src/tools/helpers.rs` or `docs/`. This note is not code-owned, but an implementation that changes the report tools in `server.rs` requests a review from that file's code owner. Whether that review is required is repository state, not something this note decides.
+[`.github/CODEOWNERS`](../.github/CODEOWNERS) is the code-owner file (see [GOVERNANCE.md](../GOVERNANCE.md#roles)). It lists `crates/phantom-mcp/src/server.rs` but not `crates/phantom-mcp/src/tools/helpers.rs` or `docs/`. This note is not code-owned, but an implementation that changes the report tools in `server.rs` requests a review from that file's code owner. Whether that review is required is repository state, not something this note decides.
