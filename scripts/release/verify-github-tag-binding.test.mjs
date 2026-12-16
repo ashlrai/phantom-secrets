@@ -67,7 +67,7 @@ test("rejects missing, lightweight, and moved remote tags", () => {
   assert.notEqual(verify(moved.work, "v0.7.3", moved.commit).status, 0);
 });
 
-test("rejects a tag whose commit is not the current protected main tip", () => {
+test("accepts a tag whose commit is still contained in an advanced protected main", () => {
   const { work, commit } = fixture();
   git(work, "tag", "-a", "v0.7.3", "-m", "Phantom v0.7.3", commit);
   git(work, "push", "-q", "origin", "refs/tags/v0.7.3");
@@ -75,6 +75,17 @@ test("rejects a tag whose commit is not the current protected main tip", () => {
   git(work, "add", "fixture.txt");
   git(work, "commit", "-qm", "advance protected main");
   git(work, "push", "-q", "origin", "HEAD:refs/heads/main");
+
+  const result = verify(work, "v0.7.3", commit);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("rejects a tag whose commit is no longer contained in protected main", () => {
+  const { work, commit } = fixture();
+  git(work, "tag", "-a", "v0.7.3", "-m", "Phantom v0.7.3", commit);
+  git(work, "push", "-q", "origin", "refs/tags/v0.7.3");
+  const sibling = git(work, "commit-tree", "HEAD^{tree}", "-m", "unrelated main");
+  git(work, "push", "-q", "--force", "origin", `${sibling}:refs/heads/main`);
 
   assert.notEqual(verify(work, "v0.7.3", commit).status, 0);
 });

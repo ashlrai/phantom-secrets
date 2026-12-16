@@ -4,9 +4,26 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.23] - 2026-12-15
+## [0.8.24] - 2026-12-15
 
-Versions 0.8.14 through 0.8.22 were tagged or prepared but never published. Their changes ship in 0.8.23.
+Versions 0.8.14 through 0.8.23 were tagged or prepared but never published. Their changes ship in 0.8.24.
+
+### Fixed (release tag binding tolerates main advancing)
+
+- `verify-github-tag-binding.mjs` required protected `main` to be exactly the tagged commit, so any pull request merged while a release was building made Create Release fail. Releases v0.8.15, v0.8.17, v0.8.18, v0.8.20, v0.8.21 and v0.8.23 were lost this way. It now accepts the tag when the tagged commit is still contained in `main`, and still rejects a tag that `main` no longer contains.
+
+### Removed (unused library helpers and dead scripts)
+
+- Removed unused public Rust helpers and their dead tests from `phantom-core`, `phantom-vault`, and `phantom-proxy`:
+  - `validation_scheduler::{spawn_scheduler, SchedulerConfig, SchedulerHandle, TickFn}` and `ValidationRunRecord::error_record`
+  - `validator::{AutoRotationTriggerResult, check_and_trigger_auto_rotation, ValidationResultEntry, emit_validation_transition_event}` and `ValidationResult::{is_valid, is_invalid, is_unreachable, failure_reason}`
+  - `rotation_provider::{AutoSyncOutcome, attempt_vendor_rotation, ProviderRateLimit, BatchRotationProvider}`
+  - `audit_export::{AuditExporter::list_reports, parse_date_to_ts, parse_date_to_ts_end}`
+  - `leak_correlation::{AuditLeakScan::audit_log_present, LeakIncidentAlerter::load_all_alerts}`
+  - `dotenv::DotenvFile::write_phantomized`, `token::TokenMap::resolve_token`, `analytics::Period::cutoff_ts`, `issuance::sentry::SENTRY_ORG_TOKEN_TTL_SECS`, and scoped `teams_vault::{encrypt_secrets_to_blob, decrypt_blob_with_key}` to unit tests
+  - `phantom_vault::{file_vault_fallback_dir, shadowing::shadow_dir}`
+  - `phantom_proxy::{Interceptor::to_response_scrubber, Interceptor::max_secret_len, Interceptor::scrub_response_str, Interceptor::scrub_response_bytes, RateLimiter::config}`
+- Deleted unreferenced `scripts/ci/first-failure.mjs` (superseded by `scripts/ci/nextest-summary.mjs`) and `scripts/supabase/assert-personal-vault-authority.mjs` (superseded by `assert-local-authority.sql` and pgTAP `personal_vault_authority.test.sql`), plus unused exports `ECOSYSTEM_BY_ID`, `installerCopies`, `expectedSelectorPatterns`, and `signingReadinessContract`.
 
 ### Removed (unused library helpers)
 
@@ -5083,9 +5100,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.23...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.24...HEAD
 <!-- fresh:end -->
-[0.8.23]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.23
+[0.8.24]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.24
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
