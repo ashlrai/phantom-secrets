@@ -1,9 +1,22 @@
+// @ts-check
 /**
  * Public GitHub star totals for the Phantom ecosystem.
  * The scope is apps/web/ecosystem-repos.json: "all-public" counts every public repository in the owner organization,
  * or a list of names counts only those. Tokens come from the environment
  * at call time and are never written into history or responses.
  */
+
+/** @typedef {{ owner: string; repos: string[] | null }} EcosystemConfig */
+/** @typedef {{ date: string; total: number; repos: Record<string, number> }} StarSnapshot */
+/** @typedef {{ schemaVersion: 1; snapshots: StarSnapshot[] }} StarHistory */
+/** @typedef {{ name: string; fullName: string; url: string; stars: number }} StarRepo */
+/** @typedef {{ since: string | null; stars: number | null }} StarDelta */
+/** @typedef {{ schemaVersion: 1; asOf: string; source: "github" | "snapshot"; stale: boolean; total: number; repoCount: number; repos: StarRepo[]; history: StarSnapshot[]; delta: StarDelta }} StarsResponse */
+/** @typedef {{ ok: true; fetchedAt: string; total: number; repos: StarRepo[]; snapshot: StarSnapshot }} LiveStars */
+/** @typedef {{ ok: false; reason: string; missing?: string }} StarsFailure */
+/** @typedef {{ name: string; private: false; visibility?: "public"; stargazers_count: number }} PublicGithubRepo */
+/** @typedef {{ ok: true; total: number; repos: StarRepo[]; snapshotRepos: Record<string, number> }} CollectedPublicStars */
+/** @typedef {{ ok: true; repos: unknown[] }} OrgReposResult */
 
 const STAR_SCHEMA_VERSION = 1;
 const STAR_HISTORY_URL =
@@ -20,10 +33,17 @@ const MAX_SNAPSHOTS = 4000;
 const MAX_STARS = 10_000_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+function isRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** @param {Date} [now] @returns {string} */
 function utcDate(now = new Date()) {
   return now.toISOString().slice(0, 10);
 }
 
+/** @param {string} value @returns {string} */
 function formatUtcDate(value) {
   const date = String(value).slice(0, 10);
   if (!DATE.test(date)) return date;
@@ -31,16 +51,19 @@ function formatUtcDate(value) {
   return `${MONTHS[month - 1]} ${day}, ${year}`;
 }
 
+/** @param {string} value @returns {string} */
 function formatUtcTimestamp(value) {
   const iso = String(value);
   const time = /^T(\d{2}:\d{2})/.exec(iso.slice(10))?.[1];
   return time ? `${formatUtcDate(iso)}, ${time} UTC` : formatUtcDate(iso);
 }
 
+/** @param {number} value @returns {string} */
 function formatStarCount(value) {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
+/** @param {NodeJS.ProcessEnv | undefined} env @returns {string} */
 function githubToken(env) {
   for (const key of ["PHANTOM_STARS_GITHUB_TOKEN", "GITHUB_TOKEN"]) {
     const value = env?.[key];
@@ -49,24 +72,33 @@ function githubToken(env) {
   return "";
 }
 
+/** @param {unknown} value @returns {EcosystemConfig | null} */
 function parseConfig(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   if (typeof value.owner !== "string" || !OWNER.test(value.owner)) return null;
   if (value.repos === ALL_PUBLIC || value.repos === null) return { owner: value.owner, repos: null };
   if (!Array.isArray(value.repos) || value.repos.length === 0 || value.repos.length > MAX_REPOS) return null;
-  if (value.repos.some((name) => typeof name !== "string" || !REPO.test(name))) return null;
-  if (new Set(value.repos).size !== value.repos.length) return null;
-  return { owner: value.owner, repos: [...value.repos] };
+  /** @type {string[]} */
+  const repos = [];
+  for (const name of value.repos) {
+    if (typeof name !== "string" || !REPO.test(name)) return null;
+    repos.push(name);
+  }
+  if (new Set(repos).size !== repos.length) return null;
+  return { owner: value.owner, repos };
 }
 
+/** @param {unknown} value @returns {value is number} */
 function starCount(value) {
-  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_STARS;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_STARS;
 }
 
+/** @param {unknown} value @returns {StarSnapshot | null} */
 function snapshotFrom(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   if (typeof value.date !== "string" || !DATE.test(value.date)) return null;
-  if (!value.repos || typeof value.repos !== "object" || Array.isArray(value.repos)) return null;
+  if (!isRecord(value.repos)) return null;
+  /** @type {Record<string, number>} */
   const repos = {};
   for (const [name, stars] of Object.entries(value.repos)) {
     if (!FULL_NAME.test(name) || !starCount(stars)) return null;
@@ -79,9 +111,11 @@ function snapshotFrom(value) {
   return { date: value.date, total, repos };
 }
 
+/** @param {unknown} value @returns {StarHistory | null} */
 function parseHistory(value) {
-  if (!value || typeof value !== "object" || value.schemaVersion !== STAR_SCHEMA_VERSION) return null;
+  if (!isRecord(value) || value.schemaVersion !== STAR_SCHEMA_VERSION) return null;
   if (!Array.isArray(value.snapshots) || value.snapshots.length === 0 || value.snapshots.length > MAX_SNAPSHOTS) return null;
+  /** @type {StarSnapshot[]} */
   const snapshots = [];
   for (const entry of value.snapshots) {
     const snapshot = snapshotFrom(entry);
@@ -94,7 +128,9 @@ function parseHistory(value) {
   return { schemaVersion: STAR_SCHEMA_VERSION, snapshots };
 }
 
+/** @param {readonly (StarHistory | null | undefined)[]} histories @returns {StarHistory} */
 function mergeHistories(histories) {
+  /** @type {Map<string, StarSnapshot>} */
   const byDate = new Map();
   for (const history of histories) {
     if (!history || !Array.isArray(history.snapshots)) continue;
@@ -105,6 +141,7 @@ function mergeHistories(histories) {
   return { schemaVersion: STAR_SCHEMA_VERSION, snapshots };
 }
 
+/** @param {StarHistory} history @param {StarSnapshot} snapshot @returns {StarHistory} */
 function upsertSnapshot(history, snapshot) {
   const parsed = snapshotFrom(snapshot);
   if (!parsed) return history;
@@ -115,8 +152,11 @@ function upsertSnapshot(history, snapshot) {
  * Growth since the oldest snapshot inside the window, counted only on repositories present in both
  * snapshots so that adding a repository never reads as growth. Only positive growth is reported;
  * flat or falling counts return no delta at all.
+ * @param {readonly StarSnapshot[]} snapshots
+ * @returns {StarDelta}
  */
 function deltaFor(snapshots) {
+  /** @type {StarDelta} */
   const none = { since: null, stars: null };
   if (!Array.isArray(snapshots) || snapshots.length < 2) return none;
   const latest = snapshots[snapshots.length - 1];
@@ -130,6 +170,16 @@ function deltaFor(snapshots) {
   return gain > 0 ? { since: base.date, stars: gain } : none;
 }
 
+/** @param {unknown} value @returns {value is PublicGithubRepo} */
+function isPublicGithubRepo(value) {
+  if (!isRecord(value)) return false;
+  if (typeof value.name !== "string") return false;
+  if (value.private !== false) return false;
+  if (value.visibility !== undefined && value.visibility !== "public") return false;
+  return starCount(value.stargazers_count);
+}
+
+/** @param {string} owner @param {PublicGithubRepo} repo @returns {StarRepo} */
 function repoRecord(owner, repo) {
   const fullName = `${owner}/${repo.name}`;
   return {
@@ -140,18 +190,18 @@ function repoRecord(owner, repo) {
   };
 }
 
+/** @param {unknown} config @param {unknown} orgRepos @returns {CollectedPublicStars | StarsFailure} */
 function collectPublicStars(config, orgRepos) {
   const parsed = parseConfig(config);
   if (!parsed) return { ok: false, reason: "config" };
   if (!Array.isArray(orgRepos)) return { ok: false, reason: "github-shape" };
+  /** @type {Map<string, PublicGithubRepo>} */
   const byName = new Map();
   for (const repo of orgRepos) {
-    if (!repo || typeof repo !== "object" || typeof repo.name !== "string") continue;
-    if (repo.private !== false) continue;
-    if (repo.visibility !== undefined && repo.visibility !== "public") continue;
-    if (!starCount(repo.stargazers_count)) continue;
+    if (!isPublicGithubRepo(repo)) continue;
     byName.set(repo.name, repo);
   }
+  /** @type {StarRepo[]} */
   const repos = [];
   if (parsed.repos === null) {
     for (const repo of byName.values()) repos.push(repoRecord(parsed.owner, repo));
@@ -169,7 +219,9 @@ function collectPublicStars(config, orgRepos) {
   return { ok: true, total, repos, snapshotRepos };
 }
 
+/** @param {string} token @returns {Record<string, string>} */
 function githubHeaders(token) {
+  /** @type {Record<string, string>} */
   const headers = {
     Accept: "application/vnd.github+json",
     "User-Agent": "phm-dev-stars",
@@ -179,6 +231,7 @@ function githubHeaders(token) {
   return headers;
 }
 
+/** @param {string | null} link @returns {string | null} */
 function nextGithubPage(link) {
   if (typeof link !== "string" || link === "") return null;
   for (const part of link.split(",")) {
@@ -196,10 +249,13 @@ function nextGithubPage(link) {
   return null;
 }
 
+/** @param {string} owner @param {typeof fetch} fetchImpl @param {string} token @returns {Promise<OrgReposResult | StarsFailure>} */
 async function fetchOrgRepos(owner, fetchImpl, token) {
   if (!OWNER.test(owner)) return { ok: false, reason: "config" };
   const headers = githubHeaders(token);
+  /** @type {string | null} */
   let url = `https://api.github.com/orgs/${encodeURIComponent(owner)}/repos?per_page=100&type=public`;
+  /** @type {unknown[]} */
   const repos = [];
   const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
     ? AbortSignal.timeout(8000)
@@ -212,6 +268,7 @@ async function fetchOrgRepos(owner, fetchImpl, token) {
       return { ok: false, reason: "network" };
     }
     if (!response?.ok) return { ok: false, reason: `github-${response?.status ?? "error"}` };
+    /** @type {unknown} */
     let body;
     try {
       body = await response.json();
@@ -226,6 +283,7 @@ async function fetchOrgRepos(owner, fetchImpl, token) {
   return { ok: true, repos };
 }
 
+/** @param {{ config: unknown; fetchImpl: typeof fetch; token: string; now?: Date }} input @returns {Promise<LiveStars | StarsFailure>} */
 async function fetchPublicStars({ config, fetchImpl, token, now = new Date() }) {
   const parsed = parseConfig(config);
   if (!parsed) return { ok: false, reason: "config" };
@@ -246,6 +304,7 @@ async function fetchPublicStars({ config, fetchImpl, token, now = new Date() }) 
   };
 }
 
+/** @param {StarSnapshot} snapshot @returns {StarRepo[]} */
 function reposFromSnapshot(snapshot) {
   return Object.entries(snapshot.repos)
     .map(([fullName, stars]) => ({
@@ -257,6 +316,7 @@ function reposFromSnapshot(snapshot) {
     .sort((left, right) => right.stars - left.stars || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 }
 
+/** @param {unknown} history @param {{ stale?: boolean; asOf?: string }} [options] @returns {StarsResponse | null} */
 function payloadFromHistory(history, options = {}) {
   const parsed = parseHistory(history);
   if (!parsed) return null;
@@ -275,6 +335,7 @@ function payloadFromHistory(history, options = {}) {
   };
 }
 
+/** @param {unknown} history @param {LiveStars | StarsFailure | null} live @returns {StarsResponse | null} */
 function payloadFromLive(history, live) {
   const parsed = parseHistory(history);
   if (!parsed || !live?.ok) return null;
@@ -293,43 +354,30 @@ function payloadFromLive(history, live) {
   };
 }
 
+/** @param {unknown} value @returns {value is StarsResponse} */
 function isStarsResponse(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   if (value.schemaVersion !== STAR_SCHEMA_VERSION) return false;
   if (value.source !== "github" && value.source !== "snapshot") return false;
   if (typeof value.stale !== "boolean" || typeof value.asOf !== "string") return false;
   if (!starCount(value.total) || !starCount(value.repoCount)) return false;
   if (!Array.isArray(value.repos) || value.repos.length !== value.repoCount) return false;
-  const total = value.repos.reduce((sum, repo) => {
-    if (!repo || typeof repo.name !== "string" || !FULL_NAME.test(repo.fullName)) return Number.NaN;
-    if (repo.url !== `https://github.com/${repo.fullName}`) return Number.NaN;
-    if (!starCount(repo.stars)) return Number.NaN;
-    return sum + repo.stars;
-  }, 0);
+  let total = 0;
+  for (const repo of value.repos) {
+    if (!isRecord(repo) || typeof repo.name !== "string" || typeof repo.fullName !== "string" || !FULL_NAME.test(repo.fullName)) {
+      return false;
+    }
+    if (repo.url !== `https://github.com/${repo.fullName}`) return false;
+    if (!starCount(repo.stars)) return false;
+    total += repo.stars;
+  }
   if (total !== value.total) return false;
   const history = parseHistory({ schemaVersion: STAR_SCHEMA_VERSION, snapshots: value.history });
   if (!history) return false;
-  if (!value.delta || typeof value.delta !== "object") return false;
+  if (!isRecord(value.delta)) return false;
   const sinceOk = value.delta.since === null || (typeof value.delta.since === "string" && DATE.test(value.delta.since));
-  const starsOk = value.delta.stars === null || (Number.isSafeInteger(value.delta.stars) && value.delta.stars > 0);
+  const starsOk = value.delta.stars === null || (typeof value.delta.stars === "number" && Number.isSafeInteger(value.delta.stars) && value.delta.stars > 0);
   return sinceOk && starsOk;
-}
-
-function chartPoints(snapshots) {
-  const parsed = Array.isArray(snapshots) ? snapshots.filter((item) => item && DATE.test(item.date) && starCount(item.total)) : [];
-  if (parsed.length === 0) return [];
-  const width = 320;
-  const height = 72;
-  const padX = 8;
-  const padY = 10;
-  const min = Math.min(...parsed.map((item) => item.total));
-  const max = Math.max(...parsed.map((item) => item.total));
-  const span = Math.max(1, max - min);
-  return parsed.map((item, index) => {
-    const x = parsed.length === 1 ? width / 2 : padX + (index / (parsed.length - 1)) * (width - padX * 2);
-    const y = padY + (1 - (item.total - min) / span) * (height - padY * 2);
-    return { date: item.date, total: item.total, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
-  });
 }
 
 module.exports = {
@@ -351,5 +399,4 @@ module.exports = {
   payloadFromHistory,
   payloadFromLive,
   isStarsResponse,
-  chartPoints,
 };
