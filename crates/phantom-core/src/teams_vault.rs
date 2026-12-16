@@ -96,7 +96,6 @@ fn push_failure_code(error: &PhantomError) -> &'static str {
         | PhantomError::SecretNotFound(_)
         | PhantomError::SecretAlreadyExists(_)
         | PhantomError::VaultError(_)
-        | PhantomError::ProxyError(_)
         | PhantomError::AuthError(_)
         | PhantomError::Io(_)
         | PhantomError::Other(_) => "local_processing_error",
