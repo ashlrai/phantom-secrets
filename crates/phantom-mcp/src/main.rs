@@ -24,11 +24,11 @@ fn launch_mode(args: impl IntoIterator<Item = OsString>) -> Result<LaunchMode, (
 /// thread, so give it an explicit, platform-independent stack size.
 const MAIN_STACK_SIZE: usize = 16 * 1024 * 1024;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> std::process::ExitCode {
     match launch_mode(std::env::args_os().skip(1)) {
         Ok(LaunchMode::Version) => {
             println!("phantom-mcp {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
+            return std::process::ExitCode::SUCCESS;
         }
         Ok(LaunchMode::Stdio) => {}
         Err(()) => {
@@ -38,16 +38,34 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    let handle = std::thread::Builder::new()
+    let handle = match std::thread::Builder::new()
         .name("phantom-mcp-main".into())
         .stack_size(MAIN_STACK_SIZE)
-        .spawn(run)?;
+        .spawn(run)
+    {
+        Ok(handle) => handle,
+        Err(error) => return report_error(&anyhow::Error::from(error)),
+    };
     match handle.join() {
-        Ok(result) => result,
+        Ok(Ok(())) => std::process::ExitCode::SUCCESS,
+        Ok(Err(error)) => report_error(&error),
         // Propagate a panic on the worker thread as if it happened here so
         // the process still dies with the standard panic exit status.
         Err(panic) => std::panic::resume_unwind(panic),
     }
+}
+
+fn report_error(error: &anyhow::Error) -> std::process::ExitCode {
+    let mut message = format!("Error: {error}");
+    let mut causes = error.chain().skip(1).peekable();
+    if causes.peek().is_some() {
+        message.push_str("\n\nCaused by:");
+        for cause in causes {
+            message.push_str(&format!("\n    {cause}"));
+        }
+    }
+    eprintln!("{message}");
+    std::process::ExitCode::FAILURE
 }
 
 #[tokio::main]

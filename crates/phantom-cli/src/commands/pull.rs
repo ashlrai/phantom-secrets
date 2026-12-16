@@ -71,21 +71,20 @@ async fn run_async(
         .context("Failed to resolve the local project directory")?;
     let config_path = project_dir.join(".phantom.toml");
 
-    let platform: Platform = from
-        .parse()
-        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway"))?;
+    let platform: Platform = from.parse().map_err(|_| {
+        anyhow::anyhow!(
+            "Unknown --from '{from}'. Phantom supports pulling from vercel or railway. Re-run with `phantom pull --from vercel --project <project-id>` or `phantom pull --from railway --project <project-id>`."
+        )
+    })?;
     let token_env = match platform {
         Platform::Vercel => "VERCEL_TOKEN",
         Platform::Railway => "RAILWAY_TOKEN",
     };
 
-    let config_before = snapshot_regular_file(&config_path)?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "No safe .phantom.toml found. Run `phantom init --empty` before provider pull."
-        )
-    })?;
+    let config_before = snapshot_regular_file(&config_path)?
+        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the exact .phantom.toml snapshot")?;
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?;
     let env_path = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv for platform-pull preflight")?
         .path;
@@ -496,7 +495,9 @@ fn provider_token(
     platform: &Platform,
 ) -> Result<Zeroizing<String>> {
     value.map(Zeroizing::new).map_err(|_| {
-        anyhow::anyhow!("{token_env} missing or not valid UTF-8. Export your {platform} API token.")
+        anyhow::anyhow!(
+            "{token_env} is missing or not valid UTF-8, so Phantom cannot authenticate with {platform}. Export your {platform} API token (`export {token_env}=<token>`) and re-run `phantom pull --from {platform} --project <project-id>`."
+        )
     })
 }
 
@@ -1093,5 +1094,12 @@ mod error_redaction_tests {
                 "environment bytes were disclosed"
             );
         }
+        let message = error.to_string();
+        assert!(message.contains("VERCEL_TOKEN is missing"), "{message}");
+        assert!(message.contains("export VERCEL_TOKEN=<token>"), "{message}");
+        assert!(
+            message.contains("phantom pull --from vercel --project <project-id>"),
+            "{message}"
+        );
     }
 }

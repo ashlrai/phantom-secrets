@@ -55,15 +55,46 @@ pub fn missing_config_error(project_dir: &std::path::Path) -> anyhow::Error {
         .find(|dir| config_presence(&dir.join(".phantom.toml")) == ConfigPresence::Regular);
     match root {
         Some(root) => anyhow::anyhow!(
-            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {} first.",
+            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run `{}` first, then retry.",
             project_dir.display(),
             root.display(),
             format!("cd {}", root.display()).cyan().bold()
         ),
         None => anyhow::anyhow!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
+            "No .phantom.toml found in {}: this directory is not initialized as a Phantom project yet. Run `{}` to protect an existing .env file, or `{}` to start without one.",
+            project_dir.display(),
+            "phantom init".cyan().bold(),
+            "phantom init --empty".cyan().bold()
         ),
+    }
+}
+
+/// Shared context for a `.phantom.toml` that exists but cannot be read or parsed.
+pub const CONFIG_LOAD_CONTEXT: &str = "Failed to load .phantom.toml because it is unreadable or invalid TOML; Phantom refuses to guess project settings. Fix .phantom.toml (or restore it with `git checkout -- .phantom.toml`), then run `phantom doctor` to verify";
+
+/// Actionable error text for a secret name that the opened vault does not hold.
+pub fn secret_not_found_message(name: &str) -> String {
+    format!(
+        "Secret '{name}' not found in vault. Secret names are case-sensitive and must be stored in this project's vault first. Run `phantom list` to see stored names, or `phantom add {name}` to add it."
+    )
+}
+
+/// Actionable error for `phantom wrap` / `phantom unwrap` when `package.json` is absent.
+pub fn missing_package_json_error(
+    project_dir: &std::path::Path,
+    command: &str,
+    include_non_node_hint: bool,
+) -> anyhow::Error {
+    if include_non_node_hint {
+        anyhow::anyhow!(
+            "No package.json found in {}. `{command}` only rewrites Node.js package.json scripts. Run `cd <project-root> && {command}` from your Node.js project root, or use `phantom exec -- <command>` directly for non-Node projects.",
+            project_dir.display()
+        )
+    } else {
+        anyhow::anyhow!(
+            "No package.json found in {}. `{command}` only restores wrapped Node.js package.json scripts. Run `cd <project-root> && {command}` from the directory containing package.json.",
+            project_dir.display()
+        )
     }
 }
 
@@ -98,8 +129,7 @@ pub fn config_presence(path: &std::path::Path) -> ConfigPresence {
 
 /// Refusal for a `.phantom.toml` that is not a readable regular file. It
 /// names no path: a symlink target may lie outside the project.
-pub const CONFIG_NOT_REGULAR: &str =
-    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
+pub const CONFIG_NOT_REGULAR: &str = "Refusing .phantom.toml that is not a readable regular, non-symlink file; symlinks and special files are rejected so external files cannot control routes or dotenv selection. Replace .phantom.toml with a regular file (or remove it and run `phantom init`)";
 
 /// The project's `.phantom.toml` at `path`, or `None` only when nothing
 /// exists there.
@@ -143,7 +173,7 @@ pub fn load_project_config(
 ) -> anyhow::Result<phantom_core::config::PhantomConfig> {
     use anyhow::Context;
     load_config_if_present(&project_dir.join(".phantom.toml"))
-        .context("Failed to load .phantom.toml")?
+        .context(CONFIG_LOAD_CONTEXT)?
         .ok_or_else(|| missing_config_error(project_dir))
 }
 

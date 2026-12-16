@@ -26,7 +26,7 @@ pub enum PhantomError {
     #[error("Proxy error: {0}")]
     ProxyError(String),
 
-    #[error("Authentication required. Run `phantom login` first.")]
+    #[error("Authentication required: no Phantom Cloud session token is stored on this machine. Run `phantom login` from an interactive terminal to authenticate first.")]
     AuthRequired,
 
     #[error("Authentication failed: {0}")]
@@ -136,5 +136,16 @@ mod tests {
         for (error, expected) in cases {
             assert_eq!(error.cloud_failure_class(), expected);
         }
+    }
+
+    #[test]
+    fn auth_required_error_explains_what_why_and_login_command() {
+        let message = PhantomError::AuthRequired.to_string();
+        assert!(message.contains("Authentication required"), "{message}");
+        assert!(
+            message.contains("no Phantom Cloud session token is stored"),
+            "{message}"
+        );
+        assert!(message.contains("phantom login"), "{message}");
     }
 }

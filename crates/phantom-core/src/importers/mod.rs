@@ -38,22 +38,35 @@ pub trait Importer {
     fn parse(input: &[u8]) -> Result<SecretMap>;
 }
 
+type ImportParser = fn(&[u8]) -> Result<SecretMap>;
+
+fn select_parser(source: &str) -> Result<ImportParser> {
+    match source {
+        "doppler" => Ok(doppler::DopplerImporter::parse),
+        "infisical" => Ok(infisical::InfisicalImporter::parse),
+        "dotenvx" => Ok(dotenvx::DotenvxImporter::parse),
+        "1password" => Ok(onepassword::OnePasswordImporter::parse),
+        "env" => Ok(env_importer),
+        other => anyhow::bail!(
+            "Unknown import source '{other}'. Phantom supports importing from doppler, infisical, dotenvx, 1password, or env. Re-run with e.g. `phantom import --from env --file <path>`, or run `phantom import --help` to see all formats."
+        ),
+    }
+}
+
+/// Parse raw export bytes for one supported competitor `source`.
+///
+/// `source` must be one of: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
+pub fn parse_from_bytes(source: &str, bytes: &[u8]) -> Result<SecretMap> {
+    let parser = select_parser(source)?;
+    parser(bytes)
+}
+
 /// Top-level entry point: read `file`, detect the format by `source` name,
 /// parse it with the appropriate importer, and return the secret map.
 ///
 /// `source` must be one of: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
 pub fn import_from(source: &str, file: &Path) -> Result<SecretMap> {
-    let parser: fn(&[u8]) -> Result<SecretMap> = match source {
-        "doppler" => doppler::DopplerImporter::parse,
-        "infisical" => infisical::InfisicalImporter::parse,
-        "dotenvx" => dotenvx::DotenvxImporter::parse,
-        "1password" => onepassword::OnePasswordImporter::parse,
-        "env" => env_importer,
-        other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
-        ),
-    };
+    let parser = select_parser(source)?;
     let bytes = read_competitor_export(file)?;
     parser(bytes.as_slice())
 }
@@ -988,5 +1001,27 @@ mod secure_read_tests {
             .map(|e| e.to_string())
             .unwrap_or_default();
         assert!(error.contains("duplicate") && error.contains("DUP_NAME"));
+        assert!(error.contains("phantom check"), "{error}");
+    }
+
+    #[test]
+    fn unknown_import_source_lists_supported_sources_and_exact_commands() {
+        let error = parse_from_bytes("vault-unknown", b"")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(
+            error.contains("Unknown import source 'vault-unknown'"),
+            "{error}"
+        );
+        assert!(
+            error.contains("doppler, infisical, dotenvx, 1password, or env"),
+            "{error}"
+        );
+        assert!(
+            error.contains("phantom import --from env --file"),
+            "{error}"
+        );
+        assert!(error.contains("phantom import --help"), "{error}");
     }
 }

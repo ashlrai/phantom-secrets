@@ -144,7 +144,7 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
 
     let Some(dotenv) = dotenv else {
         anyhow::bail!(
-            "No .env file found in current directory.\n  {}",
+            "No .env file found in current directory. `phantom why` inspects the project's managed dotenv file, which does not exist here. Run `phantom init` from your project root (or `phantom status` to check project state).\n  {}",
             crate::util::docs_url("getting-started")
         );
     };

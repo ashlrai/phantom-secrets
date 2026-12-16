@@ -124,13 +124,9 @@ async fn run_async(
     let config_path = project_dir.join(".phantom.toml");
 
     let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
     else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.\n  {}",
-            "phantom init".cyan().bold(),
-            crate::util::docs_url("sync")
-        );
+        return Err(crate::util::missing_config_error(&project_dir));
     };
     let vault = crate::util::open_vault(config.local_project_id())?;
 
@@ -159,7 +155,9 @@ async fn run_async(
         anyhow::bail!("Sync dry run found no vault secrets.");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!(
+            "No secrets in vault to sync. This project's vault is currently empty, so there is nothing to push. Run `phantom init` to import secrets from .env or `phantom add <NAME>` to store one, then re-run `phantom sync`."
+        );
     }
 
     // Determine sync targets
@@ -167,7 +165,9 @@ async fn run_async(
         // No sync targets configured — try to infer from platform arg
         if let Some(platform_str) = &platform_filter {
             let platform: Platform = platform_str.parse().map_err(|_| {
-                anyhow::anyhow!("Unknown --platform '{platform_str}'. Supported: vercel, railway")
+                anyhow::anyhow!(
+                    "Unknown --platform '{platform_str}'. Phantom currently supports vercel and railway sync targets. Re-run with `phantom sync --platform vercel --project <project-id>` or `phantom sync --platform railway --project <project-id>`."
+                )
             })?;
 
             let token_env = match platform {
@@ -177,9 +177,11 @@ async fn run_async(
 
             let token = Zeroizing::new(std::env::var(token_env).unwrap_or_default());
 
-            let project_id = project_override.clone().context(
-                "No project ID specified. Use --project <id> or add [[sync]] to .phantom.toml",
-            )?;
+            let project_id = project_override.clone().with_context(|| {
+                format!(
+                    "No project ID specified for {platform_str}. Without a [[sync]] entry in .phantom.toml, Phantom needs the target project ID on the command line. Run `phantom sync --platform {platform_str} --project <project-id>` or add a `[[sync]]` block to .phantom.toml."
+                )
+            })?;
 
             vec![SyncTargetSpec {
                 platform,
@@ -243,7 +245,20 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        let configured: Vec<String> = config
+            .sync
+            .iter()
+            .map(|target| target.platform.to_string())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if let Some(filter) = &platform_filter {
+            anyhow::bail!(
+                "No matching sync targets for `--platform {filter}`. Your .phantom.toml configures sync targets for: {}. Run `phantom sync` to sync all configured targets, or add a `[[sync]]` block for '{filter}' to .phantom.toml.",
+                configured.join(", ")
+            );
+        }
+        anyhow::bail!("No matching sync targets. Run `phantom sync --dry-run` to inspect configured targets in .phantom.toml.");
     }
 
     if dry_run {
@@ -299,6 +314,7 @@ async fn run_async(
         });
     }
     if preflight_failed {
+        let message = preflight_failure_message(&preflight_receipts);
         let receipt = LiveSyncReceipt {
             mode: "live",
             plan_digest,
@@ -306,9 +322,7 @@ async fn run_async(
             targets: preflight_receipts,
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-        anyhow::bail!(
-            "Live sync preflight failed before vault plaintext access or provider network calls."
-        );
+        anyhow::bail!("{message}");
     }
 
     gate_sync_selection(
@@ -453,6 +467,60 @@ async fn run_async(
         );
     }
     Ok(())
+}
+
+/// Build an actionable, value-blind summary from failed live sync preflight
+/// receipts so users see which env var or filter failed and the exact fix.
+fn preflight_failure_message(receipts: &[LiveTargetReceipt]) -> String {
+    let mut missing_tokens = BTreeSet::new();
+    let mut invalid_filters = false;
+    let mut empty_selection = false;
+    for receipt in receipts {
+        for stage in &receipt.stages {
+            match stage.status {
+                "missing_credential" => {
+                    missing_tokens.insert(stage.key.as_str());
+                }
+                "invalid_filter" => invalid_filters = true,
+                "empty_selection" => empty_selection = true,
+                _ => {}
+            }
+        }
+    }
+    let mut reasons = Vec::new();
+    let mut fixes = Vec::new();
+    if !missing_tokens.is_empty() {
+        let vars: Vec<&str> = missing_tokens.into_iter().collect();
+        reasons.push(format!(
+            "missing deployment credential env var(s): {}",
+            vars.join(", ")
+        ));
+        fixes.push(format!(
+            "export {}=<token> (or preview without credentials using `phantom sync --dry-run`)",
+            vars[0]
+        ));
+    }
+    if invalid_filters {
+        reasons.push("one or more `--only` filter patterns are invalid".to_string());
+        fixes.push(
+            "fix the `--only` glob pattern and check with `phantom sync --dry-run`".to_string(),
+        );
+    }
+    if empty_selection {
+        reasons.push("no vault secrets matched the target filters".to_string());
+        fixes.push(
+            "run `phantom list` to inspect secret names and `phantom sync --dry-run` to preview"
+                .to_string(),
+        );
+    }
+    if reasons.is_empty() {
+        return "Live sync preflight failed before vault plaintext access or provider network calls. Run `phantom sync --dry-run` to inspect targets and filters.".to_string();
+    }
+    format!(
+        "Live sync preflight failed before vault plaintext access or provider network calls: {}. To fix: {}.",
+        reasons.join("; "),
+        fixes.join("; ")
+    )
 }
 
 #[derive(Debug, Serialize)]
@@ -1234,6 +1302,34 @@ mod tests {
             .expect("live path must contain provider call");
         assert!(confirmation < retrieval);
         assert!(retrieval < provider);
+    }
+
+    #[test]
+    fn preflight_failure_message_explains_missing_token_and_empty_selection() {
+        let receipts = vec![LiveTargetReceipt {
+            plan: plan(),
+            outcome: "preflight_failed",
+            stages: vec![
+                LiveKeyStage {
+                    key: "VERCEL_TOKEN".to_string(),
+                    status: "missing_credential",
+                    error: Some("deployment credential environment variable is not set".into()),
+                },
+                LiveKeyStage {
+                    key: "selection".to_string(),
+                    status: "empty_selection",
+                    error: Some("no vault secret names matched this target".into()),
+                },
+            ],
+        }];
+        let message = super::preflight_failure_message(&receipts);
+        assert!(
+            message.contains("missing deployment credential env var(s): VERCEL_TOKEN"),
+            "{message}"
+        );
+        assert!(message.contains("export VERCEL_TOKEN=<token>"), "{message}");
+        assert!(message.contains("phantom list"), "{message}");
+        assert!(message.contains("phantom sync --dry-run"), "{message}");
     }
 }
 

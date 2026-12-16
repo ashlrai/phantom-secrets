@@ -143,7 +143,7 @@ pub fn already_wrapped(script: &str) -> bool {
 }
 
 /// Phantom's global flags, which may come before the subcommand.
-const PHANTOM_GLOBAL_FLAGS: [&str; 5] = ["-v", "--verbose", "-q", "--quiet", "--json"];
+const PHANTOM_GLOBAL_FLAGS: [&str; 6] = ["-v", "--verbose", "--debug", "-q", "--quiet", "--json"];
 
 /// Whether one command's words run `phantom exec`.
 fn invokes_phantom_exec(mut words: &[&str]) -> bool {

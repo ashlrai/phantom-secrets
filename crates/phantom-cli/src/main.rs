@@ -61,6 +61,10 @@ struct Cli {
     #[arg(short, long, global = true)]
     verbose: bool,
 
+    /// Enable debug logging and print stack traces on errors
+    #[arg(long, global = true)]
+    debug: bool,
+
     /// Suppress progress output from exec, wrap, and unwrap (errors and warnings still print; other commands ignore it)
     #[arg(short, long, global = true)]
     quiet: bool,
@@ -768,8 +772,58 @@ enum Commands {
 /// of relying on the OS default.
 const MAIN_STACK_SIZE: usize = 16 * 1024 * 1024;
 
+/// Whether the current invocation enabled `--debug` (set after clap parsing).
+static DEBUG_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Original value of `RUST_LIB_BACKTRACE` if `main` enabled it for `--debug`,
+/// so `phantom exec` restores the user's environment for child processes.
+static LIB_BACKTRACE_RESTORE: std::sync::OnceLock<Option<std::ffi::OsString>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn set_debug_enabled(enabled: bool) {
+    DEBUG_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn debug_enabled() -> bool {
+    DEBUG_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn lib_backtrace_restore() -> Option<&'static Option<std::ffi::OsString>> {
+    LIB_BACKTRACE_RESTORE.get()
+}
+
+/// True when `--debug` appears in argv before `--`, so `main` can opt into
+/// creation-site `anyhow` backtraces while the process is still single-threaded.
+/// `report_error` still checks clap's parsed `cli.debug` before printing one.
+fn debug_flag_requested(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    for arg in args {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--debug" {
+            return true;
+        }
+    }
+    false
+}
+
+fn enable_backtrace_capture_for_debug() {
+    let previous = std::env::var_os("RUST_LIB_BACKTRACE");
+    let already_enabled = previous
+        .as_deref()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value == "1" || value == "full");
+    if !already_enabled {
+        let _ = LIB_BACKTRACE_RESTORE.set(previous);
+        std::env::set_var("RUST_LIB_BACKTRACE", "1");
+    }
+}
+
 fn main() -> std::process::ExitCode {
     broken_pipe::install_panic_hook();
+    if debug_flag_requested(std::env::args_os().skip(1)) {
+        enable_backtrace_capture_for_debug();
+    }
     let handle = match std::thread::Builder::new()
         .name("phantom-main".into())
         .stack_size(MAIN_STACK_SIZE)
@@ -814,24 +868,34 @@ fn main() -> std::process::ExitCode {
 /// appends a full stack backtrace whenever `RUST_BACKTRACE` or
 /// `RUST_LIB_BACKTRACE` is set. Agent and CI shells commonly export
 /// `RUST_BACKTRACE=1`, which buried actionable messages such as the non-TTY
-/// `phantom add` refusal under dozens of frames. Keep the same
-/// `Error:`/`Caused by:` layout without the backtrace.
+/// `phantom add` refusal under dozens of frames. Keep the concise
+/// `Error:`/`Caused by:` layout by default and include stack traces only when
+/// `--debug` is explicitly passed.
 fn report_error(error: &anyhow::Error) -> std::process::ExitCode {
     if let Some(json_error) = error.downcast_ref::<cli_json::JsonCommandError>() {
         eprintln!("{json_error}");
     } else {
-        eprintln!("{}", format_error(error));
+        eprintln!("{}", format_error(error, debug_enabled()));
     }
     std::process::ExitCode::FAILURE
 }
 
-fn format_error(error: &anyhow::Error) -> String {
+fn format_error(error: &anyhow::Error, debug: bool) -> String {
     let mut message = format!("Error: {error}");
     let mut causes = error.chain().skip(1).peekable();
     if causes.peek().is_some() {
         message.push_str("\n\nCaused by:");
         for cause in causes {
             message.push_str(&format!("\n    {cause}"));
+        }
+    }
+    if debug {
+        let backtrace = error.backtrace();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            message.push_str(&format!("\n\nStack backtrace:\n{backtrace}"));
+        } else {
+            let captured = std::backtrace::Backtrace::force_capture();
+            message.push_str(&format!("\n\nStack backtrace:\n{captured}"));
         }
     }
     message
@@ -852,3 +916,42 @@ impl std::error::Error for UsageError {}
 
 #[cfg(test)]
 mod cli_tests;
+
+#[cfg(test)]
+mod error_format_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn debug_flag_requested_stops_at_double_dash() {
+        let args = |items: &[&str]| {
+            items
+                .iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(debug_flag_requested(args(&["--debug", "list"])));
+        assert!(debug_flag_requested(args(&["list", "--debug"])));
+        assert!(!debug_flag_requested(args(&["list"])));
+        assert!(!debug_flag_requested(args(&[
+            "exec", "--", "node", "--debug"
+        ])));
+        assert!(!debug_flag_requested(args(&["--", "--debug"])));
+    }
+
+    #[test]
+    fn format_error_hides_stack_trace_by_default_and_shows_under_debug() {
+        let err = anyhow::anyhow!("inner cause").context("outer failure");
+
+        let default_rendered = format_error(&err, false);
+        assert!(default_rendered.contains("Error: outer failure"));
+        assert!(default_rendered.contains("Caused by:\n    inner cause"));
+        assert!(!default_rendered.contains("Stack backtrace:"));
+
+        let debug_rendered = format_error(&err, true);
+        assert!(debug_rendered.contains("Error: outer failure"));
+        assert!(debug_rendered.contains("Caused by:\n    inner cause"));
+        assert!(debug_rendered.contains("Stack backtrace:"));
+    }
+}

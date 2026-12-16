@@ -115,9 +115,9 @@ fn list_from_a_project_subdirectory_names_the_project_root() {
         "{stderr}"
     );
     assert!(stderr.contains(&format!("cd {root}")), "{stderr}");
-    assert!(!stderr.contains("Run phantom init first"), "{stderr}");
+    assert!(!stderr.contains("phantom init"), "{stderr}");
 
-    // Outside any project the error still points at `phantom init`.
+    // Outside any project the error still points at `phantom init` / `phantom init --empty`.
     let outside = common::canonical_tempdir();
     let output = phantom(&outside)
         .env("NO_COLOR", "1")
@@ -126,7 +126,10 @@ fn list_from_a_project_subdirectory_names_the_project_root() {
         .failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(
-        stderr.contains("No .phantom.toml found. Run phantom init first."),
+        stderr.contains("No .phantom.toml found")
+            && stderr.contains("not initialized as a Phantom project")
+            && stderr.contains("phantom init")
+            && stderr.contains("phantom init --empty"),
         "{stderr}"
     );
 }

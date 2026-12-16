@@ -139,16 +139,8 @@ pub fn run(env_path_arg: &str) -> Result<()> {
     let env_path = if Path::new(env_path_arg).exists() {
         std::path::PathBuf::from(env_path_arg)
     } else {
-        env::find_env_file(&cwd, env_path_arg).ok_or_else(|| {
-            anyhow::anyhow!(
-                "No .env file found.\n\
-                 Checked: .env, .env.local, .env.development, .env.development.local\n\
-                 (also searched immediate subdirectories)\n\n\
-                 Create a .env file with your secrets, or specify one:\n\
-                 {}",
-                "phantom init --from .env.local".cyan().bold()
-            )
-        })?
+        env::find_env_file(&cwd, env_path_arg)
+            .ok_or_else(|| env::missing_dotenv_error(env_path_arg))?
     };
     // Transactions require stable, process-independent targets. Keep the
     // original dotenv path absolute instead of staging a relative `.env`

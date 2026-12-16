@@ -14,6 +14,7 @@ pub(crate) fn run() -> anyhow::Result<()> {
         return crate::handshake::print();
     }
     let mut cli = Cli::parse();
+    crate::set_debug_enabled(cli.debug);
     if cli.ashlr_handshake {
         return crate::handshake::print();
     }
@@ -27,8 +28,8 @@ pub(crate) fn run() -> anyhow::Result<()> {
         }
     }
 
-    // Initialize logging — only show tracing output in verbose mode
-    let filter = if cli.verbose {
+    // Initialize logging — only show tracing output in verbose or debug mode
+    let filter = if cli.verbose || cli.debug {
         EnvFilter::new("debug")
     } else {
         // Suppress all tracing output by default — our CLI uses println for user-facing output

@@ -7,7 +7,9 @@ pub(crate) fn requested(args: impl Iterator<Item = OsString>) -> bool {
     args.take_while(|arg| {
         matches!(
             arg.to_str(),
-            Some("--ashlr-handshake" | "--json" | "--verbose" | "-v" | "--quiet" | "-q")
+            Some(
+                "--ashlr-handshake" | "--json" | "--verbose" | "-v" | "--debug" | "--quiet" | "-q"
+            )
         )
     })
     .any(|arg| arg == "--ashlr-handshake")

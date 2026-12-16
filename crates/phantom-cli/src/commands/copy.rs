@@ -247,7 +247,9 @@ fn retrieve_copy_source(
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
     crate::util::retrieve_secret(source_vault, source_project_id, name, || {
-        format!("Secret '{name}' not found in source vault")
+        format!(
+            "Secret '{name}' not found in source vault. Secret names are case-sensitive and must exist in this project's vault first. Run `phantom list` to see available names."
+        )
     })
 }
 

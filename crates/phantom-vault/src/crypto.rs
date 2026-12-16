@@ -262,7 +262,8 @@ fn decrypt_uncached(
         )));
     }
     Err(PhantomError::VaultError(
-        "Decryption failed — wrong passphrase or corrupt data".to_string(),
+        "Decryption failed — wrong passphrase or corrupt vault data. The passphrase did not match the key that encrypted this data. Check `PHANTOM_VAULT_PASSPHRASE` (or run `unset PHANTOM_VAULT_PASSPHRASE` to use the OS keychain), then run `phantom doctor` or retry."
+            .to_string(),
     ))
 }
 
@@ -1025,5 +1026,18 @@ mod tests {
         );
         assert_eq!(writer.buf.len(), 10 + 6 * ZeroizingWriter::MIN_CAPACITY);
         assert!(writer.buf[..10].iter().all(|b| *b == b'a'));
+    }
+
+    #[test]
+    fn decryption_failure_is_actionable_and_preserves_mcp_classification_prefix() {
+        let encrypted = encrypt(b"fixture-plaintext", "passphrase-one").unwrap();
+        let error = decrypt(&encrypted, "passphrase-two")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Decryption failed"), "{error}");
+        assert!(error.contains("passphrase did not match"), "{error}");
+        assert!(error.contains("PHANTOM_VAULT_PASSPHRASE"), "{error}");
+        assert!(error.contains("unset PHANTOM_VAULT_PASSPHRASE"), "{error}");
+        assert!(error.contains("phantom doctor"), "{error}");
     }
 }

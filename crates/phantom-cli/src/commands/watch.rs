@@ -22,19 +22,13 @@ pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
     }
 
     let project_dir = crate::util::project_dir()?;
-    let Some(config) = crate::util::load_config_if_present(&project_dir.join(".phantom.toml"))
-        .context("Failed to load .phantom.toml")?
-    else {
-        anyhow::bail!(
-            "Not initialized. Run {} first.",
-            "phantom init".cyan().bold()
-        );
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     let watched = watched_dotenv_paths(&project_dir, &config)?;
 
     if watched.is_empty() {
         anyhow::bail!(
-            "No managed or conventional dotenv files found to watch.\n  {}",
+            "No managed or conventional dotenv files found to watch in {}. `phantom watch` monitors .env files for newly added unprotected secrets. Create a .env file or run `phantom init` first.\n  {}",
+            project_dir.display(),
             crate::util::docs_url("getting-started")
         );
     }

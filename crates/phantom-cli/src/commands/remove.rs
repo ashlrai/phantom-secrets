@@ -10,9 +10,9 @@ pub fn run(name: &str, dry_run: bool) -> Result<()> {
         .context("Failed to resolve project directory")?;
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)?
-        .context("Project is not initialized. Run `phantom init --empty` first.")?;
+        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?;
     super::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
     if dry_run {
         return dry_run_remove(&project_dir, &config_path, &config, name);
@@ -98,7 +98,7 @@ fn prepare_remove(
     const PREFLIGHT_FAILED: &str =
         "Removal preflight failed; no secret value was read and no state changed";
     crate::util::require_listed_secret(vault, project_id, name, || {
-        format!("Secret '{name}' not found in vault")
+        crate::util::secret_not_found_message(name)
     })
     .context(PREFLIGHT_FAILED)?;
     phantom_vault::ManagedRemovePlan::prepare(project_dir, config_before, vault, name)
@@ -115,7 +115,7 @@ fn ensure_attached_terminals() -> Result<()> {
         || !std::io::stderr().is_terminal()
     {
         anyhow::bail!(
-            "`phantom remove` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No secret value was read and no state changed. Use the approved MCP remove flow when the calling agent cannot be excluded from terminal authority."
+            "`phantom remove` requires attached stdin, stdout, and stderr terminals and cannot run headlessly because secret deletion requires interactive typed confirmation. No secret value was read and no state changed. Run `phantom remove <NAME>` in an interactive terminal (or preview with `phantom remove <NAME> --dry-run`), or use the approved MCP remove flow when the calling agent cannot be excluded from terminal authority."
         );
     }
     Ok(())

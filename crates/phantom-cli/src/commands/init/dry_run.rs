@@ -121,15 +121,8 @@ fn locate_env(cwd: &Path, env_path_arg: &str) -> Result<PathBuf> {
     let env_path = if Path::new(env_path_arg).exists() {
         PathBuf::from(env_path_arg)
     } else {
-        super::env::find_env_file(cwd, env_path_arg).ok_or_else(|| {
-            anyhow::anyhow!(
-                "No .env file found.\n\
-                 Checked: .env, .env.local, .env.development, .env.development.local\n\
-                 (also searched immediate subdirectories)\n\n\
-                 Create a .env file with your secrets, or specify one:\n\
-                 phantom init --from .env.local"
-            )
-        })?
+        super::env::find_env_file(cwd, env_path_arg)
+            .ok_or_else(|| super::env::missing_dotenv_error(env_path_arg))?
     };
     Ok(if env_path.is_absolute() {
         env_path

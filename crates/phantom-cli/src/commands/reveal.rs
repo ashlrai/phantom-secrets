@@ -16,7 +16,7 @@ const CLEAR_READY_ACK: &[u8] = b"phantom-clipboard-clear-ready-v1\n";
 pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     if yes {
         anyhow::bail!(
-            "--yes is no longer supported for secret reveal; plaintext access requires a trusted interactive terminal"
+            "--yes is no longer supported for secret reveal because plaintext access requires interactive typed confirmation in a trusted terminal. Run `phantom reveal {name}` (without `--yes`) in an interactive terminal."
         );
     }
 
@@ -24,7 +24,9 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     let config = crate::util::load_project_config(&project_dir)?;
 
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-        anyhow::bail!("Refusing to reveal a secret without attached stdin and stderr terminals");
+        anyhow::bail!(
+            "Refusing to reveal a secret without attached stdin and stderr terminals. Plaintext reveal requires interactive typed confirmation so scripts and agents cannot dump secrets unattended. Run `phantom reveal {name}` in an interactive terminal, or use `phantom exec -- <command>` to inject it without revealing plaintext."
+        );
     }
 
     eprintln!(
@@ -94,7 +96,7 @@ fn retrieve_revealed(
     name: &str,
 ) -> Result<Zeroizing<String>> {
     crate::util::retrieve_secret(vault, project_id, name, || {
-        format!("Secret '{name}' not found in vault")
+        crate::util::secret_not_found_message(name)
     })
 }
 
@@ -102,7 +104,9 @@ fn require_clipboard_copy(copied: bool) -> Result<()> {
     if copied {
         Ok(())
     } else {
-        anyhow::bail!("Clipboard access failed; refusing to fall back to plaintext stdout")
+        anyhow::bail!(
+            "Clipboard access failed; refusing to fall back to plaintext stdout. The system clipboard is unavailable in this environment (such as SSH or a headless session). Run `phantom reveal <NAME>` without `--clipboard` in a trusted terminal to print it, or use `phantom exec -- <command>` instead."
+        )
     }
 }
 
@@ -388,8 +392,11 @@ mod tests {
 
     #[test]
     fn clipboard_failure_never_falls_back_to_stdout() {
-        let error = require_clipboard_copy(false).unwrap_err();
-        assert!(error.to_string().contains("refusing to fall back"));
+        let error = require_clipboard_copy(false).unwrap_err().to_string();
+        assert!(error.contains("refusing to fall back"), "{error}");
+        assert!(error.contains("clipboard is unavailable"), "{error}");
+        assert!(error.contains("phantom reveal <NAME>"), "{error}");
+        assert!(error.contains("phantom exec -- <command>"), "{error}");
     }
 
     #[test]
