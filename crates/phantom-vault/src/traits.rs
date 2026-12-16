@@ -252,3 +252,260 @@ pub(crate) fn ensure_secret_injectable(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata::{now_secs, VaultMode};
+    use phantom_core::error::PhantomError;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    /// Minimal backend that only implements the required methods, so every
+    /// assertion below exercises the trait's *default* behaviour.
+    #[derive(Default)]
+    struct Bare(Mutex<BTreeMap<String, String>>);
+
+    impl VaultBackend for Bare {
+        fn store(&self, name: &str, value: &str) -> Result<()> {
+            self.0.lock().unwrap().insert(name.into(), value.into());
+            Ok(())
+        }
+        fn retrieve(&self, name: &str) -> Result<Zeroizing<String>> {
+            self.0
+                .lock()
+                .unwrap()
+                .get(name)
+                .map(|v| Zeroizing::new(v.clone()))
+                .ok_or_else(|| PhantomError::SecretNotFound(name.to_string()))
+        }
+        fn delete(&self, name: &str) -> Result<()> {
+            self.0.lock().unwrap().remove(name);
+            Ok(())
+        }
+        fn list(&self) -> Result<Vec<String>> {
+            Ok(self.0.lock().unwrap().keys().cloned().collect())
+        }
+        fn backend_name(&self) -> &str {
+            "bare"
+        }
+    }
+
+    /// `Bare` plus working metadata with a real compare-and-swap.
+    #[derive(Default)]
+    struct WithMeta {
+        inner: Bare,
+        meta: Mutex<BTreeMap<String, SecretMetadata>>,
+        /// When set, the CAS reports a concurrent modification.
+        lose_race: bool,
+    }
+
+    impl VaultBackend for WithMeta {
+        fn store(&self, n: &str, v: &str) -> Result<()> {
+            self.inner.store(n, v)
+        }
+        fn retrieve(&self, n: &str) -> Result<Zeroizing<String>> {
+            self.inner.retrieve(n)
+        }
+        fn delete(&self, n: &str) -> Result<()> {
+            self.inner.delete(n)
+        }
+        fn list(&self) -> Result<Vec<String>> {
+            self.inner.list()
+        }
+        fn backend_name(&self) -> &str {
+            "with-meta"
+        }
+        fn get_metadata(&self, n: &str) -> Result<Option<SecretMetadata>> {
+            Ok(self.meta.lock().unwrap().get(n).cloned())
+        }
+        fn set_metadata(&self, n: &str, m: SecretMetadata) -> Result<()> {
+            self.meta.lock().unwrap().insert(n.into(), m);
+            Ok(())
+        }
+        fn compare_and_swap_metadata_batch(&self, changes: &[MetadataCas]) -> Result<bool> {
+            if self.lose_race {
+                return Ok(false);
+            }
+            let mut meta = self.meta.lock().unwrap();
+            for c in changes {
+                match &c.replacement {
+                    Some(m) => meta.insert(c.name.clone(), m.clone()),
+                    None => meta.remove(&c.name),
+                };
+            }
+            Ok(true)
+        }
+    }
+
+    fn err_text<T>(r: Result<T>) -> String {
+        match r {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn unsupported_write_paths_fail_closed_instead_of_pretending_success() {
+        let v = Bare::default();
+        v.store("A", "1").unwrap();
+        assert!(err_text(v.set_metadata("A", SecretMetadata::new_now())).contains("metadata"));
+        assert!(
+            err_text(v.compare_and_swap("A", Some("1"), Some("2"))).contains("compare-and-swap")
+        );
+        assert!(err_text(v.compare_and_swap_metadata("A", None, None)).contains("compare-and-swap"));
+        assert!(
+            err_text(v.set_validation_metadata("A", ValidationMetadata::default()))
+                .contains("validation metadata")
+        );
+        assert!(
+            err_text(v.compare_and_swap_validation_metadata("A", None, None))
+                .contains("compare-and-swap")
+        );
+        // The value is untouched by every refused operation.
+        assert_eq!(v.retrieve("A").unwrap().as_str(), "1");
+    }
+
+    #[test]
+    fn read_defaults_report_no_metadata_and_never_checked() {
+        let v = Bare::default();
+        v.store("A", "1").unwrap();
+        assert!(v.get_metadata("A").unwrap().is_none());
+        assert!(v.get_validation_metadata("A").unwrap().never_checked());
+        // "Exact" before-image distinguishes absent from a default record.
+        assert!(v.get_validation_metadata_exact("A").unwrap().is_none());
+        assert_eq!(
+            v.list_with_metadata().unwrap(),
+            vec![("A".to_string(), None)]
+        );
+    }
+
+    #[test]
+    fn exists_follows_list() {
+        let v = Bare::default();
+        v.store("A", "1").unwrap();
+        assert!(v.exists("A").unwrap());
+        assert!(!v.exists("B").unwrap());
+    }
+
+    #[test]
+    fn injection_refuses_read_only_secrets_but_allows_everything_else() {
+        let v = WithMeta::default();
+        v.store("OPEN", "o").unwrap();
+        v.store("LOCKED", "l").unwrap();
+        v.set_metadata(
+            "LOCKED",
+            SecretMetadata {
+                vault_mode: VaultMode::ReadOnly,
+                ..SecretMetadata::new_now()
+            },
+        )
+        .unwrap();
+        // No metadata at all and read-write metadata both inject.
+        assert_eq!(v.retrieve_for_injection("OPEN").unwrap().as_str(), "o");
+        v.set_metadata("OPEN", SecretMetadata::new_now()).unwrap();
+        assert_eq!(v.retrieve_for_injection("OPEN").unwrap().as_str(), "o");
+        let msg = err_text(v.retrieve_for_injection("LOCKED"));
+        assert!(msg.contains("read-only") && msg.contains("LOCKED"), "{msg}");
+    }
+
+    #[test]
+    fn store_with_expiry_attaches_a_ttl_policy() {
+        let v = WithMeta::default();
+        v.store_with_expiry("A", "1", 10).unwrap();
+        let m = v.get_metadata("A").unwrap().unwrap();
+        assert_eq!(m.rotation_policy.unwrap().days_ttl, 10);
+        let left = m.expires_at.unwrap() - now_secs();
+        assert!((10 * 86_400 - 5..=10 * 86_400).contains(&left));
+    }
+
+    #[test]
+    fn rotation_policy_sets_a_local_deadline_without_claiming_a_rotation() {
+        let v = WithMeta::default();
+        v.store("A", "1").unwrap();
+        v.set_rotation_policy("A", 7).unwrap();
+        let m = v.get_metadata("A").unwrap().unwrap();
+        assert!(m.rotated_at.is_none(), "policy is not evidence of rotation");
+        assert!(!m.rotation_policy.unwrap().auto_rotate);
+        assert!(m.expires_at.unwrap() > now_secs() + 6 * 86_400);
+    }
+
+    #[test]
+    fn lost_race_is_an_error_not_a_silent_success() {
+        let v = WithMeta {
+            lose_race: true,
+            ..Default::default()
+        };
+        v.store("A", "1").unwrap();
+        assert!(err_text(v.set_rotation_policy("A", 7)).contains("concurrently"));
+        assert!(err_text(v.record_provider_rotation("A", None)).contains("concurrently"));
+    }
+
+    #[test]
+    fn provider_rotation_expiry_resolution_order() {
+        let v = WithMeta::default();
+        for n in ["OVERRIDE", "POLICY", "LEGACY", "PLAIN"] {
+            v.store(n, "x").unwrap();
+        }
+        // 1. explicit override wins, even over a policy.
+        v.set_rotation_policy("OVERRIDE", 90).unwrap();
+        let exp = now_secs() + 3600;
+        assert_eq!(
+            v.record_provider_rotation("OVERRIDE", Some(exp)).unwrap(),
+            Some(exp)
+        );
+        // 2. an existing policy recomputes from its own TTL.
+        v.set_rotation_policy("POLICY", 5).unwrap();
+        let got = v.record_provider_rotation("POLICY", None).unwrap().unwrap();
+        assert!(got >= now_secs() + 5 * 86_400 - 5 && got <= now_secs() + 5 * 86_400 + 5);
+        // 3. a bare expiry without a policy converges to the 30-day default.
+        v.set_metadata(
+            "LEGACY",
+            SecretMetadata {
+                expires_at: Some(1),
+                ..SecretMetadata::new_now()
+            },
+        )
+        .unwrap();
+        let got = v.record_provider_rotation("LEGACY", None).unwrap().unwrap();
+        assert!(got > now_secs() + 29 * 86_400 && got <= now_secs() + 30 * 86_400);
+        // 4. nothing to go on: no expiry invented.
+        assert_eq!(v.record_provider_rotation("PLAIN", None).unwrap(), None);
+        assert!(v
+            .get_metadata("PLAIN")
+            .unwrap()
+            .unwrap()
+            .rotated_at
+            .is_some());
+    }
+
+    #[test]
+    fn rotation_makes_a_read_only_secret_injectable_again() {
+        let v = WithMeta::default();
+        v.store("A", "1").unwrap();
+        v.set_metadata(
+            "A",
+            SecretMetadata {
+                vault_mode: VaultMode::ReadOnly,
+                expires_at: Some(1),
+                ..SecretMetadata::new_now()
+            },
+        )
+        .unwrap();
+        assert!(v.retrieve_for_injection("A").is_err());
+        v.record_provider_rotation("A", None).unwrap();
+        assert_eq!(v.retrieve_for_injection("A").unwrap().as_str(), "1");
+    }
+
+    #[test]
+    fn list_with_metadata_pairs_each_name_with_its_record() {
+        let v = WithMeta::default();
+        v.store("A", "1").unwrap();
+        v.store("B", "2").unwrap();
+        v.set_metadata("B", SecretMetadata::new_now()).unwrap();
+        let got = v.list_with_metadata().unwrap();
+        assert_eq!(got.len(), 2);
+        assert!(got[0].0 == "A" && got[0].1.is_none());
+        assert!(got[1].0 == "B" && got[1].1.is_some());
+    }
+}
