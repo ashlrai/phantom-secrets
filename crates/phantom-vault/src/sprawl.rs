@@ -35,15 +35,22 @@ pub struct ItemMeta {
 impl ItemMeta {
     /// The project namespace this item belongs to, if it is a project item.
     pub fn project_id(&self) -> Option<&str> {
-        let from_service = self.service.strip_prefix("phantom-secrets:");
-        let raw = match from_service {
-            Some(rest) => rest,
-            None if self.service == SERVICE_PREFIX => {
-                self.account.strip_prefix("phantom-secrets:")?
+        if self.account.is_empty() {
+            return None;
+        }
+        let id = if self.service == SERVICE_PREFIX {
+            let account = self.account.strip_prefix("phantom-secrets:")?;
+            let (id, suffix) = account.split_once(':')?;
+            if suffix != "__index__" {
+                return None;
             }
-            None => return None,
+            id
+        } else {
+            self.service
+                .strip_prefix("phantom-secrets:")?
+                .split(':')
+                .next()?
         };
-        let id = raw.split(':').next()?;
         (!id.is_empty()).then_some(id)
     }
 
@@ -112,6 +119,8 @@ pub enum Verdict {
     Live(PathBuf),
     /// The namespace maps to a checkout that no longer exists: provably orphaned.
     Orphan(PathBuf),
+    /// A known checkout could not be inspected. Its items must be retained.
+    Unverified(PathBuf),
     /// No known checkout hashes to this namespace. Not provably orphaned.
     Unmapped,
 }
@@ -151,24 +160,26 @@ impl Report {
     }
 }
 
-/// Every namespace id a checkout path can have produced, current and legacy.
-fn ids_for_path(path: &Path) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
-    ids.insert(PhantomConfig::project_id_from_path(path));
-    ids.insert(PhantomConfig::legacy_project_id_from_path(path));
-    if let Ok(canonical) = std::fs::canonicalize(path) {
-        ids.insert(PhantomConfig::legacy_project_id_from_path(&canonical));
-    }
-    ids
-}
-
-/// namespace id -> checkout path, for every given path.
+/// Associate each namespace with the path that was hashed to create it.
 pub fn known_namespaces<'a>(paths: impl IntoIterator<Item = &'a Path>) -> HashMap<String, PathBuf> {
     let mut known = HashMap::new();
     for path in paths {
-        for id in ids_for_path(path) {
-            known.entry(id).or_insert_with(|| path.to_path_buf());
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let owner = phantom_core::checkout_identity::checkout_identity_root(&canonical);
+        for legacy in [path, canonical.as_path()] {
+            known.insert(
+                PhantomConfig::legacy_project_id_from_path(legacy),
+                legacy.to_path_buf(),
+            );
         }
+        if owner != canonical {
+            // Older releases hashed the linked worktree itself.
+            known.insert(
+                PhantomConfig::project_id_from_checkout_root(&canonical),
+                canonical,
+            );
+        }
+        known.insert(PhantomConfig::project_id_from_checkout_root(&owner), owner);
     }
     known
 }
@@ -230,8 +241,11 @@ pub fn classify(items: Vec<ItemMeta>, known: &HashMap<String, PathBuf>) -> Repor
             }
         }
         let verdict = match known.get(&id) {
-            Some(path) if path.exists() => Verdict::Live(path.clone()),
-            Some(path) => Verdict::Orphan(path.clone()),
+            Some(path) => match path.try_exists() {
+                Ok(true) => Verdict::Live(path.clone()),
+                Ok(false) => Verdict::Orphan(path.clone()),
+                Err(_) => Verdict::Unverified(path.clone()),
+            },
             None => Verdict::Unmapped,
         };
         report.projects.push(ProjectReport {
@@ -253,7 +267,7 @@ pub fn deletable(report: &Report, include_unmapped: bool) -> Vec<&ItemMeta> {
         .filter(|p| match p.verdict {
             Verdict::Orphan(_) => true,
             Verdict::Unmapped => include_unmapped,
-            Verdict::Live(_) => false,
+            Verdict::Live(_) | Verdict::Unverified(_) => false,
         })
         .flat_map(|p| p.items.iter())
         .collect()
@@ -273,12 +287,20 @@ pub fn list_items() -> Result<Vec<ItemMeta>, String> {
             .stderr(std::process::Stdio::null())
             .output()
             .map_err(|e| format!("could not run security dump-keychain: {e}"))?;
-        Ok(parse_dump(&String::from_utf8_lossy(&output.stdout)))
+        inventory_result(output)
     }
     #[cfg(not(target_os = "macos"))]
     {
         Err("keychain inventory is available only on macOS".to_string())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn inventory_result(output: std::process::Output) -> Result<Vec<ItemMeta>, String> {
+    if !output.status.success() {
+        return Err("Keychain inventory failed. Check access to the login keychain.".into());
+    }
+    Ok(parse_dump(&String::from_utf8_lossy(&output.stdout)))
 }
 
 /// Delete one item by service and account. No value access, no prompt.
@@ -361,7 +383,7 @@ attributes:
     fn live_orphan_and_unmapped_are_kept_apart() {
         let live = tempfile::TempDir::new().unwrap();
         let gone = live.path().join("reaped-worktree");
-        let mut known = known_namespaces([live.path(), gone.as_path()]);
+        let known = known_namespaces([live.path(), gone.as_path()]);
         let items = vec![
             ItemMeta {
                 service: format!(
@@ -397,7 +419,6 @@ attributes:
         assert_eq!(report.foreign_items, 1);
         assert_eq!(deletable(&report, false).len(), 1);
         assert_eq!(deletable(&report, true).len(), 2);
-        known.clear();
     }
 
     #[test]
@@ -473,6 +494,7 @@ attributes:
         assert_eq!(items.len(), 1, "block without a service is skipped");
         assert_eq!(items[0].service, "phantom-secrets:abc");
         assert_eq!(items[0].account, "");
+        assert_eq!(items[0].project_id(), None);
         assert_eq!(items[0].created, None, "short date is dropped, not guessed");
         assert!(parse_dump("").is_empty());
     }
@@ -488,6 +510,77 @@ attributes:
         );
         assert!(deletable(&report, false).is_empty());
         assert!(deletable(&report, true).is_empty());
+    }
+
+    #[test]
+    fn shared_namespace_survives_retirement_of_a_linked_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        let linked = tmp.path().join("linked");
+        let admin = main.join(".git/worktrees/linked");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir(&linked).unwrap();
+        let historical_id = PhantomConfig::project_id_from_path(&linked);
+        std::fs::write(linked.join(".git"), format!("gitdir: {}", admin.display())).unwrap();
+        std::fs::write(admin.join("gitdir"), linked.join(".git").to_str().unwrap()).unwrap();
+
+        let known = known_namespaces([linked.as_path()]);
+        let id = PhantomConfig::project_id_from_path(&main);
+        let items = vec![
+            item(&format!("phantom-secrets:{id}"), "K"),
+            item(&format!("phantom-secrets:{historical_id}"), "K"),
+        ];
+        assert_eq!(
+            classify(items.clone(), &known).count(Report::is_live),
+            (2, 2)
+        );
+        std::fs::remove_dir_all(&linked).unwrap();
+        let report = classify(items, &known);
+        assert_eq!(report.count(Report::is_live), (1, 1));
+        let candidates = deletable(&report, true);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].project_id(), Some(historical_id.as_str()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkout_lookup_errors_keep_items_even_with_include_unmapped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("loop");
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        let known = known_namespaces([path.as_path()]);
+        let id = PhantomConfig::legacy_project_id_from_path(&path);
+        let report = classify(vec![item(&format!("phantom-secrets:{id}"), "K")], &known);
+        assert_eq!(report.projects[0].verdict, Verdict::Unverified(path));
+        assert_eq!(report.count(Report::is_orphan), (0, 0));
+        assert!(deletable(&report, true).is_empty());
+    }
+
+    #[test]
+    fn bare_service_only_owns_exact_project_index_accounts() {
+        let items = [
+            "phantom-secrets:abc",
+            "phantom-secrets:abc:K",
+            "phantom-secrets:abc:K:__index__",
+        ]
+        .map(|account| item(SERVICE_PREFIX, account));
+        let report = classify(items.to_vec(), &HashMap::new());
+        assert_eq!(report.foreign_items, 3);
+        assert!(deletable(&report, true).is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_inventory_discards_partial_output() {
+        use std::os::unix::process::ExitStatusExt;
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout: DUMP.as_bytes().to_vec(),
+            stderr: b"fixture diagnostic".to_vec(),
+        };
+        let err = inventory_result(output).unwrap_err();
+        assert!(err.contains("inventory failed"));
+        assert!(!err.contains("fixture diagnostic"));
     }
 
     #[test]
