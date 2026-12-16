@@ -49,13 +49,11 @@ impl std::fmt::Display for PhantomToken {
     }
 }
 
-/// Bidirectional mapping between secret names and their phantom tokens.
+/// Mapping from secret names to their phantom tokens.
 #[derive(Debug, Default)]
 pub struct TokenMap {
     /// secret_name -> phantom_token
     name_to_token: HashMap<String, PhantomToken>,
-    /// phantom_token_string -> secret_name
-    token_to_name: HashMap<String, String>,
 }
 
 impl TokenMap {
@@ -66,22 +64,13 @@ impl TokenMap {
     /// Insert a mapping. Generates a new phantom token for the given secret name.
     pub fn insert(&mut self, name: String) -> PhantomToken {
         let token = PhantomToken::generate();
-        self.token_to_name
-            .insert(token.as_str().to_string(), name.clone());
         self.name_to_token.insert(name, token.clone());
         token
     }
 
     /// Insert a mapping with an existing phantom token.
     pub fn insert_with_token(&mut self, name: String, token: PhantomToken) {
-        self.token_to_name
-            .insert(token.as_str().to_string(), name.clone());
         self.name_to_token.insert(name, token);
-    }
-
-    /// Look up the secret name for a phantom token.
-    pub fn resolve_token(&self, token_str: &str) -> Option<&str> {
-        self.token_to_name.get(token_str).map(|s| s.as_str())
     }
 
     /// Get the phantom token for a secret name.
@@ -106,12 +95,7 @@ impl TokenMap {
 
     /// Remove a mapping by secret name.
     pub fn remove(&mut self, name: &str) -> Option<PhantomToken> {
-        if let Some(token) = self.name_to_token.remove(name) {
-            self.token_to_name.remove(token.as_str());
-            Some(token)
-        } else {
-            None
-        }
+        self.name_to_token.remove(name)
     }
 }
 
@@ -148,11 +132,10 @@ mod tests {
     }
 
     #[test]
-    fn test_token_map_insert_and_resolve() {
+    fn test_token_map_insert_and_lookup() {
         let mut map = TokenMap::new();
         let token = map.insert("OPENAI_API_KEY".to_string());
 
-        assert_eq!(map.resolve_token(token.as_str()), Some("OPENAI_API_KEY"));
         assert_eq!(map.get_token("OPENAI_API_KEY"), Some(&token));
         assert_eq!(map.len(), 1);
     }
@@ -164,7 +147,7 @@ mod tests {
         let removed = map.remove("KEY");
         assert_eq!(removed.as_ref(), Some(&token));
         assert!(map.is_empty());
-        assert!(map.resolve_token(token.as_str()).is_none());
+        assert!(map.get_token("KEY").is_none());
     }
 
     #[test]

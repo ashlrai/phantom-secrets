@@ -276,15 +276,6 @@ impl RateLimiter {
             .expect("rate limiter lock poisoned")
             .record(secret_key)
     }
-
-    /// Return the current config.
-    pub fn config(&self) -> RateLimitConfig {
-        self.inner
-            .lock()
-            .expect("rate limiter lock poisoned")
-            .config
-            .clone()
-    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

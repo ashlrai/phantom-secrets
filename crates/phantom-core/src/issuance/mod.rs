@@ -12,7 +12,7 @@
 //!   **never** logged, printed, returned to the model, emitted in `--json`, or
 //!   carried in an MCP response. It travels vendor → core → CLI → vault only.
 //! - [`IssuanceOutcome`] / [`IssuedMaterial`] carry a **redacting `Debug`**
-//!   (values render as `[redacted]`), mirroring `AutoSyncOutcome`.
+//!   (values render as `[redacted]`), mirroring `BatchItemOutcome`.
 //! - Vendor error bodies only ever surface through
 //!   [`crate::rotation_provider::summarize_error_body`] (type/code/status only).
 //! - Endpoint injection and protocol execution are available only to this
@@ -39,7 +39,7 @@ pub use loopback::{CapturedCode, LoopbackBinding, LoopbackListener, StdLoopbackL
 pub use pkce::LoopbackPkceEngine;
 pub use sentry::{
     mint_install_jwt, SentryInstallFlow, SENTRY_APP_JWT_SEED_NAME, SENTRY_CLIENT_ID_NAME,
-    SENTRY_ORG_TOKEN_NAME, SENTRY_ORG_TOKEN_TTL_SECS,
+    SENTRY_ORG_TOKEN_NAME,
 };
 pub use stripe::{StripeAppOAuthFlow, StripeRestrictedKeyFlow, STRIPE_REFRESH_TOKEN_NAME};
 pub use supabase::{SupabaseManagementProvider, SupabaseOAuthFlow, SUPABASE_REFRESH_TOKEN_NAME};

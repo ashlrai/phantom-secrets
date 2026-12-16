@@ -182,8 +182,3 @@ export function validatePhantomDoSchema(schema) {
   }
   return { actions: seenActions.size };
 }
-
-export const expectedSelectorPatterns = Object.freeze({
-  PackageName: PACKAGE_PATTERN,
-  TestFilter: FILTER_PATTERN,
-});

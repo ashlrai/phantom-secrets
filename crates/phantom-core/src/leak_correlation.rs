@@ -506,13 +506,6 @@ pub struct AuditLeakScan {
     audit_log_present: bool,
 }
 
-impl AuditLeakScan {
-    /// Whether the audit log existed when it was scanned.
-    pub fn audit_log_present(&self) -> bool {
-        self.audit_log_present
-    }
-}
-
 /// Everything a read-only incident query reports, from one audit-log parse.
 #[derive(Debug, Default)]
 pub struct IncidentView {
@@ -1380,29 +1373,6 @@ impl LeakIncidentAlerter {
         }
 
         Ok(new_alerts)
-    }
-
-    /// Load all alerts persisted in `~/.phantom/leak-alerts.jsonl`.
-    pub fn load_all_alerts(&self) -> std::io::Result<Vec<LeakAlert>> {
-        let Some(bytes) = crate::fs::read_regular_file(&self.alerts_path)? else {
-            return Ok(vec![]);
-        };
-        let reader = std::io::BufReader::new(bytes.as_slice());
-        let mut alerts = Vec::new();
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(alert) = serde_json::from_str::<LeakAlert>(trimmed) {
-                alerts.push(alert);
-            }
-        }
-        Ok(alerts)
     }
 
     /// The newest `last` alerts (by `alerted_at`, then file order) in
@@ -2308,30 +2278,6 @@ mod tests {
         assert!(content.contains("webhook"));
     }
 
-    // Test 8: load_all_alerts returns persisted alerts
-    #[test]
-    fn alerter_load_all_alerts_round_trip() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempdir().unwrap();
-        let spy = SpyDispatch::default();
-        let config = AlertingConfig {
-            enabled: true,
-            min_confidence: 0.5,
-            backends: vec![AlertBackendConfig::Slack {
-                url: "https://hooks.slack.com/test".to_string(),
-            }],
-        };
-        let alerter = make_alerter_with_spy(tmp.path(), config, spy);
-        let inc1 = make_incident("KEY_A", 0.95, 4);
-        let inc2 = make_incident("KEY_B", 0.65, 2);
-        alerter.process_incidents(&[inc1, inc2]).unwrap();
-        let all = alerter.load_all_alerts().unwrap();
-        assert_eq!(all.len(), 2);
-        let names: Vec<&str> = all.iter().map(|a| a.secret_name.as_str()).collect();
-        assert!(names.contains(&"KEY_A"));
-        assert!(names.contains(&"KEY_B"));
-    }
-
     // Test 9: scan_recent_alerts returns last N in chronological order
     #[test]
     fn alerter_scan_recent_alerts_limit() {
@@ -2552,7 +2498,7 @@ mod tests {
         );
 
         // Verify alert persisted
-        let all_alerts = alerter.load_all_alerts().unwrap();
+        let all_alerts = alerter.scan_recent_alerts(10).unwrap().alerts;
         assert_eq!(all_alerts.len(), 1);
         assert_eq!(all_alerts[0].secret_name, "INTEGRATION_KEY");
         assert!((all_alerts[0].confidence - 0.95).abs() < 1e-9);
@@ -2634,17 +2580,6 @@ mod tests {
     fn chrono_like_iso_format() {
         let s = chrono_like_iso(1_705_314_645); // 2024-01-15T10:30:45Z
         assert_eq!(s, "2024-01-15T10:30:45Z");
-    }
-
-    // Test 19: load_all_alerts on missing file returns empty
-    #[test]
-    fn load_all_alerts_missing_file_returns_empty() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempdir().unwrap();
-        let config = AlertingConfig::default();
-        let alerter = make_alerter_with_spy(tmp.path(), config, SpyDispatch::default());
-        let alerts = alerter.load_all_alerts().unwrap();
-        assert!(alerts.is_empty());
     }
 
     // Test 20: backends_notified reflects which backends succeeded

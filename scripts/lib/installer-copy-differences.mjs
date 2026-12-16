@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 
 export const repositoryCopy = "scripts/install.sh";
 export const webCopy = "apps/web/public/install.sh";
-export const installerCopies = [repositoryCopy, webCopy];
 
 // The source installer targets the candidate while the public copy remains
 // bound to the independently verified release.

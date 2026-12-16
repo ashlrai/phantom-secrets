@@ -468,25 +468,6 @@ impl AuditExporter {
         Ok(path)
     }
 
-    /// List all saved reports under `~/.phantom/reports/`.
-    pub fn list_reports(&self) -> std::io::Result<Vec<PathBuf>> {
-        if !self.reports_dir.exists() {
-            return Ok(vec![]);
-        }
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(&self.reports_dir)?
-            .filter_map(|entry| entry.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().is_some_and(|ext| ext == "json")
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("report-"))
-            })
-            .collect();
-        paths.sort();
-        Ok(paths)
-    }
-
     // ── Private helpers ───────────────────────────────────────────────────────
 
     /// Attempt to decrypt `encrypted_context` for a log line and extract hostname.
@@ -784,30 +765,12 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Parse `YYYY-MM-DD` into a Unix timestamp at midnight UTC.
-/// Returns 0 on parse failure or empty string.
-pub fn parse_date_to_ts(s: &str) -> u64 {
-    if s.is_empty() {
-        return 0;
-    }
-    parse_date_inner(s).unwrap_or(0)
-}
-
-/// Parse `YYYY-MM-DD` into a Unix timestamp at 23:59:59 UTC (end of day).
-/// Returns 0 on parse failure or empty string.
-pub fn parse_date_to_ts_end(s: &str) -> u64 {
-    if s.is_empty() {
-        return 0;
-    }
-    parse_date_inner(s).map(|ts| ts + 86399).unwrap_or(0)
-}
-
 /// Parse an optional `from`/`to` pair of `YYYY-MM-DD` dates into
 /// `(from_ts, to_ts)` bounds, where an empty string means unbounded (0).
 ///
-/// Unlike [`parse_date_to_ts`], a malformed date or a `from` after `to` is an
-/// error: silently treating "2026-13-45" as "no bound" turns a scoped audit
-/// export or compliance report into a whole-history one.
+/// A malformed date or a `from` after `to` is an error: silently treating
+/// `"2026-13-45"` as "no bound" would turn a scoped audit export or compliance
+/// report into a whole-history one.
 pub fn parse_date_range(from: &str, to: &str) -> Result<(u64, u64), String> {
     let bound = |label: &str, s: &str| -> Result<Option<u64>, String> {
         if s.is_empty() {
@@ -1194,47 +1157,18 @@ mod tests {
         );
     }
 
-    // ── Test 10: parse_date_to_ts round-trip ──────────────────────────────────
-
-    #[test]
-    fn parse_date_to_ts_known_value() {
-        // 2023-11-14 midnight UTC = 1699920000
-        let ts = parse_date_to_ts("2023-11-14");
-        // 1700000000 is 2023-11-14T22:13:20Z, so midnight = 1699920000
-        assert_eq!(ts, 1_699_920_000, "2023-11-14 midnight UTC");
-    }
-
-    #[test]
-    fn parse_date_to_ts_end_is_end_of_day() {
-        let ts_start = parse_date_to_ts("2023-11-14");
-        let ts_end = parse_date_to_ts_end("2023-11-14");
-        assert_eq!(
-            ts_end - ts_start,
-            86399,
-            "end-of-day should be 86399s after start"
-        );
-    }
-
-    #[test]
-    fn parse_date_empty_returns_zero() {
-        assert_eq!(parse_date_to_ts(""), 0);
-        assert_eq!(parse_date_to_ts_end(""), 0);
-    }
+    // ── Test 10: parse_date_range ─────────────────────────────────────────────
 
     #[test]
     fn parse_date_range_rejects_malformed_and_inverted_bounds() {
         assert_eq!(parse_date_range("", ""), Ok((0, 0)));
+        // 2023-11-14 midnight UTC = 1699920000; end of day = +86399
         assert_eq!(
             parse_date_range("2023-11-14", "2023-11-14"),
-            Ok((
-                parse_date_to_ts("2023-11-14"),
-                parse_date_to_ts_end("2023-11-14")
-            ))
+            Ok((1_699_920_000, 1_699_920_000 + 86_399))
         );
-        assert_eq!(
-            parse_date_range("2024-02-29", ""),
-            Ok((parse_date_to_ts("2024-02-29"), 0))
-        );
+        // 2024-02-29 (leap day) midnight UTC = 1709164800
+        assert_eq!(parse_date_range("2024-02-29", ""), Ok((1_709_164_800, 0)));
         for bad in [
             "notadate",
             "2026-13-01",
@@ -1271,10 +1205,7 @@ mod tests {
 
         assert!(path.exists(), "report file should exist");
         assert!(path.extension().is_some_and(|e| e == "json"));
-
-        let listed = ex.list_reports().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0], path);
+        assert_eq!(path.parent(), Some(ex.reports_dir.as_path()));
     }
 
     #[test]

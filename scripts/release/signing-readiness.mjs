@@ -290,8 +290,3 @@ export function validateSigningReceipt(receipt, { policy, inputs }) {
 
   return { release_tag: receipt.release_tag, source_sha: receipt.source_sha, signed_target_count: 4, signed_binary_count: 8 };
 }
-
-export const signingReadinessContract = Object.freeze({
-  signedTargets: Object.freeze([...SIGNED_TARGETS]),
-  binaries: Object.freeze([...BINARIES]),
-});
