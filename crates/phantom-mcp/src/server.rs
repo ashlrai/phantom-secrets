@@ -6696,8 +6696,8 @@ fn realtime_incident_summaries(
                 "secret_name":    inc.secret_name,
                 "location_label": inc.location_label,
                 "confidence":     inc.confidence,
-                "first_seen":     iso8601(inc.first_seen_ts),
-                "last_seen":      iso8601(inc.last_seen_ts),
+                "first_seen":     phantom_core::analytics::unix_to_iso8601(inc.first_seen_ts),
+                "last_seen":      phantom_core::analytics::unix_to_iso8601(inc.last_seen_ts),
                 "event_count":    inc.event_count,
                 "remediation":    inc.remediation,
             })
@@ -7486,27 +7486,6 @@ fn remap_phantom_tokens_locked_with(
             env_path.display()
         ))),
     }
-}
-
-/// Convert a Unix timestamp to a minimal ISO-8601 string (UTC, no external deps).
-fn iso8601(secs: u64) -> String {
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-
-    let z = days as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, hh, mm, ss)
 }
 
 /// The identity clients display and log for this server. rmcp's default is

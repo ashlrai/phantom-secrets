@@ -703,9 +703,9 @@ fn calendar_conversion_handles_epoch_leap_days_and_year_ends() {
     assert_eq!(format_unix_ts(0), "1970-01-01 00:00:00");
     assert_eq!(format_unix_ts(86_399), "1970-01-01 23:59:59");
     // 2000-02-29 (divisible by 400) and 2100-03-01 (2100 is not a leap year).
-    assert_eq!(days_to_ymd(11_016), (2000, 2, 29));
-    assert_eq!(days_to_ymd(11_017), (2000, 3, 1));
-    assert_eq!(days_to_ymd(47_541), (2100, 3, 1));
+    assert_eq!(format_unix_ts(11_016 * 86_400), "2000-02-29 00:00:00");
+    assert_eq!(format_unix_ts(11_017 * 86_400), "2000-03-01 00:00:00");
+    assert_eq!(format_unix_ts(47_541 * 86_400), "2100-03-01 00:00:00");
     assert_eq!(format_unix_ts(1_709_164_800), "2024-02-29 00:00:00");
     assert_eq!(format_unix_ts(1_735_689_599), "2024-12-31 23:59:59");
     assert_eq!(format_unix_ts(1_735_689_600), "2025-01-01 00:00:00");
