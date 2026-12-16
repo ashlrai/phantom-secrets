@@ -97,9 +97,9 @@ fn prepare_environment_use(
     let config_path = project_dir.join(".phantom.toml");
     let config_before =
         read_project_regular(&project_anchor, Path::new(".phantom.toml"), ".phantom.toml")?
-            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run phantom init first."))?;
+            .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, config_before.bytes())
-        .context("Failed to load the exact .phantom.toml snapshot")?;
+        .context(crate::util::LOAD_CONFIG_FIX)?;
     let env_before = read_project_regular(
         &project_anchor,
         Path::new(".phantom/env"),
@@ -301,16 +301,7 @@ fn cleanup_created_directory(preparation: ProjectDirectoryPreparation) -> Result
 #[cfg(test)]
 pub fn run_list() -> Result<()> {
     let project_dir = crate::util::project_dir()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     let (all_keys, note) = environment_keys(config.local_project_id())?;
 
     let current = effective_env(&project_dir, None)?;
@@ -378,16 +369,7 @@ pub fn run_new(name: &str) -> Result<()> {
     validate_env_name(name).map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let project_dir = crate::util::project_dir()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
 
     // Check if env already has any keys in vault
     let (all_keys, note) = environment_keys(config.local_project_id())?;
@@ -461,9 +443,9 @@ fn prepare_environment_copy_review(
     let config_path = project_dir.join(".phantom.toml");
     let config_before =
         read_project_regular(&project_anchor, Path::new(".phantom.toml"), ".phantom.toml")?
-            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run phantom init first."))?;
+            .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, config_before.bytes())
-        .context("Failed to load the exact .phantom.toml snapshot")?;
+        .context(crate::util::LOAD_CONFIG_FIX)?;
     let selector_path = project_dir.join(".phantom").join("env");
     let selector_before = read_project_regular(
         &project_anchor,

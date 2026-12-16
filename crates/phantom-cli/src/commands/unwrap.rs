@@ -10,19 +10,18 @@ pub fn run(quiet: bool) -> Result<()> {
     run_in(&project_dir, quiet, || {})
 }
 
-fn run_in(project_dir: &std::path::Path, quiet: bool, after_lock: impl FnOnce()) -> Result<()> {
+pub(super) fn run_in(
+    project_dir: &std::path::Path,
+    quiet: bool,
+    after_lock: impl FnOnce(),
+) -> Result<()> {
     let pkg_path = project_dir.join("package.json");
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+        .context("Could not lock the project; package.json was not changed")?;
     after_lock();
     let target = transaction_lock.target(&pkg_path)?;
-    let before = target
-        .read_regular()
-        .context("Failed to inspect package.json")?
-        .ok_or_else(|| anyhow::anyhow!("No package.json found in current directory."))?;
-    let content = std::str::from_utf8(before.bytes()).context("package.json is not valid UTF-8")?;
-    let mut pkg: serde_json::Value =
-        serde_json::from_str(content).context("Failed to parse package.json")?;
+    let before = super::wrap::read_package_json(&target, "unwrap")?;
+    let (content, mut pkg) = super::wrap::parse_package_json(&before, "unwrap")?;
     let restored = apply_unwrap(&mut pkg);
 
     if restored.is_empty() {
@@ -37,24 +36,8 @@ fn run_in(project_dir: &std::path::Path, quiet: bool, after_lock: impl FnOnce())
     // `:raw` literal back and the `:raw` member is removed with its
     // separator; nothing else in the file is reformatted.
     let output = phantom_core::package_scripts::rewrite_scripts_in_place(content, &pkg)
-        .context("No scripts were restored")?;
-    match target.replace_if_exact_with_permissions(
-        Some(&before),
-        output.as_bytes(),
-        before.permissions(),
-    )? {
-        phantom_core::fs::AnchoredEffect::Durable(_) => {}
-        phantom_core::fs::AnchoredEffect::CommittedVerifiedButDurabilityUncertain { .. } => {
-            eprintln!(
-                "warning: package.json replacement committed and was verified, but directory crash durability is not provable on this platform"
-            );
-        }
-        phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => {
-            anyhow::bail!(
-                "package.json was replaced, but durability could not be verified: {error}"
-            )
-        }
-    }
+        .map_err(|error| super::wrap::unsupported_layout(error, "unwrap"))?;
+    super::wrap::replace_package_json(&target, &before, output.as_bytes(), "unwrap")?;
 
     if quiet {
         return Ok(());

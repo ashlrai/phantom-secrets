@@ -182,14 +182,11 @@ pub fn run_with_provider(
     let reviewed_config_target = reviewed_project
         .target(".phantom.toml")
         .context("Failed to retain .phantom.toml for provider rotation")?;
-    let reviewed_config = reviewed_config_target.read_regular()?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        )
-    })?;
+    let reviewed_config = reviewed_config_target
+        .read_regular()?
+        .ok_or_else(|| crate::util::missing_config_error(&reviewed_project_root))?;
     let config = PhantomConfig::load_from_bytes(&config_path, reviewed_config.bytes())
-        .context("Failed to load .phantom.toml")?;
+        .context(crate::util::LOAD_CONFIG_FIX)?;
     if config.local_project_id() != reviewed_local_project_id {
         anyhow::bail!(
             "Reviewed config did not bind to the canonical local project identity; no provider or project payload was used."
@@ -212,12 +209,9 @@ pub fn run_with_provider(
     let config_target = transaction_lock
         .target(&config_path)
         .context("Failed to retain .phantom.toml for provider rotation")?;
-    let retained_config = config_target.read_regular()?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        )
-    })?;
+    let retained_config = config_target
+        .read_regular()?
+        .ok_or_else(|| crate::util::missing_config_error(&reviewed_project_root))?;
     if retained_config.identity() != reviewed_config.identity()
         || retained_config.bytes() != reviewed_config.bytes()
         || retained_config.permissions() != reviewed_config.permissions()

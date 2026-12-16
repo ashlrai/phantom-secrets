@@ -572,7 +572,7 @@ fn confirm_team_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Team effects require stdin, stdout, and stderr attached to a trusted terminal before credential, keypair, vault-value, or network access"
+            "Team commands need a trusted terminal: stdin, stdout and stderr must all be attached so you can type the confirmation. No credential, keypair, vault value or network was touched. Run the same `phantom team` command yourself in a terminal, without pipes or redirection."
         );
     }
     writeln!(writer, "Team effect: {}", plan.effect)?;
@@ -585,7 +585,9 @@ fn confirm_team_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Team effect cancelled: typed confirmation did not match");
+        anyhow::bail!(
+            "Team effect cancelled: typed confirmation did not match, so nothing was sent or changed. Rerun the same `phantom team` command and type the challenge exactly as shown."
+        );
     }
     Ok(())
 }
@@ -593,15 +595,11 @@ fn confirm_team_effect(
 fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig)> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
-    let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load .phantom.toml")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     if !phantom_core::fs::file_unchanged(&config_path, Some(config_before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
-        anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted");
+        anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted. Rerun the same `phantom team` command.");
     }
     Ok((project_dir, config_path, config_before, config))
 }
@@ -1110,9 +1108,31 @@ mod tests {
         let mut output = Vec::new();
 
         let error = confirm_team_effect(&plan, false, &mut reader, &mut output).unwrap_err();
-        assert!(error.to_string().contains("trusted terminal"));
+        let message = error.to_string();
+        assert!(message.contains("trusted terminal"));
+        assert!(
+            message.contains("No credential, keypair, vault value or network was touched"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Run the same `phantom team` command yourself in a terminal"),
+            "{message}"
+        );
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn mistyped_team_confirmation_says_nothing_changed_and_how_to_retry() {
+        let plan = team_consent_plan("vault-push", &["team-id", "project-id"], "effect").unwrap();
+        let mut reader = std::io::Cursor::new(b"yes\n".to_vec());
+        let mut output = Vec::new();
+
+        let error = confirm_team_effect(&plan, true, &mut reader, &mut output).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Team effect cancelled: typed confirmation did not match, so nothing was sent or changed. Rerun the same `phantom team` command and type the challenge exactly as shown."
+        );
     }
 }
 

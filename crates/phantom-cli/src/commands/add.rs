@@ -230,7 +230,9 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
-        anyhow::bail!("Empty value — aborting.");
+        anyhow::bail!(
+            "The value entered for {name} was empty; nothing was stored. Rerun `phantom add {name}` and type or paste the value at the hidden prompt."
+        );
     }
     Ok(Zeroizing::new(secret))
 }
@@ -283,7 +285,9 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         }
     }
     if bytes.is_empty() {
-        anyhow::bail!("Received empty value on stdin — aborting.");
+        anyhow::bail!(
+            "Received an empty value on stdin; nothing was stored. Check that the command before the pipe prints the value, then rerun `phantom add NAME --stdin`."
+        );
     }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;
@@ -368,7 +372,7 @@ fn prepare_add_plan(
 pub(super) fn validate_secret_name(name: &str) -> Result<()> {
     if !phantom_core::dotenv::is_canonical_env_name(name) {
         anyhow::bail!(
-            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
+            "Invalid secret name; nothing was changed. A name is an environment variable key: letters, digits and underscores, not starting with a digit, for example OPENAI_API_KEY."
         );
     }
     Ok(())
@@ -391,12 +395,12 @@ impl std::error::Error for NotInitialized {}
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
     let (config, before) = PhantomConfig::read_regular(path)
         .map_err(phantom_core::error::PhantomError::from)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::LOAD_CONFIG_FIX)?
         .ok_or(NotInitialized)?;
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
-        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored");
+        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored. Rerun the same `phantom add` command.");
     }
     Ok((config, before))
 }
@@ -663,6 +667,11 @@ mod tests {
             .unwrap_err()
             .to_string();
             assert!(error.contains("empty value"), "{error}");
+            assert!(error.contains("nothing was stored"), "{error}");
+            assert!(
+                error.contains("rerun `phantom add NAME --stdin`"),
+                "{error}"
+            );
         }
     }
 
@@ -699,7 +708,13 @@ mod tests {
     #[test]
     fn rejects_names_that_can_inject_dotenv_lines() {
         for name in ["", "A=B", "A\nB", "../A", "1KEY"] {
-            assert!(validate_secret_name(name).is_err());
+            let error = validate_secret_name(name).unwrap_err().to_string();
+            // Says the rule and shows a valid name; never echoes the input,
+            // which may be a value pasted into the name position.
+            assert_eq!(
+                error,
+                "Invalid secret name; nothing was changed. A name is an environment variable key: letters, digits and underscores, not starting with a digit, for example OPENAI_API_KEY."
+            );
         }
         assert!(validate_secret_name("API_KEY_2").is_ok());
     }

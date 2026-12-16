@@ -46,7 +46,7 @@ pub fn run() -> Result<()> {
     // Initiate device flow
     let flow = rt
         .block_on(auth::initiate_device_flow(&api_base))
-        .map_err(|_| anyhow::anyhow!("Failed to start the Phantom login flow"))?;
+        .map_err(|_| login_start_failed_error())?;
     let schedule = validate_device_flow(&flow)?;
     let browser_plan = LoginBrowserPlan {
         operation: "open-device-verification-and-poll",
@@ -180,6 +180,15 @@ struct PollSchedule {
     timeout_seconds: u64,
 }
 
+/// The device flow never started: Phantom Cloud was unreachable or answered
+/// with an error. The cause is dropped so no response body reaches the
+/// terminal.
+fn login_start_failed_error() -> anyhow::Error {
+    anyhow::anyhow!(
+        "Phantom Cloud did not start a sign-in (it could not be reached or returned an error); nothing was stored. Check your network connection and any proxy or firewall for https://phm.dev, then rerun `phantom login`."
+    )
+}
+
 /// Polling failed before the provider returned an authorization. Nothing was
 /// stored, so the next step is a fresh sign-in.
 fn polling_failed_error() -> anyhow::Error {
@@ -286,7 +295,9 @@ fn prompt_login(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Login cancelled: the fresh exact challenge did not match");
+        anyhow::bail!(
+            "Login cancelled: the typed challenge did not match, so no browser was opened and nothing was stored. Rerun `phantom login` and type the challenge exactly as shown."
+        );
     }
     Ok(())
 }
@@ -313,6 +324,14 @@ mod tests {
         assert_eq!(
             polling_failed_error().to_string(),
             "Login polling failed and no authorization was stored. Run `phantom login` again to start a new sign-in."
+        );
+    }
+
+    #[test]
+    fn a_sign_in_that_never_starts_names_the_check_and_the_retry() {
+        assert_eq!(
+            login_start_failed_error().to_string(),
+            "Phantom Cloud did not start a sign-in (it could not be reached or returned an error); nothing was stored. Check your network connection and any proxy or firewall for https://phm.dev, then rerun `phantom login`."
         );
     }
 
@@ -436,6 +455,23 @@ mod tests {
             &mut Vec::new()
         )
         .is_err());
+    }
+
+    #[test]
+    fn mistyped_login_challenge_says_nothing_happened_and_how_to_retry() {
+        let error = prompt_login(
+            &serde_json::json!({ "operation": "open-device-verification-and-poll" }),
+            "open-and-poll",
+            "nonce",
+            &mut std::io::Cursor::new("yes\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Login cancelled: the typed challenge did not match, so no browser was opened and nothing was stored. Rerun `phantom login` and type the challenge exactly as shown."
+        );
     }
 
     #[test]

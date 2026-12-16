@@ -140,13 +140,7 @@ pub fn run(daemon: bool) -> Result<()> {
 
 async fn run_async() -> Result<()> {
     let project_dir = std::env::current_dir()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        return Err(crate::util::missing_config_error(&project_dir));
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     super::exec::validate_routes_for_launch(&config)?;
 
     let preflight = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])?;

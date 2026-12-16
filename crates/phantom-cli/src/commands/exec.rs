@@ -111,16 +111,7 @@ async fn run_async(
             bound
         }
     };
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     validate_routes_for_launch(&config)?;
 
     // Launcher-supplied `NAME=secret://NAME` references

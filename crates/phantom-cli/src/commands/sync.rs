@@ -119,17 +119,7 @@ async fn run_async(
     }
 
     let project_dir = crate::util::project_dir()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.\n  {}",
-            "phantom init".cyan().bold(),
-            crate::util::docs_url("sync")
-        );
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
 
     // Cheap precondition check before decrypting anything.
@@ -157,7 +147,9 @@ async fn run_async(
         anyhow::bail!("Sync dry run found no vault secrets.");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!(
+            "No secrets in the vault, so there is nothing to sync and no platform was contacted. Protect an existing .env with `phantom init`, or add one secret with `phantom add NAME`, then rerun `phantom sync`."
+        );
     }
 
     // Determine sync targets
@@ -165,7 +157,9 @@ async fn run_async(
         // No sync targets configured — try to infer from platform arg
         if let Some(platform_str) = &platform_filter {
             let platform: Platform = platform_str.parse().map_err(|_| {
-                anyhow::anyhow!("Unknown --platform '{platform_str}'. Supported: vercel, railway")
+                anyhow::anyhow!(
+                    "Unknown --platform '{platform_str}'; nothing was synced. Supported platforms are vercel and railway, for example `phantom sync --platform vercel --project <id> --dry-run`."
+                )
             })?;
 
             let token_env = match platform {
@@ -175,9 +169,11 @@ async fn run_async(
 
             let token = Zeroizing::new(std::env::var(token_env).unwrap_or_default());
 
-            let project_id = project_override.clone().context(
-                "No project ID specified. Use --project <id> or add [[sync]] to .phantom.toml",
-            )?;
+            let project_id = project_override.clone().with_context(|| {
+                format!(
+                    "No {platform_str} project ID given and .phantom.toml has no [[sync]] target; nothing was synced. Rerun as `phantom sync --platform {platform_str} --project <id> --dry-run`, or add a [[sync]] table to .phantom.toml."
+                )
+            })?;
 
             vec![SyncTargetSpec {
                 platform,
@@ -241,7 +237,10 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!(
+            "No [[sync]] target in .phantom.toml matches --platform '{}'; nothing was synced. Rerun `phantom sync --dry-run` without --platform to list the configured targets, or add a [[sync]] table for that platform.",
+            platform_filter.as_deref().unwrap_or_default()
+        );
     }
 
     if dry_run {
@@ -571,7 +570,7 @@ fn run_sync_confirmation(
         .context("Failed to read trusted-terminal sync confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
-            "Live sync confirmation did not match exactly. No vault plaintext was read and no provider request was sent."
+            "Live sync confirmation did not match exactly. No vault plaintext was read and no provider request was sent. Rerun the same `phantom sync` command and type the challenge exactly as shown."
         );
     }
     Ok(())
@@ -1196,6 +1195,9 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match exactly"));
+        assert!(error.to_string().contains(
+            "Rerun the same `phantom sync` command and type the challenge exactly as shown."
+        ));
     }
 
     #[test]
@@ -1220,6 +1222,66 @@ mod tests {
             .expect("live path must contain provider call");
         assert!(confirmation < retrieval);
         assert!(retrieval < provider);
+    }
+}
+
+/// Refusals before any platform is contacted say what to run next.
+#[cfg(all(test, unix))]
+mod refusal_tests {
+    use crate::util::test_seam::{empty_keychain, keychain_with_one, MakeVault, TestProject};
+
+    /// `phantom sync --dry-run [--platform P]` in a project whose config
+    /// ends with `extra_config`, rendered as the CLI prints the refusal.
+    fn refusal(vault: MakeVault, extra_config: &str, platform: Option<&str>) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".phantom.toml");
+        phantom_core::config::PhantomConfig::new_with_defaults("sync-refusals".to_string())
+            .save(&path)
+            .unwrap();
+        // The saved default spells out `sync = []`, which a `[[sync]]` table
+        // appended below would duplicate.
+        let mut config = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("sync = []\n", "");
+        config.push_str(extra_config);
+        std::fs::write(&path, config).unwrap();
+        let _seam = TestProject::install(dir.path().to_path_buf(), vault);
+        let error = super::run(platform.map(str::to_string), None, Vec::new(), true, false)
+            .expect_err("sync must refuse");
+        format!("{error:#}")
+    }
+
+    #[test]
+    fn an_empty_vault_says_how_to_add_a_secret() {
+        assert_eq!(
+            refusal(empty_keychain, "", None),
+            "No secrets in the vault, so there is nothing to sync and no platform was contacted. Protect an existing .env with `phantom init`, or add one secret with `phantom add NAME`, then rerun `phantom sync`."
+        );
+    }
+
+    #[test]
+    fn an_unknown_platform_lists_the_supported_ones_with_an_example() {
+        assert_eq!(
+            refusal(keychain_with_one, "", Some("heroku")),
+            "Unknown --platform 'heroku'; nothing was synced. Supported platforms are vercel and railway, for example `phantom sync --platform vercel --project <id> --dry-run`."
+        );
+    }
+
+    #[test]
+    fn a_platform_without_a_project_id_gives_the_command_to_rerun() {
+        assert_eq!(
+            refusal(keychain_with_one, "", Some("railway")),
+            "No railway project ID given and .phantom.toml has no [[sync]] target; nothing was synced. Rerun as `phantom sync --platform railway --project <id> --dry-run`, or add a [[sync]] table to .phantom.toml."
+        );
+    }
+
+    #[test]
+    fn a_platform_filter_that_matches_no_configured_target_says_so() {
+        let target = "\n[[sync]]\nplatform = \"vercel\"\ntoken_env = \"VERCEL_TOKEN\"\nproject_id = \"prj_example\"\n";
+        assert_eq!(
+            refusal(keychain_with_one, target, Some("railway")),
+            "No [[sync]] target in .phantom.toml matches --platform 'railway'; nothing was synced. Rerun `phantom sync --dry-run` without --platform to list the configured targets, or add a [[sync]] table for that platform."
+        );
     }
 }
 
