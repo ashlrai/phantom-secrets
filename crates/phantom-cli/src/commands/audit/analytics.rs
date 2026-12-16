@@ -92,10 +92,7 @@ pub fn run_stats(
     );
     println!("  {}", "-".repeat(name_w + 38));
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::clock::now_unix();
 
     for s in secrets {
         let age = if s.last_seen_ts > 0 {
@@ -341,10 +338,7 @@ pub fn run_analytics(
 
     // One read of the log against one clock reading, so the summary and the
     // records describe the same events.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::clock::now_unix();
     let phantom_core::analytics::AnalyticsExport { report, records } =
         export_analytics(period, min_anomaly_score, now)
             .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;

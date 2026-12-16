@@ -24,7 +24,7 @@
 
 use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::provider_http;
 
@@ -60,11 +60,7 @@ impl ValidationMetadata {
         if self.never_checked() {
             return true;
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        now.saturating_sub(self.last_check_ts) > stale_secs
+        now_unix().saturating_sub(self.last_check_ts) > stale_secs
     }
 
     /// Stamp the metadata as a successful validation right now.
@@ -1056,30 +1052,14 @@ pub fn run_validation_pipeline_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_audit_disabled;
     use std::time::Duration;
 
-    /// Run `f` with `PHANTOM_AUDIT` cleared, holding the crate-wide `ENV_LOCK`.
-    ///
-    /// The validator pipeline calls `audit::log()` internally. Without this
-    /// wrapper, those calls race with audit module tests that set `HOME` to a
-    /// temp directory under `ENV_LOCK` — the validator writes stray events into
-    /// the audit test's temp log and corrupts the HMAC-chain count assertions.
-    fn with_audit_disabled<R, F: FnOnce() -> R>(f: F) -> R {
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("PHANTOM_AUDIT").ok();
-        // SAFETY: serialized via ENV_LOCK.
-        unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-        let result = f();
-        unsafe {
-            match prev {
-                Some(v) => std::env::set_var("PHANTOM_AUDIT", v),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
-        result
-    }
+    // `with_audit_disabled` runs `f` with `PHANTOM_AUDIT` cleared under the
+    // crate-wide `ENV_LOCK`: the validator pipeline calls `audit::log()`
+    // internally, and without the lock those calls race with audit module
+    // tests that set `HOME` to a temp directory, corrupting the HMAC-chain
+    // count assertions in the audit test's temp log.
 
     // ── ValidationMetadata ───────────────────────────────────────────────
 

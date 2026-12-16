@@ -777,6 +777,7 @@ fn random_hex_32() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_temp_home;
     use std::sync::{Arc, Barrier};
     use tempfile::{Builder, TempDir};
 
@@ -865,24 +866,6 @@ mod tests {
             WorkspaceActionKind::ProtectEnvironment,
             WorkspaceActionKind::ProtectEnvironment,
         ])
-    }
-
-    fn with_temp_home<F, T>(test: F) -> T
-    where
-        F: FnOnce(&TempDir) -> T,
-    {
-        let home = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os("HOME");
-        std::env::set_var("HOME", home.path());
-        let result = test(&home);
-        match previous {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-        result
     }
 
     #[test]
