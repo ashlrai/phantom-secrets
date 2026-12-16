@@ -117,6 +117,26 @@ struct Signals {
 }
 
 pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, None)
+}
+
+/// [`build_report`] with the vault probe resolved lazily: `probe` runs only
+/// when every discovered dotenv parsed, so a malformed dotenv never spends
+/// the vault unlock — and the report needs no throwaway first pass to gate
+/// it. An explicit `options.vault` result still wins.
+pub fn build_report_with_vault_probe<'a>(
+    project_dir: &'a Path,
+    options: AgentReadinessOptions,
+    probe: impl FnOnce() -> Option<VaultProbe> + 'a,
+) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, Some(Box::new(probe)))
+}
+
+fn build_report_inner<'a>(
+    project_dir: &'a Path,
+    mut options: AgentReadinessOptions,
+    probe: Option<Box<dyn FnOnce() -> Option<VaultProbe> + 'a>>,
+) -> AgentReadinessReport {
     let mut files = Vec::new();
     let mut findings = Vec::new();
     let mut fixes = Vec::new();
@@ -220,6 +240,15 @@ pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> Agent
     let package_json = project_dir.join("package.json");
     if package_json.exists() {
         files.push(rel(project_dir, &package_json));
+    }
+
+    // A lazy probe resolves only after every dotenv parsed — a malformed
+    // file means env-parse-error findings already and no vault open at all,
+    // which is the same vault-None report a caller-built base report gives.
+    if options.vault.is_none() && malformed_dotenvs.is_empty() && unreadable_dotenvs.is_empty() {
+        if let Some(probe) = probe {
+            options.vault = probe();
+        }
     }
 
     let (has_precommit, precommit_error) = match crate::precommit_hook::inspect(project_dir) {
