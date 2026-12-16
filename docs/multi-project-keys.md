@@ -63,6 +63,7 @@ APIs; see [Rotating real provider credentials](../README.md#rotating-real-provid
 ## Not yet available
 
 - Named environment scopes (`dev`/`staging`/`prod`) inside one project exist in
-  `phantom-core` but are not exposed as CLI commands in current releases.
+  `phantom-core`; the only CLI surface in current releases is `phantom list
+  --scope ENV` filtering — there are no scope-management commands.
 - There is no owner/tenant label on a project; separation relies on directory
   layout. See [ROADMAP.md](../ROADMAP.md) for planned work.

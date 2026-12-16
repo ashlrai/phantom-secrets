@@ -58,7 +58,7 @@ an unpinned npm or package-runner command to configure the current runtime.
 
 Install both current binaries from the
 [`v0.8.11` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11).
-The macOS trusted formula is separately reviewed (observed at `v0.7.9` after the tap bump):
+The macOS trusted formula is separately reviewed (observed at `v0.8.13` on 2026-12-16):
 
 ```bash
 brew tap ashlrai/phantom

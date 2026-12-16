@@ -623,7 +623,7 @@ An npm-owned binary is also not replaced in place because the wrapper would over
 Older shared-root installs may have no receipt. Phantom recognizes a structurally valid legacy npm manifest, but otherwise reports an ambiguous legacy install and fails closed. Re-running a checksum-verified direct installer establishes the receipt without relying on a path guess.
 
 For Homebrew installs, use the reviewed tap and fully qualified formula. The
-formula was last observed publishing `v0.7.9`; direct GitHub assets remain available for
+formula was last observed publishing `v0.8.13` (2026-12-16); direct GitHub assets remain available for
 explicit checksum verification:
 
 ```bash
