@@ -35,6 +35,7 @@
 //!
 //! The approval key is machine-local and is generated on first use.
 
+use crate::clock::now_unix;
 use crate::digest::constant_time_eq;
 use crate::fs::PrivateStateDir;
 use crate::home::home_dir;
@@ -50,7 +51,6 @@ use std::io::{BufRead, BufReader, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -1019,13 +1019,6 @@ fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
     mac.update(data);
     hex::encode(mac.finalize().into_bytes())
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 // ── Public query helpers ───────────────────────────────────────────────────────

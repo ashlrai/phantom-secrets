@@ -18,9 +18,10 @@
 //! `.phantom/validation-state.json` via an atomic write so the file is never
 //! half-written on a crash.
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 // ── Schedule ─────────────────────────────────────────────────────────────────
 
@@ -155,7 +156,7 @@ impl ValidationRunRecord {
     pub fn from_report(started_at: u64, report: &crate::validator::ValidationReport) -> Self {
         Self {
             started_at,
-            finished_at: now_secs(),
+            finished_at: now_unix(),
             total: report.total,
             pass: report.valid,
             fail: report.invalid,
@@ -241,7 +242,7 @@ impl SchedulerState {
         if self.last_run_at == 0 {
             return true;
         }
-        now_secs().saturating_sub(self.last_run_at) > threshold_secs
+        now_unix().saturating_sub(self.last_run_at) > threshold_secs
     }
 }
 
@@ -268,13 +269,6 @@ pub fn state_file_path(project_id: &str) -> PathBuf {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -442,10 +436,7 @@ mod tests {
 
     #[test]
     fn state_recent_run_not_stale() {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = now_unix();
         let state = SchedulerState {
             last_run_at: now,
             ..Default::default()

@@ -22,6 +22,7 @@
 //! `zeroize::Zeroizing` wrappers and are never written to logs, audit events,
 //! or the returned report.
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -69,7 +70,7 @@ impl ValidationMetadata {
     /// Stamp the metadata as a successful validation right now.
     pub fn mark_valid(validator_name: &str) -> Self {
         Self {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             is_valid: true,
             failure_reason: None,
             validator_name: Some(validator_name.to_string()),
@@ -79,7 +80,7 @@ impl ValidationMetadata {
     /// Stamp the metadata as a failed validation right now.
     pub fn mark_invalid(validator_name: &str, reason: impl Into<String>) -> Self {
         Self {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             is_valid: false,
             failure_reason: Some(reason.into()),
             validator_name: Some(validator_name.to_string()),
@@ -89,7 +90,7 @@ impl ValidationMetadata {
     /// Stamp the metadata as unreachable (network error) right now.
     pub fn mark_unreachable(validator_name: &str, reason: impl Into<String>) -> Self {
         Self {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             // Treat network errors as "unknown" validity — preserve existing is_valid state
             // by defaulting to false only on first check.
             is_valid: false,
@@ -729,7 +730,7 @@ impl ValidationReport {
             validator: "lifecycle_gate".to_string(),
             status: ValidationStatus::Refused,
             reason: Some(reason.to_string()),
-            checked_at: now_secs(),
+            checked_at: now_unix(),
         });
         self.entries.sort_by(|a, b| a.name.cmp(&b.name));
         self.total += 1;
@@ -799,7 +800,7 @@ pub fn run_validation_pipeline(
     timeout: Duration,
 ) -> ValidationReport {
     let _jobs = jobs.max(1);
-    let now = now_secs();
+    let now = now_unix();
 
     // Process sequentially, honouring the `jobs` parameter for future async migration.
     // This avoids complex Arc<dyn Trait + Send + Sync> lifetime issues.
@@ -898,7 +899,7 @@ pub fn run_validation_pipeline_parallel(
     use std::sync::{Arc, Mutex};
 
     let _jobs = jobs.max(1).min(secrets.len().max(1));
-    let now = now_secs();
+    let now = now_unix();
 
     // Build a shared work queue.
     type SecretWorkQueue = Arc<Mutex<Vec<(String, zeroize::Zeroizing<String>)>>>;
@@ -1050,13 +1051,6 @@ pub fn run_validation_pipeline_parallel(
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1141,7 +1135,7 @@ mod tests {
     #[test]
     fn metadata_not_stale_when_fresh() {
         let m = ValidationMetadata {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             is_valid: true,
             failure_reason: None,
             validator_name: None,
@@ -1779,9 +1773,9 @@ mod tests {
         with_audit_disabled(|| {
             let secrets = vec![("OPENAI_API_KEY".to_string(), zs("sk-test"))];
             let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
-            let before = now_secs();
+            let before = now_unix();
             let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
-            let after = now_secs();
+            let after = now_unix();
             let entry = &report.entries[0];
             assert!(
                 entry.checked_at >= before && entry.checked_at <= after,

@@ -5,6 +5,7 @@
 //! workspace, plan digest, and pre-state digest. No bearer, credential locator,
 //! environment bytes, target path, or secret value is persisted or returned.
 
+use crate::clock::now_unix;
 use crate::fs::PrivateStateDir;
 use fs2::FileExt;
 use hmac::{Hmac, Mac};
@@ -14,7 +15,6 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -771,13 +771,6 @@ fn random_hex_32() -> String {
     let mut bytes = [0_u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

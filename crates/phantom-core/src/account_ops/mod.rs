@@ -34,6 +34,7 @@ pub mod github_app;
 #[cfg(test)]
 mod tests;
 
+use crate::clock::now_unix;
 use crate::digest::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,7 +42,6 @@ use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 /// Maximum length accepted for any value-free request field.
@@ -567,13 +567,6 @@ impl OpsLedger {
 }
 
 // ── Engine ──────────────────────────────────────────────────────────────────
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Replace an adapter or sink reason with a fixed string if it would echo the
 /// issued value. Defense in depth; adapters must already be value-free.

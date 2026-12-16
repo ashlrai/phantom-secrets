@@ -41,6 +41,7 @@
 //! (RFC 9700), the loopback is `127.0.0.1`-only, and the CSRF `state` is checked
 //! before any exchange.
 
+use crate::clock::now_unix;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -361,14 +362,6 @@ fn build_install_url(origin: &str, slug: &str, params: &[(&str, &str)]) -> Strin
         return base;
     }
     format!("{base}?{query}")
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

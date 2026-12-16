@@ -50,6 +50,7 @@
 //! `phantom audit verify --with-context` to decrypt and display the stored
 //! context metadata.
 
+use crate::clock::now_unix;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fs2::FileExt;
 use hmac::{Hmac, Mac};
@@ -60,7 +61,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -1707,7 +1707,7 @@ pub fn read_recent_lines(path: &Path, max_bytes: u64) -> std::io::Result<RecentL
 }
 
 pub fn log_path() -> std::io::Result<PathBuf> {
-    if let Some(home) = dirs_home_dir() {
+    if let Ok(home) = crate::home::home_dir() {
         Ok(home.join(".phantom").join("audit.log"))
     } else {
         Err(std::io::Error::new(
@@ -1723,17 +1723,6 @@ pub fn log_path() -> std::io::Result<PathBuf> {
 /// started.
 pub fn head_checkpoint_path() -> std::io::Result<PathBuf> {
     Ok(head_path(&log_path()?))
-}
-
-fn dirs_home_dir() -> Option<PathBuf> {
-    crate::home::home_dir().ok()
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn process_name() -> String {
@@ -1944,7 +1933,7 @@ struct HotspotAckRecord {
 
 /// Compute the path to the hotspot-alert acks file.
 fn hotspot_acks_path() -> std::io::Result<PathBuf> {
-    if let Some(home) = dirs_home_dir() {
+    if let Ok(home) = crate::home::home_dir() {
         Ok(home.join(".phantom").join("hotspot-alerts.jsonl"))
     } else {
         Err(std::io::Error::new(

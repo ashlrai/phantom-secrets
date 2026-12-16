@@ -26,6 +26,7 @@
 //! | `vault.delete` | medium |
 //! | everything else | low |
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -753,13 +754,6 @@ fn load_hmac_key(audit_log_path: &Path) -> std::io::Result<Vec<u8>> {
     let hex_str = std::fs::read_to_string(&key_path)?;
     hex::decode(hex_str.trim())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Parse an optional `from`/`to` pair of `YYYY-MM-DD` dates into

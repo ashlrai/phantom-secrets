@@ -15,11 +15,12 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use serde::Serialize;
 
+use phantom_core::clock::now_unix;
 use phantom_core::config::PhantomConfig;
 use phantom_core::env_scope::{split_key, DEFAULT_ENV};
 use phantom_core::rotation_strategy::strategy_period_secs;
 use phantom_core::validator::{ValidationMetadata, DEFAULT_STALE_SECS};
-use phantom_vault::metadata::{now_secs, SecretMetadata, Timestamp};
+use phantom_vault::metadata::{SecretMetadata, Timestamp};
 use phantom_vault::rotation_gate::rotation_anchor;
 
 use crate::commands::report_json::{with_schema_pretty, FLEET_STATUS_SCHEMA, STRICT_ISSUES_FOUND};
@@ -178,7 +179,7 @@ pub(crate) fn run(expiring_within_days: u64, strict: bool, json: bool) -> Result
         expiring_within_days,
         note.is_some(),
         vault.backend_name(),
-        now_secs(),
+        now_unix(),
     );
 
     if json {
