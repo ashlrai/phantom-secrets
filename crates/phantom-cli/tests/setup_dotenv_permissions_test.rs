@@ -138,12 +138,16 @@ fn init_migrates_npx_to_the_bundled_local_runtime() {
 #[test]
 fn rerun_init_migrates_stale_setup_without_rotating_tokens() {
     let dir = common::canonical_tempdir();
-    std::process::Command::new("git")
-        .arg("init")
-        .arg("--quiet")
-        .current_dir(dir.path())
-        .status()
-        .unwrap();
+    for args in [
+        vec!["init", "--quiet"],
+        vec!["config", "core.hooksPath", ".git/hooks"],
+    ] {
+        assert!(common::isolated_git(dir.path())
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
     let claude_dir = dir.path().join(".claude");
     fs::create_dir_all(&claude_dir).unwrap();
     let settings_path = claude_dir.join("settings.local.json");

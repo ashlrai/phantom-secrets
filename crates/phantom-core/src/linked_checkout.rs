@@ -132,7 +132,10 @@ mod tests {
             .arg(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
             .args(args)
+            .env("GIT_CONFIG_GLOBAL", "")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("GIT_DIR")
+            .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
             .status()
             .expect("git runs");
@@ -275,9 +278,9 @@ mod tests {
         git(&other, &["init", "-q"]);
         std::fs::write(other.join(".phantom.toml"), CONFIG).unwrap();
         // A hostile environment pointing GIT_DIR at the source must not help.
-        std::env::set_var("GIT_DIR", source.join(".git"));
+        let git_dir = source.join(".git");
+        let _env = crate::test_support::ScopedEnv::new(&[("GIT_DIR", Some(git_dir.as_os_str()))]);
         let result = verify_linked_checkout(&other, &source);
-        std::env::remove_var("GIT_DIR");
         assert_eq!(result, Err(BindRefusal::CommonDirMismatch));
     }
 }

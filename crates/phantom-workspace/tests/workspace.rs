@@ -19,6 +19,11 @@ fn write(path: impl AsRef<Path>, content: &str) {
 
 fn git(workspace: &Path, args: &[&str]) {
     let output = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
         .args(args)
         .current_dir(workspace)
         .output()

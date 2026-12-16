@@ -878,17 +878,8 @@ mod tests {
         F: FnOnce(&TempDir) -> T,
     {
         let home = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os("HOME");
-        std::env::set_var("HOME", home.path());
-        let result = test(&home);
-        match previous {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-        result
+        let _env = crate::test_support::ScopedEnv::new(&[("HOME", Some(home.path().as_os_str()))]);
+        test(&home)
     }
 
     #[test]

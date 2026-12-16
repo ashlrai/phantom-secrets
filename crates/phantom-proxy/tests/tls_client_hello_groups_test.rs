@@ -88,7 +88,10 @@ async fn offered_groups() -> Vec<u16> {
 
     let client_port = proxy.port();
     let sender = tokio::spawn(async move {
-        let _ = reqwest::Client::new()
+        let _ = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
             .get(format!("http://127.0.0.1:{client_port}/probe/v1/models"))
             .header("x-phantom-proxy-token", token)
             .send()

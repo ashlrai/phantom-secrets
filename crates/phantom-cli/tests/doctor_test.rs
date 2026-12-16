@@ -115,12 +115,16 @@ fn doctor_rejects_legacy_npx_mcp_entry() {
 #[test]
 fn doctor_fix_refuses_to_overwrite_non_utf8_hook() {
     let dir = common::canonical_tempdir();
-    assert!(std::process::Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(dir.path())
-        .status()
-        .unwrap()
-        .success());
+    for args in [
+        vec!["init", "--quiet"],
+        vec!["config", "core.hooksPath", ".git/hooks"],
+    ] {
+        assert!(common::isolated_git(dir.path())
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
     fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
     let hook = dir.path().join(".git/hooks/pre-commit");
     let original = b"#!/bin/sh\necho user-hook\n\xff\n";
@@ -299,12 +303,16 @@ fn doctor_json(dir: &TempDir, args: &[&str]) -> serde_json::Value {
 #[test]
 fn doctor_fix_applies_one_isolated_repair_per_run_and_converges() {
     let dir = common::canonical_tempdir();
-    assert!(std::process::Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(dir.path())
-        .status()
-        .unwrap()
-        .success());
+    for args in [
+        vec!["init", "--quiet"],
+        vec!["config", "core.hooksPath", ".git/hooks"],
+    ] {
+        assert!(common::isolated_git(dir.path())
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
     let config = phantom_core::config::PhantomConfig::new_with_defaults(
         phantom_core::config::PhantomConfig::project_id_from_path(dir.path()),
     );

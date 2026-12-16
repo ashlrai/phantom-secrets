@@ -1206,19 +1206,10 @@ mod tests {
 
     fn with_temp_home<F: FnOnce()>(f: F) {
         // Each test gets its own HOME so approval files don't bleed.
-        // Use the shared ENV_LOCK from test_support so HOME mutations
-        // in mcp_approval tests don't race with audit tests.
+        // ScopedEnv holds the shared ENV_LOCK and restores HOME even on panic.
         let dir = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let prev = std::env::var("HOME").ok();
-        std::env::set_var("HOME", dir.path());
+        let _env = crate::test_support::ScopedEnv::new(&[("HOME", Some(dir.path().as_os_str()))]);
         f();
-        match prev {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
     }
 
     fn test_nonce() -> ApprovalNonce {

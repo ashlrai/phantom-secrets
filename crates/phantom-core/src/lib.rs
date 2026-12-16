@@ -150,6 +150,50 @@ pub static PROCESS_ENV_LOCK: ProcessEnvMutex = ProcessEnvMutex::new();
 #[cfg(test)]
 pub(crate) mod test_support {
     pub(crate) use crate::PROCESS_ENV_LOCK as ENV_LOCK;
+
+    /// Holds `ENV_LOCK` and restores every overridden variable on drop,
+    /// including when a test panics.
+    pub(crate) struct ScopedEnv {
+        _guard: crate::ProcessEnvGuard,
+        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl ScopedEnv {
+        pub(crate) fn new(overrides: &[(&'static str, Option<&std::ffi::OsStr>)]) -> Self {
+            let guard = ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut previous = Vec::with_capacity(overrides.len());
+            for &(key, value) in overrides {
+                previous.push((key, std::env::var_os(key)));
+                // SAFETY: serialized process-wide via `ENV_LOCK`.
+                unsafe {
+                    match value {
+                        Some(v) => std::env::set_var(key, v),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+            Self {
+                _guard: guard,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for ScopedEnv {
+        fn drop(&mut self) {
+            for (key, value) in self.previous.drain(..).rev() {
+                // SAFETY: `self._guard` is still held throughout `Drop::drop`.
+                unsafe {
+                    match value {
+                        Some(v) => std::env::set_var(key, v),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -191,5 +235,21 @@ mod process_env_lock_tests {
         drop(outer);
         rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn scoped_env_restores_variables_after_unwind() {
+        const KEY: &str = "PHANTOM_TEST_SCOPED_ENV_UNWIND";
+        let before = std::env::var_os(KEY);
+        let outcome = std::panic::catch_unwind(|| {
+            let _env = crate::test_support::ScopedEnv::new(&[(
+                KEY,
+                Some(std::ffi::OsStr::new("temporary")),
+            )]);
+            assert_eq!(std::env::var(KEY).as_deref(), Ok("temporary"));
+            panic!("simulated test failure");
+        });
+        assert!(outcome.is_err());
+        assert_eq!(std::env::var_os(KEY), before);
     }
 }

@@ -517,30 +517,13 @@ fn audit_effect_requires_exact_plan_bound_challenge() {
 
 // ── run_analytics integration tests ───────────────────────────────
 
-use crate::test_support::ENV_LOCK;
-
-// Serialise tests that mutate HOME / PHANTOM_AUDIT env vars.
-
 fn with_analytics_home<F: FnOnce(&std::path::Path)>(f: F) {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-    unsafe {
-        std::env::set_var("HOME", tmp.path());
-        std::env::set_var("PHANTOM_AUDIT", "1");
-    }
+    let _env = crate::test_support::ScopedEnv::new(&[
+        ("HOME", Some(tmp.path().as_os_str())),
+        ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+    ]);
     f(tmp.path());
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
-    }
 }
 
 fn write_analytics_log(path: &std::path::Path, entries: &[(u64, &str, Option<&str>)]) {

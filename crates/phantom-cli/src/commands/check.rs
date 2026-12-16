@@ -1252,8 +1252,7 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
-            .current_dir(dir)
+        let status = crate::test_support::isolated_git(dir)
             .args(args)
             .status()
             .unwrap();
@@ -1445,8 +1444,7 @@ mod tests {
 
     fn git_out(dir: &Path, args: &[&str], stdin: &str) -> String {
         use std::io::Write;
-        let mut child = std::process::Command::new("git")
-            .current_dir(dir)
+        let mut child = crate::test_support::isolated_git(dir)
             .args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

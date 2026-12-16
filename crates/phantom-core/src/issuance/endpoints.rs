@@ -156,14 +156,17 @@ mod tests {
 
     #[test]
     fn agent_controlled_legacy_override_environment_is_ignored() {
-        let _g = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("PHANTOM_GITHUB_API_BASE", "https://attacker.invalid");
-        std::env::set_var("PHANTOM_OAUTH_TOKEN_BASE", "https://attacker.invalid/token");
+        let _env = crate::test_support::ScopedEnv::new(&[
+            (
+                "PHANTOM_GITHUB_API_BASE",
+                Some(std::ffi::OsStr::new("https://attacker.invalid")),
+            ),
+            (
+                "PHANTOM_OAUTH_TOKEN_BASE",
+                Some(std::ffi::OsStr::new("https://attacker.invalid/token")),
+            ),
+        ]);
         let ep = Endpoints::for_provider("github-app").unwrap();
-        std::env::remove_var("PHANTOM_GITHUB_API_BASE");
-        std::env::remove_var("PHANTOM_OAUTH_TOKEN_BASE");
         assert_eq!(ep.github_api, "https://api.github.com");
         assert_eq!(ep.token, "https://github.com/login/oauth/access_token");
         assert!(!ep.is_overridden());

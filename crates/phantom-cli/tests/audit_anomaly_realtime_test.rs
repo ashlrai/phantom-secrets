@@ -11,34 +11,17 @@ use phantom_core::analytics::{
     check_windowed_anomaly, compute_windowed_anomalies, AuditThresholdConfig,
 };
 use std::io::Write;
-use std::sync::Mutex;
-
-// Serialise tests that mutate HOME / PHANTOM_AUDIT env vars.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 /// Set HOME and PHANTOM_AUDIT for the duration of a closure, then restore.
 fn with_audit_home<F: FnOnce(&std::path::Path)>(f: F) {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-    unsafe {
-        std::env::set_var("HOME", tmp.path());
-        std::env::set_var("PHANTOM_AUDIT", "1");
-    }
+    let _env = common::ScopedEnv::new(&[
+        ("HOME", Some(tmp.path().as_os_str())),
+        ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+    ]);
     f(tmp.path());
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
-    }
 }
 
 /// Write synthetic JSONL audit-log entries.
