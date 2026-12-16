@@ -79,8 +79,7 @@ pub struct HelloV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengeV1 {
-    /// Digest-only metadata. An eventual authenticated challenge belongs to a
-    /// private wire handshake, not an agent-facing response.
+    /// Digest-only metadata for the agent-facing challenge.
     pub challenge_sha256: Sha256Digest,
     pub issuer_installation_id: InstallationId,
     pub expires_at: u64,
@@ -301,31 +300,6 @@ pub enum ProtocolValidationError {
     Authority(#[from] phantom_authority::SchemaError),
 }
 
-// These types reserve the private transport shape. They are intentionally not
-// exported and never appear in BrokerMessageV1 or any agent-facing response.
-// There is no decoder or verifier for them in this wave.
-#[allow(dead_code)]
-mod private_wire {
-    use super::GrantEnvelopeMetadataV1;
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(transparent)]
-    pub(super) struct CredentialSlotLocator(String);
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(transparent)]
-    pub(super) struct PrivateSignature(Vec<u8>);
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(super) struct PrivateGrantEnvelopeWire {
-        pub metadata: GrantEnvelopeMetadataV1,
-        pub credential_slots: Vec<CredentialSlotLocator>,
-        pub signature: PrivateSignature,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,6 +321,14 @@ mod tests {
         assert!(!json.contains("phm:PRIVATE_LOCATOR_SENTINEL"));
         assert!(!json.contains("signature_bytes"));
         assert!(json.contains("signature_sha256"));
+
+        let expected = ValidatedBrokerEnvelope::try_new(message).unwrap();
+        let mut frame = Vec::new();
+        crate::encode_frame(&expected, &mut frame).unwrap();
+        assert_eq!(
+            crate::decode_frame(&mut frame.as_slice()).unwrap(),
+            expected
+        );
     }
 
     #[test]
