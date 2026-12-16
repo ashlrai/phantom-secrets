@@ -2543,10 +2543,7 @@ strategy = { interval = 90 }
 
     #[test]
     fn validation_schedule_fresh_check_not_due() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = crate::clock::now_unix();
         let cfg = ValidationScheduleConfig::default(); // daily
                                                        // Checked just now — not due.
         assert!(!cfg.is_due(now));
