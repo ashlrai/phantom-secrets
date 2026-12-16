@@ -1616,6 +1616,27 @@ impl VaultBackend for KeychainVault {
         Ok(value)
     }
 
+    fn retrieve_many_for_injection(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<Result<zeroize::Zeroizing<String>>>> {
+        // One project lock, one legacy reconcile, and one metadata parse for
+        // the whole batch; only the credential reads stay per name.
+        let _lock = self.lock_sidecars()?;
+        let metadata = self.load_meta_map()?;
+        Ok(names
+            .iter()
+            .map(|name| {
+                crate::traits::ensure_secret_injectable(name, metadata.get(*name))?;
+                let value = self
+                    .current_value_locked(name)?
+                    .ok_or_else(|| PhantomError::SecretNotFound((*name).to_string()))?;
+                phantom_core::audit::log("vault.retrieve_for_injection", Some(name));
+                Ok(value)
+            })
+            .collect())
+    }
+
     fn delete(&self, name: &str) -> Result<()> {
         let _lock = self.lock_sidecars()?;
         self.delete_locked(name)?;

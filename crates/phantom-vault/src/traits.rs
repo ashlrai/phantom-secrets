@@ -36,6 +36,22 @@ pub trait VaultBackend: Send + Sync {
         self.retrieve(name)
     }
 
+    /// [`retrieve_for_injection`](Self::retrieve_for_injection) for several
+    /// names at once: one result per name, in order. The outer error is a
+    /// backend failure that prevented every read (lock, unlock, corrupt
+    /// store). Backends that pay a fixed cost per read (lock, sidecar parse,
+    /// whole-vault decrypt) override this to pay it once; the default stays
+    /// correct for every custom backend by reading one name at a time.
+    fn retrieve_many_for_injection(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<Result<Zeroizing<String>>>> {
+        Ok(names
+            .iter()
+            .map(|name| self.retrieve_for_injection(name))
+            .collect())
+    }
+
     /// Delete a secret by name.
     fn delete(&self, name: &str) -> Result<()>;
 

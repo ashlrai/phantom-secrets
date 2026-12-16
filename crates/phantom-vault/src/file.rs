@@ -415,6 +415,28 @@ impl VaultBackend for FileVault {
         Ok(zeroize::Zeroizing::new(value))
     }
 
+    fn retrieve_many_for_injection(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<Result<zeroize::Zeroizing<String>>>> {
+        // One lock, one decrypt, one parse for the whole batch.
+        let locked = self.lock_view()?;
+        let data = self.load(&locked)?.data;
+        Ok(names
+            .iter()
+            .map(|name| {
+                crate::traits::ensure_secret_injectable(name, data.metadata.get(*name))?;
+                let value = data
+                    .secrets
+                    .get(*name)
+                    .cloned()
+                    .ok_or_else(|| PhantomError::SecretNotFound((*name).to_string()))?;
+                phantom_core::audit::log("vault.retrieve_for_injection", Some(name));
+                Ok(zeroize::Zeroizing::new(value))
+            })
+            .collect())
+    }
+
     fn delete(&self, name: &str) -> Result<()> {
         let locked = self.lock_view()?;
         let LoadedVault { mut data, before } = self.load(&locked)?;
@@ -1333,6 +1355,57 @@ mod tests {
             vault.retrieve_for_injection("API_KEY").unwrap().as_str(),
             "provider-secret"
         );
+    }
+
+    #[test]
+    fn batch_injection_read_matches_per_name_reads() {
+        let (vault, _dir) = test_vault();
+        vault.store("A_KEY", "value-a").unwrap();
+        vault.store("B_KEY", "value-b").unwrap();
+        vault.store("LOCKED_KEY", "value-locked").unwrap();
+        let mut metadata = vault.get_metadata("LOCKED_KEY").unwrap().unwrap();
+        metadata.vault_mode = crate::metadata::VaultMode::ReadOnly;
+        vault.set_metadata("LOCKED_KEY", metadata).unwrap();
+
+        let names = ["B_KEY", "MISSING_KEY", "LOCKED_KEY", "A_KEY"];
+        let batch = vault.retrieve_many_for_injection(&names).unwrap();
+        assert_eq!(batch.len(), names.len());
+        for (name, batched) in names.iter().zip(batch) {
+            match (vault.retrieve_for_injection(name), batched) {
+                (Ok(single), Ok(batched)) => assert_eq!(single.as_str(), batched.as_str()),
+                (Err(single), Err(batched)) => {
+                    assert_eq!(single.to_string(), batched.to_string(), "{name}")
+                }
+                (single, batched) => {
+                    panic!("{name}: single {single:?} disagrees with batch {batched:?}")
+                }
+            }
+        }
+    }
+
+    /// Timing evidence for the batch read: run with `--nocapture` to see it.
+    /// Asserts only a loose ratio, so a loaded runner cannot flake it.
+    #[test]
+    fn batch_injection_read_is_not_slower_than_per_name_reads() {
+        let (vault, _dir) = test_vault();
+        let names: Vec<String> = (0..40).map(|i| format!("SECRET_{i}")).collect();
+        for name in &names {
+            vault.store(name, "synthetic-value").unwrap();
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        vault.retrieve_for_injection(&names[0]).unwrap(); // warm the unlock cache
+
+        let started = std::time::Instant::now();
+        for name in &names {
+            vault.retrieve_for_injection(name).unwrap();
+        }
+        let per_name = started.elapsed();
+        let started = std::time::Instant::now();
+        let batch = vault.retrieve_many_for_injection(&refs).unwrap();
+        let batched = started.elapsed();
+        assert!(batch.iter().all(Result::is_ok));
+        eprintln!("injection read of 40 secrets: per-name {per_name:?}, batch {batched:?}");
+        assert!(batched <= per_name * 2, "{batched:?} vs {per_name:?}");
     }
 
     #[test]
