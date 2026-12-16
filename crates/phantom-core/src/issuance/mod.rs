@@ -437,9 +437,73 @@ pub(crate) fn random_state() -> String {
     s
 }
 
+/// Build `base?k=v&…` (or `base&k=v&…` when `base` already has a query),
+/// percent-encoding each name and value and skipping empty values. `base` is
+/// returned unchanged when every value is empty.
+pub(crate) fn build_query_url(base: &str, params: &[(&str, &str)]) -> String {
+    let query = query_string(params);
+    if query.is_empty() {
+        return base.to_string();
+    }
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}{query}")
+}
+
+/// `k=v&…` with each name and value percent-encoded; empty values are skipped.
+pub(crate) fn query_string(params: &[(&str, &str)]) -> String {
+    let query: Vec<String> = params
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
+        .collect();
+    query.join("&")
+}
+
+/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_url_encodes_skips_empty_values_and_appends() {
+        let params = [
+            ("response_type", "code"),
+            ("state", "ab+c/d"),
+            ("redirect_uri", "http://127.0.0.1:5000/callback"),
+            ("scope", ""),
+        ];
+        let encoded = "response_type=code&state=ab%2Bc%2Fd\
+                       &redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback";
+        assert_eq!(query_string(&params), encoded);
+        assert_eq!(
+            build_query_url("https://example.test/authorize", &params),
+            format!("https://example.test/authorize?{encoded}")
+        );
+        // A base that already carries a query is extended, not restarted.
+        assert_eq!(
+            build_query_url("https://example.test/new?source=cli", &[("state", "a b")]),
+            "https://example.test/new?source=cli&state=a%20b"
+        );
+        // Nothing to append leaves the base untouched.
+        assert_eq!(
+            build_query_url("https://example.test/new", &[("scope", "")]),
+            "https://example.test/new"
+        );
+        assert_eq!(query_string(&[]), "");
+    }
 
     #[test]
     fn outcome_debug_redacts_material_values() {

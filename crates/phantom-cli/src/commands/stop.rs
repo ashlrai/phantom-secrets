@@ -1,11 +1,7 @@
 use anyhow::Result;
-use std::io::IsTerminal;
 
 pub fn run() -> Result<()> {
-    if !(std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal())
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "`phantom stop` is only a trusted-terminal diagnostic for legacy v0.7.3 state; stdin, stdout, and stderr must all be terminals"
         );

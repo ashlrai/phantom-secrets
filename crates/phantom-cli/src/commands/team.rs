@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::{auth, config::PhantomConfig, teams, teams_vault};
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
@@ -558,9 +558,7 @@ fn team_consent_plan(
 }
 
 fn require_trusted_terminal_team(plan: &TeamConsentPlan) -> Result<()> {
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
+    let attached = crate::util::terminals_attached();
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     confirm_team_effect(plan, attached, &mut stdin.lock(), &mut stderr.lock())

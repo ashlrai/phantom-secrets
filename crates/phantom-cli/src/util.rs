@@ -12,6 +12,25 @@ pub fn docs_url(slug: &str) -> String {
     )
 }
 
+/// Whether stdin, stdout, and stderr are all attached to a terminal: the
+/// precondition every trusted-terminal ceremony checks before it prompts.
+/// Each caller keeps its own refusal message.
+pub fn terminals_attached() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+}
+
+/// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
+/// one prompt, so a challenge captured from an earlier run cannot be replayed.
+pub fn fresh_confirmation_nonce() -> String {
+    use rand::RngCore;
+    let mut nonce_bytes = [0_u8; 16];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    hex::encode(nonce_bytes)
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
@@ -670,6 +689,16 @@ pub(crate) mod test_seam {
 mod tests {
     use super::test_seam::{empty_keychain, keychain_with_one, LockedProject};
     use super::*;
+
+    #[test]
+    fn confirmation_nonce_is_fresh_128_bit_lowercase_hex() {
+        let first = fresh_confirmation_nonce();
+        assert_eq!(first.len(), 32);
+        assert!(first
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        assert_ne!(first, fresh_confirmation_nonce());
+    }
 
     /// Run `load_config_if_present` on `project/.phantom.toml` in a thread
     /// and fail instead of hanging if it blocks (a FIFO opened for reading

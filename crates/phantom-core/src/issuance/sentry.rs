@@ -47,8 +47,9 @@ use serde::Serialize;
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    guard_test_only_issuance, query_string, random_state, ConsentEngine, GrantType, IssuanceDeps,
+    IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial,
+    MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -360,29 +361,12 @@ fn sentry_origin(token_url: &str) -> String {
 /// Build the `external-install` URL: `{origin}/sentry-apps/{slug}/external-install/?…`.
 fn build_install_url(origin: &str, slug: &str, params: &[(&str, &str)]) -> String {
     let base = format!("{origin}/sentry-apps/{slug}/external-install/");
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
+    // Always `?`: the query follows the fixed `external-install/` path.
+    let query = query_string(params);
     if query.is_empty() {
         return base;
     }
-    format!("{base}?{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
+    format!("{base}?{query}")
 }
 
 /// Current unix time in seconds (0 on a pre-epoch clock).

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 
 #[cfg(not(windows))]
@@ -95,7 +95,7 @@ pub(crate) fn acquire_passphrase(
         return read_passphrase_file(Path::new(path));
     }
 
-    if !terminals_attached() {
+    if !crate::util::terminals_attached() {
         #[cfg(windows)]
         anyhow::bail!(
             "A hidden passphrase prompt requires attached stdin, stdout, and stderr terminals. --passphrase-file is disabled on Windows; rerun from an attached trusted terminal."
@@ -457,14 +457,8 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
     Ok(())
 }
 
-fn terminals_attached() -> bool {
-    std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-}
-
 pub(crate) fn require_attached_terminals(effect: &str) -> Result<()> {
-    if !terminals_attached() {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "{effect} requires stdin, stdout, and stderr attached to a trusted terminal before reading secret-bearing input or vault values"
         );

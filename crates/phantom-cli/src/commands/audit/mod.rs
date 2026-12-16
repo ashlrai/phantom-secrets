@@ -16,7 +16,7 @@ use clap::Subcommand;
 use colored::Colorize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 mod alerts;
@@ -355,9 +355,7 @@ fn exact_bytes_digest(bytes: Option<&[u8]>) -> String {
 }
 
 fn require_trusted_terminal_audit_effect(plan: &serde_json::Value) -> Result<()> {
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
+    let attached = crate::util::terminals_attached();
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     confirm_audit_effect(plan, attached, &mut stdin.lock(), &mut stderr.lock())

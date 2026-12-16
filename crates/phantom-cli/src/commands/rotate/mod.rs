@@ -15,7 +15,7 @@ use phantom_core::fs::{
 use phantom_core::token::TokenMap;
 use phantom_vault::VaultBackend;
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, IsTerminal, Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroize;
 
@@ -285,10 +285,7 @@ fn sorted_names(vault: &dyn VaultBackend) -> Result<Vec<String>> {
 }
 
 fn require_attached_rotate_terminals() -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "`phantom rotate` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No vault values were read and no project file was changed."
         );
