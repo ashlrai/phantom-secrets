@@ -204,15 +204,6 @@ pub struct ExportFilter {
 }
 
 impl ExportFilter {
-    /// Build a filter from CLI-style date strings (`YYYY-MM-DD` or empty).
-    pub fn from_date_strings(from: &str, to: &str) -> Self {
-        Self {
-            from_ts: parse_date_to_ts(from),
-            to_ts: parse_date_to_ts_end(to),
-            ..Default::default()
-        }
-    }
-
     fn matches(&self, row: &AuditExportRow) -> bool {
         if self.from_ts > 0 && row.timestamp < self.from_ts {
             return false;

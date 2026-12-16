@@ -202,28 +202,6 @@ impl ShadowedSecret {
         }
     }
 
-    /// Reconstruct a `ShadowedSecret` from persisted metadata plus the vault values.
-    ///
-    /// This is the canonical way to rebuild a `ShadowedSecret` after loading
-    /// [`ShadowMeta`] from the store.  Secret values are obtained from the vault
-    /// backend and passed in directly.
-    pub fn from_meta(
-        meta: ShadowMeta,
-        primary: impl Into<String>,
-        candidate: impl Into<String>,
-    ) -> Self {
-        Self {
-            name: meta.name,
-            primary: primary.into(),
-            candidate: candidate.into(),
-            candidate_added_at: meta.candidate_added_at,
-            shadow_id: meta.shadow_id,
-            promotion_status: meta.promotion_status,
-            auto_promote_ttl_secs: meta.auto_promote_ttl_secs,
-            audit_trail: meta.audit_trail,
-        }
-    }
-
     // ── State transitions ────────────────────────────────────────────────────
 
     /// Record a successful validation result.

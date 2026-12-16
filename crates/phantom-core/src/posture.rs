@@ -465,13 +465,6 @@ impl PostureLedger {
         Self { dir }
     }
 
-    /// Default ledger under `~/.phantom/posture`.
-    pub fn default_location() -> io::Result<Self> {
-        Ok(Self::at(
-            crate::home::home_dir()?.join(".phantom").join("posture"),
-        ))
-    }
-
     pub fn history_path(&self) -> PathBuf {
         self.dir.join("history.jsonl")
     }

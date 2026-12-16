@@ -96,12 +96,6 @@ pub(crate) fn not_found(message: impl Into<String>) -> Error {
     Error::from(CodedError::new(NOT_FOUND, message, None))
 }
 
-/// `refused` failure (exit [`NOT_ALLOWED`]): policy refused the action
-/// before any effect.
-pub(crate) fn not_allowed(message: impl Into<String>) -> Error {
-    Error::from(CodedError::new(NOT_ALLOWED, message, None))
-}
-
 /// `unavailable` failure (exit [`UNAVAILABLE`]): a required local service is
 /// unavailable.
 pub(crate) fn unavailable(message: impl Into<String>) -> Error {

@@ -257,19 +257,6 @@ impl SchedulerState {
         }
         now_secs().saturating_sub(self.last_run_at) > threshold_secs
     }
-
-    /// Returns the number of seconds until the next scheduled run, or `None`
-    /// if there is no schedule or next run is overdue.
-    pub fn secs_until_next_run(&self) -> Option<u64> {
-        let interval = self.schedule.as_ref()?.interval()?;
-        let elapsed = now_secs().saturating_sub(self.last_run_at);
-        let interval_secs = interval.as_secs();
-        if elapsed >= interval_secs {
-            None // overdue
-        } else {
-            Some(interval_secs - elapsed)
-        }
-    }
 }
 
 /// Append a finished run to the state file at `path`, so

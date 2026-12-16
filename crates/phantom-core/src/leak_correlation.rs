@@ -511,11 +511,6 @@ impl AuditLeakScan {
     pub fn audit_log_present(&self) -> bool {
         self.audit_log_present
     }
-
-    /// `proxy.response_leak` events inside the window.
-    pub fn leak_event_count(&self) -> usize {
-        self.events.len()
-    }
 }
 
 /// Everything a read-only incident query reports, from one audit-log parse.
@@ -1408,11 +1403,6 @@ impl LeakIncidentAlerter {
             }
         }
         Ok(alerts)
-    }
-
-    /// Load all alerts, returning at most `last` most-recent ones (by `alerted_at`).
-    pub fn load_recent_alerts(&self, last: usize) -> std::io::Result<Vec<LeakAlert>> {
-        Ok(self.scan_recent_alerts(last)?.alerts)
     }
 
     /// The newest `last` alerts (by `alerted_at`, then file order) in
@@ -2342,9 +2332,9 @@ mod tests {
         assert!(names.contains(&"KEY_B"));
     }
 
-    // Test 9: load_recent_alerts returns last N in chronological order
+    // Test 9: scan_recent_alerts returns last N in chronological order
     #[test]
-    fn alerter_load_recent_alerts_limit() {
+    fn alerter_scan_recent_alerts_limit() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
         let config = AlertingConfig {
@@ -2371,7 +2361,7 @@ mod tests {
             alerter.append_alert(&alert).unwrap();
         }
 
-        let recent = alerter.load_recent_alerts(3).unwrap();
+        let recent = alerter.scan_recent_alerts(3).unwrap().alerts;
         assert_eq!(recent.len(), 3);
         // Should be the 3 most recent (alerted_at values), in chronological order.
         assert!(recent[0].alerted_at <= recent[1].alerted_at);
@@ -2429,7 +2419,7 @@ mod tests {
 
         let all = alerter.scan_recent_alerts(usize::MAX).unwrap();
         assert_eq!(all.alerts.len(), 6);
-        assert_eq!(alerter.load_recent_alerts(2).unwrap().len(), 2);
+        assert_eq!(alerter.scan_recent_alerts(2).unwrap().alerts.len(), 2);
     }
 
     #[test]

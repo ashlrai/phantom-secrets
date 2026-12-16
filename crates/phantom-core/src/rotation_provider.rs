@@ -613,10 +613,6 @@ const STRIPE_NOT_SUPPORTED_REASON: &str =
      enrollment and OAuth refresh are also disabled until durable recovery \
      escrow exists.";
 
-/// Reserved environment variable for a future recovery-escrow-backed Stripe
-/// refresh flow. The current rotation provider never reads or transmits it.
-pub const STRIPE_APP_SECRET_KEY_ENV: &str = "STRIPE_APP_SECRET_KEY";
-
 impl RotationProvider for StripeRotationProvider {
     fn name(&self) -> &str {
         "stripe"
@@ -3585,7 +3581,6 @@ typo_field = "oops"
 
         // These must not panic regardless of PHANTOM_AUDIT state.
         crate::audit::log_batch_rotation_started("abc123", 3);
-        crate::audit::log_batch_item_succeeded("abc123", "MY_KEY", "stripe");
         crate::audit::log_batch_item_failed("abc123", "MY_KEY", "timeout");
         crate::audit::log_batch_rotation_completed("abc123", 3, 2, 1);
     }
