@@ -1,6 +1,6 @@
 # Unix installer PATH temporary files
 
-This review describes `add_to_user_path` in [`scripts/install.sh`](../scripts/install.sh#L305-L428).
+This review describes `add_to_user_path` in [`scripts/install.sh`](../scripts/install.sh).
 It runs after the binaries have been installed, only when the install directory
 is not already a PATH entry. PATH setup is best effort: failure produces a
 warning and does not undo the installation.

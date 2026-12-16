@@ -21,8 +21,7 @@ The leading dot, `.install.`, and the six `X` characters are literal template
 parts; `mktemp -d` replaces the final `XXXXXX` with a unique suffix, and the
 resulting path is stored in `stage_root`. The actual commands are
 `mktemp -d "$install_parent/.${install_name}.install.XXXXXX"` in
-[repository staging](../scripts/install.sh#L443-L449) and
-[web staging](../apps/web/public/install.sh#L443-L449). In both copies each
+both copies (see the [source map](installer-copy-source-map.md)). In both copies each
 staging step carries an explicit `|| die` diagnosis on top of Bash error
 exit. The prefix itself is byte-identical.
 
@@ -33,9 +32,8 @@ Both scripts derive the parent identically. `INSTALL_DIR` defaults to
 must be a nonempty absolute path with restricted characters. The installer
 takes `install_parent` from `dirname` and `install_name` from `basename` of
 the selected destination, creates the parent if necessary, then resolves it
-with `pwd -P`. See
-[repository destination selection](../scripts/install.sh#L431-L441) and
-[web destination selection](../apps/web/public/install.sh#L431-L441).
+with `pwd -P`. See the
+[source map](installer-copy-source-map.md).
 
 The default template is therefore
 `$HOME/.phantom-secrets/.bin.install.XXXXXX`, where `$HOME/.phantom-secrets`
@@ -52,15 +50,12 @@ The stage shares `install_parent` and the `.<install_name>` prefix family
 with the installer's other private paths in both scripts:
 
 - `.<install_name>.install.lock` — the lock directory acquired before
-  staging ([repository](../scripts/install.sh#L217),
-  [web](../apps/web/public/install.sh#L217)); a stale contender is renamed
+  staging; a stale contender is renamed
   to `.<install_name>.install.lock.stale.<token>`
-  ([repository](../scripts/install.sh#L294),
-  [web](../apps/web/public/install.sh#L294)).
+  in the same parent.
 - `.<install_name>.backup.<stage-suffix>` — the rollback target for a
   replaced live directory, where the suffix is the stage's generated
-  `mktemp` tail ([repository](../scripts/install.sh#L507),
-  [web](../apps/web/public/install.sh#L507)).
+  `mktemp` tail. The [source map](installer-copy-source-map.md) gives each step's lines in both copies.
 
 The stage and its `download` and `candidate` children are mode 700, and the
 exit trap attempts to remove the stage; uncatchable termination or

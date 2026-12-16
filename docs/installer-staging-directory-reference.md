@@ -35,8 +35,8 @@ its `download` and `candidate` children to mode 700. Downloads and the checked
 candidate stay there until promotion. The exit trap attempts to remove the
 stage on success and ordinary failure, including HUP, INT, and TERM; an
 uncatchable termination or filesystem error can leave it behind. See the
-[creation and promotion code](../scripts/install.sh#L425-L525),
-[cleanup code](../scripts/install.sh#L119-L139), and
+[creation and promotion code](installer-copy-source-map.md),
+[cleanup code](installer-copy-source-map.md), and
 [staging review](installer-staging-review.md) for rollback and recovery limits.
 This directory is distinct from the landing-page command's temporary script
 directory and from the Windows installer.
