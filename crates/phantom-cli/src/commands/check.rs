@@ -139,7 +139,11 @@ fn findings_in_listed(project_dir: &Path, listed: Vec<PathBuf>) -> Result<Vec<Fi
 fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
     let mut findings = Vec::new();
     let mut warnings = Vec::new();
-    for StagedEntry { path: file, mode } in get_staged_entries(cwd)? {
+    let entries = get_staged_entries(cwd)?;
+    // One patch diff covers every staged path, so the per-file scans below
+    // read their own slices instead of spawning `git diff` per file.
+    let added = staged_added_lines_all(cwd, &entries)?;
+    for (StagedEntry { path: file, mode }, added_lines) in entries.into_iter().zip(added) {
         match mode {
             // A gitlink records a submodule commit: no blob to read or scan.
             StagedMode::Gitlink => continue,
@@ -148,8 +152,7 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
             // (that failed the hook on commits holding no secret). Its
             // staged diff is still scanned for credential shapes like code.
             StagedMode::Symlink => {
-                let scan_content = staged_added_lines(cwd, &file)?;
-                findings.extend(code_pattern_findings(&file, &scan_content));
+                findings.extend(code_pattern_findings(&file, &added_lines));
                 continue;
             }
             StagedMode::Regular => {}
@@ -160,8 +163,7 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
             warnings.extend(config_risks(&file, &content));
             // The config is committed like code: a key pasted into a comment
             // or a header value is still a committed credential.
-            let scan_content = staged_added_lines(cwd, &file)?;
-            findings.extend(code_pattern_findings(&file, &scan_content));
+            findings.extend(code_pattern_findings(&file, &added_lines));
             continue;
         }
 
@@ -185,9 +187,8 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
                 // name is blocked anyway, and a line whose credential sits
                 // in a comment is reported by name or line below; scanning
                 // it again would report the same value twice.
-                let scan_content = staged_added_lines(cwd, &file)?;
                 let reported_lines = reported_comment_line_texts(&dotenv, &content);
-                let uncommented = skip_reported_comment_lines(&scan_content, &reported_lines);
+                let uncommented = skip_reported_comment_lines(&added_lines, &reported_lines);
                 findings.extend(code_pattern_findings(&file, &uncommented));
             }
             let mut reported = BTreeSet::new();
@@ -215,15 +216,14 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
         }
 
         if is_direnv_file(&file) {
-            findings.extend(staged_direnv_findings(cwd, &file)?);
+            findings.extend(staged_direnv_findings(cwd, &file, &added_lines)?);
             continue;
         }
 
         // Any staged blob is valid to commit, PNG and PDF assets included,
         // so its added bytes are scanned for the ASCII credential shapes
         // whatever git thinks of the file (see `staged_added_lines`).
-        let scan_content = staged_added_lines(cwd, &file)?;
-        findings.extend(code_pattern_findings(&file, &scan_content));
+        findings.extend(code_pattern_findings(&file, &added_lines));
     }
     Ok((findings, warnings))
 }
@@ -242,15 +242,14 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
 /// physical line is also parsed on its own and the names are united: a shell
 /// typo never hides a later assignment. Multi-line quoted values are still
 /// read by the whole-file parse. Each name is reported once.
-fn staged_direnv_findings(cwd: &Path, file: &str) -> Result<Vec<Finding>> {
-    let added = staged_added_lines(cwd, file)?;
+fn staged_direnv_findings(cwd: &Path, file: &str, added: &str) -> Result<Vec<Finding>> {
     let content = read_staged_bytes(cwd, file)?;
     let text = String::from_utf8_lossy(&content);
     let parsed = DotenvFile::parse_str(&text);
     // A line whose credential sits in a comment is reported by name or
     // line below; scanning it here would report the same value twice.
     let reported_lines = reported_comment_line_texts(&parsed, &text);
-    let uncommented = skip_reported_comment_lines(&added, &reported_lines);
+    let uncommented = skip_reported_comment_lines(added, &reported_lines);
     let mut findings = code_pattern_findings(file, &uncommented);
     let mut names = BTreeSet::new();
     collect_direnv_literal_names(&text, &mut names);
@@ -744,6 +743,88 @@ fn read_staged_bytes(cwd: &Path, file: &str) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// The staged added lines of every entry, from a single `git diff` spawn
+/// instead of one spawn per staged path. The patch walks the same diff
+/// queue the `--raw` listing used, emitting one `diff --git` section per
+/// entry in the same order (rename/mode/gitlink pairs still emit a header
+/// with no hunks), so sections pair with `entries` positionally. A count
+/// that does not line up means the pairing cannot be trusted, so each file
+/// is rescanned on its own: coverage never depends on the pairing holding,
+/// and a misattributed path is worse than extra spawns.
+fn staged_added_lines_all(cwd: &Path, entries: &[StagedEntry]) -> Result<Vec<String>> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = std::process::Command::new("git")
+        .current_dir(cwd)
+        .args([
+            "diff",
+            "--cached",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-relative",
+            "--text",
+            "--unified=0",
+            "--diff-filter=ACMRT",
+        ])
+        .output()
+        .map_err(|_| {
+            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate")
+        })?;
+    if !output.status.success() {
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate");
+    }
+    let diff = String::from_utf8_lossy(&output.stdout);
+    if !diff.starts_with("diff --git ") {
+        return rescan_added_lines_per_file(cwd, entries);
+    }
+    let sections = split_diff_sections(&diff);
+    if sections.len() != entries.len() {
+        return rescan_added_lines_per_file(cwd, entries);
+    }
+    Ok(sections
+        .iter()
+        .map(|section| added_lines_of(section))
+        .collect())
+}
+
+/// Per-file fallback when the single patch's section count does not match
+/// the staged listing.
+fn rescan_added_lines_per_file(cwd: &Path, entries: &[StagedEntry]) -> Result<Vec<String>> {
+    entries
+        .iter()
+        .map(|entry| staged_added_lines(cwd, &entry.path))
+        .collect()
+}
+
+/// Split a `git diff` patch into one section per `diff --git` header. Diff
+/// payload lines always carry a `+`, `-`, ` ` or `\` prefix, so a line
+/// starting `diff --git ` at column 0 is a header, never file content (a
+/// newline inside a file name stays C-quoted on the header line itself).
+fn split_diff_sections(diff: &str) -> Vec<&str> {
+    let mut sections = Vec::new();
+    let mut start = 0;
+    for (idx, _) in diff.match_indices("\ndiff --git ") {
+        sections.push(&diff[start..idx]);
+        start = idx + 1;
+    }
+    sections.push(&diff[start..]);
+    sections
+}
+
+/// The `+` payload lines of one unified-diff section, minus the `+++` header.
+fn added_lines_of(diff: &str) -> String {
+    diff.lines()
+        .filter_map(|line| {
+            line.strip_prefix('+')
+                .filter(|_| !line.starts_with("+++ "))
+                .map(str::to_string)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The staged added lines of `file`, read as plain unified diff whatever the
 /// user's git config says: `color.ui=always` would prefix each `+` line with
 /// an escape code, a `diff.external` tool (difftastic) or a textconv driver
@@ -781,15 +862,7 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
         anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
-    Ok(diff
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix('+')
-                .filter(|_| !line.starts_with("+++ "))
-                .map(str::to_string)
-        })
-        .collect::<Vec<_>>()
-        .join("\n"))
+    Ok(added_lines_of(&diff))
 }
 
 #[cfg(test)]
@@ -1301,6 +1374,73 @@ mod tests {
             staged_code_labels(&plain.path().join("src")),
             ["GitHub personal token"]
         );
+    }
+
+    /// The whole-index scan reads one patch for every staged path and pairs
+    /// each `diff --git` section with its listed entry. A credential added in
+    /// one file of a multi-file commit is reported under that file's path —
+    /// including when the pair is a rename, whose raw entry names the
+    /// destination and whose patch section sits between unrelated files.
+    #[test]
+    fn staged_added_lines_stay_with_their_staged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        git_in(dir.path(), &["init", "-q"]);
+        stage_entry(dir.path(), "100644", "let a = 1;\n", "aa.ts");
+        stage_entry(
+            dir.path(),
+            "100644",
+            "let b = 2;\nlet c = 3;\nlet d = 4;\nlet e = 5;\n",
+            "old.ts",
+        );
+        commit_all(dir.path());
+        let line = format!(
+            "const key = \"{}{}\";\n",
+            "ghp_", "Q7rT2mVx9KpL4wZs8NdY3hBc6FjGu5EaR1oW"
+        );
+        stage_entry(dir.path(), "100644", "let a = 1;\nlet a2 = 2;\n", "aa.ts");
+        stage_entry(dir.path(), "120000", "aa.ts", "link.ts");
+        // Four shared lines out of five keeps the pair above the rename
+        // threshold, so the listing emits `R` and its patch a rename section.
+        stage_entry(
+            dir.path(),
+            "100644",
+            &format!("let b = 2;\nlet c = 3;\nlet d = 4;\nlet e = 5;\n{line}"),
+            "renamed.ts",
+        );
+        git_in(dir.path(), &["rm", "-q", "--cached", "old.ts"]);
+        stage_entry(dir.path(), "100644", "let z = 26;\n", "zz.ts");
+
+        let entries = get_staged_entries(dir.path()).unwrap();
+        assert_eq!(
+            entries.len(),
+            4,
+            "fixture should cover modify, symlink, rename and add: {entries:?}"
+        );
+        let (findings, _) = staged_findings(dir.path()).unwrap();
+        let code: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.kind == "staged_code")
+            .collect();
+        assert_eq!(code.len(), 1, "{findings:?}");
+        assert_eq!(code[0].path.as_deref(), Some("renamed.ts"));
+        assert_eq!(code[0].label, Some("GitHub personal token"));
+    }
+
+    /// When the single patch's sections cannot line up with the listing,
+    /// each file is rescanned on its own so coverage never depends on the
+    /// positional pairing.
+    #[test]
+    fn split_diff_sections_counts_every_diff_git_header() {
+        let diff = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n+one\n\
+                    diff --git a/y b/y\nindex 1..2 100644\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n+two\n";
+        let sections = split_diff_sections(diff);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(added_lines_of(sections[0]), "one");
+        assert_eq!(added_lines_of(sections[1]), "two");
+        // Payload lines carry their `+`/`-`/` ` prefix, so a file that adds
+        // a line literally starting "diff --git " cannot fake a section.
+        let sneaky = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+diff --git a/fake b/fake\n";
+        assert_eq!(split_diff_sections(sneaky).len(), 1);
     }
 
     fn git_out(dir: &Path, args: &[&str], stdin: &str) -> String {
