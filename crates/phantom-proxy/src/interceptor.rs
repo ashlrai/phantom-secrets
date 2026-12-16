@@ -645,31 +645,6 @@ impl Interceptor {
         }
     }
 
-    /// Compatibility API: client-controlled strings are never substituted.
-    pub fn replace_in_str(&self, input: &str) -> (String, bool) {
-        (input.to_string(), false)
-    }
-
-    /// Compatibility API: client-controlled bytes are never substituted.
-    pub fn replace_in_bytes(&self, input: &[u8]) -> (Vec<u8>, bool) {
-        (input.to_vec(), false)
-    }
-
-    /// Compatibility API: route ownership does not authorize substitution.
-    pub fn replace_in_str_for_secret(&self, input: &str, _secret_key: &str) -> (String, bool) {
-        (input.to_string(), false)
-    }
-
-    /// Byte-buffer equivalent of [`Self::replace_in_str_for_secret`].
-    pub fn replace_in_bytes_for_secret(&self, input: &[u8], _secret_key: &str) -> (Vec<u8>, bool) {
-        (input.to_vec(), false)
-    }
-
-    /// Compatibility API: phantom tokens cannot select an auth secret.
-    pub fn format_header_value(&self, _format: &str, _phantom_token: &str) -> Option<String> {
-        None
-    }
-
     /// Format a header value using a configured secret name.
     pub fn format_header_for_secret_key(&self, format: &str, secret_key: &str) -> Option<String> {
         self.named_secrets
@@ -713,16 +688,6 @@ impl Interceptor {
         Some(value)
     }
 
-    /// Compatibility API: phantom tokens never resolve to real values.
-    pub fn resolve(&self, _phantom_token: &str) -> Option<&str> {
-        None
-    }
-
-    /// Compatibility API: client token inspection never authorizes resolution.
-    pub fn contains_phantom_token(&self, _value: &str) -> bool {
-        false
-    }
-
     /// Number of token mappings.
     pub fn len(&self) -> usize {
         self.token_map.len()
@@ -755,99 +720,20 @@ impl Interceptor {
 mod tests {
     use super::*;
 
-    const FIXTURE_OPENAI: &str = "fake-openai-key-12345";
-    const FIXTURE_ANTHROPIC: &str = "fake-anthropic-key-67890";
-
-    fn test_interceptor() -> Interceptor {
-        let mut mappings = HashMap::new();
-        mappings.insert(
-            "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222".to_string(),
-            FIXTURE_OPENAI.to_string(),
-        );
-        mappings.insert(
-            "phm_1111222233334444555566667777888899990000aaaabbbbccccddddeeee0000".to_string(),
-            FIXTURE_ANTHROPIC.to_string(),
-        );
-        Interceptor::new(mappings)
-    }
-
     #[test]
-    fn test_client_header_value_is_inert() {
-        let interceptor = test_interceptor();
-        let (result, replaced) = interceptor.replace_in_str(
-            "Bearer phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222",
-        );
-        assert!(!replaced);
-        assert!(result.contains("phm_"));
-        assert!(!result.contains(FIXTURE_OPENAI));
-    }
-
-    #[test]
-    fn test_client_body_is_inert() {
-        let interceptor = test_interceptor();
-        let body = r#"{"api_key": "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"}"#;
-        let (result, replaced) = interceptor.replace_in_bytes(body.as_bytes());
-        assert!(!replaced);
-        let result_str = String::from_utf8(result).unwrap();
-        assert!(!result_str.contains(FIXTURE_OPENAI));
-        assert!(result_str.contains("phm_"));
-    }
-
-    #[test]
-    fn test_no_replacement_needed() {
-        let interceptor = test_interceptor();
-        let (result, replaced) = interceptor.replace_in_str("Bearer sk-real-key");
-        assert!(!replaced);
-        assert_eq!(result, "Bearer sk-real-key");
-    }
-
-    #[test]
-    fn test_compatibility_token_checks_are_inert() {
-        let interceptor = test_interceptor();
-        assert!(!interceptor.contains_phantom_token(
-            "Bearer phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"
-        ));
-        assert!(!interceptor.contains_phantom_token("Bearer sk-real-key"));
-    }
-
-    #[test]
-    fn test_resolve() {
-        let interceptor = test_interceptor();
-        assert_eq!(
-            interceptor
-                .resolve("phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"),
-            None
-        );
-        assert_eq!(interceptor.resolve("phm_nonexistent"), None);
-    }
-
-    #[test]
-    fn all_client_token_compatibility_apis_fail_closed() {
-        let token = "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222";
-        let secret = "sk-real-openai-key-12345";
-        let mut scoped = HashMap::new();
-        scoped.insert(
-            token.to_string(),
-            ("OPENAI_API_KEY".to_string(), secret.to_string()),
-        );
-        let mut named = HashMap::new();
-        named.insert("OPENAI_API_KEY".to_string(), secret.to_string());
-        let interceptor = Interceptor::new_scoped(scoped, named);
-
-        let (text, text_changed) = interceptor.replace_in_str_for_secret(token, "OPENAI_API_KEY");
-        let (bytes, bytes_changed) =
-            interceptor.replace_in_bytes_for_secret(token.as_bytes(), "OPENAI_API_KEY");
-        assert_eq!(text, token);
-        assert!(!text_changed);
-        assert_eq!(bytes, token.as_bytes());
-        assert!(!bytes_changed);
-        assert_eq!(
-            interceptor.format_header_value("Bearer {secret}", token),
-            None
+    fn format_header_for_secret_key_uses_named_secret() {
+        let secret = "fixture-value-12345";
+        let interceptor = Interceptor::new_scoped(
+            HashMap::new(),
+            HashMap::from([("OPENAI_API_KEY".to_string(), secret.to_string())]),
         );
         assert_eq!(
             interceptor.format_header_for_secret_key("Bearer {secret}", "OPENAI_API_KEY"),
             Some(format!("Bearer {secret}"))
+        );
+        assert_eq!(
+            interceptor.format_header_for_secret_key("Bearer {secret}", "MISSING"),
+            None
         );
     }
 
@@ -889,16 +775,5 @@ mod tests {
         assert!(interceptor
             .format_basic_auth_for_secret_key("acct", "MISSING")
             .is_none());
-    }
-
-    #[test]
-    fn test_multiple_client_tokens_remain_inert() {
-        let interceptor = test_interceptor();
-        let body = "key1=phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222&key2=phm_1111222233334444555566667777888899990000aaaabbbbccccddddeeee0000";
-        let (result, replaced) = interceptor.replace_in_str(body);
-        assert!(!replaced);
-        assert!(!result.contains(FIXTURE_OPENAI));
-        assert!(!result.contains(FIXTURE_ANTHROPIC));
-        assert_eq!(result.matches("phm_").count(), 2);
     }
 }
