@@ -35,7 +35,7 @@ pub fn grant_state(rp: &RotationProviderConfig, expires_at: Option<u64>) -> Stri
     }
     match expires_at {
         Some(ts) => {
-            let now = now_unix();
+            let now = phantom_core::time::now_unix();
             if ts <= now {
                 "broken".to_string()
             } else if ts.saturating_sub(now) <= 7 * 86_400 {
@@ -46,13 +46,6 @@ pub fn grant_state(rp: &RotationProviderConfig, expires_at: Option<u64>) -> Stri
         }
         None => "active".to_string(),
     }
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 pub fn run_status(provider: Option<&str>, json_output: bool) -> Result<()> {

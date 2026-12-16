@@ -347,7 +347,7 @@ fn prepare_export(output: &str) -> Result<ExportPlan> {
         vault.as_ref(),
         names.iter().map(String::as_str),
         EXPORT_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
     let names_digest = digest_names(&names);
     let rendered_names = render_names(&names)?;
@@ -410,7 +410,7 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
         vault.as_ref(),
         plan.names.iter().map(String::as_str),
         EXPORT_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
 
     let mut secrets = SecretMap(BTreeMap::new());

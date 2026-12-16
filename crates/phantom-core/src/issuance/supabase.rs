@@ -53,7 +53,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::pkce::{
-    build_authorize_url, code_challenge_s256, generate_code_verifier, map_oauth_error, now_unix,
+    build_authorize_url, code_challenge_s256, generate_code_verifier, map_oauth_error,
 };
 use super::{
     guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
@@ -64,6 +64,7 @@ use crate::rotation_provider::{
     summarize_error_body, CleanupOutcome, CleanupSemantics, RotationProvider,
     RotationProviderConfig, RotationProviderError, RotationSource,
 };
+use crate::time::now_unix;
 
 // ── Constants ────────────────────────────────────────────────────────────────
 

@@ -31,8 +31,9 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use crate::analytics::{csv_escape, unix_to_iso8601};
+use crate::analytics::csv_escape;
 use crate::leak_correlation::LeakIncident;
+use crate::time::rfc3339_utc;
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Public types
@@ -334,7 +335,7 @@ impl AuditExporter {
 
             let row = AuditExportRow {
                 timestamp: ts,
-                datetime: unix_to_iso8601(ts),
+                datetime: rfc3339_utc(ts),
                 operation: op,
                 secret_name,
                 pid,
@@ -394,7 +395,7 @@ impl AuditExporter {
             ..Default::default()
         };
         let rows = self.export_rows(&filter)?;
-        let now_ts = now_unix();
+        let now_ts = crate::time::now_unix();
 
         // ── 1. Access-frequency heatmap ──────────────────────────────────────
         let heatmap = self.build_heatmap(&rows);
@@ -421,20 +422,20 @@ impl AuditExporter {
             .collect();
 
         let effective_from = if from_ts > 0 {
-            unix_to_iso8601(from_ts)
+            rfc3339_utc(from_ts)
         } else {
             rows.first()
-                .map(|r| unix_to_iso8601(r.timestamp))
-                .unwrap_or_else(|| unix_to_iso8601(0))
+                .map(|r| rfc3339_utc(r.timestamp))
+                .unwrap_or_else(|| rfc3339_utc(0))
         };
         let effective_to = if to_ts > 0 {
-            unix_to_iso8601(to_ts)
+            rfc3339_utc(to_ts)
         } else {
-            unix_to_iso8601(now_ts)
+            rfc3339_utc(now_ts)
         };
 
         Ok(ComplianceReport {
-            generated_at: unix_to_iso8601(now_ts),
+            generated_at: rfc3339_utc(now_ts),
             period_from: effective_from,
             period_to: effective_to,
             heatmap,
@@ -455,7 +456,7 @@ impl AuditExporter {
     ///
     /// Returns the path the report was saved to.
     pub fn save_report(&self, report: &ComplianceReport) -> std::io::Result<PathBuf> {
-        self.save_report_at(report, now_unix())
+        self.save_report_at(report, crate::time::now_unix())
     }
 
     fn save_report_at(&self, report: &ComplianceReport, ts: u64) -> std::io::Result<PathBuf> {
@@ -560,8 +561,8 @@ impl AuditExporter {
                 incident_id: inc.incident_id,
                 secret_name: inc.secret_name,
                 location_label: inc.location_label,
-                first_seen: unix_to_iso8601(inc.first_seen_ts),
-                last_seen: unix_to_iso8601(inc.last_seen_ts),
+                first_seen: rfc3339_utc(inc.first_seen_ts),
+                last_seen: rfc3339_utc(inc.last_seen_ts),
                 occurrences: inc.event_count,
                 confidence: inc.confidence,
             })
@@ -628,7 +629,7 @@ impl AuditExporter {
                 let (days_since_validation, last_validated_at) = if last_validated_ts > 0 {
                     (
                         Some(now_ts.saturating_sub(last_validated_ts) / 86400),
-                        Some(unix_to_iso8601(last_validated_ts)),
+                        Some(rfc3339_utc(last_validated_ts)),
                     )
                 } else {
                     (None, None)
@@ -636,7 +637,7 @@ impl AuditExporter {
 
                 RotationAuditEntry {
                     last_rotated_at: if last_rotated_ts > 0 {
-                        Some(unix_to_iso8601(last_rotated_ts))
+                        Some(rfc3339_utc(last_rotated_ts))
                     } else {
                         None
                     },
@@ -726,7 +727,7 @@ impl AuditExporter {
                     anomaly_score: score,
                     reason: reasons.join("; "),
                     access_count,
-                    last_access_at: unix_to_iso8601(last_ts),
+                    last_access_at: rfc3339_utc(last_ts),
                 })
             })
             .collect();
@@ -784,13 +785,6 @@ fn load_hmac_key(audit_log_path: &Path) -> std::io::Result<Vec<u8>> {
 
 fn home_dir() -> std::io::Result<PathBuf> {
     crate::home::home_dir()
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Parse `YYYY-MM-DD` into a Unix timestamp at midnight UTC.
@@ -1090,7 +1084,7 @@ mod tests {
             .unwrap();
         assert_eq!(api_entry.total, 3);
         // day0 bucket should have count 2
-        let day0_str = &unix_to_iso8601(day0)[..10];
+        let day0_str = &rfc3339_utc(day0)[..10];
         assert_eq!(
             api_entry.daily_counts.get(day0_str).copied().unwrap_or(0),
             2
@@ -1135,9 +1129,9 @@ mod tests {
     fn compliance_report_rotation_audit_identifies_unrotated() {
         let tmp = tempfile::tempdir().unwrap();
         let ex = make_exporter(tmp.path());
-        // Use actual now_unix() so days_since_rotation is computed correctly
-        // relative to the report's internal now_unix() call.
-        let now = now_unix();
+        // Use actual crate::time::now_unix() so days_since_rotation is computed correctly
+        // relative to the report's internal crate::time::now_unix() call.
+        let now = crate::time::now_unix();
 
         // KEY_A was stored 90 days ago; KEY_B only retrieved, never stored.
         write_audit_log(

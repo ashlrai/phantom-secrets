@@ -109,7 +109,7 @@ pub fn run(
         source_vault.as_ref(),
         [name],
         "copy",
-        super::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
 
     // Consent is bound to the exact canonical path, names, and machine-local
@@ -126,7 +126,7 @@ pub fn run(
         &source_config,
         source_vault.as_ref(),
         name,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
     let plan = prepare_target_plan(
         &target_dir,

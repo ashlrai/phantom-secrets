@@ -60,7 +60,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -496,7 +495,7 @@ fn write_event(op: &str, name: Option<&str>, required: bool) -> std::io::Result<
 
     let event = AuditEvent {
         seq,
-        ts: now_unix(),
+        ts: crate::time::now_unix(),
         op: op.to_string(),
         name: name.map(|s| s.to_string()),
         pid: std::process::id(),
@@ -785,7 +784,7 @@ fn write_chain_marker(log_path: &Path, key: &[u8]) -> std::io::Result<()> {
     // key_id is the first 8 hex chars of the key — just for human identification.
     let key_id = hex::encode(&key[..4]);
     let marker = serde_json::json!({
-        "hmac_chain_started_at": now_unix(),
+        "hmac_chain_started_at": crate::time::now_unix(),
         "key_id": key_id,
     });
     let mut line = serde_json::to_vec(&marker)
@@ -1729,13 +1728,6 @@ fn dirs_home_dir() -> Option<PathBuf> {
     crate::home::home_dir().ok()
 }
 
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 fn process_name() -> String {
     std::env::current_exe()
         .ok()
@@ -1956,7 +1948,7 @@ impl HotspotAlert {
             "current_velocity": self.current_velocity,
             "baseline_velocity": self.baseline_velocity,
             "alert_level": self.alert_level,
-            "first_spike_ts": crate::analytics::unix_to_iso8601(self.first_spike_ts),
+            "first_spike_ts": crate::time::rfc3339_utc(self.first_spike_ts),
             "ack_status": self.ack_status.as_str(),
             "peak_5m_count": self.peak_5m_count,
             "trigger": self.trigger,
@@ -2012,7 +2004,7 @@ fn hotspot_acks_path() -> std::io::Result<PathBuf> {
 /// Returns `Ok(Vec<HotspotAlert>)` — may be empty when no spikes are detected.
 /// Always returns `Ok` even when the audit log does not exist.
 pub fn detect_hotspot_alerts() -> std::io::Result<Vec<HotspotAlert>> {
-    detect_hotspot_alerts_at(now_unix())
+    detect_hotspot_alerts_at(crate::time::now_unix())
 }
 
 /// Testable version of `detect_hotspot_alerts` with an injected `now` timestamp.
@@ -2034,7 +2026,7 @@ pub fn detect_hotspot_alerts_at(now: u64) -> std::io::Result<Vec<HotspotAlert>> 
 /// without appending `vault.hotspot_alert` events, so inspecting the log
 /// (`phantom audit hotspots`) never grows it.
 pub fn read_hotspot_alerts() -> std::io::Result<Vec<HotspotAlert>> {
-    read_hotspot_alerts_at(now_unix())
+    read_hotspot_alerts_at(crate::time::now_unix())
 }
 
 /// Testable read-only variant of [`read_hotspot_alerts`].
@@ -2240,7 +2232,7 @@ fn load_hotspot_acks() -> std::collections::BTreeMap<String, HotspotAckRecord> {
 /// `snooze_seconds`: if > 0, the alert is snoozed for that many seconds;
 ///                   if 0, the alert is fully acknowledged.
 pub fn acknowledge_hotspot_alert(secret_name: &str, snooze_seconds: u64) -> std::io::Result<()> {
-    acknowledge_hotspot_alert_at(secret_name, snooze_seconds, now_unix())
+    acknowledge_hotspot_alert_at(secret_name, snooze_seconds, crate::time::now_unix())
 }
 
 /// Testable variant of `acknowledge_hotspot_alert` with an injected `now` timestamp.
@@ -2821,7 +2813,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "phantom-hmac-len-{}-{}",
             std::process::id(),
-            now_unix()
+            crate::time::now_unix()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("audit-hmac-key");
@@ -3509,10 +3501,7 @@ mod tests {
             ]
         );
         assert_eq!(v["ack_status"], "snoozed");
-        assert_eq!(
-            v["first_spike_ts"],
-            crate::analytics::unix_to_iso8601(1_700_000_000)
-        );
+        assert_eq!(v["first_spike_ts"], crate::time::rfc3339_utc(1_700_000_000));
     }
 
     #[test]
@@ -4027,7 +4016,7 @@ mod tests {
             assert!(verify_log().is_err());
             assert!(audit_stats().is_err());
             assert!(verify_log_with_context().is_err());
-            assert!(detect_hotspot_alerts_at(now_unix()).is_err());
+            assert!(detect_hotspot_alerts_at(crate::time::now_unix()).is_err());
             assert!(read_recent_lines(&log_p, 4096).is_err());
         });
     }

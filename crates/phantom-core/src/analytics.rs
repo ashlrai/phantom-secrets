@@ -169,7 +169,7 @@ pub fn compute_windowed_anomalies(
         return Ok(vec![]);
     }
 
-    let now = now_unix();
+    let now = crate::time::now_unix();
     let raw = read_events_from_path(&path, 0)?;
 
     // Group by name.
@@ -292,7 +292,7 @@ impl Period {
 
     /// Minimum Unix timestamp for events to be included (0 = no cutoff).
     pub fn cutoff_ts(self) -> u64 {
-        self.cutoff_ts_at(now_unix())
+        self.cutoff_ts_at(crate::time::now_unix())
     }
 
     /// [`Period::cutoff_ts`] against a caller-supplied `now`, so several
@@ -316,7 +316,7 @@ impl Period {
 ///
 /// Returns `Ok(AnalyticsReport)` even when the log file does not exist.
 pub fn compute_analytics(period: Period) -> std::io::Result<AnalyticsReport> {
-    compute_analytics_at(period, now_unix())
+    compute_analytics_at(period, crate::time::now_unix())
 }
 
 /// [`compute_analytics`] with the window measured back from `now`, which is
@@ -486,7 +486,7 @@ fn build_report(events: Vec<RawEvent>, now: u64) -> AnalyticsReport {
     });
 
     AnalyticsReport {
-        generated_at: unix_to_iso8601(now),
+        generated_at: crate::time::rfc3339_utc(now),
         secrets: analytics,
     }
 }
@@ -583,7 +583,7 @@ pub fn export_records(
     period: Period,
     min_anomaly_score: Option<f64>,
 ) -> std::io::Result<Vec<AccessRecord>> {
-    export_records_at(period, min_anomaly_score, now_unix())
+    export_records_at(period, min_anomaly_score, crate::time::now_unix())
 }
 
 /// [`export_records`] with the window measured back from `now`.
@@ -625,7 +625,7 @@ fn records_from_events(
                 }
             }
             Some(AccessRecord {
-                datetime: unix_to_iso8601(ev.ts),
+                datetime: crate::time::rfc3339_utc(ev.ts),
                 ts: ev.ts,
                 op: ev.op,
                 name,
@@ -689,43 +689,6 @@ struct RawEvent {
     op: String,
     name: Option<String>,
     process: String,
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// Format a Unix epoch (seconds) as `YYYY-MM-DDTHH:MM:SSZ`.
-pub fn unix_to_iso8601(secs: u64) -> String {
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-    let (year, month, day) = days_to_ymd(days);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, month, day, hh, mm, ss
-    )
-}
-
-/// Convert days-since-Unix-epoch to (year, month, day).
-/// Algorithm: http://howardhinnant.github.io/date_algorithms.html
-fn days_to_ymd(days: u64) -> (u32, u32, u32) {
-    let z = days as i64 + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as u32, m as u32, d as u32)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -874,7 +837,7 @@ mod tests {
 
     #[test]
     fn period_7d_cutoff_is_approximately_7_days_ago() {
-        let now = now_unix();
+        let now = crate::time::now_unix();
         let cutoff = Period::Days7.cutoff_ts();
         let diff = now.saturating_sub(cutoff);
         // Should be within 1s of 7 days
@@ -889,7 +852,7 @@ mod tests {
         for days in [1_u32, 3, 14, 31, 90, 365] {
             let period = Period::from_window_days(days);
             assert_eq!(period, Period::LastDays(days));
-            let diff = now_unix().saturating_sub(period.cutoff_ts());
+            let diff = crate::time::now_unix().saturating_sub(period.cutoff_ts());
             assert!(
                 (diff as i64 - i64::from(days) * 86400).abs() <= 1,
                 "days={days} diff={diff}"
@@ -1022,7 +985,7 @@ mod tests {
     fn analytics_counts_access_correctly() {
         with_audit_home(|tmp| {
             let log_path = tmp.join(".phantom/audit.log");
-            let now = now_unix();
+            let now = crate::time::now_unix();
             write_synthetic_log(
                 &log_path,
                 &[
@@ -1129,7 +1092,7 @@ mod tests {
     fn analytics_period_cutoff_filters_old_events() {
         with_audit_home(|tmp| {
             let log_path = tmp.join(".phantom/audit.log");
-            let now = now_unix();
+            let now = crate::time::now_unix();
             // One very old event (40 days ago) and one recent (1 day ago)
             let entries = vec![
                 (
@@ -1163,7 +1126,7 @@ mod tests {
     fn export_records_returns_sorted_by_ts() {
         with_audit_home(|tmp| {
             let log_path = tmp.join(".phantom/audit.log");
-            let now = now_unix();
+            let now = crate::time::now_unix();
             let entries = vec![
                 (now - 200, "vault.retrieve", Some("K")),
                 (now - 10, "vault.store", Some("K")),
@@ -1183,7 +1146,7 @@ mod tests {
         with_audit_home(|tmp| {
             let log_path = tmp.join(".phantom/audit.log");
             // NORMAL_KEY: uniform access, no anomaly
-            let now = now_unix();
+            let now = crate::time::now_unix();
             let mut entries = Vec::new();
             for i in 0..3_u64 {
                 entries.push((now - i * 86400, "vault.retrieve", Some("NORMAL_KEY")));
@@ -1208,7 +1171,7 @@ mod tests {
     fn export_records_skips_events_without_name() {
         with_audit_home(|tmp| {
             let log_path = tmp.join(".phantom/audit.log");
-            let now = now_unix();
+            let now = crate::time::now_unix();
             // One named event and one without a name (cloud.push)
             let entries: Vec<(u64, &str, Option<&str>)> = vec![
                 (now - 100, "vault.retrieve", Some("K")),
@@ -1239,7 +1202,7 @@ mod tests {
             write_synthetic_log(&log_path, &entries);
 
             let export = export_analytics(Period::Days7, None, now).unwrap();
-            assert_eq!(export.report.generated_at, unix_to_iso8601(now));
+            assert_eq!(export.report.generated_at, crate::time::rfc3339_utc(now));
             let mut summary: Vec<&str> = export
                 .report
                 .secrets
@@ -1254,7 +1217,7 @@ mod tests {
 
             // The separate entry points agree with it for the same `now`.
             let report = compute_analytics_at(Period::Days7, now).unwrap();
-            assert_eq!(report.generated_at, unix_to_iso8601(now));
+            assert_eq!(report.generated_at, crate::time::rfc3339_utc(now));
             assert_eq!(report.secrets.len(), 2);
             assert_eq!(
                 export_records_at(Period::Days7, None, now).unwrap().len(),
@@ -1363,12 +1326,5 @@ mod tests {
         assert_eq!(csv_escape("a\nb"), "\"a\nb\"");
         assert_eq!(csv_escape("a\rb"), "\"a\rb\"");
         assert_eq!(csv_escape("a\r\nb"), "\"a\r\nb\"");
-    }
-
-    #[test]
-    fn iso8601_format_known_value() {
-        // 2023-11-14 22:13:20 UTC = 1700000000
-        let s = unix_to_iso8601(1_700_000_000);
-        assert_eq!(s, "2023-11-14T22:13:20Z");
     }
 }

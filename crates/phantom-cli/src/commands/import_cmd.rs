@@ -64,7 +64,7 @@ pub fn run(
         vault.as_ref(),
         destination_names.iter().map(String::as_str),
         RESTORE_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
     let consent = import_consent_plan(
         "encrypted-backup",
@@ -419,7 +419,7 @@ pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
         vault.as_ref(),
         destination_names.iter().map(String::as_str),
         IMPORT_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
     let consent = import_consent_plan(
         source,

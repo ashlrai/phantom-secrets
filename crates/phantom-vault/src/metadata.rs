@@ -10,14 +10,6 @@ use serde::{Deserialize, Serialize};
 /// ISO-8601 timestamp stored as seconds since the Unix epoch (u64).
 pub type Timestamp = u64;
 
-/// Returns the current time as seconds since the Unix epoch.
-pub fn now_secs() -> Timestamp {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 /// Per-secret rotation / TTL configuration stored alongside the vault entry.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RotationPolicy {
@@ -75,7 +67,7 @@ impl SecretMetadata {
     /// Create a new metadata record stamped with the current time.
     pub fn new_now() -> Self {
         Self {
-            created_at: Some(now_secs()),
+            created_at: Some(phantom_core::time::now_unix()),
             rotated_at: None,
             expires_at: None,
             rotation_policy: None,
@@ -85,7 +77,7 @@ impl SecretMetadata {
 
     /// Create metadata with an expiry set `days` from now.
     pub fn with_expiry(days: u64) -> Self {
-        let now = now_secs();
+        let now = phantom_core::time::now_unix();
         let ttl_secs = days * 86_400;
         Self {
             created_at: Some(now),
@@ -103,7 +95,7 @@ impl SecretMetadata {
     /// Also resets `vault_mode` to `ReadWrite` so that a previously demoted
     /// secret becomes injectable again after the rotation is complete.
     pub fn record_rotation(&mut self) {
-        let now = now_secs();
+        let now = phantom_core::time::now_unix();
         self.rotated_at = Some(now);
         if let Some(ref policy) = self.rotation_policy.clone() {
             self.expires_at = Some(now + policy.days_ttl * 86_400);
@@ -115,7 +107,7 @@ impl SecretMetadata {
     /// Returns `true` if the secret is currently expired.
     pub fn is_expired(&self) -> bool {
         match self.expires_at {
-            Some(exp) => now_secs() >= exp,
+            Some(exp) => phantom_core::time::now_unix() >= exp,
             None => false,
         }
     }
@@ -128,7 +120,7 @@ impl SecretMetadata {
     /// count is floored, so a secret that expired any time in the last 24 h
     /// reports `-1`, never `0`.
     pub fn days_remaining(&self) -> Option<i64> {
-        self.days_remaining_at(now_secs())
+        self.days_remaining_at(phantom_core::time::now_unix())
     }
 
     /// [`Self::days_remaining`] evaluated at an explicit `now` (Unix seconds).
@@ -323,9 +315,9 @@ mod tests {
 
     #[test]
     fn new_now_sets_created_at() {
-        let before = now_secs();
+        let before = phantom_core::time::now_unix();
         let meta = SecretMetadata::new_now();
-        let after = now_secs();
+        let after = phantom_core::time::now_unix();
         let created = meta.created_at.expect("created_at must be set");
         assert!(created >= before && created <= after);
         assert!(meta.expires_at.is_none());
@@ -334,9 +326,9 @@ mod tests {
 
     #[test]
     fn with_expiry_sets_all_fields() {
-        let before = now_secs();
+        let before = phantom_core::time::now_unix();
         let meta = SecretMetadata::with_expiry(7);
-        let after = now_secs();
+        let after = phantom_core::time::now_unix();
 
         let created = meta.created_at.expect("created_at");
         assert!(created >= before && created <= after);
@@ -360,7 +352,7 @@ mod tests {
     #[test]
     fn not_expired_future() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() + 86_400),
+            expires_at: Some(phantom_core::time::now_unix() + 86_400),
             ..Default::default()
         };
         assert!(!meta.is_expired());
@@ -369,7 +361,7 @@ mod tests {
     #[test]
     fn expired_past() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() - 1),
+            expires_at: Some(phantom_core::time::now_unix() - 1),
             ..Default::default()
         };
         assert!(meta.is_expired());
@@ -385,7 +377,7 @@ mod tests {
     #[test]
     fn days_remaining_positive() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() + 10 * 86_400 + 1),
+            expires_at: Some(phantom_core::time::now_unix() + 10 * 86_400 + 1),
             ..Default::default()
         };
         let days = meta.days_remaining().expect("some");
@@ -395,7 +387,7 @@ mod tests {
     #[test]
     fn days_remaining_negative_when_expired() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() - 2 * 86_400),
+            expires_at: Some(phantom_core::time::now_unix() - 2 * 86_400),
             ..Default::default()
         };
         let days = meta.days_remaining().expect("some");
@@ -425,7 +417,7 @@ mod tests {
     #[test]
     fn recently_expired_is_not_expiring_soon() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() - 3_600),
+            expires_at: Some(phantom_core::time::now_unix() - 3_600),
             ..Default::default()
         };
         assert!(meta.is_expired());
@@ -442,7 +434,7 @@ mod tests {
     #[test]
     fn ttl_status_expired() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() - 1),
+            expires_at: Some(phantom_core::time::now_unix() - 1),
             ..Default::default()
         };
         assert_eq!(meta.ttl_status(), "EXPIRED");
@@ -451,7 +443,7 @@ mod tests {
     #[test]
     fn ttl_status_days_remaining() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() + 5 * 86_400 + 1),
+            expires_at: Some(phantom_core::time::now_unix() + 5 * 86_400 + 1),
             ..Default::default()
         };
         assert_eq!(meta.ttl_status(), "5 days remaining");
@@ -460,7 +452,7 @@ mod tests {
     #[test]
     fn is_expiring_soon_within_window() {
         let meta = SecretMetadata {
-            expires_at: Some(now_secs() + 3 * 86_400),
+            expires_at: Some(phantom_core::time::now_unix() + 3 * 86_400),
             ..Default::default()
         };
         assert!(meta.is_expiring_soon(7));
@@ -470,9 +462,9 @@ mod tests {
     #[test]
     fn record_rotation_updates_timestamps() {
         let mut meta = SecretMetadata::with_expiry(30);
-        let before = now_secs();
+        let before = phantom_core::time::now_unix();
         meta.record_rotation();
-        let after = now_secs();
+        let after = phantom_core::time::now_unix();
 
         let rotated = meta.rotated_at.expect("rotated_at");
         assert!(rotated >= before && rotated <= after);

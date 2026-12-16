@@ -9,6 +9,7 @@
 mod common;
 
 use phantom_core::leak_correlation::{LeakCorrelationEngine, LeakIncident};
+use phantom_core::time::now_unix;
 use std::io::Write as _;
 use std::sync::Mutex;
 
@@ -16,13 +17,6 @@ use std::sync::Mutex;
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Returns (engine, audit_log_path, incidents_path).
 fn make_engine(

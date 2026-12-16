@@ -14,7 +14,6 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -308,7 +307,13 @@ pub fn create_request(
     pre_state_id: &str,
     action_summary: SanitizedActionSummary,
 ) -> Result<String> {
-    create_request_at(workspace, plan_id, pre_state_id, action_summary, now_unix())
+    create_request_at(
+        workspace,
+        plan_id,
+        pre_state_id,
+        action_summary,
+        crate::time::now_unix(),
+    )
 }
 
 fn create_request_at(
@@ -370,7 +375,7 @@ pub fn get_status(request_id: &str) -> Result<WorkspaceRequestStatus> {
     let key = load_existing_request_key_locked(&lock)?;
     let requests = lock.requests()?;
     let mut record = load_record(&requests, request_id, &key)?;
-    expire_if_needed(&requests, &mut record, &key, now_unix())?;
+    expire_if_needed(&requests, &mut record, &key, crate::time::now_unix())?;
     Ok(record.status())
 }
 
@@ -483,7 +488,7 @@ fn transition_with_receipt(
     let key = load_existing_request_key_locked(&lock)?;
     let requests = lock.requests()?;
     let mut record = load_record(&requests, request_id, &key)?;
-    let now = now_unix();
+    let now = crate::time::now_unix();
     if expire_if_needed(&requests, &mut record, &key, now)? {
         return Err(WorkspaceRequestError::Expired);
     }
@@ -805,13 +810,6 @@ fn random_hex_32() -> String {
     let mut bytes = [0_u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1356,7 +1354,9 @@ mod tests {
 
             let key = load_existing_request_key_locked(&lock).unwrap();
             let requests = lock.requests().unwrap();
-            let pending = cleanup_and_collect_pending_locked(&requests, &key, now_unix()).unwrap();
+            let pending =
+                cleanup_and_collect_pending_locked(&requests, &key, crate::time::now_unix())
+                    .unwrap();
             assert_eq!(pending.len(), 1);
             let record = load_record(&requests, &request_id, &key).unwrap();
             write_record(&requests, &record).unwrap();

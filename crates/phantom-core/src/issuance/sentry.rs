@@ -308,7 +308,7 @@ pub fn mint_install_jwt(
         exp: u64,
     }
 
-    let now = now_unix();
+    let now = crate::time::now_unix();
     let claims = Claims {
         iss: client_id.to_string(),
         iat: now.saturating_sub(60),
@@ -386,14 +386,6 @@ fn pct_encode(s: &str) -> String {
         }
     }
     out
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

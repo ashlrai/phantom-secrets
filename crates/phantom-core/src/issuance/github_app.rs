@@ -401,7 +401,7 @@ pub fn mint_app_jwt(
         iss: String,
     }
 
-    let now = now_unix();
+    let now = crate::time::now_unix();
     let claims = Claims {
         iat: now.saturating_sub(60),
         exp: now + 540,
@@ -422,13 +422,6 @@ pub fn mint_app_jwt(
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Build the self-submitting HTML launch page served on the loopback `GET /`.
 /// The form auto-POSTs the manifest to GitHub; a browser cannot POST a bare URL

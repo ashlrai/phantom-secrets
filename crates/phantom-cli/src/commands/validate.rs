@@ -45,7 +45,7 @@ fn gate_validation(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> ValidationGate {
-    let now = super::rotation_gate::now_secs();
+    let now = phantom_core::time::now_unix();
     let mut gate = ValidationGate::default();
     for name in names {
         match super::rotation_gate::enforce_lifecycle_on_propagation(
@@ -242,7 +242,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
         }
 
         let validators = default_validators();
-        validated_from = (sending > 0).then(phantom_vault::metadata::now_secs);
+        validated_from = (sending > 0).then(phantom_core::time::now_unix);
         let report = run_validation_pipeline(secrets, &validators, n_jobs, timeout);
         persist_validation_metadata(vault.as_ref(), &report, &metadata_before)?;
         report
@@ -409,10 +409,7 @@ fn run_watch_loop(
             // demoted mid-watch ends the watch instead of being sent.
             gate_validation(config, vault.as_ref(), &due_names).require_all()?;
             let due_secrets = retrieve_validation_values(vault.as_ref(), &due_names)?;
-            let now_ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+            let now_ts = phantom_core::time::now_unix();
 
             let timeout = Duration::from_secs(watch_timeout_secs);
             let validators = default_validators();
@@ -668,10 +665,7 @@ fn print_report_human(report: &ValidationReport) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn format_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let secs = phantom_core::time::now_unix();
     // Simple relative formatting — good enough for a watch-mode status line.
     format!("t={secs}")
 }

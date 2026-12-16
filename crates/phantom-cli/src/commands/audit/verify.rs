@@ -292,7 +292,10 @@ fn run_verify_with_context() -> Result<()> {
             Ok(v) => v,
             Err(_) => continue,
         };
-        let ts = v["ts"].as_u64().map(format_unix_ts).unwrap_or_default();
+        let ts = v["ts"]
+            .as_u64()
+            .map(phantom_core::time::utc_datetime)
+            .unwrap_or_default();
         let op = v["op"].as_str().unwrap_or("?");
         let seq = v["seq"].as_u64().map(|s| s.to_string()).unwrap_or_default();
 

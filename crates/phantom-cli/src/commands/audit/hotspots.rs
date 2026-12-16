@@ -28,12 +28,9 @@ fn render_hotspots(
     }
 
     if json {
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::time::now_unix();
         let envelope = serde_json::json!({
-            "generated_at": phantom_core::analytics::unix_to_iso8601(now_ts),
+            "generated_at": phantom_core::time::rfc3339_utc(now_ts),
             "total_alerts": alerts.len(),
             "alerts": alerts.iter().map(|a| a.to_json()).collect::<Vec<_>>(),
         });
@@ -101,7 +98,7 @@ fn render_hotspots(
             a.current_velocity,
             a.baseline_velocity,
             a.peak_5m_count,
-            format_unix_ts(a.first_spike_ts).dimmed(),
+            phantom_core::time::utc_datetime(a.first_spike_ts).dimmed(),
             name_w = name_w,
         )?;
         writeln!(

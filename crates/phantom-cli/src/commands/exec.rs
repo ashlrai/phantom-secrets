@@ -218,7 +218,7 @@ async fn run_async(
             .iter()
             .map(String::as_str)
             .filter(|key| !refs_only || launcher_refs.contains(*key)),
-        crate::commands::rotation_gate::now_secs(),
+        phantom_core::time::now_unix(),
     )?;
 
     // Session-scoped token rotation:

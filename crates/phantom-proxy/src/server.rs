@@ -769,10 +769,7 @@ async fn handle_request(
                     AnomalyClass::Alert => phantom_core::audit::AnomalyClass::Alert,
                     AnomalyClass::Normal => phantom_core::audit::AnomalyClass::Normal,
                 },
-                ts: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0),
+                ts: phantom_core::time::now_unix(),
             };
             event.emit();
         }

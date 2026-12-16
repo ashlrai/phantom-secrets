@@ -289,7 +289,7 @@ fn build_stripe_outcome(
         display_name: "Phantom Stripe App".to_string(),
         account,
         scopes: scope,
-        expires_at: Some(now_unix().saturating_add(STRIPE_REFRESH_TTL_SECS)),
+        expires_at: Some(crate::time::now_unix().saturating_add(STRIPE_REFRESH_TTL_SECS)),
         notes,
         ..Default::default()
     };
@@ -346,14 +346,6 @@ impl ConsentEngine for StripeRestrictedKeyFlow {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
 fn build_query_url(base: &str, params: &[(&str, &str)]) -> String {
@@ -536,7 +528,7 @@ mod tests {
         );
         assert_eq!(outcome.metadata.account.as_deref(), Some("acct_MOCK123"));
         // The 1-year refresh expiry is stamped for expiry tooling.
-        assert!(outcome.metadata.expires_at.unwrap() > now_unix());
+        assert!(outcome.metadata.expires_at.unwrap() > crate::time::now_unix());
 
         // The authorize URL the browser saw is a code flow with a CSRF state and
         // the app client id — never the developer secret key.

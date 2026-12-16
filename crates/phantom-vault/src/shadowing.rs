@@ -29,14 +29,6 @@ use zeroize::Zeroize;
 /// Unix-epoch seconds.
 pub type Timestamp = u64;
 
-/// Returns current Unix-epoch seconds.
-pub fn now_secs() -> Timestamp {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 // ── PromotionStatus ───────────────────────────────────────────────────────────
 
 /// Life-cycle state of a shadow (candidate) credential.
@@ -182,7 +174,7 @@ impl ShadowedSecret {
         auto_promote_ttl_secs: Option<u64>,
     ) -> Self {
         let name = name.into();
-        let now = now_secs();
+        let now = phantom_core::time::now_unix();
         let shadow_id = generate_shadow_id();
         let audit_entry = ShadowAuditEntry {
             ts: now,
@@ -238,7 +230,7 @@ impl ShadowedSecret {
             PromotionStatus::Pending | PromotionStatus::Failed => {
                 self.promotion_status = PromotionStatus::Validated;
                 self.audit_trail.push(ShadowAuditEntry {
-                    ts: now_secs(),
+                    ts: phantom_core::time::now_unix(),
                     event: ShadowEvent::ValidationPassed,
                     secret_name: self.name.clone(),
                     context,
@@ -264,7 +256,7 @@ impl ShadowedSecret {
             PromotionStatus::Pending | PromotionStatus::Validated | PromotionStatus::Failed => {
                 self.promotion_status = PromotionStatus::Failed;
                 self.audit_trail.push(ShadowAuditEntry {
-                    ts: now_secs(),
+                    ts: phantom_core::time::now_unix(),
                     event: ShadowEvent::ValidationFailed,
                     secret_name: self.name.clone(),
                     context,
@@ -298,7 +290,7 @@ impl ShadowedSecret {
         self.candidate = String::new();
         self.promotion_status = PromotionStatus::Promoted;
         self.audit_trail.push(ShadowAuditEntry {
-            ts: now_secs(),
+            ts: phantom_core::time::now_unix(),
             event: ShadowEvent::Promoted,
             secret_name: self.name.clone(),
             context,
@@ -325,7 +317,7 @@ impl ShadowedSecret {
         self.candidate = String::new();
         self.promotion_status = PromotionStatus::Abandoned;
         self.audit_trail.push(ShadowAuditEntry {
-            ts: now_secs(),
+            ts: phantom_core::time::now_unix(),
             event: ShadowEvent::Abandoned,
             secret_name: self.name.clone(),
             context,
@@ -338,7 +330,7 @@ impl ShadowedSecret {
     /// Returns `true` if the candidate has expired based on the TTL.
     pub fn is_candidate_expired(&self) -> bool {
         match self.auto_promote_ttl_secs {
-            Some(ttl) => now_secs() >= self.candidate_added_at + ttl,
+            Some(ttl) => phantom_core::time::now_unix() >= self.candidate_added_at + ttl,
             None => false,
         }
     }
@@ -348,7 +340,7 @@ impl ShadowedSecret {
     pub fn ttl_remaining_secs(&self) -> Option<u64> {
         self.auto_promote_ttl_secs.map(|ttl| {
             let expires_at = self.candidate_added_at + ttl;
-            let now = now_secs();
+            let now = phantom_core::time::now_unix();
             expires_at.saturating_sub(now)
         })
     }
@@ -492,7 +484,7 @@ impl ShadowStore {
     ///
     /// Returns the names of the records that were removed.
     pub fn gc_stale(&self, max_age_secs: u64) -> std::io::Result<Vec<String>> {
-        let now = now_secs();
+        let now = phantom_core::time::now_unix();
         let all = self.list_all()?;
         let mut removed = Vec::new();
         for meta in all {
@@ -725,7 +717,7 @@ mod tests {
     fn test_ttl_past_is_expired() {
         let mut s = ShadowedSecret::new("K", "p", "c", Some(0));
         // Force candidate_added_at to the past
-        s.candidate_added_at = now_secs().saturating_sub(10);
+        s.candidate_added_at = phantom_core::time::now_unix().saturating_sub(10);
         assert!(s.is_candidate_expired());
         assert_eq!(s.ttl_remaining_secs(), Some(0));
     }
@@ -813,7 +805,7 @@ mod tests {
 
         // Create a promoted record that is "old" by manipulating candidate_added_at
         let mut s = ShadowedSecret::new("OLD_KEY", "p", "c", None);
-        s.candidate_added_at = now_secs().saturating_sub(100_000);
+        s.candidate_added_at = phantom_core::time::now_unix().saturating_sub(100_000);
         s.record_validation_success(None).unwrap();
         s.promote(None).unwrap();
         store.save(&s).unwrap();

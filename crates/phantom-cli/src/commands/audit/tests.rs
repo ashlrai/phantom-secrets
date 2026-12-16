@@ -461,13 +461,6 @@ fn stats_analytics_json_with_no_events_prints_the_empty_envelope() {
 }
 
 #[test]
-fn format_unix_ts_known_value() {
-    // 2024-01-15 10:30:45 UTC = 1705314645
-    let s = format_unix_ts(1705314645);
-    assert_eq!(s, "2024-01-15 10:30:45");
-}
-
-#[test]
 fn matches_filters_no_filters() {
     assert!(matches_filters(LINE_STORE, None, None));
 }

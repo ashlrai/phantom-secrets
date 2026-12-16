@@ -292,8 +292,8 @@ pub fn run_incidents(min_confidence: f64, json: bool, auto_rotate_on_high: bool)
             "  {:<28}  {:<10}  {:<22}  {:<22}  {}",
             inc.secret_name.bold(),
             confidence_str,
-            format_unix_ts(inc.first_seen_ts),
-            format_unix_ts(inc.last_seen_ts),
+            phantom_core::time::utc_datetime(inc.first_seen_ts),
+            phantom_core::time::utc_datetime(inc.last_seen_ts),
             status,
         );
     }
@@ -454,7 +454,7 @@ fn write_alert_list(
         writeln!(
             out,
             "  {}  secret={}  location={}  confidence={}  events={}  backends={}",
-            format_unix_ts(alert.alerted_at).dimmed(),
+            phantom_core::time::utc_datetime(alert.alerted_at).dimmed(),
             alert.secret_name.bold(),
             alert.location_label.cyan(),
             confidence_str,

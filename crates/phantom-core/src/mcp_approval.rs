@@ -48,7 +48,6 @@ use std::io::{BufRead, BufReader, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -282,7 +281,7 @@ impl ApprovalRecord {
     /// True if the record is no longer usable. Missing expiry metadata fails
     /// closed, including legacy approved records that previously lived forever.
     pub fn is_expired(&self) -> bool {
-        self.is_expired_at(now_unix())
+        self.is_expired_at(crate::time::now_unix())
     }
 
     fn is_expired_at(&self, now: u64) -> bool {
@@ -292,14 +291,14 @@ impl ApprovalRecord {
     /// Seconds remaining before this record expires.
     pub fn remaining_secs(&self) -> Option<u64> {
         self.expires_at
-            .map(|expires_at| expires_at.saturating_sub(now_unix()))
+            .map(|expires_at| expires_at.saturating_sub(crate::time::now_unix()))
     }
 }
 
 impl StoredApprovalRecord {
     fn is_expired(&self) -> bool {
         self.expires_at
-            .is_none_or(|expires_at| now_unix() >= expires_at)
+            .is_none_or(|expires_at| crate::time::now_unix() >= expires_at)
     }
 
     fn has_informed_summary(&self) -> bool {
@@ -657,7 +656,7 @@ pub fn generate_pending_approval(
         }
     };
     let arg_hash = compute_arg_hash(params_json, &key);
-    let now = now_unix();
+    let now = crate::time::now_unix();
 
     let record = StoredApprovalRecord {
         nonce: nonce.clone(),
@@ -762,7 +761,7 @@ pub fn approve_nonce(nonce_hex: &str) -> std::io::Result<ApprovalOutcome> {
     }
 
     // Mark approved.
-    let now = now_unix();
+    let now = crate::time::now_unix();
     records[idx].approved = true;
     records[idx].approved_at = Some(now);
     records[idx].expires_at = Some(now.saturating_add(APPROVED_USE_TTL_SECS));
@@ -1048,13 +1047,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 // ── Public query helpers ───────────────────────────────────────────────────────
@@ -1398,7 +1390,7 @@ mod tests {
             let mut records = load_all_records(&path).unwrap();
             for record in records.iter_mut() {
                 if record.nonce.to_string() == expired {
-                    record.expires_at = Some(now_unix().saturating_sub(1));
+                    record.expires_at = Some(crate::time::now_unix().saturating_sub(1));
                 }
             }
             rewrite_records(&path, &records).unwrap();
@@ -1621,8 +1613,8 @@ mod tests {
                 project_id: "proj".to_string(),
                 effect_summary: String::new(),
                 parameter_summary: String::new(),
-                created_at: now_unix(),
-                expires_at: Some(now_unix() + APPROVAL_TTL_SECS),
+                created_at: crate::time::now_unix(),
+                expires_at: Some(crate::time::now_unix() + APPROVAL_TTL_SECS),
                 approved: false,
                 approved_at: None,
             };
@@ -1710,7 +1702,7 @@ mod tests {
         assert!(expired.is_expired());
 
         // A non-expired unapproved record.
-        let future_exp = now_unix() + 9999;
+        let future_exp = crate::time::now_unix() + 9999;
         let fresh = ApprovalRecord {
             expires_at: Some(future_exp),
             ..expired.clone()
@@ -1790,8 +1782,8 @@ mod tests {
             project_id: "project".to_string(),
             effect_summary: "effect".to_string(),
             parameter_summary: "{}".to_string(),
-            created_at: now_unix(),
-            expires_at: Some(now_unix() + APPROVAL_TTL_SECS),
+            created_at: crate::time::now_unix(),
+            expires_at: Some(crate::time::now_unix() + APPROVAL_TTL_SECS),
             approved: false,
             approved_at: None,
         };
@@ -1820,8 +1812,8 @@ mod tests {
                 "project_id": "project",
                 "effect_summary": "effect",
                 "parameter_summary": "{}",
-                "created_at": now_unix(),
-                "expires_at": now_unix() + APPROVAL_TTL_SECS,
+                "created_at": crate::time::now_unix(),
+                "expires_at": crate::time::now_unix() + APPROVAL_TTL_SECS,
                 "approved": false
             });
             std::fs::write(&path, format!("{record}\n")).unwrap();
@@ -2194,12 +2186,12 @@ mod tests {
                 approved: false,
                 approved_at: None,
             };
-            let future_ts = now_unix() + 9999;
+            let future_ts = crate::time::now_unix() + 9999;
             let valid_nonce = test_nonce();
             let valid = ApprovalRecord {
                 nonce: valid_nonce.to_string(),
                 expires_at: Some(future_ts),
-                created_at: now_unix(),
+                created_at: crate::time::now_unix(),
                 ..expired.clone()
             };
 
