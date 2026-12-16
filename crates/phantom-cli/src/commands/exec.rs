@@ -47,7 +47,7 @@ pub fn run(
     refs_only: bool,
 ) -> Result<()> {
     if cmd.is_empty() {
-        anyhow::bail!("No command specified. Usage: phantom exec -- <command>");
+        anyhow::bail!("{}", crate::util::EXEC_NEEDS_COMMAND);
     }
 
     let rt = crate::util::oneshot_runtime()?;

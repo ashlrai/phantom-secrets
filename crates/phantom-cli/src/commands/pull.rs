@@ -73,7 +73,7 @@ async fn run_async(
 
     let platform: Platform = from
         .parse()
-        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway"))?;
+        .map_err(|_| crate::util::unknown_platform("--from", from))?;
     let token_env = match platform {
         Platform::Vercel => "VERCEL_TOKEN",
         Platform::Railway => "RAILWAY_TOKEN",

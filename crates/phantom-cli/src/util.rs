@@ -12,6 +12,34 @@ pub fn docs_url(slug: &str) -> String {
     )
 }
 
+/// Refusal for a command that needs `.phantom.toml` in a project that has none.
+pub fn no_project_config() -> anyhow::Error {
+    anyhow::anyhow!(
+        "No .phantom.toml found, so this project is not set up for Phantom. \
+         Run `phantom init` in the project root first."
+    )
+}
+
+/// `phantom exec` was run without a command after `--`.
+pub const EXEC_NEEDS_COMMAND: &str = "phantom exec needs a command to run after `--`. \
+     Example: `phantom exec -- npm run dev`";
+
+/// A secret value arrived empty from the prompt or stdin; nothing is stored.
+pub const EMPTY_SECRET_VALUE: &str = "The secret value was empty, so nothing was stored. \
+     Type or pipe a non-empty value, e.g. `phantom add NAME`.";
+
+/// A sync found no vault secrets to push.
+pub const NO_SECRETS_TO_SYNC: &str = "The vault has no secrets to sync, so nothing was sent. \
+     Add one with `phantom add NAME`, or import a dotenv file with `phantom init`.";
+
+/// An unsupported platform name passed to `flag` (`--platform` or `--from`).
+pub fn unknown_platform(flag: &str, value: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Unknown {flag} '{value}'. Supported platforms: vercel, railway. \
+         Re-run with e.g. `{flag} vercel`."
+    )
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
@@ -297,6 +325,33 @@ pub fn require_complete_inventory(
 pub fn warn_inventory_note(note: Option<&str>) {
     if let Some(note) = note {
         eprintln!("{} {note}", "warn".yellow().bold());
+    }
+}
+
+#[cfg(test)]
+mod actionable_message_tests {
+    use super::*;
+
+    fn has_fix(message: &str) {
+        assert!(message.contains('`'), "no exact command in: {message}");
+    }
+
+    #[test]
+    fn refusals_name_a_command_to_run() {
+        has_fix(&no_project_config().to_string());
+        assert!(no_project_config().to_string().contains("phantom init"));
+        has_fix(EXEC_NEEDS_COMMAND);
+        has_fix(EMPTY_SECRET_VALUE);
+        has_fix(NO_SECRETS_TO_SYNC);
+        assert!(EMPTY_SECRET_VALUE.contains("nothing was stored"));
+        assert!(NO_SECRETS_TO_SYNC.contains("phantom add"));
+    }
+
+    #[test]
+    fn unknown_platform_names_flag_and_fix() {
+        let message = unknown_platform("--from", "heroku").to_string();
+        assert!(message.contains("--from 'heroku'"));
+        assert!(message.contains("`--from vercel`"));
     }
 }
 

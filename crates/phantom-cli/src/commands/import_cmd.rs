@@ -548,7 +548,7 @@ fn load_import_project_exact() -> Result<ImportProject> {
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
         .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
+        .ok_or_else(crate::util::no_project_config)?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
         .context("Failed to parse the reviewed .phantom.toml snapshot")?;
     let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
