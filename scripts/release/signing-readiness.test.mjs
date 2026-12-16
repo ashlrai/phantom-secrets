@@ -201,7 +201,7 @@ test("release workflows remain unsigned with read-only attestation verification"
   const rehearsal = readFileSync(join(repoRoot, ".github/workflows/release-rehearsal.yml"), "utf8");
   const workflows = `${release}\n${build}\n${rehearsal}`;
 
-  assert.match(release, /^on:\n  push:\n    tags:\n      - 'v\*'$/m);
+  assert.match(release, /^on:\n  push:\n    tags:\n      - 'v\*'\n  workflow_dispatch:\n    inputs:\n      tag:$/m);
   assert.deepEqual(
     [...release.matchAll(/^  ([a-z][a-z0-9-]+):$/gm)].map((match) => match[1]),
     [
@@ -212,6 +212,7 @@ test("release workflows remain unsigned with read-only attestation verification"
       "verify-attestations",
       "release",
       "npm-publish",
+      "npm-republish",
       "crates-publish",
     ]
   );
@@ -223,7 +224,7 @@ test("release workflows remain unsigned with read-only attestation verification"
   const idTokenWrites = workflows.match(/id-token:\s*write/g) ?? [];
   assert.equal(
     idTokenWrites.length,
-    3,
+    4,
     "only artifact attestation, npm trusted publishing and the gated crates.io trusted publishing may request OIDC"
   );
   const npmStart = release.indexOf("\n  npm-publish:\n");

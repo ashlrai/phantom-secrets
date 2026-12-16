@@ -40,7 +40,14 @@ function policyEvidence() { return {
 const input = { tag: TAG, source: C, policySha: P };
 
 test('only the exact tag-push release context qualifies and the qualifier has no OIDC', () => {
-  assert.deepEqual(releaseEnvironment(env, 'qualify'), { tag: TAG, policySha: C });
+  assert.deepEqual(releaseEnvironment(env, 'qualify'), { tag: TAG, policySha: C, mainDispatch: false });
+  const dispatch = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/release.yml@refs/heads/main` };
+  assert.equal(releaseEnvironment(dispatch, 'verify').mainDispatch, true);
+  for (const patch of [{ GITHUB_REF: 'refs/heads/other' }, { GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/other.yml@refs/heads/main` },
+    { GITHUB_REPOSITORY: 'fork/secrets' }]) {
+    assert.throws(() => releaseEnvironment({ ...dispatch, ...patch }, 'verify'));
+  }
   for (const patch of [{ GITHUB_REPOSITORY: 'fork/secrets' }, { GITHUB_EVENT_NAME: 'workflow_dispatch' },
     { GITHUB_REF: 'refs/heads/main' }, { GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/other.yml@refs/tags/${TAG}` },
     { GITHUB_SHA: 'not-sha' }, { RELEASE_TAG: 'v01.8.5' }, { ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'FAKE_UNUSABLE_TEST_VALUE' },
@@ -115,9 +122,14 @@ test('protected benign main advances pass but revoked protection, ancestry or an
     e => { e.ancestry[C].status = 'diverged'; }, e => { e.ancestry[P].merge_base_commit.sha = C; }]) {
     const e = policyEvidence(); change(e); assert.throws(() => validatePolicy(input, e, hashes));
   }
-  for (const path of POLICY_FILES) for (const index of [0, 1, 2]) {
+  for (const path of POLICY_FILES) for (const index of [0, 1]) {
     const e = policyEvidence(); e.files[path][index] = 'f'.repeat(64);
     assert.throws(() => validatePolicy(input, e, hashes));
+  }
+  // Current main may carry later policy edits; the tag's own policy still governs.
+  for (const path of POLICY_FILES) {
+    const e = policyEvidence(); e.files[path][2] = 'f'.repeat(64);
+    assert.doesNotThrow(() => validatePolicy(input, e, hashes));
   }
   const e = policyEvidence(); delete e.files[POLICY_FILES[0]];
   assert.throws(() => validatePolicy(input, e, hashes));
