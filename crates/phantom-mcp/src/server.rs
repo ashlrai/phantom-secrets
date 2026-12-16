@@ -11502,10 +11502,7 @@ mod tests {
         );
         config.save(&config_path).unwrap();
         let vault = phantom_vault::try_create_vault(config.local_project_id()).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         let created_at = now - age_days * 86_400;
         let mut stamped = 0;
         for entry in vault.list().unwrap() {
@@ -15770,10 +15767,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let home = TestHome::new();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         let day = 86_400_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15872,10 +15866,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let home = TestHome::new();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         let entries: Vec<(u64, &str, Option<&str>)> = (0..30_u64)
             .map(|i| (now - 1000 + i, "vault.retrieve", Some("CAPPED_ENTRY")))
             .collect();
@@ -15949,10 +15940,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let home = TestHome::new();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         let long_name = format!("LONG_ENTRY_{}", "X".repeat(240));
         let entries: Vec<(u64, &str, Option<&str>)> = (0..6000_u64)
             .map(|i| (now - 7000 + i, "vault.retrieve", Some(long_name.as_str())))
@@ -15994,10 +15982,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let home = TestHome::new();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         write_synthetic_audit_log(
             home.path(),
             &[(now - 100, "vault.retrieve", Some("SCORED_ENTRY"))],
