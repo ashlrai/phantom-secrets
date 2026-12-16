@@ -6,7 +6,7 @@ Unmanaged files, same-user processes, arbitrary tools, and unsupported protocols
 Quick start (from the project root):
   phantom init                  protect .env secrets and rewrite them as phm_ tokens
   phantom agent doctor          check the repo is ready for AI agents
-  phantom setup --client codex  wire MCP into claude, cursor, windsurf, or codex
+  phantom setup --client codex  wire MCP into claude, cursor, windsurf, codex, or gemini
   phantom exec -- <command>     run your app or agent through the local proxy
 
 Commands by task:
