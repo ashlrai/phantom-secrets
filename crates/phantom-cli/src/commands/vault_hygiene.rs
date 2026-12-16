@@ -18,6 +18,10 @@ pub struct Scope {
 
 fn build_report(scope: &Scope) -> Result<Report> {
     let items = sprawl::list_items().map_err(anyhow::Error::msg)?;
+    report_for_items(scope, items)
+}
+
+fn report_for_items(scope: &Scope, items: Vec<ItemMeta>) -> Result<Report> {
     let roots = if scope.roots.is_empty() {
         vec![dirs_home()?]
     } else {
@@ -27,15 +31,25 @@ fn build_report(scope: &Scope) -> Result<Report> {
     if let Some(file) = &scope.paths_file {
         let text = std::fs::read_to_string(file)
             .with_context(|| format!("cannot read {}", file.display()))?;
-        paths.extend(
-            text.lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(PathBuf::from),
-        );
+        for path in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            let path = PathBuf::from(path);
+            // An inaccessible linked checkout can hide the identity of its owner.
+            path.try_exists()
+                .with_context(|| format!("Cannot verify checkout {}", path.display()))?;
+            paths.push(path);
+        }
     }
     let known = sprawl::known_namespaces(paths.iter().map(PathBuf::as_path));
-    Ok(sprawl::classify(items, &known))
+    let report = sprawl::classify(items, &known);
+    for project in &report.projects {
+        if let Verdict::Unverified(path) = &project.verdict {
+            bail!(
+                "Cannot verify checkout {}. Check access to the path and retry.",
+                path.display()
+            );
+        }
+    }
+    Ok(report)
 }
 
 fn dirs_home() -> Result<PathBuf> {
@@ -243,6 +257,24 @@ mod tests {
             .as_object()
             .unwrap()
             .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_checkout_aborts_the_inventory_for_gc() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        std::os::unix::fs::symlink(&checkout, &checkout).unwrap();
+        let paths_file = dir.path().join("paths");
+        std::fs::write(&paths_file, checkout.to_str().unwrap()).unwrap();
+        let scope = Scope {
+            roots: vec![dir.path().into()],
+            paths_file: Some(paths_file),
+            max_depth: 0,
+        };
+        // The supplied path cannot be resolved to its owner's namespace.
+        let err = report_for_items(&scope, vec![item("phantom-secrets:unknown", "K")]).unwrap_err();
+        assert!(err.to_string().contains("Cannot verify checkout"));
     }
 
     #[test]

@@ -1002,8 +1002,13 @@ impl PhantomConfig {
         // Linked git worktrees share the namespace of the main working tree
         // that owns them, so one repository never fans out into one keychain
         // namespace per worktree (see `checkout_identity`).
-        let canonical = crate::checkout_identity::checkout_identity_root(&canonical);
+        let owner = crate::checkout_identity::checkout_identity_root(&canonical);
+        Self::project_id_from_checkout_root(&owner)
+    }
 
+    /// Hash an already resolved namespace owner. Inventory also uses the canonical
+    /// worktree directory to recognize IDs created before linked worktrees shared an owner.
+    pub fn project_id_from_checkout_root(root: &Path) -> String {
         let mut hasher = Sha256::new();
         hasher.update(b"phantom-local-project-v2\0");
 
@@ -1011,14 +1016,14 @@ impl PhantomConfig {
         {
             use std::os::unix::ffi::OsStrExt;
             hasher.update(b"unix\0");
-            hasher.update(canonical.as_os_str().as_bytes());
+            hasher.update(root.as_os_str().as_bytes());
         }
 
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
             hasher.update(b"windows\0");
-            for unit in canonical.as_os_str().encode_wide() {
+            for unit in root.as_os_str().encode_wide() {
                 hasher.update(unit.to_le_bytes());
             }
         }
@@ -1026,7 +1031,7 @@ impl PhantomConfig {
         #[cfg(not(any(unix, windows)))]
         {
             hasher.update(b"other\0");
-            hasher.update(canonical.to_string_lossy().as_bytes());
+            hasher.update(root.to_string_lossy().as_bytes());
         }
 
         hex::encode(hasher.finalize())

@@ -128,6 +128,6 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
     process.argv[5],
   );
   console.log(
-    `verified annotated remote tag ${process.argv[2]} and ${result.protectedBranch} at commit ${result.peeledCommit}`,
+    `verified annotated remote tag ${process.argv[2]} at ${result.peeledCommit}, contained in ${result.protectedBranch} at ${result.branchCommit}`,
   );
 }
