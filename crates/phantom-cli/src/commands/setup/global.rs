@@ -1,7 +1,7 @@
 //! User-level client writers, retained filesystem capabilities, and backups.
 use super::super::setup_backup::{self, ManifestEntry};
 use super::super::setup_plan::{self, Action};
-use super::{display, home_dir, McpCommand};
+use super::{Client, McpCommand};
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::fs::{
@@ -13,13 +13,16 @@ use std::path::Path;
 // ─────────────────────────── Cursor ────────────────────────────
 
 pub(super) fn setup_cursor(mcp: &McpCommand, replace: bool) -> Result<()> {
-    let home = home_dir()?;
-    let path = home.join(".cursor/mcp.json");
-    upsert_global_mcp_servers_json(&home, Path::new(".cursor/mcp.json"), mcp, replace, || {})?;
+    let home = phantom_core::home::home_dir_with_platform_fallback()?;
+    let relative = Client::Cursor
+        .global_config_relative_path()
+        .expect("cursor has a global config path");
+    let path = home.join(relative);
+    upsert_global_mcp_servers_json(&home, relative, mcp, replace, || {})?;
     println!(
         "\n{} Cursor configured at {}",
         "ok".green().bold(),
-        display(&path).dimmed()
+        phantom_core::home::display_home_relative(&path).dimmed()
     );
     println!(
         "{} {} to activate.",
@@ -32,19 +35,16 @@ pub(super) fn setup_cursor(mcp: &McpCommand, replace: bool) -> Result<()> {
 // ─────────────────────────── Windsurf ──────────────────────────
 
 pub(super) fn setup_windsurf(mcp: &McpCommand, replace: bool) -> Result<()> {
-    let home = home_dir()?;
-    let path = home.join(".codeium/windsurf/mcp_config.json");
-    upsert_global_mcp_servers_json(
-        &home,
-        Path::new(".codeium/windsurf/mcp_config.json"),
-        mcp,
-        replace,
-        || {},
-    )?;
+    let home = phantom_core::home::home_dir_with_platform_fallback()?;
+    let relative = Client::Windsurf
+        .global_config_relative_path()
+        .expect("windsurf has a global config path");
+    let path = home.join(relative);
+    upsert_global_mcp_servers_json(&home, relative, mcp, replace, || {})?;
     println!(
         "\n{} Windsurf configured at {}",
         "ok".green().bold(),
-        display(&path).dimmed()
+        phantom_core::home::display_home_relative(&path).dimmed()
     );
     println!(
         "{} {} to activate.",
@@ -60,19 +60,16 @@ pub(super) fn setup_windsurf(mcp: &McpCommand, replace: bool) -> Result<()> {
 /// in `~/.gemini/settings.json`, the same `{command, args}` shape as Cursor.
 /// Every other setting in that file is preserved.
 pub(super) fn setup_gemini(mcp: &McpCommand, replace: bool) -> Result<()> {
-    let home = home_dir()?;
-    let path = home.join(".gemini/settings.json");
-    upsert_global_mcp_servers_json(
-        &home,
-        Path::new(".gemini/settings.json"),
-        mcp,
-        replace,
-        || {},
-    )?;
+    let home = phantom_core::home::home_dir_with_platform_fallback()?;
+    let relative = Client::Gemini
+        .global_config_relative_path()
+        .expect("gemini has a global config path");
+    let path = home.join(relative);
+    upsert_global_mcp_servers_json(&home, relative, mcp, replace, || {})?;
     println!(
         "\n{} Gemini CLI configured at {}",
         "ok".green().bold(),
-        display(&path).dimmed()
+        phantom_core::home::display_home_relative(&path).dimmed()
     );
     println!(
         "{} {} to activate (`/mcp` lists connected servers).",
@@ -85,8 +82,16 @@ pub(super) fn setup_gemini(mcp: &McpCommand, replace: bool) -> Result<()> {
 // ──────────────────────────── Codex ────────────────────────────
 
 pub(super) fn setup_codex(mcp: &McpCommand, replace: bool) -> Result<()> {
-    let home = home_dir()?;
-    setup_codex_at(&home, Path::new(".codex/config.toml"), mcp, replace, || {})
+    let home = phantom_core::home::home_dir_with_platform_fallback()?;
+    setup_codex_at(
+        &home,
+        Client::Codex
+            .global_config_relative_path()
+            .expect("codex has a global config path"),
+        mcp,
+        replace,
+        || {},
+    )
 }
 
 fn setup_codex_at(
@@ -173,7 +178,7 @@ fn setup_codex_at(
     println!(
         "\n{} Codex configured at {}",
         "ok".green().bold(),
-        display(&path).dimmed()
+        phantom_core::home::display_home_relative(&path).dimmed()
     );
     println!(
         "{} {} to activate.",
@@ -680,12 +685,16 @@ fn finish_manifest(home: &Path, written: Written) -> Result<()> {
         None => "The client config was created, but the setup manifest could not be written (--undo will not know about this change)".to_string(),
     })?;
     if let Some(b) = backup {
-        println!("   {} backup: {}", "+".green().bold(), display(&b).dimmed());
+        println!(
+            "   {} backup: {}",
+            "+".green().bold(),
+            phantom_core::home::display_home_relative(&b).dimmed()
+        );
     }
     println!(
         "   {} manifest: {}",
         "+".green().bold(),
-        display(&setup_backup::manifest_path(home)).dimmed()
+        phantom_core::home::display_home_relative(&setup_backup::manifest_path(home)).dimmed()
     );
     Ok(())
 }

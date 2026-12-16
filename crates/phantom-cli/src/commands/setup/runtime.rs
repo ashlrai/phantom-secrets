@@ -1,5 +1,5 @@
 //! Local executable discovery. Setup never downloads a runtime.
-use super::{home_dir, McpCommand};
+use super::McpCommand;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -52,7 +52,9 @@ fn resolve_mcp_command(
 
 fn find_mcp_binary(current_exe: Option<&Path>) -> Option<PathBuf> {
     let path_match = which::which("phantom-mcp").ok();
-    let cargo_bin = home_dir().ok().map(|home| home.join(".cargo").join("bin"));
+    let cargo_bin = phantom_core::home::home_dir_with_platform_fallback()
+        .ok()
+        .map(|home| home.join(".cargo").join("bin"));
     find_mcp_binary_from(current_exe, path_match, cargo_bin.as_deref())
 }
 
