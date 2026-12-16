@@ -363,55 +363,6 @@ impl Default for RotationProviderConfig {
     }
 }
 
-// ── Outcome ───────────────────────────────────────────────────────────────────
-
-/// The result of a `phantom rotate --auto-sync` attempt.
-pub enum AutoSyncOutcome {
-    /// Vendor rotation succeeded; the new value has been stored in the vault.
-    VendorRotated {
-        source: RotationSource,
-        challenge_id: String,
-    },
-    /// Vendor rotation failed; the caller fell back to manual rotation.
-    FellBackToManual { reason: RotationProviderError },
-    /// No provider is configured; manual rotation was used directly.
-    Manual,
-}
-
-impl fmt::Debug for AutoSyncOutcome {
-    /// Redacting `Debug`: `challenge_id` can encode the freshly minted secret
-    /// (`payload_` base64), so it is never rendered.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::VendorRotated { source, .. } => f
-                .debug_struct("VendorRotated")
-                .field("source", source)
-                .field("challenge_id", &"[redacted]")
-                .finish(),
-            Self::FellBackToManual { reason } => f
-                .debug_struct("FellBackToManual")
-                .field("reason", reason)
-                .finish(),
-            Self::Manual => f.write_str("Manual"),
-        }
-    }
-}
-
-impl AutoSyncOutcome {
-    /// Returns `true` if vendor rotation (not manual fallback) was used.
-    pub fn is_vendor_rotated(&self) -> bool {
-        matches!(self, Self::VendorRotated { .. })
-    }
-
-    /// Returns the `RotationSource` label for audit logging.
-    pub fn audit_source(&self) -> &str {
-        match self {
-            Self::VendorRotated { source, .. } => source.label(),
-            Self::FellBackToManual { .. } | Self::Manual => "manual",
-        }
-    }
-}
-
 // ── Orchestration ─────────────────────────────────────────────────────────────
 
 /// Select the provider implementation named by `config.provider`.
@@ -432,67 +383,6 @@ fn select_provider<'a>(
         .ok_or_else(|| RotationProviderError::UnknownProvider {
             provider: config.provider.clone(),
         })
-}
-
-/// Attempt vendor-managed rotation for `secret_name`.
-///
-/// 1. Select the provider registered under `config.provider`.
-/// 2. Call `initiate_rotation` → `challenge_id`.
-/// 3. Call `finalize_rotation` → `new_value`.
-/// 4. Return [`AutoSyncOutcome::VendorRotated`] so the caller stores the value.
-///
-/// If no provider is configured (or the config names `"manual"` / is disabled)
-/// the outcome is [`AutoSyncOutcome::Manual`]; if the vendor call fails, the
-/// outcome is [`AutoSyncOutcome::FellBackToManual`] (the caller must prompt
-/// for a manual value).
-///
-/// An audit event is emitted for each attempt (success or failure) with the
-/// `source` label set to the provider name.
-pub fn attempt_vendor_rotation(
-    secret_name: &str,
-    provider_config: Option<&RotationProviderConfig>,
-    providers: &[Box<dyn RotationProvider>],
-) -> AutoSyncOutcome {
-    let Some(config) = provider_config else {
-        return AutoSyncOutcome::Manual;
-    };
-
-    if !config.enabled || config.provider == "manual" {
-        return AutoSyncOutcome::Manual;
-    }
-
-    let provider = match select_provider(config, providers) {
-        Ok(p) => p,
-        Err(e) => return AutoSyncOutcome::FellBackToManual { reason: e },
-    };
-
-    // Emit audit event: rotation initiated.
-    crate::audit::log("vault.rotation.initiated", Some(secret_name));
-
-    match provider.initiate_rotation(secret_name, config) {
-        Err(e) => {
-            crate::audit::log("vault.rotation.failed", Some(secret_name));
-            AutoSyncOutcome::FellBackToManual { reason: e }
-        }
-        Ok(challenge_id) => {
-            match provider.finalize_rotation(&challenge_id, config) {
-                Err(e) => {
-                    crate::audit::log("vault.rotation.failed", Some(secret_name));
-                    AutoSyncOutcome::FellBackToManual { reason: e }
-                }
-                Ok(_new_value) => {
-                    // The new value is returned to the caller via AutoSyncOutcome.
-                    // We do NOT store it here; the caller (phantom-cli) stores it.
-                    // Emit success audit with source label.
-                    crate::audit::log("vault.rotation.completed", Some(secret_name));
-                    AutoSyncOutcome::VendorRotated {
-                        source: provider.rotation_source(),
-                        challenge_id,
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Perform a full auto-sync rotation attempt and return the new secret value
@@ -1630,132 +1520,6 @@ impl BatchItemOutcome {
     }
 }
 
-/// Rate-limit configuration for batch rotation.
-///
-/// Provider-specific defaults:
-/// - Stripe: 100 ops/sec burst, **10-second mandatory pause** after rotating
-///   any single Stripe key (vendor requirement).
-/// - GitHub: 30 ops/min — 2-second inter-call delay.
-/// - AWS: 1 CreateAccessKey/sec per IAM user — 1-second delay.
-/// - Manual: no artificial delay.
-#[derive(Debug, Clone)]
-pub struct ProviderRateLimit {
-    /// Minimum delay in milliseconds between consecutive calls to *this* provider.
-    pub inter_call_delay_ms: u64,
-    /// Additional post-rotation pause in milliseconds required after each
-    /// successful rotation (e.g. Stripe's 10-second per-key pause).
-    pub post_rotation_pause_ms: u64,
-    /// Maximum number of secrets that can be rotated in a single batch for
-    /// this provider.  `0` means unlimited.
-    pub max_per_batch: usize,
-}
-
-impl ProviderRateLimit {
-    /// Returns the rate-limit config for the named provider.
-    pub fn for_provider(provider: &str) -> Self {
-        match provider {
-            "stripe" => Self {
-                inter_call_delay_ms: 10,        // ~100 ops/sec
-                post_rotation_pause_ms: 10_000, // Stripe 10 s per-key pause
-                max_per_batch: 0,
-            },
-            "github" => Self {
-                inter_call_delay_ms: 2_000, // 30 ops/min
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "aws" => Self {
-                inter_call_delay_ms: 1_000, // 1 CreateAccessKey/sec
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "google" => Self {
-                inter_call_delay_ms: 500, // Secret Manager quota: ~2 writes/sec per secret
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "vercel" => Self {
-                inter_call_delay_ms: 500, // Vercel API: stay well under ~2 req/sec sustained
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "sentry" => Self {
-                inter_call_delay_ms: 500, // JWT-bearer mint: stay under Sentry's org rate limits
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            // "supabase" never reaches the network (NotSupported provider) — the
-            // default no-delay arm below covers it.
-            _ => Self {
-                inter_call_delay_ms: 0,
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-        }
-    }
-}
-
-/// Add `batch_initiate` / `batch_finalize` extension methods to every
-/// `RotationProvider`.
-///
-/// Default implementations delegate to the single-item `initiate_rotation` /
-/// `finalize_rotation` methods, so existing providers work without changes.
-/// Individual providers may override these to pipeline multiple API calls.
-pub trait BatchRotationProvider: RotationProvider {
-    /// Initiate rotation for multiple secrets in one provider call where
-    /// possible.  Returns one `(secret_name, challenge_id)` pair per item.
-    ///
-    /// The default implementation falls back to individual `initiate_rotation`
-    /// calls with `inter_call_delay_ms` pacing between them.
-    fn batch_initiate(
-        &self,
-        items: &[(&str, &RotationProviderConfig)],
-        rate_limit: &ProviderRateLimit,
-    ) -> Vec<(String, Result<String, RotationProviderError>)> {
-        let mut results = Vec::with_capacity(items.len());
-        for (i, (name, config)) in items.iter().enumerate() {
-            if i > 0 && rate_limit.inter_call_delay_ms > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(
-                    rate_limit.inter_call_delay_ms,
-                ));
-            }
-            let outcome = self.initiate_rotation(name, config);
-            results.push((name.to_string(), outcome));
-        }
-        results
-    }
-
-    /// Finalize rotation for multiple challenge IDs returned by `batch_initiate`.
-    /// Returns one `(secret_name, new_value)` pair per item.
-    ///
-    /// The default implementation calls `finalize_rotation` for each item with
-    /// `post_rotation_pause_ms` applied after each successful finalization.
-    fn batch_finalize(
-        &self,
-        items: &[(&str, &str, &RotationProviderConfig)],
-        rate_limit: &ProviderRateLimit,
-    ) -> Vec<(
-        String,
-        Result<zeroize::Zeroizing<String>, RotationProviderError>,
-    )> {
-        let mut results = Vec::with_capacity(items.len());
-        for (name, challenge_id, config) in items.iter() {
-            let outcome = self.finalize_rotation(challenge_id, config);
-            let success = outcome.is_ok();
-            results.push((name.to_string(), outcome));
-            if success && rate_limit.post_rotation_pause_ms > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(
-                    rate_limit.post_rotation_pause_ms,
-                ));
-            }
-        }
-        results
-    }
-}
-
-// Blanket impl: every RotationProvider automatically gets batch methods.
-impl<T: RotationProvider + ?Sized> BatchRotationProvider for T {}
-
 /// Discover vault secrets that are due for rotation within `rotation_window_secs`.
 ///
 /// A secret is "due" when:
@@ -2384,19 +2148,6 @@ typo_field = "oops"
     }
 
     #[test]
-    fn google_rate_limit_has_inter_call_delay() {
-        let rl = ProviderRateLimit::for_provider("google");
-        assert!(
-            rl.inter_call_delay_ms > 0,
-            "Google Secret Manager must have a positive inter-call delay"
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "Google Secret Manager has no mandatory post-rotation pause"
-        );
-    }
-
-    #[test]
     fn auto_sync_rotation_google_mock_returns_value() {
         let _env_guard = crate::test_support::ENV_LOCK
             .lock()
@@ -2652,54 +2403,6 @@ typo_field = "oops"
         unsafe { std::env::remove_var("PHANTOM_AUTO_SYNC_STRIPE_KEY") };
     }
 
-    // ── attempt_vendor_rotation (AutoSyncOutcome) ─────────────────────────────
-
-    #[test]
-    fn attempt_vendor_rotation_no_config_returns_manual() {
-        let providers = default_rotation_providers();
-        let outcome = attempt_vendor_rotation("STRIPE_SECRET_KEY", None, &providers);
-        assert!(matches!(outcome, AutoSyncOutcome::Manual));
-        assert_eq!(outcome.audit_source(), "manual");
-        assert!(!outcome.is_vendor_rotated());
-    }
-
-    #[test]
-    fn attempt_vendor_rotation_returns_vendor_rotated_for_stripe_mock() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let config = RotationProviderConfig {
-            provider: "stripe".to_string(),
-            api_key_env: Some("PHANTOM_AV_STRIPE_KEY".to_string()),
-            enabled: true,
-            ..Default::default()
-        };
-
-        unsafe { std::env::set_var("PHANTOM_AV_STRIPE_KEY", "sk_test_mock_av_key") };
-        unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-
-        let providers = default_rotation_providers();
-        let outcome = attempt_vendor_rotation("STRIPE_SECRET_KEY", Some(&config), &providers);
-        assert!(
-            outcome.is_vendor_rotated(),
-            "should be VendorRotated for mock Stripe provider"
-        );
-        assert_eq!(outcome.audit_source(), "stripe");
-
-        unsafe { std::env::remove_var("PHANTOM_AV_STRIPE_KEY") };
-    }
-
-    // ── AutoSyncOutcome audit source ──────────────────────────────────────────
-
-    #[test]
-    fn auto_sync_outcome_fell_back_to_manual_audit_source_is_manual() {
-        let outcome = AutoSyncOutcome::FellBackToManual {
-            reason: RotationProviderError::NotConfigured,
-        };
-        assert_eq!(outcome.audit_source(), "manual");
-        assert!(!outcome.is_vendor_rotated());
-    }
-
     // ── RotationProviderError display ─────────────────────────────────────────
 
     #[test]
@@ -2832,20 +2535,6 @@ typo_field = "oops"
             RotationProviderError::ChallengeExpired { .. }
         ));
         let _ = debug;
-    }
-
-    #[test]
-    fn auto_sync_outcome_debug_redacts_challenge_id() {
-        let outcome = AutoSyncOutcome::VendorRotated {
-            source: RotationSource::Stripe,
-            challenge_id: encode_challenge_payload("sk_live_shhh"),
-        };
-        let debug = format!("{outcome:?}");
-        assert!(debug.contains("[redacted]"));
-        assert!(
-            !debug.contains("payload_"),
-            "Debug must not render the payload challenge_id: {debug}"
-        );
     }
 
     #[test]
@@ -3159,66 +2848,6 @@ typo_field = "oops"
                 "key {key} should match provider {expected}, got: {matching:?}"
             );
         }
-    }
-
-    // ── ProviderRateLimit ─────────────────────────────────────────────────────
-
-    #[test]
-    fn rate_limit_stripe_has_post_rotation_pause() {
-        let rl = ProviderRateLimit::for_provider("stripe");
-        assert!(
-            rl.post_rotation_pause_ms >= 10_000,
-            "Stripe must have >= 10 s post-rotation pause, got {}ms",
-            rl.post_rotation_pause_ms
-        );
-        assert!(
-            rl.inter_call_delay_ms > 0,
-            "Stripe must have a positive inter-call delay"
-        );
-    }
-
-    #[test]
-    fn rate_limit_github_has_inter_call_delay() {
-        let rl = ProviderRateLimit::for_provider("github");
-        assert!(
-            rl.inter_call_delay_ms >= 2_000,
-            "GitHub must have >= 2 s inter-call delay, got {}ms",
-            rl.inter_call_delay_ms
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "GitHub has no post-rotation pause"
-        );
-    }
-
-    #[test]
-    fn rate_limit_aws_has_per_second_delay() {
-        let rl = ProviderRateLimit::for_provider("aws");
-        assert!(
-            rl.inter_call_delay_ms >= 1_000,
-            "AWS must have >= 1 s inter-call delay, got {}ms",
-            rl.inter_call_delay_ms
-        );
-    }
-
-    #[test]
-    fn rate_limit_manual_has_no_delay() {
-        let rl = ProviderRateLimit::for_provider("manual");
-        assert_eq!(
-            rl.inter_call_delay_ms, 0,
-            "manual provider must have no inter-call delay"
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "manual provider must have no post-rotation pause"
-        );
-    }
-
-    #[test]
-    fn rate_limit_unknown_provider_has_no_delay() {
-        let rl = ProviderRateLimit::for_provider("custom_vendor");
-        assert_eq!(rl.inter_call_delay_ms, 0);
-        assert_eq!(rl.post_rotation_pause_ms, 0);
     }
 
     // ── batch_discover_due ────────────────────────────────────────────────────
@@ -3660,19 +3289,6 @@ typo_field = "oops"
         assert!(
             matches!(err, RotationProviderError::NotConfigured),
             "expected NotConfigured, got: {err}"
-        );
-    }
-
-    #[test]
-    fn vercel_rate_limit_has_inter_call_delay() {
-        let rl = ProviderRateLimit::for_provider("vercel");
-        assert!(
-            rl.inter_call_delay_ms > 0,
-            "Vercel must have a positive inter-call delay"
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "Vercel has no mandatory post-rotation pause"
         );
     }
 

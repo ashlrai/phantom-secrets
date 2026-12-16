@@ -1,7 +1,7 @@
 //! Automated Secret Revalidation Scheduler
 //!
-//! Provides a background scheduler that periodically invokes the validation
-//! pipeline and persists run history to `.phantom/validation-state.json`.
+//! Provides schedule parsing and persistent run history stored in
+//! `.phantom/validation-state.json`.
 //!
 //! # Schedule formats
 //!
@@ -14,9 +14,9 @@
 //! | `"weekly"`     | 7 × 24 h        |
 //! | `"disabled"`   | scheduler off   |
 //!
-//! The daemon task runs inside a `tokio` runtime. After each tick it writes a
-//! [`SchedulerState`] record to `.phantom/validation-state.json` via an atomic
-//! write so the file is never half-written on a crash.
+//! Each validation run writes a [`SchedulerState`] record to
+//! `.phantom/validation-state.json` via an atomic write so the file is never
+//! half-written on a crash.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -164,20 +164,6 @@ impl ValidationRunRecord {
             error: None,
         }
     }
-
-    /// Build an error record when the run itself failed.
-    pub fn error_record(started_at: u64, err: impl Into<String>) -> Self {
-        Self {
-            started_at,
-            finished_at: now_secs(),
-            total: 0,
-            pass: 0,
-            fail: 0,
-            unreachable: 0,
-            not_checked: 0,
-            error: Some(err.into()),
-        }
-    }
 }
 
 // ── Persistent state ──────────────────────────────────────────────────────────
@@ -279,108 +265,6 @@ pub fn state_file_path(project_id: &str) -> PathBuf {
     base.join(".phantom")
         .join(project_id)
         .join("validation-state.json")
-}
-
-// ── Daemon task ───────────────────────────────────────────────────────────────
-
-/// Token returned by [`spawn_scheduler`] that cancels the background task when
-/// dropped.
-pub struct SchedulerHandle {
-    cancel: tokio::sync::oneshot::Sender<()>,
-}
-
-impl SchedulerHandle {
-    /// Stop the background scheduler.
-    pub fn stop(self) {
-        let _ = self.cancel.send(());
-    }
-}
-
-/// A function that performs one validation tick and returns a [`ValidationRunRecord`].
-///
-/// The implementation lives in `phantom-cli` (which can depend on `phantom-vault`);
-/// `phantom-core` only holds the scheduling logic and state persistence.
-pub type TickFn = Box<dyn Fn(u64) -> ValidationRunRecord + Send + Sync + 'static>;
-
-/// Configuration for a scheduler daemon.
-pub struct SchedulerConfig {
-    /// Validation interval.
-    pub schedule: Schedule,
-    /// Project ID (for state file path).
-    pub project_id: String,
-    /// Callback that performs one validation tick, receiving `started_at` (Unix
-    /// timestamp) and returning the completed [`ValidationRunRecord`].
-    ///
-    /// The implementation is supplied by the CLI layer so that `phantom-core`
-    /// does not need to depend on `phantom-vault`.
-    pub tick_fn: TickFn,
-}
-
-/// Spawn a background tokio task that runs the validation pipeline on the
-/// given [`SchedulerConfig::schedule`].
-///
-/// Returns a [`SchedulerHandle`] — drop it (or call `.stop()`) to cancel.
-///
-/// # Panics
-/// Panics if called outside a tokio runtime.
-pub fn spawn_scheduler(config: SchedulerConfig) -> anyhow::Result<SchedulerHandle> {
-    let interval_secs = match config.schedule.interval() {
-        Some(d) => d.as_secs(),
-        None => anyhow::bail!("cannot spawn scheduler for a disabled schedule"),
-    };
-
-    let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
-    let project_id = config.project_id.clone();
-    // Wrap in Arc so we can share ownership with the spawned task.
-    let tick_fn = std::sync::Arc::new(config.tick_fn);
-
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
-        // The first tick fires immediately; subsequent ticks respect the interval.
-        loop {
-            tokio::select! {
-                _ = ticker.tick() => {
-                    // Clone the Arc (cheap) and project_id for this tick.
-                    let pid = project_id.clone();
-                    let tf = tick_fn.clone();
-                    tokio::task::spawn_blocking(move || {
-                        run_one_tick_sync(&pid, &tf);
-                    }).await.unwrap_or_else(|e| {
-                        tracing::warn!("validation scheduler: tick task panicked: {e}");
-                    });
-                }
-                _ = &mut rx => {
-                    break;
-                }
-            }
-        }
-    });
-
-    Ok(SchedulerHandle { cancel: tx })
-}
-
-/// Execute one tick synchronously: call the tick_fn, then persist state.
-fn run_one_tick_sync(project_id: &str, tick_fn: &TickFn) {
-    let started_at = now_secs();
-    let state_path = state_file_path(project_id);
-
-    // A corrupt/unsafe state path must never be overwritten by a fresh state.
-    let (mut state, before) = match SchedulerState::load_exact(&state_path) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            tracing::warn!("validation scheduler: refused unsafe/corrupt state: {error}");
-            return;
-        }
-    };
-
-    // Run the validation synchronously via the injected callback.
-    let record = tick_fn(started_at);
-    state.push_run(record);
-
-    // Best-effort persist; log but don't crash on failure.
-    if let Err(e) = state.save_if_unchanged(&state_path, before.as_deref()) {
-        tracing::warn!("validation scheduler: failed to persist state: {e}");
-    }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -664,14 +548,6 @@ mod tests {
     }
 
     // ── ValidationRunRecord ──────────────────────────────────────────────
-
-    #[test]
-    fn run_record_error_record() {
-        let rec = ValidationRunRecord::error_record(100, "vault error");
-        assert_eq!(rec.started_at, 100);
-        assert_eq!(rec.error.as_deref(), Some("vault error"));
-        assert_eq!(rec.total, 0);
-    }
 
     #[test]
     fn run_record_from_report() {

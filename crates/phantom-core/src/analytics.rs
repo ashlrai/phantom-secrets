@@ -290,13 +290,9 @@ impl Period {
         }
     }
 
-    /// Minimum Unix timestamp for events to be included (0 = no cutoff).
-    pub fn cutoff_ts(self) -> u64 {
-        self.cutoff_ts_at(now_unix())
-    }
-
-    /// [`Period::cutoff_ts`] against a caller-supplied `now`, so several
-    /// reads of one report share a single clock reading.
+    /// Minimum Unix timestamp for events to be included (0 = no cutoff),
+    /// evaluated against a caller-supplied `now` so several reads of one report
+    /// share a single clock reading.
     pub fn cutoff_ts_at(self, now: u64) -> u64 {
         match self {
             Period::Days7 => now.saturating_sub(7 * 86400),
@@ -869,34 +865,29 @@ mod tests {
 
     #[test]
     fn period_all_cutoff_is_zero() {
-        assert_eq!(Period::All.cutoff_ts(), 0);
+        assert_eq!(Period::All.cutoff_ts_at(1_700_000_000), 0);
     }
 
     #[test]
-    fn period_7d_cutoff_is_approximately_7_days_ago() {
-        let now = now_unix();
-        let cutoff = Period::Days7.cutoff_ts();
-        let diff = now.saturating_sub(cutoff);
-        // Should be within 1s of 7 days
-        assert!((diff as i64 - 7 * 86400).abs() <= 1, "diff={diff}");
+    fn period_7d_cutoff_is_7_days_ago() {
+        let now = 1_700_000_000;
+        let cutoff = Period::Days7.cutoff_ts_at(now);
+        assert_eq!(now - cutoff, 7 * 86400);
     }
 
     #[test]
     fn window_days_maps_to_the_exact_lookback() {
+        let now = 1_700_000_000;
         assert_eq!(Period::from_window_days(0), Period::All);
         assert_eq!(Period::from_window_days(7), Period::Days7);
         assert_eq!(Period::from_window_days(30), Period::Days30);
         for days in [1_u32, 3, 14, 31, 90, 365] {
             let period = Period::from_window_days(days);
             assert_eq!(period, Period::LastDays(days));
-            let diff = now_unix().saturating_sub(period.cutoff_ts());
-            assert!(
-                (diff as i64 - i64::from(days) * 86400).abs() <= 1,
-                "days={days} diff={diff}"
-            );
+            assert_eq!(now - period.cutoff_ts_at(now), u64::from(days) * 86400);
         }
         // The largest window saturates at the epoch instead of overflowing.
-        assert_eq!(Period::from_window_days(u32::MAX).cutoff_ts(), 0);
+        assert_eq!(Period::from_window_days(u32::MAX).cutoff_ts_at(now), 0);
     }
 
     // ── Anomaly detection ─────────────────────────────────────────────────────

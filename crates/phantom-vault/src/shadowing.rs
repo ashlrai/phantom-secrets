@@ -10,8 +10,8 @@
 //!
 //! ## Persistence
 //!
-//! Shadow state is serialised as JSON and stored in a per-project directory
-//! returned by [`shadow_dir`].  The file is named `<name>.shadow.json`.
+//! Shadow state is serialised as JSON and stored in a per-project directory.
+//! The file is named `<name>.shadow.json`.
 //! Loading/saving is done through [`ShadowStore`].
 //!
 //! ## Security
@@ -536,21 +536,6 @@ fn sanitise_name(name: &str) -> String {
 /// included) without writing through it.
 fn write_secret_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     phantom_core::fs::atomic_write(path, bytes)
-}
-
-// ── Default shadow directory ──────────────────────────────────────────────────
-
-/// Returns the default directory for shadow metadata for a given project.
-///
-/// Path: `~/.phantom/shadows/<project_id>/`
-pub fn shadow_dir(project_id: &str) -> PathBuf {
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    home.join(".phantom")
-        .join("shadows")
-        .join(sanitise_name(project_id))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

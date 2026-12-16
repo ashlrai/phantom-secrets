@@ -445,52 +445,51 @@ pub async fn rotate_vault(
 // Unit tests — pure crypto paths, no network
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Encrypt a plaintext map with a fresh sym key, returning `(blob_b64, sym_key)`.
-/// Extracted for reuse in rotation unit tests.
-pub fn encrypt_secrets_to_blob(
-    secrets: &BTreeMap<String, Zeroizing<String>>,
-) -> Result<(String, Zeroizing<[u8; 32]>)> {
-    let plaintext_view: BTreeMap<&str, &str> = secrets
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    let plaintext = Zeroizing::new(
-        serde_json::to_string(&plaintext_view)
-            .map_err(|e| PhantomError::Other(format!("Serialize failed: {e}")))?,
-    );
-    let sym_key = team_crypto::generate_sym_key();
-    let framed = crate::blob_format::seal_team_blob(
-        plaintext.as_bytes(),
-        &sym_key,
-        crate::blob_format::WriteFormat::from_env(),
-    )?;
-    Ok((B64.encode(&framed), sym_key))
-}
-
-/// Decrypt a `blob_b64` produced by `encrypt_secrets_to_blob` using `sym_key`.
-pub fn decrypt_blob_with_key(
-    blob_b64: &str,
-    sym_key: &[u8; 32],
-) -> Result<BTreeMap<String, Zeroizing<String>>> {
-    let framed = B64
-        .decode(blob_b64)
-        .map_err(|e| PhantomError::Other(format!("Bad ciphertext base64: {e}")))?;
-    if framed.len() < MIN_FRAMED_LEN {
-        return Err(PhantomError::Other(
-            "Encrypted blob too short to be valid".to_string(),
-        ));
-    }
-    let plaintext = crate::blob_format::open_team_blob(&framed, sym_key)?;
-    let secrets = parse_secret_json(&plaintext)
-        .map_err(|e| PhantomError::Other(format!("Bad vault JSON: {e}")))?;
-    Ok(secrets)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    /// Encrypt a plaintext map with a fresh sym key, returning `(blob_b64, sym_key)`.
+    fn encrypt_secrets_to_blob(
+        secrets: &BTreeMap<String, Zeroizing<String>>,
+    ) -> Result<(String, Zeroizing<[u8; 32]>)> {
+        let plaintext_view: BTreeMap<&str, &str> = secrets
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let plaintext = Zeroizing::new(
+            serde_json::to_string(&plaintext_view)
+                .map_err(|e| PhantomError::Other(format!("Serialize failed: {e}")))?,
+        );
+        let sym_key = team_crypto::generate_sym_key();
+        let framed = crate::blob_format::seal_team_blob(
+            plaintext.as_bytes(),
+            &sym_key,
+            crate::blob_format::WriteFormat::from_env(),
+        )?;
+        Ok((B64.encode(&framed), sym_key))
+    }
+
+    /// Decrypt a `blob_b64` produced by `encrypt_secrets_to_blob` using `sym_key`.
+    fn decrypt_blob_with_key(
+        blob_b64: &str,
+        sym_key: &[u8; 32],
+    ) -> Result<BTreeMap<String, Zeroizing<String>>> {
+        let framed = B64
+            .decode(blob_b64)
+            .map_err(|e| PhantomError::Other(format!("Bad ciphertext base64: {e}")))?;
+        if framed.len() < MIN_FRAMED_LEN {
+            return Err(PhantomError::Other(
+                "Encrypted blob too short to be valid".to_string(),
+            ));
+        }
+        let plaintext = crate::blob_format::open_team_blob(&framed, sym_key)?;
+        let secrets = parse_secret_json(&plaintext)
+            .map_err(|e| PhantomError::Other(format!("Bad vault JSON: {e}")))?;
+        Ok(secrets)
+    }
 
     #[test]
     fn min_framed_len_matches_chacha_poly_overhead() {

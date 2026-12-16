@@ -25,5 +25,3 @@ export const ECOSYSTEM_PROJECTS: readonly EcosystemProject[] = [
   { id: "core-efficiency", name: "Core Efficiency", kind: "Context", command: null, body: "Compresses and budgets context.", href: "https://github.com/ashlrai/ashlr-core-efficiency", label: "github.com/ashlrai/ashlr-core-efficiency", logo: "/ecosystem/core-efficiency.svg", tile: "dark" },
   { id: "ashlr", name: "Ashlr", kind: "Company", command: null, body: "Builds Phantom and the tools around it, plus custom software and AI agents for businesses.", href: "https://ashlr.ai", label: "ashlr.ai", logo: "/ecosystem/ashlr.png", tile: "light" },
 ];
-
-export const ECOSYSTEM_BY_ID = Object.fromEntries(ECOSYSTEM_PROJECTS.map((project) => [project.id, project]));

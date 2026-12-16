@@ -63,9 +63,6 @@ pub const SENTRY_CLIENT_ID_NAME: &str = "SENTRY_CLIENT_ID";
 /// Vault name the minted 8-hour org token lands under (the rotation target).
 pub const SENTRY_ORG_TOKEN_NAME: &str = "SENTRY_ORG_TOKEN";
 
-/// Sentry installation **access** tokens expire after 8 hours.
-pub const SENTRY_ORG_TOKEN_TTL_SECS: u64 = 8 * 3_600;
-
 /// Consent window for the "Accept & Install" click (matches the other engines).
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(300);
 
