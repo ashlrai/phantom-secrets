@@ -112,8 +112,7 @@ pub fn run_report(
     println!("{}", json);
 
     if save {
-        let home = phantom_core::home::home_dir()
-            .map_err(|_| anyhow::anyhow!("Cannot resolve home directory"))?;
+        let home = phantom_core::home::home_dir().map_err(|_| home_dir_error(None))?;
         let plan = serde_json::json!({
             "action": "audit-report-save",
             "report_type": report_type,
@@ -126,7 +125,11 @@ pub fn run_report(
         require_trusted_terminal_audit_effect(&plan)?;
         let path = exporter
             .save_report(&report)
-            .map_err(|e| anyhow::anyhow!("Failed to save report: {e}"))?;
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to save report: {e}. Nothing was overwritten; check that ~/.phantom/reports is a writable directory (`phantom doctor` shows vault and config state), then run the report again."
+                )
+            })?;
         eprintln!(
             "{}  Report saved to {}",
             "->".blue().bold(),
