@@ -252,8 +252,9 @@ phantom init --all ~/code --dry-run     # Preview
 phantom init --all ~/code               # Apply
 ```
 
-The Homebrew formula still serves `v0.7.9`, which lacks `phantom agent doctor
---json`, so agents should use the archive above. Each package channel and its
+The Homebrew formula serves `v0.8.13` (observed 2026-12-16); installs from
+the older `v0.7.9` formula lack `phantom agent doctor --json`. Agents can
+also use the archive above. Each package channel and its
 dated evidence are in [distribution status](docs/distribution-status.md).
 
 CLI login/logout, cloud status/writes, team reads/mutations, remove, live validation,
