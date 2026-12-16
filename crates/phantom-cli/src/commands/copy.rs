@@ -3,7 +3,7 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_vault::{InitFile, InitSecret, SecretMetadata};
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::add::{
@@ -257,10 +257,7 @@ fn require_trusted_terminal_copy(
     target_dir: &Path,
     target_local_project_id: &str,
 ) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "`phantom copy` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No source secret was read and no target state changed. Use the approved MCP copy flow when the calling agent cannot be excluded from terminal authority."
         );

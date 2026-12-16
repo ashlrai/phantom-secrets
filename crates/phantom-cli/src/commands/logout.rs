@@ -1,7 +1,6 @@
 use anyhow::Result;
 use colored::Colorize;
 use phantom_core::auth;
-use rand::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
@@ -44,18 +43,12 @@ fn validate_logout_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<
 }
 
 fn require_trusted_terminal_logout(plan: &LogoutPlan) -> Result<()> {
-    let nonce = fresh_confirmation_nonce();
+    let nonce = crate::util::fresh_confirmation_nonce();
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
     prompt_logout(plan, &nonce, &mut reader, &mut stdout, &mut stderr)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
 }
 
 fn prompt_logout(
@@ -129,7 +122,7 @@ mod tests {
     #[test]
     fn exact_logout_challenge_allows_reviewed_plan_only() {
         let plan = plan();
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let input = format!("{}\n", challenge(&plan, &nonce));
         let mut reader = std::io::Cursor::new(input);
         let mut prompt = Vec::new();
@@ -149,7 +142,7 @@ mod tests {
             consequence: "different consequence",
             ..plan()
         };
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let input = format!("{}\n", challenge(&reviewed, &nonce));
         let mut reader = std::io::Cursor::new(input);
 

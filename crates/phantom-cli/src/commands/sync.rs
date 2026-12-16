@@ -1,11 +1,10 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::sync::{self, Platform, SyncStatus};
-use rand::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use zeroize::{Zeroize, Zeroizing};
 
 /// `enforce_rotation_on_access` for a live sync: deployment platforms receive
@@ -530,24 +529,15 @@ fn sync_plan_digest(plans: &[LiveTargetPlan]) -> Result<String> {
 }
 
 fn require_trusted_terminal_sync(plans: &[LiveTargetPlan]) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "Live `phantom sync` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No vault plaintext was read and no provider request was sent. Use --dry-run for a value-blind headless preview."
         );
     }
-    let nonce = fresh_confirmation_nonce();
+    let nonce = crate::util::fresh_confirmation_nonce();
     let mut reader = std::io::BufReader::new(std::io::stdin().lock());
     let mut diagnostic = std::io::stderr();
     run_sync_confirmation(plans, &nonce, &mut reader, &mut diagnostic)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
 }
 
 fn run_sync_confirmation(
@@ -1193,7 +1183,7 @@ mod tests {
     fn exact_digest_and_fresh_nonce_are_required() {
         let plans = vec![plan()];
         let digest = sync_plan_digest(&plans).unwrap();
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let expected = format!("SYNC {digest} {nonce}\n");
         let mut output = Vec::new();
         run_sync_confirmation(&plans, &nonce, &mut Cursor::new(expected), &mut output).unwrap();
@@ -1211,10 +1201,7 @@ mod tests {
 
     #[test]
     fn noninteractive_entrypoint_denies_before_confirmation() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_sync(&[plan()]).unwrap_err();
             assert!(error.to_string().contains("cannot run headlessly"));
         }

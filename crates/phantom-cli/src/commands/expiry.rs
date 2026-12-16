@@ -10,7 +10,7 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 /// One entry in the expiry report.
 #[derive(Debug, Serialize)]
@@ -284,10 +284,7 @@ fn require_trusted_terminal_expiry_set(
     days: u64,
     metadata_before: Option<&phantom_vault::SecretMetadata>,
 ) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written");
     }
     let mut digest = Sha256::new();
@@ -510,10 +507,7 @@ mod tests {
 
     #[test]
     fn headless_expiry_consent_denies_without_write_authority() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_expiry_set(
                 std::path::Path::new("/tmp/project"),
                 "local-id",

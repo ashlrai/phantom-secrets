@@ -10,7 +10,7 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
 use sha2::{Digest, Sha256};
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 /// Run `phantom validate schedule [interval] [--status] [--disable]`.
 pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: bool) -> Result<()> {
@@ -97,10 +97,7 @@ fn require_trusted_terminal_schedule(
     state_before: Option<&[u8]>,
     schedule: &Schedule,
 ) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written");
     }
     let mut digest = Sha256::new();
@@ -320,10 +317,7 @@ mod tests {
 
     #[test]
     fn headless_schedule_consent_denies_without_write_authority() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_schedule(
                 std::path::Path::new("/tmp/project"),
                 "local-id",

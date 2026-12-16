@@ -6,11 +6,10 @@ use phantom_core::error::PhantomError;
 use phantom_core::sync::{self, Platform};
 use phantom_core::token::TokenMap;
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
-use rand::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -305,24 +304,15 @@ fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 fn require_trusted_terminal_pull(plan: &PullPlan) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "Live `phantom pull` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. Only value-blind local destination state was inspected; no provider credential, provider plaintext, local mutation, or network endpoint was accessed."
         );
     }
-    let nonce = fresh_confirmation_nonce();
+    let nonce = crate::util::fresh_confirmation_nonce();
     let mut input = std::io::BufReader::new(std::io::stdin().lock());
     let mut diagnostic = std::io::stderr();
     run_pull_confirmation(plan, &nonce, &mut input, &mut diagnostic)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
 }
 
 fn run_pull_confirmation(
@@ -612,7 +602,7 @@ mod tests {
     fn pull_requires_exact_digest_and_nonce() {
         let plan = plan();
         let digest = pull_plan_digest(&plan).unwrap();
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         run_pull_confirmation(
             &plan,
             &nonce,
@@ -773,10 +763,7 @@ mod tests {
 
     #[test]
     fn noninteractive_pull_denies_before_effects() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_pull(&plan()).unwrap_err();
             assert!(error.to_string().contains("cannot run headlessly"));
         }

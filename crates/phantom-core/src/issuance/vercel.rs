@@ -41,8 +41,9 @@
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -104,7 +105,7 @@ impl ConsentEngine for VercelIntegrationFlow {
         // 2. Open the hosted install page. Vercel redirects the one-time code
         //    back to the loopback `/callback`. The URL carries a `state` (CSRF)
         //    and the loopback `redirect_uri`, no secret.
-        let install_url = build_install_url(
+        let install_url = build_query_url(
             &deps.endpoints.authorize,
             &[
                 ("state", state.as_str()),
@@ -239,34 +240,6 @@ fn build_integration_outcome(
         rotation_config,
         metadata,
     })
-}
-
-/// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
-fn build_install_url(base: &str, params: &[(&str, &str)]) -> String {
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
-    if query.is_empty() {
-        return base.to_string();
-    }
-    format!("{base}{sep}{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -527,21 +500,5 @@ mod tests {
             serde_json::from_str(r#"{"token_type":"Bearer","team_id":"team_x"}"#).unwrap();
         let err = build_integration_outcome(&request(None), &body).unwrap_err();
         assert!(matches!(err, IssuanceError::UnexpectedResponse { .. }));
-    }
-
-    #[test]
-    fn install_url_encodes_and_appends_query() {
-        let url = build_install_url(
-            "https://vercel.com/integrations/phantom/new",
-            &[
-                ("state", "ab+c/d"),
-                ("redirect_uri", "http://127.0.0.1:5000/callback"),
-                ("empty", ""),
-            ],
-        );
-        assert!(url.contains("state=ab%2Bc%2Fd"));
-        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback"));
-        assert!(!url.contains("empty="));
-        assert!(url.starts_with("https://vercel.com/integrations/phantom/new?"));
     }
 }

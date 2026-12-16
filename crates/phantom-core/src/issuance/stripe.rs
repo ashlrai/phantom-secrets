@@ -48,8 +48,9 @@
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -353,34 +354,6 @@ fn now_unix() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
-fn build_query_url(base: &str, params: &[(&str, &str)]) -> String {
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
-    if query.is_empty() {
-        return base.to_string();
-    }
-    format!("{base}{sep}{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -724,22 +697,5 @@ mod tests {
             other => panic!("expected NotSupported, got {other:?}"),
         }
         assert_eq!(StripeRestrictedKeyFlow.grant_type(), GrantType::Manual);
-    }
-
-    #[test]
-    fn authorize_url_encodes_and_appends_query() {
-        let url = build_query_url(
-            "https://marketplace.stripe.com/oauth/v2/authorize",
-            &[
-                ("response_type", "code"),
-                ("state", "ab+c/d"),
-                ("redirect_uri", "http://127.0.0.1:5000/callback"),
-                ("scope", ""),
-            ],
-        );
-        assert!(url.contains("response_type=code"));
-        assert!(url.contains("state=ab%2Bc%2Fd"));
-        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback"));
-        assert!(!url.contains("scope="));
     }
 }

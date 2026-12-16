@@ -20,7 +20,7 @@ use phantom_core::validator::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -519,10 +519,7 @@ fn require_trusted_terminal_validation(
     timeout_secs: u64,
     watch: bool,
 ) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made"
         );
@@ -756,10 +753,7 @@ mod tests {
 
     #[test]
     fn headless_validation_authority_fails_before_effects() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_validation(
                 std::path::Path::new("/tmp/project"),
                 "local-id",
@@ -814,7 +808,6 @@ mod lifecycle_gate_tests {
         demoted_vault, metadata_unreadable_vault, SeamProject, TestProject,
     };
     use phantom_vault::VaultBackend;
-    use std::io::IsTerminal;
 
     fn refusal(result: anyhow::Result<()>) -> String {
         result
@@ -974,10 +967,7 @@ mod lifecycle_gate_tests {
     /// trusted-terminal consent (which a headless test cannot pass).
     #[test]
     fn validate_all_continues_past_a_refused_entry_to_consent() {
-        if std::io::stdin().is_terminal()
-            && std::io::stdout().is_terminal()
-            && std::io::stderr().is_terminal()
-        {
+        if crate::util::terminals_attached() {
             return;
         }
         let _project = SeamProject::new(partly_demoted_vault);

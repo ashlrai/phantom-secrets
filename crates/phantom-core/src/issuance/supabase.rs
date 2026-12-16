@@ -52,12 +52,11 @@
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use super::pkce::{
-    build_authorize_url, code_challenge_s256, generate_code_verifier, map_oauth_error, now_unix,
-};
+use super::pkce::{code_challenge_s256, generate_code_verifier, map_oauth_error, now_unix};
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{
     guard_mock_rotation, mock_rotation_allowed, redact_challenge_id, resolve_api_key,
@@ -148,10 +147,10 @@ impl ConsentEngine for SupabaseOAuthFlow {
             ("scope", &scope),
         ];
         if let Some(org) = req.org.as_deref() {
-            // Non-secret UX hint; empty values are skipped by build_authorize_url.
+            // Non-secret UX hint; empty values are skipped by build_query_url.
             params.push(("organization_slug", org));
         }
-        let authorize_url = build_authorize_url(&deps.endpoints.authorize, &params);
+        let authorize_url = build_query_url(&deps.endpoints.authorize, &params);
         deps.browser.open(&authorize_url);
         // Exactly ONE consent artifact to stderr (carries state/challenge, no secret).
         eprintln!("{authorize_url}");

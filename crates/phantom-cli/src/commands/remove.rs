@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 pub fn run(name: &str, dry_run: bool) -> Result<()> {
     super::add::validate_secret_name(name)?;
@@ -110,10 +110,7 @@ fn prepare_remove(
 /// app-data directories, so the headless rejection must not leave profile
 /// files behind.
 fn ensure_attached_terminals() -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "`phantom remove` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No secret value was read and no state changed. Use the approved MCP remove flow when the calling agent cannot be excluded from terminal authority."
         );

@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use indicatif::{ProgressBar, ProgressStyle};
 use phantom_core::auth;
-use rand::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
@@ -259,18 +258,12 @@ fn validate_device_flow(flow: &auth::DeviceFlowResponse) -> Result<PollSchedule>
 }
 
 fn require_trusted_terminal_login(plan: &impl Serialize, phase: &str) -> Result<()> {
-    let nonce = fresh_confirmation_nonce();
+    let nonce = crate::util::fresh_confirmation_nonce();
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
     prompt_login(plan, phase, &nonce, &mut reader, &mut stdout, &mut stderr)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
 }
 
 fn prompt_login(
@@ -427,7 +420,7 @@ mod tests {
             normalized_https_destination: "https://evil.invalid/device",
             ..reviewed.clone()
         };
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let reviewed_json = serde_json::to_string_pretty(&reviewed).unwrap();
         let expected = format!(
             "login open-and-poll {nonce} {}",

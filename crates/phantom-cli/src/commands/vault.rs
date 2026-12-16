@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 #[cfg(any(target_os = "linux", test))]
 use std::io::BufRead;
 #[cfg(target_os = "linux")]
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 #[cfg(any(target_os = "linux", test))]
 const MAX_CONFIRMATION_BYTES: usize = 2048;
@@ -26,10 +26,7 @@ pub fn run_migrate_linux(json: bool) -> Result<()> {
 
     #[cfg(target_os = "linux")]
     {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             anyhow::bail!(
                 "`phantom vault migrate-linux` requires attached stdin, stdout, and stderr terminals. No vault value was read and no backend state changed"
             );

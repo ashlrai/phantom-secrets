@@ -16,8 +16,9 @@ use base64::Engine as _;
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -72,7 +73,7 @@ impl ConsentEngine for LoopbackPkceEngine {
 
         // ── Authorize URL + browser launch ──────────────────────────────────
         let scope = req.scopes.join(" ");
-        let authorize_url = build_authorize_url(
+        let authorize_url = build_query_url(
             &deps.endpoints.authorize,
             &[
                 ("response_type", "code"),
@@ -264,34 +265,6 @@ pub(crate) fn code_challenge_s256(code_verifier: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(code_verifier.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
-}
-
-/// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
-///
-/// `pub(crate)` so provider engines that need extra authorize params (e.g.
-/// Supabase's `organization_slug`) build the URL identically.
-pub(crate) fn build_authorize_url(base: &str, params: &[(&str, &str)]) -> String {
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
-    format!("{base}{sep}{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
