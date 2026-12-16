@@ -928,9 +928,8 @@ mod tests {
     }
 
     /// A file listed as regular and then swapped for a symlink is refused at
-    /// read time, not followed. Fails if the read goes back to
-    /// `DotenvFile::parse_file`, which follows the link and reports the
-    /// target's key.
+    /// read time, not followed by any read that would chase the link and
+    /// report the target's key.
     #[cfg(unix)]
     #[test]
     fn read_refuses_a_listed_file_swapped_for_a_symlink() {
@@ -1138,7 +1137,7 @@ mod tests {
 
         let paths = dotenv_scan_paths(dir.path()).unwrap();
         assert_eq!(paths, vec![custom.clone()]);
-        let dotenv = DotenvFile::parse_file(&custom).unwrap();
+        let dotenv = DotenvFile::parse_str(&std::fs::read_to_string(&custom).unwrap());
         let names: Vec<_> = dotenv
             .real_secret_entries()
             .into_iter()

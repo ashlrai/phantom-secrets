@@ -297,10 +297,10 @@ fn long_unbounded_candidates_emit_once_suppress_continuations_and_stay_bounded()
 }
 
 #[test]
-fn legacy_vec_carry_wrappers_keep_cross_chunk_protection() {
+fn typed_streaming_api_keeps_cross_chunk_protection() {
     for family in [families()[0].clone(), families()[5].clone()] {
         let scrubber = short_managed_scrubber();
-        let mut carry = Vec::new();
+        let mut state = StreamingScrubState::new();
         let split = family.token.len() / 2;
         let chunks = [
             family.token.as_bytes()[..split].to_vec(),
@@ -311,18 +311,19 @@ fn legacy_vec_carry_wrappers_keep_cross_chunk_protection() {
         let mut events = Vec::new();
 
         for chunk in chunks {
-            let (ready, event) = scrubber.scrub_chunk(Some("text/plain"), &mut carry, &chunk);
+            let (ready, event) =
+                scrubber.scrub_stream_chunk(Some("text/plain"), &mut state, &chunk);
             output.extend_from_slice(&ready);
             events.push(event);
         }
-        let (tail, event) = scrubber.flush_carry(Some("text/plain"), carry);
+        let (tail, event) = scrubber.finish_stream(Some("text/plain"), state);
         output.extend_from_slice(&tail);
         events.push(event);
 
         assert!(!contains_subslice(&output, family.token.as_bytes()));
         assert_eq!(count_subslice(&output, marker(family.label).as_bytes()), 1);
         assert!(output.ends_with(b"!"));
-        assert_medium_event(&events, family.label, "legacy Vec carry wrapper");
+        assert_medium_event(&events, family.label, "typed streaming API");
     }
 }
 
@@ -356,50 +357,26 @@ fn invalid_utf8_around_unmanaged_credentials_is_preserved_while_token_is_scrubbe
 }
 
 #[test]
-fn streaming_and_buffered_github_pat_grammar_reject_hyphens_identically() {
-    let candidate = format!("github_pat_{}-{}", "E".repeat(40), "F".repeat(40));
-    let scrubber = empty_scrubber();
-
-    let (buffered, buffered_event) =
-        scrubber.scrub_buffered(Some("text/plain"), candidate.as_bytes());
-    let chunks = candidate
-        .as_bytes()
-        .chunks(13)
-        .map(<[u8]>::to_vec)
-        .collect::<Vec<_>>();
-    let (streamed, stream_events, _) = run_stream(&scrubber, "text/plain", &chunks);
-
-    assert_eq!(buffered, candidate.as_bytes());
-    assert!(!buffered_event.scrubbed);
-    assert_eq!(streamed, candidate.as_bytes());
-    assert!(stream_events
-        .iter()
-        .all(|event| !event.scrubbed && event.leak_events.is_empty()));
-}
-
-#[test]
-fn overlap_len_never_understates_the_typed_streaming_bound() {
+fn stream_buffer_bound_matches_secret_size() {
     let empty = empty_scrubber();
-    assert_eq!(empty.overlap_len(), empty.stream_buffer_bound());
-    assert_eq!(empty.overlap_len(), 91);
+    assert_eq!(empty.stream_buffer_bound(), 91);
 
     let long_secret = "managed-value".repeat(16);
     let managed = ResponseScrubber::from_token_map(&HashMap::from([(
         "phm_managed_placeholder".to_string(),
         long_secret.clone(),
     )]));
-    assert_eq!(managed.overlap_len(), managed.stream_buffer_bound());
     // Exact-prefix carry (len - 1) plus the partial-run tail (12 - 1) that a
     // token-like managed value adds.
-    assert_eq!(managed.overlap_len(), long_secret.len() - 1 + 11);
+    assert_eq!(managed.stream_buffer_bound(), long_secret.len() - 1 + 11);
 
     // A value that does not qualify for partial matching adds no tail.
-    let url = format!("postgres://app:{}@localhost:5432/db", "x".repeat(200));
+    let url = format!("postgres://app:FAKE-{}@localhost:5432/db", "x".repeat(200));
     let not_token = ResponseScrubber::from_token_map(&HashMap::from([(
         "phm_managed_placeholder".to_string(),
         url.clone(),
     )]));
-    assert_eq!(not_token.overlap_len(), url.len() - 1);
+    assert_eq!(not_token.stream_buffer_bound(), url.len() - 1);
 }
 
 #[test]
@@ -465,4 +442,25 @@ fn clean_run_fast_path_matches_whole_body_output_at_every_chunk_size() {
     for size in [1, 2, 3, 5, 8, 13, 64] {
         assert_eq!(chunked(size), whole, "output differs at chunk size {size}");
     }
+}
+#[test]
+fn streaming_and_buffered_github_pat_shape_rejects_hyphens() {
+    let candidate = format!("github_pat_{}-{}", "E".repeat(40), "F".repeat(40));
+    let scrubber = empty_scrubber();
+
+    let (buffered, buffered_event) =
+        scrubber.scrub_buffered(Some("text/plain"), candidate.as_bytes());
+    let chunks = candidate
+        .as_bytes()
+        .chunks(13)
+        .map(<[u8]>::to_vec)
+        .collect::<Vec<_>>();
+    let (streamed, stream_events, _) = run_stream(&scrubber, "text/plain", &chunks);
+
+    assert_eq!(buffered, candidate.as_bytes());
+    assert!(!buffered_event.scrubbed);
+    assert_eq!(streamed, candidate.as_bytes());
+    assert!(stream_events
+        .iter()
+        .all(|event| !event.scrubbed && event.leak_events.is_empty()));
 }

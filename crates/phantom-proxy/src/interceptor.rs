@@ -278,11 +278,6 @@ impl ResponseLeakAnalyzer {
         self.scan_str(value, LeakLocation::Header(header_name.to_string()))
     }
 
-    /// Analyze the HTTP status line (e.g. forwarded error reasons) for leaks.
-    pub fn analyze_status_line(&self, status: &str) -> (String, Vec<LeakEvent>) {
-        self.scan_str(status, LeakLocation::StatusLine)
-    }
-
     /// Return the name of an exact managed value represented by `candidate`.
     ///
     /// Streaming response scrubbing uses this byte-oriented view so it can
