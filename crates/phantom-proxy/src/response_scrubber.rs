@@ -536,6 +536,21 @@ impl ResponseScrubber {
         finish: bool,
     ) {
         while !state.pending.is_empty() {
+            // Leading bytes that cannot begin a managed value or any format
+            // prefix fail every check below; release them without running
+            // them. This is the common case after a held candidate resolves.
+            let clear = state
+                .pending
+                .iter()
+                .take_while(|byte| !self.analyzer.can_start_candidate(**byte))
+                .count();
+            if clear > 0 {
+                output.extend_from_slice(&state.pending[..clear]);
+                state.pending.drain(..clear);
+                continue;
+            }
+            let first_specs = spec_indices_by_first_byte(state.pending[0]);
+
             if let Some(name) = self.analyzer.managed_exact_name(&state.pending) {
                 if !finish && self.analyzer.is_managed_prefix(&state.pending) {
                     return;
@@ -570,12 +585,11 @@ impl ResponseScrubber {
                 continue;
             }
 
-            if let Some((spec_index, match_len)) =
-                FORMAT_SPECS.iter().enumerate().find_map(|(index, spec)| {
-                    spec.complete_prefix_len(&state.pending)
-                        .map(|len| (index, len))
-                })
-            {
+            if let Some((spec_index, match_len)) = first_specs.iter().find_map(|&index| {
+                FORMAT_SPECS[index]
+                    .complete_prefix_len(&state.pending)
+                    .map(|len| (index, len))
+            }) {
                 let spec = FORMAT_SPECS[spec_index];
                 let suppress = !finish && spec.is_unbounded() && match_len == state.pending.len();
                 let suppression_prefix =
@@ -598,9 +612,9 @@ impl ResponseScrubber {
             }
 
             if !finish
-                && FORMAT_SPECS
+                && first_specs
                     .iter()
-                    .any(|spec| spec.is_incomplete_prefix(&state.pending))
+                    .any(|&index| FORMAT_SPECS[index].is_incomplete_prefix(&state.pending))
             {
                 return;
             }
@@ -663,6 +677,20 @@ impl ResponseScrubber {
 
         (output.into_bytes(), all_events)
     }
+}
+
+/// `FORMAT_SPECS` indices whose prefix begins with `first`, in catalog order.
+/// Every spec check requires the candidate to start with the spec prefix (or
+/// be a prefix of it), so only this bucket can match a candidate.
+fn spec_indices_by_first_byte(first: u8) -> &'static [usize] {
+    static INDEX: std::sync::OnceLock<[Vec<usize>; 256]> = std::sync::OnceLock::new();
+    &INDEX.get_or_init(|| {
+        let mut index: [Vec<usize>; 256] = std::array::from_fn(|_| Vec::new());
+        for (position, spec) in FORMAT_SPECS.iter().enumerate() {
+            index[spec.prefix[0] as usize].push(position);
+        }
+        index
+    })[first as usize]
 }
 
 fn redact_pending_prefix(
@@ -1518,5 +1546,42 @@ mod tests {
             !out.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()),
             "secret still present in binary body"
         );
+    }
+
+    /// Output must not depend on how the stream is chunked, including text
+    /// full of bytes that begin a credential prefix but never complete one.
+    #[test]
+    fn stream_output_is_independent_of_chunking() {
+        let scrubber = scrubber_with(PHM, SECRET);
+        let mut text = String::new();
+        for i in 0..40 {
+            text.push_str(&format!(
+                "line {i} sk skip sk- sk-short ghp_ gh AKIA AKI stripe sk_live_x xoxb- SG.abc                  key={SECRET} tail {PHM} ghp_{} done\n",
+                "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+            ));
+        }
+        let data = text.as_bytes();
+
+        let run = |size: usize| -> Vec<u8> {
+            let mut state = StreamingScrubState::new();
+            let mut out = Vec::new();
+            for chunk in data.chunks(size) {
+                out.extend(scrubber.scrub_stream_chunk(None, &mut state, chunk).0);
+            }
+            out.extend(scrubber.finish_stream(None, state).0);
+            out
+        };
+
+        let whole = run(data.len());
+        assert!(
+            !whole.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()),
+            "managed secret leaked"
+        );
+        assert!(String::from_utf8_lossy(&whole).contains("[REDACTED:"));
+        // Candidate-looking text that is not a credential passes through.
+        assert!(String::from_utf8_lossy(&whole).contains("sk skip sk- sk-short ghp_ gh AKIA AKI"));
+        for size in [1, 2, 3, 7, 64, 8192] {
+            assert_eq!(run(size), whole, "chunk size {size} changed the output");
+        }
     }
 }
