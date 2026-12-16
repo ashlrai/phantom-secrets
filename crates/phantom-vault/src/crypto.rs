@@ -258,7 +258,8 @@ fn decrypt_uncached(
     }
     if let Tag::Unsupported { version, alg } = tag {
         return Err(PhantomError::VaultError(format!(
-            "Unsupported vault format (version {version}, algorithm {alg}); upgrade phantom"
+            "Unsupported vault format (version {version}, algorithm {alg}): {}",
+            phantom_core::error::NEWER_FORMAT_STEP
         )));
     }
     Err(PhantomError::VaultError(
@@ -567,6 +568,7 @@ mod tests {
         blob[4] = 9;
         let err = decrypt(&blob, "p").unwrap_err().to_string();
         assert!(err.contains("Unsupported vault format"), "{err}");
+        assert!(err.contains("`phantom upgrade --check-only`"), "{err}");
     }
 
     #[test]

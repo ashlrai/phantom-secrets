@@ -3,13 +3,13 @@ use anyhow::Result;
 pub fn run() -> Result<()> {
     if !crate::util::terminals_attached() {
         anyhow::bail!(
-            "`phantom stop` is only a trusted-terminal diagnostic for legacy v0.7.3 state; stdin, stdout, and stderr must all be terminals"
+            "`phantom stop` is only a trusted-terminal diagnostic for legacy v0.7.3 state; stdin, stdout, and stderr must all be terminals. Run it from an interactive terminal; to stop a current proxy, press Ctrl-C in the terminal running `phantom start` (a `phantom exec` proxy stops when its command exits)"
         );
     }
     let project_dir = std::env::current_dir()?;
     match super::legacy_proxy::inspect(&project_dir) {
         super::legacy_proxy::LegacyState::Missing => anyhow::bail!(
-            "No legacy v0.7.3 proxy state exists. Current foreground proxies must be stopped from their owning terminal with Ctrl-C."
+            "No legacy v0.7.3 proxy state exists, so there is nothing for `phantom stop` to do. Current proxies run in the foreground: press Ctrl-C in the terminal running `phantom start` (a `phantom exec` proxy stops when its command exits)."
         ),
         super::legacy_proxy::LegacyState::Unsafe(error) => anyhow::bail!(
             "Unsafe or malformed legacy .phantom.pid state was left untouched: {error}"

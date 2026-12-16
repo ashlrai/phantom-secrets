@@ -102,6 +102,11 @@ fn check_never_reports_non_utf8_staged_dotenv_clean() {
         stderr.contains("not valid UTF-8") && stderr.contains("indeterminate"),
         "unexpected error: {stderr}"
     );
+    // It names the file and the exact way out.
+    assert!(
+        stderr.contains("Staged file .env") && stderr.contains("`phantom check --staged`"),
+        "unexpected error: {stderr}"
+    );
     assert!(!String::from_utf8_lossy(&output.get_output().stdout)
         .contains("No unprotected secrets found"));
 }

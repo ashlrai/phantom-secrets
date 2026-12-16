@@ -657,7 +657,9 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
                 "`phantom check --staged` must run inside a git work tree; clean status is indeterminate. Use `phantom check` to scan .env files here."
             );
         }
-        anyhow::bail!("Failed to inspect staged paths; clean status is indeterminate");
+        anyhow::bail!(
+            "Failed to inspect staged paths: git could not list the index; clean status is indeterminate. Run `git status` to see git's error, fix it, then run `phantom check --staged` again."
+        );
     }
     let raw = String::from_utf8(output.stdout).map_err(|_| {
         anyhow::anyhow!("Staged path list is not valid UTF-8; clean status is indeterminate")
@@ -725,7 +727,10 @@ fn inside_git_work_tree(cwd: &Path) -> bool {
 
 fn read_staged_file(cwd: &Path, file: &str) -> Result<String> {
     String::from_utf8(read_staged_bytes(cwd, file)?).map_err(|_| {
-        anyhow::anyhow!("Staged file is not valid UTF-8; clean status is indeterminate")
+        anyhow::anyhow!(
+            "Staged file {} is not valid UTF-8, so Phantom cannot tell whether it holds a secret; clean status is indeterminate. Re-save it as UTF-8, `git add` it again, then run `phantom check --staged` again.",
+            phantom_core::report::printable_name(file)
+        )
     })
 }
 
@@ -735,10 +740,16 @@ fn read_staged_bytes(cwd: &Path, file: &str) -> Result<Vec<u8>> {
         .args(["show", &format!(":{file}")])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to read staged file; clean status is indeterminate")
+            anyhow::anyhow!(
+                "Failed to read staged file {}: could not run git (is it on PATH?); clean status is indeterminate",
+                phantom_core::report::printable_name(file)
+            )
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to read staged file; clean status is indeterminate");
+        anyhow::bail!(
+            "Failed to read staged file {} from the git index; clean status is indeterminate. Run `git status` to see git's error, fix it, then run `phantom check --staged` again.",
+            phantom_core::report::printable_name(file)
+        );
     }
     Ok(output.stdout)
 }
