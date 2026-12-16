@@ -234,4 +234,88 @@ mod tests {
             assert!(message.contains("omit --cursor"), "{message}");
         }
     }
+
+    fn feed(input: &[u8]) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        emit(input, &mut out).unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn projection_carries_only_the_fixed_value_free_fields() {
+        let events = feed(
+            br#"{"seq":7,"ts":1700000000,"op":"vault.retrieve","name":"OPENAI_API_KEY","value":"sk-leak","ctx":{"a":1}}
+"#,
+        );
+        assert_eq!(
+            events,
+            vec![serde_json::json!({
+                "schema_version": 1,
+                "type": "phantom.audit",
+                "seq": 7,
+                "ts": 1700000000,
+                "operation": "vault.retrieve",
+            })]
+        );
+    }
+
+    #[test]
+    fn unknown_operations_are_labelled_without_echoing_the_source_string() {
+        let events = feed(b"{\"seq\":1,\"ts\":2,\"op\":\"secret-looking-op-sk-123\"}\n");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["operation"], "unknown");
+        assert!(!events[0].to_string().contains("sk-123"));
+    }
+
+    #[test]
+    fn invalid_incomplete_and_mistyped_records_are_skipped_not_fatal() {
+        let events = feed(
+            b"not json\n\
+              {\"seq\":1,\"ts\":2}\n\
+              {\"seq\":-1,\"ts\":2,\"op\":\"vault.store\"}\n\
+              {\"seq\":1.5,\"ts\":2,\"op\":\"vault.store\"}\n\
+              {\"seq\":3,\"ts\":4,\"op\":\"vault.store\"}\n",
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["seq"], 3);
+    }
+
+    #[test]
+    fn an_unterminated_final_record_is_never_emitted() {
+        let events = feed(
+            b"{\"seq\":1,\"ts\":2,\"op\":\"cloud.push\"}\n{\"seq\":2,\"ts\":3,\"op\":\"cloud.pull\"}",
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["operation"], "cloud.push");
+    }
+
+    #[test]
+    fn an_oversized_record_is_dropped_and_the_next_one_still_flows() {
+        let mut input = format!(
+            "{{\"seq\":1,\"ts\":2,\"op\":\"vault.store\",\"pad\":\"{}\"}}\n",
+            "x".repeat(MAX_RECORD)
+        )
+        .into_bytes();
+        input.extend_from_slice(b"{\"seq\":2,\"ts\":3,\"op\":\"vault.delete\"}\n");
+        let events = feed(&input);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["seq"], 2);
+    }
+
+    #[test]
+    fn a_record_split_across_reads_is_reassembled() {
+        // A 1-byte buffer forces every record to arrive in many chunks.
+        let reader = std::io::BufReader::with_capacity(
+            1,
+            &b"{\"seq\":9,\"ts\":8,\"op\":\"proxy.response_leak\"}\n"[..],
+        );
+        let mut out = Vec::new();
+        emit(reader, &mut out).unwrap();
+        let line: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(line["operation"], "proxy.response_leak");
+    }
 }
