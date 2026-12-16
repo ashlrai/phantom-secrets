@@ -1739,6 +1739,11 @@ impl VaultBackend for KeychainVault {
         Ok(map.get(name).cloned())
     }
 
+    fn list_validation_metadata(&self) -> Result<BTreeMap<String, ValidationMetadata>> {
+        let _lock = self.lock_sidecars()?;
+        self.load_validation_meta_map()
+    }
+
     fn set_validation_metadata(&self, name: &str, meta: ValidationMetadata) -> Result<()> {
         let _lock = self.lock_sidecars()?;
         let index = self.load_index()?;

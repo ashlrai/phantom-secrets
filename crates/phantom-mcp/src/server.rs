@@ -5344,17 +5344,13 @@ impl PhantomMcpServer {
             return validation_report_result(empty, &refused, vault_note, None);
         }
         let (names_digest, names_sample) = bounded_validation_name_plan(&allowed)?;
-        let mut metadata_before = std::collections::BTreeMap::new();
-        for name in &allowed {
-            metadata_before.insert(
-                name.clone(),
-                vault.get_validation_metadata_exact(name).map_err(|error| {
-                    internal_err(format!(
-                        "Failed to snapshot validation metadata for '{name}': {error}"
-                    ))
-                })?,
-            );
-        }
+        let mut stored_validation = vault.list_validation_metadata().map_err(|error| {
+            internal_err(format!("Failed to snapshot validation metadata: {error}"))
+        })?;
+        let metadata_before: std::collections::BTreeMap<_, _> = allowed
+            .iter()
+            .map(|name| (name.clone(), stored_validation.remove(name)))
+            .collect();
         let jobs = params.jobs.clamp(1, 16);
         let timeout_secs = 10_u64;
         let config_digest = sha256_hex(&config_before);

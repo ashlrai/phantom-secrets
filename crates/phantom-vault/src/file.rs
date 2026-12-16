@@ -554,6 +554,14 @@ impl VaultBackend for FileVault {
         Ok(data.validation_metadata.get(name).cloned())
     }
 
+    fn list_validation_metadata(
+        &self,
+    ) -> phantom_core::error::Result<std::collections::BTreeMap<String, ValidationMetadata>> {
+        let locked = self.lock_view()?;
+        let data = self.load(&locked)?.data;
+        Ok(data.validation_metadata.clone())
+    }
+
     fn set_validation_metadata(
         &self,
         name: &str,
@@ -1340,6 +1348,31 @@ mod tests {
             meta.rotation_policy.unwrap().days_ttl,
             back.rotation_policy.unwrap().days_ttl
         );
+    }
+
+    #[test]
+    fn list_validation_metadata_matches_per_secret_reads() {
+        use phantom_core::validator::ValidationMetadata;
+
+        let (vault, _dir) = test_vault();
+        for name in ["A", "B", "C"] {
+            vault.store(name, "value").unwrap();
+        }
+        vault
+            .set_validation_metadata("A", ValidationMetadata::mark_valid("test"))
+            .unwrap();
+        vault
+            .set_validation_metadata("C", ValidationMetadata::mark_invalid("test", "revoked"))
+            .unwrap();
+        let listed = vault.list_validation_metadata().unwrap();
+        // "B" was never checked, so it has no record.
+        assert_eq!(listed.keys().collect::<Vec<_>>(), ["A", "C"]);
+        for name in ["A", "B", "C"] {
+            assert_eq!(
+                listed.get(name).cloned(),
+                vault.get_validation_metadata_exact(name).unwrap()
+            );
+        }
     }
 
     /// A validation verdict describes the credential that was checked. When

@@ -161,13 +161,16 @@ pub(crate) fn run(expiring_within_days: u64, strict: bool, json: bool) -> Result
         crate::util::inventory_guard(vault.as_ref(), config.local_project_id(), entries.len())?;
     crate::util::warn_inventory_note(note.as_deref());
 
-    let mut rows = Vec::with_capacity(entries.len());
-    for (name, metadata) in entries {
-        let validation = vault
-            .get_validation_metadata(&name)
-            .with_context(|| format!("Failed to read validation metadata for {name}"))?;
-        rows.push((name, metadata, validation));
-    }
+    let mut validations = vault
+        .list_validation_metadata()
+        .context("Failed to read validation metadata")?;
+    let rows: Vec<_> = entries
+        .into_iter()
+        .map(|(name, metadata)| {
+            let validation = validations.remove(&name).unwrap_or_default();
+            (name, metadata, validation)
+        })
+        .collect();
 
     let report = build_report(
         &config,
