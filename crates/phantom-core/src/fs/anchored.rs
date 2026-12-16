@@ -426,14 +426,6 @@ impl TrustedAnchor {
         })
     }
 
-    /// Create or open a nested directory and repair every relative component
-    /// to POSIX mode 0700 using its retained handle.
-    pub fn ensure_private_directory(&self, relative: impl AsRef<Path>) -> io::Result<()> {
-        let components = normal_components(relative.as_ref())?;
-        self.walk_directories(&components, true)?;
-        Ok(())
-    }
-
     /// Create/open a private descendant directory without returning to an
     /// ambient path. The returned anchor retains the complete handle chain.
     pub fn private_subdirectory(&self, relative: impl AsRef<Path>) -> io::Result<TrustedAnchor> {
@@ -2605,7 +2597,7 @@ mod tests {
             windows_private_user_dacl(true).unwrap()
         );
 
-        anchor.ensure_private_directory("existing").unwrap();
+        anchor.private_subdirectory("existing").unwrap();
         let descendant = anchor.open_subdirectory("existing").unwrap();
         let existing = descendant
             .directories
