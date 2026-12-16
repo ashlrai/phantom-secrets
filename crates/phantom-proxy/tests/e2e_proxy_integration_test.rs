@@ -714,10 +714,13 @@ async fn test_proxy_forces_identity_and_rejects_encoded_upstream_responses() {
             "encoded header reached downstream for {path}"
         );
         let body = response.text().await.unwrap();
+        let refusal: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
-            body, r#"{"error":"unsupported_upstream_content_encoding"}"#,
+            refusal["error"], "unsupported_upstream_content_encoding",
             "path {path}"
         );
+        assert_eq!(refusal["source"], "phantom-proxy", "path {path}");
+        assert!(refusal["hint"].is_string(), "path {path}");
         assert!(
             !body.contains(secret),
             "secret reached downstream for {path}"
