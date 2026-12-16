@@ -559,11 +559,11 @@ fn print_human_report(report: &AgentReadinessReport) {
     println!("{}", "Phantom Agent Readiness".bold().underline());
     println!();
     println!(
-        "  {} {:?}  {} {:?}",
+        "  {} {}  {} {}",
         "status:".dimmed(),
-        report.status,
+        report.status.as_str(),
         "risk:".dimmed(),
-        report.risk_level
+        report.risk_level.as_str()
     );
     println!();
 

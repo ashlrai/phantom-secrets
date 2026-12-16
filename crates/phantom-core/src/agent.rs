@@ -12,6 +12,19 @@ pub enum ReadinessStatus {
     ComplianceReady,
 }
 
+impl ReadinessStatus {
+    /// The label used in JSON output and the docs (`team-ready`, not `TeamReady`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unsafe => "unsafe",
+            Self::Protected => "protected",
+            Self::Verified => "verified",
+            Self::TeamReady => "team-ready",
+            Self::ComplianceReady => "compliance-ready",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskLevel {
@@ -20,6 +33,19 @@ pub enum RiskLevel {
     Medium,
     Low,
     None,
+}
+
+impl RiskLevel {
+    /// The label used in JSON output (`high`, not `High`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Critical => "critical",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+            Self::None => "none",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -775,6 +801,30 @@ fn package_has_scripts_to_wrap(path: &Path) -> bool {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The human `phantom agent doctor` view prints `as_str()`; the docs and
+    /// JSON use the serde spelling. Keep them identical.
+    #[test]
+    fn human_labels_match_the_json_spelling() {
+        for status in [
+            ReadinessStatus::Unsafe,
+            ReadinessStatus::Protected,
+            ReadinessStatus::Verified,
+            ReadinessStatus::TeamReady,
+            ReadinessStatus::ComplianceReady,
+        ] {
+            assert_eq!(serde_json::json!(status), status.as_str());
+        }
+        for risk in [
+            RiskLevel::Critical,
+            RiskLevel::High,
+            RiskLevel::Medium,
+            RiskLevel::Low,
+            RiskLevel::None,
+        ] {
+            assert_eq!(serde_json::json!(risk), risk.as_str());
+        }
+    }
 
     #[test]
     fn claude_wiring_requires_the_supported_project_registration_file() {

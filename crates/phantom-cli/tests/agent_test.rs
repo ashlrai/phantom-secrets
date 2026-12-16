@@ -55,3 +55,23 @@ fn agent_setup_dry_run_prints_report_without_mutating_files() {
     assert!(!dir.path().join(".phantom.toml").exists());
     assert!(!dir.path().join(".env.example").exists());
 }
+
+/// The human view prints the same status labels the docs and JSON use
+/// (`unsafe` ... `compliance-ready`), not Rust variant names like `Unsafe`.
+#[test]
+fn agent_doctor_human_view_uses_documented_status_labels() {
+    let dir = common::canonical_tempdir();
+    fs::write(dir.path().join(".env"), "OPENAI_API_KEY=sk-test\n").unwrap();
+
+    let output = phantom(&dir)
+        .env("NO_COLOR", "1")
+        .args(["agent", "doctor"])
+        .output()
+        .expect("run phantom agent doctor");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Phantom Agent Readiness"), "{stdout}");
+    assert!(stdout.contains("status: unsafe"), "{stdout}");
+    assert!(stdout.contains("risk: high"), "{stdout}");
+    assert!(!stdout.contains("Unsafe"), "{stdout}");
+}
