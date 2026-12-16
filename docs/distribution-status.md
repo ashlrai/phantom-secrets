@@ -1,8 +1,18 @@
 # Distribution status
 
 Package publication and native acceptance are separate evidence. The source
-candidate identity for this tree is v0.8.20; it is not a publication claim. On
-November 6, 2026, the exact
+candidate identity for this tree is v0.8.20; it is not a publication claim.
+
+The current verified GitHub release is
+[v0.8.11](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11),
+verified on November 16, 2026 at source
+`2c93e578d8d1a8097b32c1cd89292e339681b77c`: its 19 assets and all six native
+release rows are bound to that immutable release by
+[workflow 43947823026](https://github.com/ashlrai/phantom-secrets/actions/runs/43947823026).
+No npm, Homebrew, crates.io, or MCP Registry receipt for `0.8.11` is recorded
+here; the package-channel records below are older and keep their dates.
+
+On November 6, 2026, the exact
 [v0.8.7 release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.7)
 was published at 18:17:06 UTC and qualified from source
 `a6a0413991c0bd7f3d6601f467c0b5770d0dce0c`; annotated tag object

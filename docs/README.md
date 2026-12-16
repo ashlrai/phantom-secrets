@@ -76,7 +76,7 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Run LiteLLM as an optional gateway that never holds a real key (experimental) | [LiteLLM gateway](litellm.md) |
 | Use Phantom with AI agents: exec, the proxy, LiteLLM, Temporal and post-quantum TLS, each claim tied to a test | [Phantom with agents](phantom-with-agents.md) |
 | Use the Phantom workbench (`phm`), a separate product from this CLI | [Phantom workbench guides](#phantom-workbench) |
-| Understand the provider-grant design and 0.8.7 universal hard denial | [Provider grants](grants-spec.md) |
+| Understand the provider-grant design and universal hard denial | [Provider grants](grants-spec.md) |
 | Understand components, trust boundaries, and activation status | [Architecture](architecture.md) |
 | Review the Rama-derived network engineering standard and adoption gates | [Rama design standard](rama-design-standard.md) |
 | Understand supported operating systems, architectures, and current validation | [Platform support](platform-support.md) |

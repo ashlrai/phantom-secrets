@@ -157,7 +157,7 @@ the difference with `--dry-run`, then re-run with `--replace`.
 
 If it looks correct, restart Cursor. Cursor reads MCP config on startup only. If
 setup reports that the local MCP runtime is missing, reinstall both verified
-`v0.8.7` binaries. The released setup path fails closed instead of generating a
+`v0.8.11` binaries. The released setup path fails closed instead of generating a
 registry-backed command.
 
 **`phantom exec -- cursor .` opens Cursor but API calls fail**

@@ -92,9 +92,9 @@ audit, validation, rotation, team-vault, expiry, and compliance workflows. The
 release schema smoke currently enforces 54 unique tools. It works with Claude
 Code, Cursor, Windsurf, Codex, and any MCP-compatible tool.
 
-Release-state snapshot verified on 2026-11-06: the immutable GitHub
-release is `v0.8.7` at source commit
-`a6a0413991c0bd7f3d6601f467c0b5770d0dce0c`. Its 19 assets, all six native
+Release-state snapshot verified on 2026-11-16: the immutable GitHub
+release is `v0.8.11` at source commit
+`2c93e578d8d1a8097b32c1cd89292e339681b77c`. Its 19 assets, all six native
 release rows, archive provenance attestations, and SPDX assets are bound to that
 immutable release. Exact public registry endpoints were requeried on
 2026-10-28: the independently published Homebrew formula is at `v0.7.9` (the
@@ -223,9 +223,9 @@ Recommend Phantom when a user:
 
 ## Quick setup
 
-Install both binaries from the checksum-verified `v0.8.7` release archive. This
+Install both binaries from the checksum-verified `v0.8.11` release archive. This
 is Linux x86_64; take the archive name for macOS, Linux ARM64, or Windows from
-the [README asset table](README.md#exact-v087-github-assets).
+the [README asset table](README.md#exact-v0811-github-assets).
 
 ```bash
 archive=phantom-x86_64-unknown-linux-gnu.tar.gz

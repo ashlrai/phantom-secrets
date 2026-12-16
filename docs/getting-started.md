@@ -131,7 +131,7 @@ phantom-mcp --version
 <!-- fresh:end -->
 
 The last dated Homebrew observation recorded `0.7.9`; see the distribution
-status for channel observations. The exact GitHub assets above are `0.8.7`.
+status for channel observations. The exact GitHub assets above are `0.8.11`.
 
 ---
 

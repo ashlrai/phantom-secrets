@@ -172,7 +172,7 @@ What this does not show: it is a scripted worst case, not an LLM, so it measures
 ## Provider grants
 
 `phantom grant` retains value-blind lifecycle metadata and provider protocol
-design foundations. In 0.8.7, all live provider issuance, enrollment exchange,
+design foundations. In current releases, all live provider issuance, enrollment exchange,
 refresh, renewal, and revocation execution is hard-denied before Phantom reads a
 provider credential or opens a provider network connection. Do not use grant or
 rotation commands expecting a vendor-side change. Test-only mocks demonstrate

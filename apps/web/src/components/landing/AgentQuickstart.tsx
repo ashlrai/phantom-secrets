@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 // The Homebrew formula still serves v0.7.9, which rejects `agent doctor --json`
-// from COMMANDS below, so this panel installs the v0.8.7 release archive instead.
+// from COMMANDS below, so this panel installs the v0.8.11 release archive instead.
 const INSTALL = `archive=phantom-aarch64-apple-darwin.tar.gz
 base=https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11
 curl -fsSL -o "$archive" "$base/$archive"
@@ -51,7 +51,7 @@ function panelCopy(id: PanelId): { file: string; body: string; note: string } {
   switch (id) {
     case "install":
       return {
-        file: "macOS Apple Silicon (v0.8.7)",
+        file: "macOS Apple Silicon (v0.8.11)",
         body: INSTALL,
         note: "Other platforms swap in their archive name from the install guide. Homebrew still serves v0.7.9, which lacks agent doctor --json.",
       };
