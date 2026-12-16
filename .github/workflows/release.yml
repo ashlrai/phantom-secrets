@@ -412,6 +412,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ inputs.tag }}
+    environment:
+      name: release
     permissions:
       contents: read
       actions: read
