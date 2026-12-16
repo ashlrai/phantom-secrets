@@ -396,10 +396,11 @@ fn retrieve_start_secret(
     active_env: &str,
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
-    super::exec::retrieve_session_secret(
+    let namespaced = phantom_core::env_scope::namespaced_key(active_env, name);
+    super::exec::resolve_session_secret(
         vault,
         project_id,
-        &phantom_core::env_scope::namespaced_key(active_env, name),
+        vault.retrieve_for_injection(&namespaced),
         name,
         active_env,
         "refusing to start a partial proxy",

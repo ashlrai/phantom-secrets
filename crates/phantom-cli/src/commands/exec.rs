@@ -262,33 +262,16 @@ async fn run_async(
             "Failed to write the audit event for a secret:// reference; child launch stopped",
         )?;
     }
-    // Read every namespaced entry in one vault round trip (one lock and
-    // unlock, not one per key). Only successes are kept: a missing entry, a
-    // read-only secret, or a backend error falls through to the per-key read
-    // below, which keeps the legacy bare-name fallback and its refusal text.
-    let namespaced_keys: Vec<String> = session_keys
-        .iter()
-        .map(|key| phantom_core::env_scope::namespaced_key(&active_env, key))
-        .collect();
-    let mut prefetched = prefetch_session_secrets(vault.as_ref(), &namespaced_keys);
-
-    for (key, namespaced) in session_keys.into_iter().zip(&namespaced_keys) {
+    let values = retrieve_exec_secrets(
+        vault.as_ref(),
+        config.local_project_id(),
+        &active_env,
+        &session_keys,
+    )?;
+    for (key, real_value) in session_keys.into_iter().zip(values) {
         if !never_reintroduce.contains(key) {
             session_names.push(key.to_string());
         }
-        // Build the vault key for this env: try namespaced first, then bare (legacy).
-        // Backend errors are distinct from a missing key and must abort
-        // before a partially mapped proxy session can start.
-        let real_value = match prefetched.remove(namespaced) {
-            Some(value) => value,
-            None => retrieve_required_secret(
-                vault.as_ref(),
-                config.local_project_id(),
-                namespaced,
-                key,
-                &active_env,
-            )?,
-        };
 
         // Generate a fresh session token for this secret.
         let session_token = PhantomToken::generate();
@@ -619,52 +602,52 @@ fn launcher_secret_refs(
     Ok(names)
 }
 
-/// Best-effort batch read of namespaced session secrets. Keeps only the
-/// entries that read cleanly; every failure is left for the per-key path to
-/// re-read and report.
-fn prefetch_session_secrets(
+/// Keep the batch in request order, including failures. Only a missing
+/// default-environment entry can trigger a lookup under its legacy name.
+fn retrieve_exec_secrets(
     vault: &dyn phantom_vault::VaultBackend,
-    namespaced: &[String],
-) -> HashMap<String, zeroize::Zeroizing<String>> {
-    if namespaced.len() < 2 {
-        return HashMap::new();
+    project_id: &str,
+    active_env: &str,
+    keys: &[&str],
+) -> Result<Vec<zeroize::Zeroizing<String>>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
     }
-    let names: Vec<&str> = namespaced.iter().map(String::as_str).collect();
-    let Ok(results) = vault.retrieve_many_for_injection(&names) else {
-        return HashMap::new();
-    };
-    namespaced
+    let namespaced: Vec<_> = keys
         .iter()
+        .map(|key| phantom_core::env_scope::namespaced_key(active_env, key))
+        .collect();
+    let names: Vec<_> = namespaced.iter().map(String::as_str).collect();
+    let results = vault
+        .retrieve_many_for_injection(&names)
+        .context("Failed to read session secrets from the vault; refusing to launch the child")?;
+    anyhow::ensure!(
+        results.len() == keys.len(),
+        "Incomplete vault response; refusing to launch the child"
+    );
+    keys.iter()
         .zip(results)
-        .filter_map(|(name, result)| result.ok().map(|value| (name.clone(), value)))
+        .map(|(key, result)| {
+            resolve_session_secret(
+                vault,
+                project_id,
+                result,
+                key,
+                active_env,
+                "refusing to launch the child",
+            )
+        })
         .collect()
 }
 
-fn retrieve_required_secret(
-    vault: &dyn phantom_vault::VaultBackend,
-    project_id: &str,
-    namespaced: &str,
-    bare: &str,
-    active_env: &str,
-) -> Result<zeroize::Zeroizing<String>> {
-    retrieve_session_secret(
-        vault,
-        project_id,
-        namespaced,
-        bare,
-        active_env,
-        "refusing to launch the child",
-    )
-}
-
-/// Read one protected key for a proxy session (`phantom exec` or `phantom
+/// Resolve one namespaced read for a proxy session (`phantom exec` or `phantom
 /// start`) from `active_env`: the namespaced entry, and the legacy bare entry
 /// only for the default environment. Another environment never falls back to
 /// default values. `refusal` completes the missing-entry message.
-pub(super) fn retrieve_session_secret(
+pub(super) fn resolve_session_secret(
     vault: &dyn phantom_vault::VaultBackend,
     project_id: &str,
-    namespaced: &str,
+    result: phantom_core::error::Result<zeroize::Zeroizing<String>>,
     bare: &str,
     active_env: &str,
     refusal: &str,
@@ -681,7 +664,7 @@ pub(super) fn retrieve_session_secret(
             active_env == DEFAULT_ENV,
         )
     };
-    match vault.retrieve_for_injection(namespaced) {
+    match result {
         Ok(value) => Ok(value),
         Err(phantom_core::error::PhantomError::SecretNotFound(_)) if active_env == DEFAULT_ENV => {
             vault
@@ -695,7 +678,7 @@ pub(super) fn retrieve_session_secret(
         }
         Err(phantom_core::error::PhantomError::SecretNotFound(_)) => Err(missing()),
         Err(error) => Err(anyhow::anyhow!(
-            "Failed to read namespaced session secret '{namespaced}' from the vault: {error}"
+            "Failed to read namespaced session secret '{active_env}/{bare}' from the vault: {error}"
         )),
     }
 }
@@ -1390,18 +1373,44 @@ mod tests {
     use phantom_core::error::{PhantomError, Result as PhantomResult};
     use zeroize::Zeroizing;
 
-    struct ReadFailingVault;
+    enum BatchVault {
+        Batch,
+        Entry,
+        Incomplete,
+        LegacyEntry,
+    }
     struct MissingVault;
 
-    impl phantom_vault::VaultBackend for ReadFailingVault {
+    impl phantom_vault::VaultBackend for BatchVault {
         fn store(&self, _name: &str, _value: &str) -> PhantomResult<()> {
             Ok(())
         }
 
-        fn retrieve(&self, _name: &str) -> PhantomResult<Zeroizing<String>> {
-            Err(PhantomError::VaultError(
-                "injected session credential read failure".to_string(),
-            ))
+        fn retrieve(&self, name: &str) -> PhantomResult<Zeroizing<String>> {
+            assert!(
+                matches!(self, Self::LegacyEntry),
+                "unexpected individual read"
+            );
+            assert_eq!(name, "FIRST");
+            Ok(Zeroizing::new("legacy fixture".into()))
+        }
+
+        fn retrieve_many_for_injection(
+            &self,
+            names: &[&str],
+        ) -> PhantomResult<Vec<PhantomResult<Zeroizing<String>>>> {
+            assert_eq!(names, ["default/FIRST", "default/SECOND"]);
+            let failure =
+                PhantomError::VaultError("injected session credential read failure".into());
+            match self {
+                Self::Batch => Err(failure),
+                Self::Entry => Ok(vec![Ok(Zeroizing::default()), Err(failure)]),
+                Self::Incomplete => Ok(vec![Ok(Zeroizing::default())]),
+                Self::LegacyEntry => Ok(vec![
+                    Err(PhantomError::SecretNotFound(names[0].into())),
+                    Ok(Zeroizing::new("namespaced fixture".into())),
+                ]),
+            }
         }
 
         fn delete(&self, _name: &str) -> PhantomResult<()> {
@@ -1413,7 +1422,7 @@ mod tests {
         }
 
         fn backend_name(&self) -> &str {
-            "read-failing"
+            "batch-fixture"
         }
     }
 
@@ -1441,21 +1450,38 @@ mod tests {
 
     #[test]
     fn exec_propagates_vault_read_errors_before_starting_a_session() {
-        let error = retrieve_required_secret(
-            &ReadFailingVault,
-            "exec-fixture",
-            "production/API_KEY",
-            "API_KEY",
-            "production",
-        )
-        .expect_err("backend error must not be treated as an absent mapping");
+        for (vault, expected) in [
+            (BatchVault::Batch, "Failed to read session secrets"),
+            (
+                BatchVault::Entry,
+                "Failed to read namespaced session secret 'default/SECOND'",
+            ),
+            (BatchVault::Incomplete, "Incomplete vault response"),
+        ] {
+            let Err(error) =
+                retrieve_exec_secrets(&vault, "exec-fixture", DEFAULT_ENV, &["FIRST", "SECOND"])
+            else {
+                panic!("an incomplete or failed batch must stop child launch");
+            };
+            assert!(error.to_string().contains(expected));
+            if !matches!(vault, BatchVault::Incomplete) {
+                assert!(format!("{error:#}").contains("injected session credential read failure"));
+            }
+        }
+    }
 
-        assert!(error
-            .to_string()
-            .contains("Failed to read namespaced session secret"));
-        assert!(error
-            .to_string()
-            .contains("injected session credential read failure"));
+    #[test]
+    fn exec_keeps_batch_order_when_only_one_key_needs_legacy_lookup() {
+        let values = retrieve_exec_secrets(
+            &BatchVault::LegacyEntry,
+            "exec-fixture",
+            DEFAULT_ENV,
+            &["FIRST", "SECOND"],
+        )
+        .unwrap();
+        assert_eq!(values.len(), 2);
+        assert!(values[0].as_str() == "legacy fixture");
+        assert!(values[1].as_str() == "namespaced fixture");
     }
 
     #[test]
@@ -1528,15 +1554,9 @@ mod tests {
 
     #[test]
     fn exec_rejects_a_missing_protected_vault_entry() {
-        let error = retrieve_required_secret(
-            &MissingVault,
-            "exec-fixture",
-            "default/API_KEY",
-            "API_KEY",
-            DEFAULT_ENV,
-        )
-        .unwrap_err()
-        .to_string();
+        let error = retrieve_exec_secrets(&MissingVault, "exec-fixture", DEFAULT_ENV, &["API_KEY"])
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("has no vault entry"));
         assert!(error.contains("refusing to launch the child"));
@@ -1547,15 +1567,9 @@ mod tests {
     /// environment's refusal must not send the user there.
     #[test]
     fn exec_missing_entry_outside_the_default_env_has_no_add_hint() {
-        let error = retrieve_required_secret(
-            &MissingVault,
-            "exec-fixture",
-            "staging/API_KEY",
-            "API_KEY",
-            "staging",
-        )
-        .unwrap_err()
-        .to_string();
+        let error = retrieve_exec_secrets(&MissingVault, "exec-fixture", "staging", &["API_KEY"])
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("for environment 'staging'"), "{error}");
         assert!(!error.contains("phantom add"), "{error}");
@@ -1569,12 +1583,11 @@ mod tests {
     fn exec_names_a_locked_file_vault_instead_of_a_missing_entry() {
         let project =
             crate::util::test_seam::LockedProject::new(crate::util::test_seam::empty_keychain);
-        let error = retrieve_required_secret(
+        let error = retrieve_exec_secrets(
             &MissingVault,
             &project.project_id,
-            "default/API_KEY",
-            "API_KEY",
             DEFAULT_ENV,
+            &["API_KEY"],
         )
         .unwrap_err()
         .to_string();

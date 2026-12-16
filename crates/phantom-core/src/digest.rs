@@ -1,6 +1,7 @@
 //! Shared SHA-256 rendering and constant-time comparison helpers.
 
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// Lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -36,14 +37,7 @@ pub fn names_digest(domain: &[u8], names: &[String]) -> String {
 /// so the time taken does not reveal how much of a secret-derived value
 /// matched. Lengths are not secret: unequal lengths return `false` at once.
 pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0_u8;
-    for (left, right) in left.iter().zip(right) {
-        difference |= left ^ right;
-    }
-    difference == 0
+    bool::from(left.ct_eq(right))
 }
 
 #[cfg(test)]

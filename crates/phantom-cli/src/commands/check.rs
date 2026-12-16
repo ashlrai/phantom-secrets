@@ -824,16 +824,23 @@ fn split_diff_sections(diff: &str) -> Vec<&str> {
     sections
 }
 
-/// The `+` payload lines of one unified-diff section, minus the `+++` header.
+/// Only a hunk contains file content. A path (including a type change) can
+/// have multiple patch sections, each with its own file headers.
 fn added_lines_of(diff: &str) -> String {
-    diff.lines()
-        .filter_map(|line| {
-            line.strip_prefix('+')
-                .filter(|_| !line.starts_with("+++ "))
-                .map(str::to_string)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut in_hunk = false;
+    let mut added = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if line.starts_with("@@ ") {
+            in_hunk = true;
+        } else if in_hunk {
+            if let Some(content) = line.strip_prefix('+') {
+                added.push(content);
+            }
+        }
+    }
+    added.join("\n")
 }
 
 /// The staged added lines of `file`, read as plain unified diff whatever the
@@ -1452,6 +1459,13 @@ mod tests {
         // a line literally starting "diff --git " cannot fake a section.
         let sneaky = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+diff --git a/fake b/fake\n";
         assert_eq!(split_diff_sections(sneaky).len(), 1);
+    }
+
+    #[test]
+    fn staged_additions_preserve_header_like_content_only_inside_hunks() {
+        let patch = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+++ heading\n\
+                     diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-old\n+new\n";
+        assert_eq!(added_lines_of(patch), "++ heading\nnew");
     }
 
     fn git_out(dir: &Path, args: &[&str], stdin: &str) -> String {
