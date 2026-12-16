@@ -71,6 +71,7 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Understand commercial support boundaries | [Commercial support](commercial-support.md) |
 | Use the project name or logo accurately | [Project name and logo use](trademark-policy.md) |
 | Diagnose an install, vault, proxy, or cloud problem | [Troubleshooting](troubleshooting.md) |
+| Count or prune orphaned Phantom keychain items | [Vault hygiene](vault-hygiene.md) |
 | Run LiteLLM as an optional gateway that never holds a real key (experimental) | [LiteLLM gateway](litellm.md) |
 | Use Phantom with AI agents: exec, the proxy, LiteLLM, Temporal and post-quantum TLS, each claim tied to a test | [Phantom with agents](phantom-with-agents.md) |
 | Use the Phantom workbench (`phm`), a separate product from this CLI | [Phantom workbench guides](#phantom-workbench) |
