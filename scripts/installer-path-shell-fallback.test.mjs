@@ -19,7 +19,7 @@ import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 // add_to_user_path picks the startup file from `basename "${SHELL:-bash}"`:
 // zsh gets ~/.zshrc, fish gets ~/.config/fish/config.fish, and every other
 // result falls back to ~/.bashrc (documented as "for anything else" in
-// docs/installer-path-update-reference.md). The fallback is reached two ways:
+// docs/installer-path-update-steps.md). The fallback is reached two ways:
 // the `${SHELL:-bash}` default when SHELL is empty — an empty shell
 // configuration — and the `*)` case for names the installer does not know.
 // Each fixture drives the shipped function once and then repeats it, asserting
