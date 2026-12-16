@@ -6500,53 +6500,32 @@ fn validate_mcp_secret_name(name: &str) -> Result<(), McpError> {
     Ok(())
 }
 
-/// Why [`read_project_config`] refused `.phantom.toml`.
-enum ProjectConfigError {
-    /// A symlink (dangling or not), FIFO, device, directory or unreadable file.
-    Unsafe,
-    /// A regular file that does not parse as a Phantom config.
-    Invalid(phantom_core::error::PhantomError),
-}
-
-impl std::fmt::Display for ProjectConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            // The text is fixed so a refusal never names an absolute or
-            // outside path.
-            Self::Unsafe => f.write_str(phantom_core::config::CONFIG_NOT_REGULAR),
-            Self::Invalid(error) => error.fmt(f),
-        }
-    }
-}
-
 /// Reads `.phantom.toml` only as a regular, non-symlink file, the way
 /// `phantom check` does. Absent is `Ok(None)`. A symlink is never "no config"
 /// and never followed (its target may lie outside the project and would choose
 /// what is scanned or which dotenv is used); a FIFO or device is refused
 /// before it is opened, so it cannot hang the tool.
-fn read_project_config(path: &Path) -> Result<Option<PhantomConfig>, ProjectConfigError> {
-    let Some(bytes) =
-        phantom_core::fs::read_regular_file(path).map_err(|_| ProjectConfigError::Unsafe)?
-    else {
-        return Ok(None);
-    };
-    PhantomConfig::load_from_bytes(path, &bytes)
-        .map(Some)
-        .map_err(ProjectConfigError::Invalid)
+fn read_project_config(
+    path: &Path,
+) -> Result<Option<PhantomConfig>, phantom_core::config::ConfigReadError> {
+    PhantomConfig::read_regular(path).map(|found| found.map(|(config, _)| config))
 }
 
 fn load_mcp_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>), McpError> {
-    let before = phantom_core::fs::read_regular_file(path)
-        .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?
-        .ok_or_else(|| invalid_params_err("Target .phantom.toml does not exist"))?;
-    let config = PhantomConfig::load_from_bytes(path, &before).map_err(config_invalid_err)?;
-    Ok((config, before))
+    PhantomConfig::read_regular(path)
+        .map_err(|error| match error {
+            phantom_core::config::ConfigReadError::NotRegular => {
+                internal_err(format!("Failed to safely read config: {error}"))
+            }
+            phantom_core::config::ConfigReadError::Invalid(error) => config_invalid_err(error),
+        })?
+        .ok_or_else(|| invalid_params_err("Target .phantom.toml does not exist"))
 }
 
 fn require_exact_config_before_effect(path: &Path, expected: &[u8]) -> Result<(), McpError> {
-    let current = phantom_core::fs::read_regular_file(path)
-        .map_err(|error| internal_err(format!("Failed to recheck project config: {error}")))?;
-    if current.as_deref() != Some(expected) {
+    if !phantom_core::fs::file_unchanged(path, Some(expected))
+        .map_err(|error| internal_err(format!("Failed to recheck project config: {error}")))?
+    {
         return Err(internal_err(
             ".phantom.toml changed after approval; no secret value or network effect was attempted",
         ));
@@ -6566,13 +6545,10 @@ fn bounded_name_digest(names: &[String]) -> Result<String, McpError> {
             "vault name set is too large or contains unsafe approval identifiers",
         ));
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-cloud-vault-names-v1\0");
-    for name in names {
-        digest.update((name.len() as u64).to_be_bytes());
-        digest.update(name.as_bytes());
-    }
-    Ok(hex::encode(digest.finalize()))
+    Ok(phantom_core::digest::names_digest(
+        b"phantom-cloud-vault-names-v1\0",
+        names,
+    ))
 }
 
 fn team_push_approval_params_json(

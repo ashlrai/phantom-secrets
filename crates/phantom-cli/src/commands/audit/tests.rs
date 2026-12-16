@@ -502,8 +502,8 @@ fn audit_effect_requires_exact_plan_bound_challenge() {
     });
     let plan_json = serde_json::to_string_pretty(&plan).unwrap();
     let challenge = format!(
-        "phantom audit authorize {:x}",
-        Sha256::digest(plan_json.as_bytes())
+        "phantom audit authorize {}",
+        phantom_core::digest::sha256_hex(plan_json.as_bytes())
     );
     let mut reader = std::io::Cursor::new(format!("{challenge}\n").into_bytes());
     let mut writer = Vec::new();

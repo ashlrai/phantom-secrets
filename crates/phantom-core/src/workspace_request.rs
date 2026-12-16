@@ -11,7 +11,7 @@ use fs2::FileExt;
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -554,10 +554,11 @@ pub fn workspace_scope_hash(workspace: &Path) -> Result<String> {
     if !canonical.is_dir() {
         return Err(WorkspaceRequestError::InvalidWorkspace);
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.workspace-scope.v1\0");
-    digest.update(canonical.to_string_lossy().as_bytes());
-    Ok(hex::encode(digest.finalize()))
+    let canonical_text = canonical.to_string_lossy();
+    Ok(crate::digest::sha256_hex_parts(&[
+        b"phantom.workspace-scope.v1\0",
+        canonical_text.as_bytes(),
+    ]))
 }
 
 fn validate_digest(value: &str, field: &'static str) -> Result<()> {

@@ -873,7 +873,69 @@ pub fn config_presence(path: &Path) -> ConfigPresence {
 pub const CONFIG_NOT_REGULAR: &str =
     "Refusing .phantom.toml that is not a readable regular, non-symlink file";
 
+/// Why [`PhantomConfig::read_regular`] refused `.phantom.toml`.
+#[derive(Debug)]
+pub enum ConfigReadError {
+    /// A symlink (dangling or not), FIFO, device, directory or unreadable file.
+    NotRegular,
+    /// A regular file that does not parse as a Phantom config.
+    Invalid(PhantomError),
+}
+
+impl std::fmt::Display for ConfigReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // The text is fixed so a refusal never names an absolute or
+            // outside path.
+            Self::NotRegular => f.write_str(CONFIG_NOT_REGULAR),
+            Self::Invalid(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ConfigReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotRegular => None,
+            Self::Invalid(error) => Some(error),
+        }
+    }
+}
+
+impl From<ConfigReadError> for PhantomError {
+    fn from(error: ConfigReadError) -> Self {
+        match error {
+            ConfigReadError::NotRegular => {
+                PhantomError::Io(std::io::Error::other(CONFIG_NOT_REGULAR))
+            }
+            ConfigReadError::Invalid(error) => error,
+        }
+    }
+}
+
 impl PhantomConfig {
+    /// The config at `path` and its exact bytes, read only as a regular,
+    /// non-symlink file, the way `phantom check` reads it. `Ok(None)` only
+    /// when nothing exists there.
+    ///
+    /// A symlink is never "no config" and never followed (its target may lie
+    /// outside the project and would choose what is scanned or which dotenv
+    /// is used); a FIFO or device is refused before it is opened, so it
+    /// cannot hang the caller. The returned bytes are the before-image a
+    /// transaction binds to and later rechecks with
+    /// [`crate::fs::file_unchanged`].
+    pub fn read_regular(
+        path: &Path,
+    ) -> std::result::Result<Option<(Self, Vec<u8>)>, ConfigReadError> {
+        let Some(bytes) =
+            crate::fs::read_regular_file(path).map_err(|_| ConfigReadError::NotRegular)?
+        else {
+            return Ok(None);
+        };
+        let config = Self::load_from_bytes(path, &bytes).map_err(ConfigReadError::Invalid)?;
+        Ok(Some((config, bytes)))
+    }
+
     /// Load config from a file path.
     pub fn load(path: &Path) -> Result<Self> {
         let content = std::fs::read(path).map_err(|e| {

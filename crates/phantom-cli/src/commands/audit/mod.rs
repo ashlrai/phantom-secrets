@@ -15,7 +15,6 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
@@ -330,10 +329,8 @@ fn load_alerting_config_from_project_exact() -> Result<(
 }
 
 fn recheck_optional_regular_file(path: &std::path::Path, expected: Option<&[u8]>) -> Result<()> {
-    if phantom_core::fs::read_regular_file(path)
+    if !phantom_core::fs::file_unchanged(path, expected)
         .context("Failed to recheck alerting configuration")?
-        .as_deref()
-        != expected
     {
         anyhow::bail!(
             "Alerting configuration changed after terminal review; no alert dispatch was attempted"
@@ -343,15 +340,10 @@ fn recheck_optional_regular_file(path: &std::path::Path, expected: Option<&[u8]>
 }
 
 fn exact_bytes_digest(bytes: Option<&[u8]>) -> String {
-    let mut hasher = Sha256::new();
     match bytes {
-        Some(bytes) => {
-            hasher.update(b"present\0");
-            hasher.update(bytes);
-        }
-        None => hasher.update(b"absent\0"),
+        Some(bytes) => phantom_core::digest::sha256_hex_parts(&[b"present\0", bytes]),
+        None => phantom_core::digest::sha256_hex_parts(&[b"absent\0"]),
     }
-    format!("{:x}", hasher.finalize())
 }
 
 fn require_trusted_terminal_audit_effect(plan: &serde_json::Value) -> Result<()> {
@@ -374,8 +366,8 @@ fn confirm_audit_effect(
     }
     let plan_json = serde_json::to_string_pretty(plan)?;
     let challenge = format!(
-        "phantom audit authorize {:x}",
-        Sha256::digest(plan_json.as_bytes())
+        "phantom audit authorize {}",
+        phantom_core::digest::sha256_hex(plan_json.as_bytes())
     );
     writeln!(writer, "Audit effect plan:\n{plan_json}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;

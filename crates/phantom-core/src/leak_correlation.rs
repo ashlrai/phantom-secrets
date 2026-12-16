@@ -913,14 +913,13 @@ fn correlate(events: Vec<RawLeakEvent>, _now: u64) -> Vec<LeakIncident> {
 // ──────────────────────────────────────────────────────────────────────────────
 
 fn compute_incident_id(secret_name: &str, location_label: &str, hour_bucket: u64) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(secret_name.as_bytes());
-    hasher.update(b"\x00");
-    hasher.update(location_label.as_bytes());
-    hasher.update(b"\x00");
-    hasher.update(hour_bucket.to_le_bytes());
-    hex::encode(hasher.finalize())
+    crate::digest::sha256_hex_parts(&[
+        secret_name.as_bytes(),
+        b"\x00",
+        location_label.as_bytes(),
+        b"\x00",
+        &hour_bucket.to_le_bytes(),
+    ])
 }
 
 fn build_remediation(secret_name: &str) -> String {

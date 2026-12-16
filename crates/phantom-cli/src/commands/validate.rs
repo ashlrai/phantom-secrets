@@ -18,7 +18,6 @@ use phantom_core::validator::{
     ValidationStatus,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -527,17 +526,16 @@ fn require_trusted_terminal_validation(
             "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made"
         );
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-validation-authority-v1\0");
-    digest.update(config_before);
+    let jobs_le = jobs.to_le_bytes();
+    let timeout_le = timeout_secs.to_le_bytes();
+    let watch_flag = [u8::from(watch)];
+    let mut parts: Vec<&[u8]> = vec![b"phantom-validation-authority-v1\0", config_before];
     for name in names {
-        digest.update(b"\0");
-        digest.update(name.as_bytes());
+        parts.push(b"\0");
+        parts.push(name.as_bytes());
     }
-    digest.update(jobs.to_le_bytes());
-    digest.update(timeout_secs.to_le_bytes());
-    digest.update([u8::from(watch)]);
-    let digest = hex::encode(digest.finalize());
+    parts.extend([&jobs_le[..], &timeout_le[..], &watch_flag[..]]);
+    let digest = phantom_core::digest::sha256_hex_parts(&parts);
     let mode = if watch { "WATCH" } else { "ONCE" };
     let challenge = format!(
         "VALIDATE {mode} {} SECRETS IN {} ID {} JOBS {} TIMEOUT {} DIGEST {}",

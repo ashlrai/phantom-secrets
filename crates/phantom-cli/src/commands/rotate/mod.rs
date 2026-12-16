@@ -14,7 +14,6 @@ use phantom_core::fs::{
 };
 use phantom_core::token::TokenMap;
 use phantom_vault::VaultBackend;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroize;
@@ -261,20 +260,11 @@ fn terminal_safe_path(path: &Path, label: &str) -> Result<String> {
 }
 
 fn digest_bytes(domain: &[u8], bytes: &[u8]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(domain);
-    digest.update(bytes);
-    hex::encode(digest.finalize())
+    phantom_core::digest::sha256_hex_parts(&[domain, bytes])
 }
 
 fn names_digest(names: &[String]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-local-token-remap-names-v1\0");
-    for name in names {
-        digest.update((name.len() as u64).to_be_bytes());
-        digest.update(name.as_bytes());
-    }
-    hex::encode(digest.finalize())
+    phantom_core::digest::names_digest(b"phantom-local-token-remap-names-v1\0", names)
 }
 
 fn sorted_names(vault: &dyn VaultBackend) -> Result<Vec<String>> {

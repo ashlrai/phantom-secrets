@@ -373,10 +373,8 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
         .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
     let config =
         PhantomConfig::load_from_bytes(&path, &before).context("Failed to load .phantom.toml")?;
-    if phantom_core::fs::read_regular_file(&path)
+    if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
-        .as_deref()
-        != Some(before.as_slice())
     {
         anyhow::bail!(
             ".phantom.toml changed during cloud preflight; no cloud effect was attempted"
