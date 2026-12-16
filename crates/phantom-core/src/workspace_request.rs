@@ -393,23 +393,6 @@ pub fn claim_exact(
     )
 }
 
-pub fn complete_request(
-    request_id: &str,
-    workspace: &Path,
-    plan_id: &str,
-    pre_state_id: &str,
-) -> Result<WorkspaceRequestStatus> {
-    transition_with_receipt(
-        request_id,
-        workspace,
-        plan_id,
-        pre_state_id,
-        WorkspaceRequestState::Claimed,
-        WorkspaceRequestState::Applied,
-        None,
-    )
-}
-
 /// Mark a known-applied request terminal and persist value-free evidence in the
 /// same authenticated state transition. Callers must only invoke this after
 /// the durable transaction journal records an applied outcome.
@@ -429,23 +412,6 @@ pub fn complete_request_with_receipt(
         WorkspaceRequestState::Claimed,
         WorkspaceRequestState::Applied,
         Some(receipt),
-    )
-}
-
-pub fn fail_request(
-    request_id: &str,
-    workspace: &Path,
-    plan_id: &str,
-    pre_state_id: &str,
-) -> Result<WorkspaceRequestStatus> {
-    transition_with_receipt(
-        request_id,
-        workspace,
-        plan_id,
-        pre_state_id,
-        WorkspaceRequestState::Claimed,
-        WorkspaceRequestState::Failed,
-        None,
     )
 }
 
@@ -961,14 +927,26 @@ mod tests {
                 claim_exact(&request_id, workspace.path(), &plan, &pre),
                 Err(WorkspaceRequestError::StateConflict { .. })
             ));
+            let receipt = WorkspaceApplyReceipt {
+                receipt_digest: digest("receipt"),
+                file_change_count: 1,
+                fully_applied: true,
+                recorded_at: 1,
+            };
             assert_eq!(
-                complete_request(&request_id, workspace.path(), &plan, &pre)
-                    .unwrap()
-                    .state,
+                complete_request_with_receipt(
+                    &request_id,
+                    workspace.path(),
+                    &plan,
+                    &pre,
+                    receipt.clone()
+                )
+                .unwrap()
+                .state,
                 WorkspaceRequestState::Applied
             );
             assert!(matches!(
-                complete_request(&request_id, workspace.path(), &plan, &pre),
+                complete_request_with_receipt(&request_id, workspace.path(), &plan, &pre, receipt),
                 Err(WorkspaceRequestError::StateConflict { .. })
             ));
         });
@@ -1208,20 +1186,11 @@ mod tests {
     }
 
     #[test]
-    fn all_terminal_transitions_are_supported() {
+    fn claimed_request_can_roll_back() {
         with_temp_home(|_| {
             let workspace = TempDir::new().unwrap();
             let plan = digest("plan");
             let pre = digest("pre");
-            let failed = create_request(workspace.path(), &plan, &pre, summary()).unwrap();
-            claim_exact(&failed, workspace.path(), &plan, &pre).unwrap();
-            assert_eq!(
-                fail_request(&failed, workspace.path(), &plan, &pre)
-                    .unwrap()
-                    .state,
-                WorkspaceRequestState::Failed
-            );
-
             let rolled_back = create_request(workspace.path(), &plan, &pre, summary()).unwrap();
             claim_exact(&rolled_back, workspace.path(), &plan, &pre).unwrap();
             assert_eq!(

@@ -2719,7 +2719,6 @@ dependencies = [
  "fs2",
  "hex",
  "keyring-core",
- "libc",
  "linux-keyutils-keyring-store",
  "phantom-secrets-core",
  "rand 0.8.6",
