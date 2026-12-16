@@ -209,11 +209,6 @@ pub fn by_blob_alg_id(id: u8) -> Option<&'static Algorithm> {
     ALGORITHMS.iter().find(|a| a.blob_alg_id == Some(id))
 }
 
-/// Look up an algorithm by its JSON wire label.
-pub fn by_wire_label(label: &str) -> Option<&'static Algorithm> {
-    ALGORITHMS.iter().find(|a| a.wire_label == Some(label))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,10 +268,7 @@ mod tests {
             .iter()
             .filter(|a| a.quantum == QuantumClass::Hybrid)
             .all(|a| a.status == Status::Experimental));
-        assert_eq!(
-            by_wire_label(WIRE_XWING_CHACHA20POLY1305).unwrap().name,
-            "xwing"
-        );
+        assert_eq!(a.wire_label, Some(WIRE_XWING_CHACHA20POLY1305));
     }
 
     #[test]

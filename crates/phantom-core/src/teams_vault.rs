@@ -316,46 +316,14 @@ pub async fn pull_for_project(
     Ok((secrets, pulled.version))
 }
 
-/// Result of a vault rotation (revoke or proactive rotate).
+/// Result of a proactive vault rotation.
 pub struct RotateOutcome {
     pub new_version: u64,
     /// Members whose key share was re-wrapped with the new symmetric key.
     pub recipients: usize,
     /// Members skipped because they have no registered public key.
     pub skipped: usize,
-    /// GitHub username that was revoked (None for proactive rotation).
-    pub revoked_user: Option<String>,
     pub secret_count: usize,
-}
-
-/// Compatibility boundary for team-member revocation.
-///
-/// This release hard-denies before decrypt, roster lookup, network, audit, or
-/// mutation. Omitting a key share without atomically removing the server-side
-/// member would not revoke authorization, and the current key roster exposes
-/// an opaque `user_id` rather than a verified GitHub-login identity. A future
-/// implementation requires one authorized server transaction that removes the
-/// member and commits the rekey together.
-pub async fn revoke_member(
-    api_base: &str,
-    token: &str,
-    team_id: &str,
-    project_id: &str,
-    revoked_github_login: &str,
-    kp: &team_crypto::MemberKeypair,
-) -> Result<RotateOutcome> {
-    let _ = (
-        api_base,
-        token,
-        team_id,
-        project_id,
-        revoked_github_login,
-        kp,
-    );
-    Err(PhantomError::Other(
-        "Team member revocation is disabled before decrypt, network, audit, or mutation: Phantom Cloud lacks an atomic membership-removal plus vault-rekey transaction and the key roster does not expose a verified GitHub-login identity. No offboarding occurred. Do not retry automatically."
-            .to_string(),
-    ))
 }
 
 /// Proactively rotate the team vault's symmetric key without removing any
@@ -435,7 +403,6 @@ pub async fn rotate_vault(
         new_version,
         recipients: recipients.len(),
         skipped,
-        revoked_user: None,
         secret_count: secrets.len(),
     })
 }
@@ -694,28 +661,5 @@ mod tests {
         // These must not panic regardless of whether audit is enabled.
         crate::audit::log_vault_key_rotated(team_id, project_id, version);
         crate::audit::log_team_vault_rotation_members(team_id, &remaining, version);
-    }
-
-    #[tokio::test]
-    async fn revoke_member_hard_denies_before_network_or_decrypt() {
-        let keypair = team_crypto::MemberKeypair::generate();
-        let result = revoke_member(
-            "http://127.0.0.1:1",
-            "token-must-not-be-used",
-            "team-test",
-            "project-test",
-            "member-test",
-            &keypair,
-        )
-        .await;
-        let error = match result {
-            Err(error) => error,
-            Ok(_) => panic!("revocation must remain unavailable"),
-        };
-
-        let message = error.to_string();
-        assert!(message.contains("disabled before decrypt, network, audit, or mutation"));
-        assert!(message.contains("No offboarding occurred"));
-        assert!(!message.contains("token-must-not-be-used"));
     }
 }
