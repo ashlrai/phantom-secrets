@@ -276,11 +276,6 @@ pub trait AccountProvider {
 
 // ── KILL switch ─────────────────────────────────────────────────────────────
 
-/// Default fleet stop file: `~/.ashlr/KILL`.
-pub fn default_kill_path() -> std::io::Result<PathBuf> {
-    Ok(crate::home::home_dir()?.join(".ashlr").join("KILL"))
-}
-
 /// Fail-closed KILL check. Any entry at `path` (file, directory or symlink,
 /// even a dangling one) stops the operation, and so does any error other than
 /// "not found".
@@ -340,13 +335,6 @@ pub struct LedgerEntry {
     pub scope: Option<String>,
     pub prev_sha256: String,
     pub sha256: String,
-}
-
-/// Default ledger path: `~/.phantom/account-ops.jsonl`.
-pub fn default_ledger_path() -> std::io::Result<PathBuf> {
-    Ok(crate::home::home_dir()?
-        .join(".phantom")
-        .join("account-ops.jsonl"))
 }
 
 /// Append-only, SHA-256 chained JSONL ledger. Each line's `sha256` covers the
@@ -705,14 +693,6 @@ impl AccountOps {
             ledger,
             providers: Vec::new(),
         }
-    }
-
-    /// Build an engine on `~/.ashlr/KILL` and `~/.phantom/account-ops.jsonl`.
-    pub fn with_default_paths() -> std::io::Result<Self> {
-        Ok(Self::new(
-            default_kill_path()?,
-            OpsLedger::new(default_ledger_path()?),
-        ))
     }
 
     /// Register an adapter.
