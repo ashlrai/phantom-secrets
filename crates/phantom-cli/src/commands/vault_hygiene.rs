@@ -171,3 +171,88 @@ fn open_manifest(path: &Path) -> Result<std::fs::File> {
         .open(path)
         .with_context(|| format!("cannot open manifest {}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phantom_vault::sprawl::ProjectReport;
+
+    fn item(service: &str, account: &str) -> ItemMeta {
+        ItemMeta {
+            service: service.into(),
+            account: account.into(),
+            created: None,
+        }
+    }
+
+    fn project(id: &str, verdict: Verdict, items: Vec<ItemMeta>) -> ProjectReport {
+        ProjectReport {
+            project_id: id.into(),
+            items,
+            verdict,
+        }
+    }
+
+    #[test]
+    fn summary_counts_each_verdict_and_only_reports_real_duplicates() {
+        let report = Report {
+            projects: vec![
+                project(
+                    "a",
+                    Verdict::Live(PathBuf::from("/x")),
+                    vec![
+                        item("phantom-secrets:a", "K"),
+                        item("phantom-secrets:a:h-1", "1"),
+                    ],
+                ),
+                project(
+                    "b",
+                    Verdict::Orphan(PathBuf::from("/gone")),
+                    vec![item("phantom-secrets:b", "K")],
+                ),
+                project("c", Verdict::Unmapped, vec![item("phantom-secrets:c", "L")]),
+            ],
+            copies_by_name: [("K".to_string(), 2), ("L".to_string(), 1)].into(),
+            foreign_items: 3,
+        };
+        let s = summary_json(&report);
+        assert_eq!(s["total_items"], 7);
+        assert_eq!(s["foreign_items_untouched"], 3);
+        assert_eq!(s["projects"], 3);
+        assert_eq!(s["live"], serde_json::json!({"projects": 1, "items": 2}));
+        assert_eq!(
+            s["orphaned"],
+            serde_json::json!({"projects": 1, "items": 1})
+        );
+        assert_eq!(
+            s["unmapped"],
+            serde_json::json!({"projects": 1, "items": 1})
+        );
+        assert_eq!(
+            s["plaintext_names_duplicated_across_projects"],
+            serde_json::json!({"K": 2})
+        );
+    }
+
+    #[test]
+    fn summary_of_an_empty_keychain_is_all_zero() {
+        let s = summary_json(&Report::default());
+        assert_eq!(s["total_items"], 0);
+        assert_eq!(s["live"]["items"], 0);
+        assert!(s["plaintext_names_duplicated_across_projects"]
+            .as_object()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn manifest_appends_and_never_truncates_earlier_runs() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("gc.tsv");
+        for line in ["one", "two"] {
+            writeln!(open_manifest(&path).unwrap(), "{line}").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        assert!(open_manifest(&dir.path().join("missing/dir/gc.tsv")).is_err());
+    }
+}

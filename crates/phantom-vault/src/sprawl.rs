@@ -425,4 +425,81 @@ attributes:
         );
         assert_eq!(report.copies_by_name["OPENAI_API_KEY"], 2);
     }
+    fn item(service: &str, account: &str) -> ItemMeta {
+        ItemMeta {
+            service: service.into(),
+            account: account.into(),
+            created: None,
+        }
+    }
+
+    #[test]
+    fn foreign_and_malformed_items_never_get_a_project() {
+        assert_eq!(item("ai.ashlr.devin", "k").project_id(), None);
+        // The bare service only maps to a project through its index account.
+        assert_eq!(item("phantom-secrets", "something-else").project_id(), None);
+        assert_eq!(item("phantom-secrets:", "x").project_id(), None);
+        assert_eq!(
+            item("phantom-secrets", "phantom-secrets::__index__").project_id(),
+            None
+        );
+        assert_eq!(
+            item("phantom-secrets", "phantom-secrets:abc:__index__").project_id(),
+            Some("abc")
+        );
+        // Index and hashed entries never expose a plaintext name.
+        assert_eq!(
+            item("phantom-secrets:abc:__index__", "x").plaintext_name(),
+            None
+        );
+        assert_eq!(
+            item("phantom-secrets", "phantom-secrets:abc:__index__").plaintext_name(),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_dump_tolerates_missing_account_hex_blobs_and_bad_dates() {
+        let dump = r#"keychain: "k"
+attributes:
+    "acct"<blob>=<NULL>
+    "cdat"<timedate>=0x00  "2026Z"
+    "svce"<blob>=0x70686E "phantom-secrets:abc"
+keychain: "k"
+attributes:
+    "acct"<blob>="X"
+"#;
+        let items = parse_dump(dump);
+        assert_eq!(items.len(), 1, "block without a service is skipped");
+        assert_eq!(items[0].service, "phantom-secrets:abc");
+        assert_eq!(items[0].account, "");
+        assert_eq!(items[0].created, None, "short date is dropped, not guessed");
+        assert!(parse_dump("").is_empty());
+    }
+
+    #[test]
+    fn live_checkouts_are_never_deletable_whatever_the_policy() {
+        let live = tempfile::TempDir::new().unwrap();
+        let id = PhantomConfig::project_id_from_path(live.path());
+        let known = known_namespaces([live.path()]);
+        let report = classify(
+            vec![item(&format!("phantom-secrets:{id}:h-aa"), "aa")],
+            &known,
+        );
+        assert!(deletable(&report, false).is_empty());
+        assert!(deletable(&report, true).is_empty());
+    }
+
+    #[test]
+    fn scan_honours_the_depth_bound() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let deep = tmp.path().join("a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join(".phantom.toml"), "").unwrap();
+        assert!(scan_project_dirs(&[tmp.path().to_path_buf()], 1).is_empty());
+        assert_eq!(
+            scan_project_dirs(&[tmp.path().to_path_buf()], 3),
+            vec![deep]
+        );
+    }
 }
