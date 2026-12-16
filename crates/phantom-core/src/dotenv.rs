@@ -465,14 +465,6 @@ impl DotenvFile {
             .collect()
     }
 
-    /// Get entries that are framework public keys (NEXT_PUBLIC_*, VITE_*, etc.)
-    pub fn public_key_entries(&self) -> Vec<&EnvEntry> {
-        self.entries()
-            .into_iter()
-            .filter(|e| !e.is_phantom && classify(e) == SecretClassification::PublicKey)
-            .collect()
-    }
-
     /// Generate .env.example content with secrets replaced by placeholders.
     /// Public keys and non-secret config values are preserved as-is.
     ///
@@ -2235,16 +2227,6 @@ KEY3=unquoted
         );
     }
 
-    #[test]
-    fn test_public_key_entries() {
-        let content = "NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co\nSUPABASE_SERVICE_ROLE_KEY=eyJ\nNODE_ENV=production\nEXPO_PUBLIC_KEY=abc123\n";
-        let dotenv = DotenvFile::parse_str(content);
-        let public = dotenv.public_key_entries();
-        assert_eq!(public.len(), 2);
-        assert_eq!(public[0].key, "NEXT_PUBLIC_SUPABASE_URL");
-        assert_eq!(public[1].key, "EXPO_PUBLIC_KEY");
-    }
-
     fn classify_kv(key: &str, value: &str) -> SecretClassification {
         classify(&EnvEntry {
             key: key.into(),
@@ -2390,7 +2372,6 @@ KEY3=unquoted
             .map(|entry| entry.key.as_str())
             .collect();
         assert_eq!(names, ["VITE_DATABASE_URL", "NEXT_PUBLIC_SIGNER"]);
-        assert!(dotenv.public_key_entries().is_empty());
     }
 
     #[test]

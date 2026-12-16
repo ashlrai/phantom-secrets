@@ -65,27 +65,6 @@ pub fn prepare_precommit_hook(project_dir: &Path) -> anyhow::Result<PreparedHook
     })
 }
 
-/// Install a pre-commit hook that scans for unprotected secrets.
-#[cfg(test)]
-pub fn install_precommit_hook(project_dir: &Path) -> anyhow::Result<Option<HookChange>> {
-    let change = precommit_hook::install(project_dir)
-        .map_err(|error| anyhow::anyhow!("Pre-commit hook setup failed: {error}"))?;
-    let Some(change) = change else {
-        return Ok(None);
-    };
-    let message = match change {
-        HookChange::Installed => Some("Installed pre-commit hook (scans for leaked secrets)"),
-        HookChange::Repaired => {
-            Some("Repaired pre-commit hook to use the installed local phantom binary")
-        }
-        HookChange::Unchanged => None,
-    };
-    if let Some(message) = message {
-        println!("{} {}", "ok".green().bold(), message);
-    }
-    Ok(Some(change))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +85,11 @@ mod tests {
         assert!(output.status.success());
     }
 
+    fn install(project_dir: &Path) {
+        let mut prepared = prepare_precommit_hook(project_dir).unwrap();
+        prepared.commit().unwrap();
+    }
+
     #[test]
     fn install_repairs_legacy_npx_hook_without_losing_existing_commands() {
         let project = TempDir::new().unwrap();
@@ -118,7 +102,7 @@ mod tests {
         )
         .unwrap();
 
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
 
         let installed = std::fs::read_to_string(hook).unwrap();
         assert!(precommit_hook::is_current(&installed));
@@ -131,11 +115,11 @@ mod tests {
     fn install_is_idempotent() {
         let project = TempDir::new().unwrap();
         init_git(project.path());
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
         let hook = project.path().join(".git/hooks/pre-commit");
         let first = std::fs::read_to_string(&hook).unwrap();
 
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
 
         assert_eq!(std::fs::read_to_string(hook).unwrap(), first);
     }
@@ -147,7 +131,7 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         init_git(project.path());
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
         let hook = project.path().join(".git/hooks/pre-commit");
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
 

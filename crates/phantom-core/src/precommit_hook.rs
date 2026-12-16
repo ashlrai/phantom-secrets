@@ -661,23 +661,6 @@ fn inspect_with_git(project_dir: &Path, git_program: &OsStr) -> Result<HookState
     inspect_location(location)
 }
 
-/// Install or repair the canonical hook at Git's effective path.
-pub fn install(project_dir: &Path) -> Result<Option<HookChange>, HookError> {
-    install_with_authorization(project_dir, None)
-}
-
-/// Install using a trusted-terminal authorization bound to one external
-/// global/system `core.hooksPath`. Project/common paths ignore the token.
-pub fn install_with_authorization(
-    project_dir: &Path,
-    authorization: Option<&ExternalHookAuthorization>,
-) -> Result<Option<HookChange>, HookError> {
-    let Some(plan) = prepare_install_plan(project_dir)? else {
-        return Ok(None);
-    };
-    commit_prepared_install(project_dir, &plan, authorization).map(Some)
-}
-
 /// Snapshot the exact effective hook state and intended canonical update
 /// without retaining a lock across an independently rooted project commit.
 pub fn prepare_install_plan(project_dir: &Path) -> Result<Option<PreparedHookPlan>, HookError> {
@@ -1279,7 +1262,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(resolve_path(project.path()).unwrap(), Some(hook.clone()));
-        assert_eq!(install(project.path()).unwrap(), Some(HookChange::Repaired));
+        assert_eq!(
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap(),
+            Some(HookChange::Repaired)
+        );
         let content = std::fs::read_to_string(hook).unwrap();
         assert!(is_current(&content));
         assert!(content.find(HOOK_BLOCK).unwrap() < content.find("exit 0").unwrap());
@@ -1352,7 +1338,7 @@ mod tests {
         let original = b"#!/bin/sh\necho user-hook\n\xff\n";
         std::fs::write(&hook, original).unwrap();
 
-        let error = install(project.path()).unwrap_err();
+        let error = install_with_git(project.path(), OsStr::new("git"), None).unwrap_err();
         assert!(matches!(error, HookError::NonUtf8Content { .. }));
         assert_eq!(std::fs::read(hook).unwrap(), original);
     }
@@ -1365,7 +1351,7 @@ mod tests {
         std::fs::create_dir_all(&hook).unwrap();
 
         assert!(matches!(
-            install(project.path()).unwrap_err(),
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap_err(),
             HookError::UnsafeTarget { .. }
         ));
         assert!(hook.is_dir());
@@ -1423,7 +1409,7 @@ mod tests {
         );
 
         assert!(matches!(
-            install(project.path()).unwrap_err(),
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap_err(),
             HookError::CreateDirectory { .. }
         ));
         assert!(!outside.path().join("pre-commit").exists());
@@ -1446,7 +1432,7 @@ mod tests {
         );
 
         assert!(matches!(
-            install(project.path()).unwrap_err(),
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap_err(),
             HookError::CreateDirectory { .. }
         ));
         assert!(!outside.path().join("hooks/pre-commit").exists());
@@ -1464,7 +1450,7 @@ mod tests {
             inspect(project.path()).unwrap_err(),
             HookError::ExternalWriteDenied { .. }
         ));
-        let error = install(project.path()).unwrap_err();
+        let error = install_with_git(project.path(), OsStr::new("git"), None).unwrap_err();
 
         assert!(matches!(error, HookError::ExternalWriteDenied { .. }));
         assert!(!outside.path().join("pre-commit").exists());
@@ -1538,7 +1524,7 @@ mod tests {
             &["config", "core.hooksPath", "missing-hooks"],
         );
 
-        let error = install(project.path()).unwrap_err();
+        let error = install_with_git(project.path(), OsStr::new("git"), None).unwrap_err();
 
         assert!(matches!(error, HookError::CreateDirectory { .. }));
         assert!(!project.path().join("missing-hooks").exists());
@@ -1598,7 +1584,10 @@ mod tests {
         std::fs::write(&hook, ensure("").content).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        assert_eq!(install(project.path()).unwrap(), Some(HookChange::Repaired));
+        assert_eq!(
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap(),
+            Some(HookChange::Repaired)
+        );
         assert!(matches!(
             inspect(project.path()).unwrap(),
             HookState::Present { content, executable: true, .. } if is_ready(&content, true)
@@ -1618,7 +1607,7 @@ mod tests {
         std::fs::write(&hook, original).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let result = install(project.path());
+        let result = install_with_git(project.path(), OsStr::new("git"), None);
 
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(matches!(result.unwrap_err(), HookError::Read { .. }));
