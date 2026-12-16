@@ -22,7 +22,7 @@ GitHub provenance and SPDX attestations are bound to that immutable release.
 
 ### Urgent 0.7.0 upgrade notice
 
-`0.7.0` is superseded by the reviewed `v0.8.7` GitHub release. Upgrade before using
+`0.7.0` is superseded by the reviewed `v0.8.11` GitHub release. Upgrade before using
 Phantom Cloud, team-vault, local proxy, protected connection-string,
 provider-rotation, or agent execution workflows. The immutable `0.7.0` release
 remains available as historical evidence and will not be edited in place.
@@ -188,6 +188,6 @@ sandboxed principal.
 - All live provider issuance, enrollment exchange, refresh, renewal, and revocation paths are hard-denied before credential or network access in 0.7.9. Source adapters and exact `cfg(test)` mocks demonstrate local transaction scaffolding only; they do not prove provider activation, renewal, commissioning, or customer acceptance.
 - `phantom grant revoke` currently fails closed before local mutation because remote revocation is not wired for the supported providers.
 - A provider grant is credential lifecycle state, not an execution-kernel authority grant. It cannot activate Locus verification, a broker lease, or production engineering execution.
-- GitHub immutable release controls, checksums, archive-specific SPDX SBOMs, and GitHub attestations protect the published exact `v0.8.7` release artifacts at source commit `a6a0413991c0bd7f3d6601f467c0b5770d0dce0c`. All six native release rows and both attestation predicates are bound to that immutable release record. Installers and the self-updater verify checksums but do not yet verify attestations directly. Independent signatures, macOS notarization, Windows Authenticode, protected native credential-store/ACL/editor acceptance, and six-target npm installation acceptance remain open.
+- GitHub immutable release controls, checksums, archive-specific SPDX SBOMs, and GitHub attestations protect the published exact `v0.8.11` release artifacts at source commit `2c93e578d8d1a8097b32c1cd89292e339681b77c`. All six native release rows and both attestation predicates are bound to that immutable release record. Installers and the self-updater verify checksums but do not yet verify attestations directly. Independent signatures, macOS notarization, Windows Authenticode, protected native credential-store/ACL/editor acceptance, and six-target npm installation acceptance remain open.
 
 See [THREAT_MODEL.md](./THREAT_MODEL.md#7-known-gaps-and-non-mitigations) for the full list of known gaps and non-mitigations.

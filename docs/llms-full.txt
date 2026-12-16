@@ -147,7 +147,7 @@ brew trust --formula ashlrai/phantom/phantom
 brew install ashlrai/phantom/phantom
 ```
 
-### Exact v0.8.7 GitHub assets
+### Exact v0.8.11 GitHub assets
 macOS Apple Silicon: https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11/phantom-aarch64-apple-darwin.tar.gz
 macOS Intel: https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11/phantom-x86_64-apple-darwin.tar.gz
 Linux x86_64: https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11/phantom-x86_64-unknown-linux-gnu.tar.gz
@@ -170,7 +170,7 @@ See [distribution status](distribution-status.md) for dated npm, Homebrew, crate
 ### MCP setup
 
 Run `phantom setup --client claude|cursor|windsurf|codex|gemini` after installing both
-`v0.8.7` GitHub release binaries. Ask the client to propose protection and review affected
+`v0.8.11` GitHub release binaries. Ask the client to propose protection and review affected
 files and confirmation-gated steps. Keep secret entry in the trusted terminal
 and deployment/provider authority separate.
 

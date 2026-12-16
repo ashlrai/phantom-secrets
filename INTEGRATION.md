@@ -5,7 +5,7 @@ Ashlr Hub). Written from this repo's side only. There is no library
 dependency in either direction: integration happens through the CLI, the
 local MCP server, and versioned JSON contracts.
 
-The reviewed public GitHub release is `v0.8.7`. Source may be newer. See
+The reviewed public GitHub release is `v0.8.11`. Source may be newer. See
 [distribution status](docs/distribution-status.md) for dated package-channel
 evidence. This note does not claim a new release, hosted-service
 commissioning, or provider activation.

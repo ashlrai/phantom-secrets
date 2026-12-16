@@ -10,12 +10,12 @@ into a local vault, leaves non-provider `phm_` placeholders in the project, and
 injects a route-owned credential only when an authenticated request matches an
 explicitly supported HTTP route. The agent does not receive the real value.
 
-This guide uses the reviewed public `v0.8.7` release. Source may be newer than
+This guide uses the reviewed public `v0.8.11` release. Source may be newer than
 that release; verify the release-state notice before choosing an install path.
 
 ## The short workflow
 
-On macOS, Linux, or Windows, download the matching `v0.8.7` archive and
+On macOS, Linux, or Windows, download the matching `v0.8.11` archive and
 adjacent checksum from the
 [`v0.8.11` release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11),
 verify it, and put both `phantom` and `phantom-mcp` on `PATH`. The

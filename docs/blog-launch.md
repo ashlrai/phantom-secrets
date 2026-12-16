@@ -115,20 +115,18 @@ closed; Phantom does not inject them into the child environment.
 ## Real usage: three commands
 
 ```bash
-# 1. After installing the reviewed v0.8.7 GitHub release, initialize the project
+# 1. After installing the reviewed v0.8.11 GitHub release, initialize the project
 $ phantom init
--> Found .env with 5 entries
--> Detected 3 secret(s): OPENAI_API_KEY, STRIPE_SECRET_KEY, ANTHROPIC_API_KEY
--> Skipped 2 non-secret(s): NODE_ENV, PORT
--> Stored real values in OS keychain
--> Rewrote .env with phantom tokens
-ok Project initialized. Run `phantom exec -- <cmd>` to start coding.
+-> Found 3 secret(s) to protect:
+   + OPENAI_API_KEY
+   + STRIPE_SECRET_KEY
+   + ANTHROPIC_API_KEY
+# Output trimmed. The values move to the local vault, .env keeps phm_ tokens,
+# and non-secrets such as NODE_ENV and PORT are left as they are.
 
 # 2. Work with AI — supported SDK routes use the proxy
 $ phantom exec -- claude
--> Proxy listening on an ephemeral 127.0.0.1 port
--> Proxying: OPENAI_API_KEY, STRIPE_SECRET_KEY, ANTHROPIC_API_KEY
--> Starting: claude
+# Starts a proxy on an ephemeral 127.0.0.1 port, then launches claude.
 
 # The app loads phm_ tokens; Claude uses value-blind MCP metadata.
 # The SDK hits localhost; the matched route injects its fixed auth header and forwards to the real API.
@@ -136,7 +134,8 @@ $ phantom exec -- claude
 
 # 3. Deploy — push real secrets to your platform
 $ phantom sync --platform vercel
--> Synced 3 secrets to Vercel (real values, not phantom tokens)
+# Run it from your own terminal: a live sync shows its plan and asks for a
+# typed confirmation before it sends vault values to the platform.
 ```
 
 Phantom also ships an MCP server so Claude Code, Cursor, Windsurf, and Codex can manage secrets natively — listing, adding, rotating — without ever seeing a real value:
@@ -199,7 +198,7 @@ transcripts, generated files, or tool calls.
 phantom init
 ```
 
-Install the checksum-verified `v0.8.7` GitHub release binaries using the
+Install the checksum-verified `v0.8.11` GitHub release binaries using the
 [current platform instructions](./getting-started.md#install) before running
 this command. Three commands establish the local boundary for supported API routes. Keep
 dotenv reads denied, review the generated config, and use the documented
