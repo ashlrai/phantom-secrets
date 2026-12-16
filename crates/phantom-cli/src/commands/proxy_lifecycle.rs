@@ -198,33 +198,13 @@ pub(crate) fn try_acquire(local_project_id: &str) -> Result<Option<ProxyLifetime
 }
 
 #[cfg(windows)]
-fn windows_file_information(
-    file: &File,
-) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-
-    let mut information =
-        windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION::default();
-    let status = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-            file.as_raw_handle(),
-            &mut information,
-        )
-    };
-    if status == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(information)
-}
-
-#[cfg(windows)]
 pub(crate) fn ensure_windows_file_identity(file: &File, path: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
     };
 
-    let original = windows_file_information(file)?;
+    let original = phantom_core::fs::windows_file_information(file)?;
     if original.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -235,7 +215,7 @@ pub(crate) fn ensure_windows_file_identity(file: &File, path: &Path) -> io::Resu
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    let current = windows_file_information(&current)?;
+    let current = phantom_core::fs::windows_file_information(&current)?;
     if current.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
         || original.dwVolumeSerialNumber != current.dwVolumeSerialNumber
         || original.nFileIndexHigh != current.nFileIndexHigh
