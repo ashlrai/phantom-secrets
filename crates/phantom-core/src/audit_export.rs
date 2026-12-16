@@ -283,19 +283,20 @@ impl AuditExporter {
     ///
     /// Decrypts `encrypted_context` to populate `hostname` when the HMAC key
     /// is available. Falls back to `"unknown"` otherwise.
+    ///
+    /// A missing log is an empty export. Like the other audit readers, a
+    /// symlinked log (dangling or not), a non-regular file, or a symlinked
+    /// log directory is an error, never followed and never read as empty.
     pub fn export_rows(&self, filter: &ExportFilter) -> std::io::Result<Vec<AuditExportRow>> {
-        if !self.audit_log_path.exists() {
+        if !crate::audit::log_present(&self.audit_log_path)? {
             return Ok(vec![]);
         }
-
-        let file = std::fs::File::open(&self.audit_log_path)?;
-        let reader = std::io::BufReader::new(file);
+        let content = crate::fs::read_regular_file(&self.audit_log_path)?.unwrap_or_default();
         let mut rows: Vec<AuditExportRow> = Vec::new();
 
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
+        for line in content.split(|byte| *byte == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else {
+                continue;
             };
             let trimmed = line.trim();
             if trimmed.is_empty() {

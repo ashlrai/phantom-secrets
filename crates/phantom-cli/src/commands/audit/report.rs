@@ -12,7 +12,34 @@ pub fn run_export_range(
     op: Option<&str>,
     pid: Option<u64>,
 ) -> Result<()> {
+    write_export_range(
+        format,
+        from,
+        to,
+        ExportRangeFields { name, op, pid },
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+}
+
+/// The `--name`, `--op` and `--pid` filters of `phantom audit export-range`.
+pub(super) struct ExportRangeFields<'a> {
+    pub(super) name: Option<&'a str>,
+    pub(super) op: Option<&'a str>,
+    pub(super) pid: Option<u64>,
+}
+
+/// `phantom audit export-range`, writing stdout to `out` and stderr to `err`.
+pub(super) fn write_export_range(
+    format: &str,
+    from: &str,
+    to: &str,
+    fields: ExportRangeFields<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
     use phantom_core::audit_export::{parse_date_range, AuditExporter, ExportFilter};
+    let ExportRangeFields { name, op, pid } = fields;
 
     if !matches!(format, "csv" | "json") {
         return Err(anyhow::anyhow!(
@@ -35,15 +62,16 @@ pub fn run_export_range(
 
     let rows = exporter
         .export_rows(&filter)
-        .map_err(|e| anyhow::anyhow!("Failed to export audit rows: {e}"))?;
+        .map_err(|e| audit_log_error("export audit rows", e, "phantom audit export-range"))?;
 
     if rows.is_empty() {
-        eprintln!(
+        writeln!(
+            err,
             "{}  No audit rows match the requested filters.",
             "->".blue().bold()
-        );
+        )?;
     }
-    print!("{}", render_export_range(format, &rows)?);
+    write!(out, "{}", render_export_range(format, &rows)?)?;
 
     Ok(())
 }
@@ -83,6 +111,27 @@ pub fn run_report(
     save: bool,
     compact: bool,
 ) -> Result<()> {
+    write_report(
+        report_type,
+        from,
+        to,
+        save,
+        compact,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+}
+
+/// `phantom audit report`, writing stdout to `out` and stderr to `err`.
+pub(super) fn write_report(
+    report_type: &str,
+    from: &str,
+    to: &str,
+    save: bool,
+    compact: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
     use phantom_core::audit_export::{parse_date_range, AuditExporter};
 
     if report_type != "compliance" {
@@ -99,7 +148,7 @@ pub fn run_report(
 
     let report = exporter
         .generate_compliance_report(from_ts, to_ts)
-        .map_err(|e| anyhow::anyhow!("Failed to generate compliance report: {e}"))?;
+        .map_err(|e| audit_log_error("generate compliance report", e, "phantom audit report"))?;
 
     // Serialise.
     let json = if compact {
@@ -109,7 +158,7 @@ pub fn run_report(
             .map_err(|e| anyhow::anyhow!("Serialisation error: {e}"))?
     };
 
-    println!("{}", json);
+    writeln!(out, "{json}")?;
 
     if save {
         let home = phantom_core::home::home_dir().map_err(|_| home_dir_error(None))?;
@@ -130,11 +179,12 @@ pub fn run_report(
                     "Failed to save report: {e}. Nothing was overwritten; check that ~/.phantom/reports is a writable directory (`phantom doctor` shows vault and config state), then run the report again."
                 )
             })?;
-        eprintln!(
+        writeln!(
+            err,
             "{}  Report saved to {}",
             "->".blue().bold(),
             path.display().to_string().cyan()
-        );
+        )?;
     }
 
     Ok(())

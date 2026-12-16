@@ -592,4 +592,6 @@ use log::run_show_at;
 use report::render_export_range;
 
 #[cfg(test)]
+mod report_tests;
+#[cfg(test)]
 mod tests;
