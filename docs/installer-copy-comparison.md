@@ -27,10 +27,10 @@ To inspect differences, run `diff -u scripts/install.sh apps/web/public/install.
 Reviewed **2026-12-14**: the files **differ** byte-for-byte. SHA-256 hashes identify the
 exact bytes reviewed:
 
-- `scripts/install.sh`: `650c2914ec7db25eeded9845a98c81e339797b44bd83c1f29a545bd4680bb7e9`
+- `scripts/install.sh`: `d58bcf4eaf85192d56385ede6a1fe42c46b5b3b2a0df6e6dd4725ce8f0ce8c49`
 - `apps/web/public/install.sh`: `094525f7982caaf534c1a19b2581dbee69a4b766687b593d5adda3f0ba9464a4`
 
-The source installer pins candidate `v0.8.20`; the public copy pins the evidenced `v0.8.11` release. Both copies
+The source installer pins candidate `v0.8.21`; the public copy pins the evidenced `v0.8.11` release. Both copies
 extract the release archive with `tar --no-same-owner` and carry the same
 explanatory comment, so a root-run install does not keep the release
 runner's uid on the installed binaries. Both copies share the same guarded
