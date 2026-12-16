@@ -1,7 +1,7 @@
 //! `phantom grant status [<provider>]` — chain health, metadata only.
 //!
-//! `state ∈ active | expiring | broken | manual`. Safe to surface to agents via
-//! MCP (`phantom_grant_status`): no values, ever.
+//! `state ∈ active | expiring | broken | manual`. Names and metadata only, never
+//! values. There is no MCP grant tool; agents read this through the CLI.
 
 use anyhow::Result;
 use colored::Colorize;

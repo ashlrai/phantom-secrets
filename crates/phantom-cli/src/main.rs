@@ -43,7 +43,7 @@ use commands::audit::AuditAction;
                   Quick start (from the project root):\n  \
                     phantom init                  protect .env secrets and rewrite them as phm_ tokens\n  \
                     phantom agent doctor          check the repo is ready for AI agents\n  \
-                    phantom setup --client codex  wire MCP into claude, cursor, windsurf, or codex\n  \
+                    phantom setup --client codex  wire MCP into claude, cursor, windsurf, codex, or gemini\n  \
                     phantom exec -- <command>     run your app or agent through the local proxy\n\n\
                   Commands by task:\n  \
                     Setup         init · agent · setup · doctor · workspace · vault · completion · mcp · mcp-approve\n  \
