@@ -60,6 +60,16 @@ phantom-broker = { path = "crates/phantom-broker", version = "0.8.17", package =
 phantom-runtime = { path = "crates/phantom-runtime", version = "0.8.17", package = "phantom-secrets-runtime" }
 phantom-workspace = { path = "crates/phantom-workspace", version = "0.8.17", package = "phantom-secrets-workspace" }
 
+# Release binaries: strip symbols and link with thin LTO so the shipped `phantom`
+# and `phantom-mcp` are far smaller to page in on every launch (the pre-commit
+# `phantom check` and each MCP spawn are cold starts). Panics stay `unwind`:
+# the CLI and MCP mains join a worker thread and map a stdout broken-pipe panic
+# to exit 141, which `panic = "abort"` would break.
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 4
+
 # The issuance/JWT tests generate a throwaway RSA keypair at runtime (via the
 # `rsa` dev-dependency) instead of committing a fixture key — no private key
 # material lives in the repo. Pure-Rust RSA keygen is punishingly slow when its
