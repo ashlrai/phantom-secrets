@@ -4,9 +4,22 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.21] - 2026-12-15
+## [0.8.22] - 2026-12-15
 
-Versions 0.8.14 through 0.8.20 were tagged or prepared but never published. Their changes ship in 0.8.21.
+Versions 0.8.14 through 0.8.21 were tagged or prepared but never published. Their changes ship in 0.8.22.
+
+### Removed (unused library helpers)
+
+- Removed public helpers that nothing in the workspace called:
+  `PostureLedger::default_location`, `ExportFilter::from_date_strings`,
+  `ShadowedSecret::from_meta`, `StreamingScrubState::is_suppressing`,
+  `AuditLeakScan::leak_event_count`, `LeakIncidentAlerter::load_recent_alerts` (use
+  `scan_recent_alerts(n)?.alerts`), `SchedulerState::secs_until_next_run`,
+  `mcp_approval::prune_stale_approvals`, and
+  `rotation_provider::STRIPE_APP_SECRET_KEY_ENV`.
+- Removed the `audit::log_batch_item_succeeded` and
+  `audit::log_team_member_revoked` emitters. Batch vendor rotation and team
+  member revocation are hard-denied, so neither event could be written.
 
 ### Fixed (docs name the verified `v0.8.11` release consistently)
 
@@ -5070,9 +5083,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.21...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.22...HEAD
 <!-- fresh:end -->
-[0.8.21]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.21
+[0.8.22]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.22
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
