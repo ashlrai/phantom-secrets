@@ -440,6 +440,8 @@ phantom agent setup --dry-run # preview safe setup changes
 phantom agent setup --apply   # initialize safe defaults
 ```
 
+`phantom agent setup` prints a human dry run or applies changes; it does not support `--json`.
+
 `phantom agent doctor --json --strict` uses the same exit table as
 `phantom doctor --strict`: exit 0 when the verdict is `ready`, exit 2 when it
 is `degraded`, `blocked`, or `unknown`, and exit 1 for a command error.
