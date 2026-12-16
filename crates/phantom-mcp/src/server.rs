@@ -617,20 +617,17 @@ impl PhantomMcpServer {
         // Vault construction may take PROCESS_ENV_LOCK while resolving the
         // backend. Finish that process-global work before the per-project lock
         // so no caller can invert the shared lock order.
-        let reviewed_project_root = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve canonical project root: {error}"))
-        })?;
-        let reviewed_project = TrustedAnchor::open(&reviewed_project_root).map_err(|error| {
-            internal_err(format!("Failed to retain reviewed project root: {error}"))
-        })?;
+        let reviewed_project_root = self.project_dir.canonicalize().map_err(project_dir_err)?;
+        let reviewed_project = TrustedAnchor::open(&reviewed_project_root)
+            .map_err(|error| project_file_err("the project root", error))?;
         let reviewed_local_project_id = PhantomConfig::project_id_from_path(&reviewed_project_root);
         let config_path = reviewed_project_root.join(".phantom.toml");
         let reviewed_config_target = reviewed_project
             .target(".phantom.toml")
-            .map_err(|error| internal_err(format!("Failed to retain Phantom config: {error}")))?;
+            .map_err(|error| project_file_err(".phantom.toml", error))?;
         let reviewed_config = reviewed_config_target
             .read_regular()
-            .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, reviewed_config.bytes())
             .map_err(config_invalid_err)?;
@@ -651,10 +648,9 @@ impl PhantomMcpServer {
         };
 
         before_project_lock();
-        let transaction_lock = phantom_vault::acquire_project_transaction_lock(
-            &reviewed_project_root,
-        )
-        .map_err(|error| internal_err(format!("Failed to acquire project lock: {error}")))?;
+        let transaction_lock =
+            phantom_vault::acquire_project_transaction_lock(&reviewed_project_root)
+                .map_err(project_lock_err)?;
         if transaction_lock.project_root_at_acquisition() != reviewed_project_root {
             return Err(internal_err(
                 "Project root changed while acquiring the project lock; no retained project payload was used.",
@@ -668,10 +664,10 @@ impl PhantomMcpServer {
 
         let config_target = transaction_lock
             .target(&config_path)
-            .map_err(|error| internal_err(format!("Failed to retain Phantom config: {error}")))?;
+            .map_err(|error| project_file_err(".phantom.toml", error))?;
         let retained_config = config_target
             .read_regular()
-            .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         if retained_config.identity() != reviewed_config.identity()
             || retained_config.bytes() != reviewed_config.bytes()
@@ -1198,8 +1194,8 @@ impl PhantomMcpServer {
         }
 
         let config_path = self.config_path();
-        let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?;
+        let config_before =
+            phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
         let project_id = PhantomConfig::project_id_from_path(&self.project_dir);
         let mut config = if config_before.is_some() {
             let config = PhantomConfig::load_from_bytes(
@@ -1208,7 +1204,7 @@ impl PhantomMcpServer {
             )
             .map_err(|e| internal_err(format!("Config error: {e}")))?;
             if phantom_core::fs::read_regular_file(&config_path)
-                .map_err(|error| internal_err(format!("Failed to recheck config: {error}")))?
+                .map_err(config_read_err)?
                 .as_deref()
                 != config_before.as_deref()
             {
@@ -1310,12 +1306,9 @@ impl PhantomMcpServer {
         )?;
         if params.generate {
             self.preflight_managed_dotenv_strict()?;
-            let project = self
-                .project_dir
-                .canonicalize()
-                .map_err(|_| internal_err("Failed to resolve project directory"))?;
+            let project = self.project_dir.canonicalize().map_err(project_dir_err)?;
             let before = phantom_core::fs::read_regular_file(&project.join(".phantom.toml"))
-                .map_err(|_| internal_err("Failed to read config safely"))?
+                .map_err(config_read_err)?
                 .ok_or_else(not_initialized_err)?;
             let config = PhantomConfig::load_from_bytes(&project.join(".phantom.toml"), &before)
                 .map_err(config_invalid_err)?;
@@ -1368,12 +1361,10 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         require_confirm("phantom_remove_secret", params.confirm)?;
         self.preflight_managed_dotenv_strict()?;
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
@@ -1385,7 +1376,7 @@ impl PhantomMcpServer {
         let vault = match test_vault {
             Some(vault) => vault,
             None => phantom_vault::try_create_vault(config.local_project_id())
-                .map_err(|error| internal_err(format!("Failed to open vault: {error}")))?,
+                .map_err(vault_init_err)?,
         };
         let plan = phantom_vault::ManagedRemovePlan::prepare(
             &canonical_project,
@@ -2093,11 +2084,7 @@ impl PhantomMcpServer {
                 target_dir_raw.display()
             ))
         })?;
-        let source_dir = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!(
-                "Failed to resolve source project directory: {error}"
-            ))
-        })?;
+        let source_dir = self.project_dir.canonicalize().map_err(project_dir_err)?;
         if source_dir == target_dir {
             return Err(invalid_params_err(
                 "Source and target resolve to the same project; copy refuses ambiguous self-overwrite.",
@@ -2140,7 +2127,7 @@ impl PhantomMcpServer {
         )?;
         let target_vault_names = target_vault
             .list()
-            .map_err(|error| internal_err(format!("Failed to list target vault: {error}")))?;
+            .map_err(|error| vault_read_err("Failed to list target vault", error))?;
         if retrieve_optional_secret(target_vault.as_ref(), target_name, "copy destination")?
             .is_some()
         {
@@ -2158,9 +2145,9 @@ impl PhantomMcpServer {
             &target_config,
             &target_vault_names,
         )
-        .map_err(|error| internal_err(format!("Failed to resolve target dotenv: {error}")))?;
+        .map_err(|error| project_file_err("the target managed dotenv", error))?;
         let target_env_before = phantom_core::fs::read_regular_file(&target_env.path)
-            .map_err(|error| internal_err(format!("Failed to snapshot target dotenv: {error}")))?
+            .map_err(|error| project_file_err("the target managed dotenv", error))?
             .map(zeroize::Zeroizing::new);
         if mcp_dotenv_has_key(
             target_env_before.as_ref().map(|bytes| bytes.as_slice()),
@@ -2285,8 +2272,8 @@ impl PhantomMcpServer {
         let mut hook_changed = false;
 
         let config_path = self.config_path();
-        let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?;
+        let config_before =
+            phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
         let config_exists = config_before.is_some();
 
         // ── Check 1: .phantom.toml ──────────────────────────────────────
@@ -2324,7 +2311,7 @@ impl PhantomMcpServer {
                 self.project_dir.join(".env")
             };
             let preflight_env_before = phantom_core::fs::read_regular_file(&preflight_env_path)
-                .map_err(|error| internal_err(format!("Failed to read managed dotenv: {error}")))?
+                .map_err(|error| project_file_err("the managed dotenv", error))?
                 .map(zeroize::Zeroizing::new);
             if let Some(bytes) = preflight_env_before.as_deref() {
                 let text = std::str::from_utf8(bytes)
@@ -2377,9 +2364,7 @@ impl PhantomMcpServer {
         // ── Check 3: .env file ──────────────────────────────────────────
         if let Some(env_path) = env_path.as_ref() {
             let env_before = phantom_core::fs::read_regular_file(env_path)
-                .map_err(|error| {
-                    internal_err(format!("Failed to read managed dotenv safely: {error}"))
-                })?
+                .map_err(|error| project_file_err("the managed dotenv", error))?
                 .map(zeroize::Zeroizing::new);
             let file_label = env_path
                 .file_name()
@@ -2452,7 +2437,7 @@ impl PhantomMcpServer {
         // ── Check 4: .gitignore includes .env ───────────────────────────
         let gitignore_path = self.project_dir.join(".gitignore");
         let gitignore_before = phantom_core::fs::read_regular_file(&gitignore_path)
-            .map_err(|error| internal_err(format!("Failed to read .gitignore safely: {error}")))?;
+            .map_err(|error| project_file_err(".gitignore", error))?;
         if let Some(before) = gitignore_before {
             let content = String::from_utf8(before.clone())
                 .map_err(|_| internal_err("Refusing to repair a non-UTF-8 .gitignore"))?;
@@ -2507,20 +2492,16 @@ impl PhantomMcpServer {
 
         // ── Check 5: .env.example exists ────────────────────────────────
         let example_path = self.project_dir.join(".env.example");
-        let example_before =
-            phantom_core::fs::read_regular_file(&example_path).map_err(|error| {
-                internal_err(format!("Failed to inspect .env.example safely: {error}"))
-            })?;
+        let example_before = phantom_core::fs::read_regular_file(&example_path)
+            .map_err(|error| project_file_err(".env.example", error))?;
         if example_before.is_some() {
             log.pass(".env.example found (team onboarding ready)");
         } else {
             log.warn("No .env.example — team onboarding may be difficult");
             if params.fix && env_path.is_some() {
                 if let Some(env_path) = env_path.as_ref() {
-                    if let Some(env_bytes) =
-                        phantom_core::fs::read_regular_file(env_path).map_err(|error| {
-                            internal_err(format!("Failed to read managed dotenv safely: {error}"))
-                        })?
+                    if let Some(env_bytes) = phantom_core::fs::read_regular_file(env_path)
+                        .map_err(|error| project_file_err("the managed dotenv", error))?
                     {
                         let env_bytes = zeroize::Zeroizing::new(env_bytes);
                         let env_content = std::str::from_utf8(&env_bytes).map_err(|_| {
@@ -2679,9 +2660,7 @@ impl PhantomMcpServer {
             Some(config) => {
                 let resolved =
                     phantom_core::managed_dotenv::resolve_dotenv(&self.project_dir, config, &[])
-                        .map_err(|error| {
-                            internal_err(format!("Failed to resolve managed dotenv: {error}"))
-                        })?;
+                        .map_err(|error| project_file_err("the managed dotenv", error))?;
                 (resolved.path, resolved.file)
             }
             None => {
@@ -2839,12 +2818,10 @@ impl PhantomMcpServer {
         )?;
         let pkg_path = self.project_dir.join("package.json");
         let transaction_lock = phantom_vault::acquire_project_transaction_lock(&self.project_dir)
-            .map_err(|error| {
-            internal_err(format!("Failed to acquire project lock: {error}"))
-        })?;
+            .map_err(project_lock_err)?;
         let pkg_target = transaction_lock
             .target(&pkg_path)
-            .map_err(|error| internal_err(format!("Failed to retain package.json: {error}")))?;
+            .map_err(|error| project_file_err("package.json", error))?;
         let (mut pkg, before) = read_package_scripts_anchored(&pkg_target)?;
         let (wrapped, unwrapped) = wrap_package_scripts(&mut pkg, &params.only, &params.skip)
             .map_err(invalid_params_err)?;
@@ -2894,12 +2871,10 @@ impl PhantomMcpServer {
         )?;
         let pkg_path = self.project_dir.join("package.json");
         let transaction_lock = phantom_vault::acquire_project_transaction_lock(&self.project_dir)
-            .map_err(|error| {
-            internal_err(format!("Failed to acquire project lock: {error}"))
-        })?;
+            .map_err(project_lock_err)?;
         let pkg_target = transaction_lock
             .target(&pkg_path)
-            .map_err(|error| internal_err(format!("Failed to retain package.json: {error}")))?;
+            .map_err(|error| project_file_err("package.json", error))?;
         let (mut pkg, before) = read_package_scripts_anchored(&pkg_target)?;
         let restored = unwrap_package_scripts(&mut pkg);
         if restored.is_empty() {
@@ -3243,10 +3218,10 @@ impl PhantomMcpServer {
             resolve_env_path_anchored(&transaction_lock, project_root, &config, &vault_names)?;
         let env_target = transaction_lock
             .target(&env_path)
-            .map_err(|error| internal_err(format!("Failed to retain managed dotenv: {error}")))?;
+            .map_err(|error| project_file_err("the managed dotenv", error))?;
         let env_before = env_target
             .read_regular()
-            .map_err(|error| internal_err(format!("Failed to safely read .env: {error}")))?
+            .map_err(|error| project_file_err(".env", error))?
             .ok_or_else(|| {
                 internal_err(format!(
                     "Managed dotenv does not exist: {}",
@@ -4670,8 +4645,8 @@ impl PhantomMcpServer {
             let locus_binding = self.require_locus_binding()?;
             Self::refuse_locus_ambient_identity(&locus_binding)?;
             let config_path = self.config_path();
-            let config_before = phantom_core::fs::read_regular_file(&config_path)
-                .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?;
+            let config_before =
+                phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
             let alerting_config = match config_before.as_deref() {
                 Some(bytes) => {
                     PhantomConfig::load_from_bytes(&config_path, bytes)
@@ -4714,8 +4689,8 @@ impl PhantomMcpServer {
                 &self.project_id(),
             )?;
             self.recheck_locus_binding(&locus_binding)?;
-            let current_config = phantom_core::fs::read_regular_file(&config_path)
-                .map_err(|error| internal_err(format!("Failed to recheck config: {error}")))?;
+            let current_config =
+                phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
             if current_config != config_before {
                 return Err(internal_err(
                     ".phantom.toml changed after alert backfill approval; no correlation or notification effect was attempted",
@@ -5294,12 +5269,10 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         require_confirm("phantom_validate_all", params.confirm)?;
         let locus_binding = self.require_locus_binding()?;
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
@@ -5483,18 +5456,16 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState};
 
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
         let state_path = state_file_path(config.local_project_id());
         let (mut state, before) = SchedulerState::load_exact(&state_path)
-            .map_err(|e| internal_err(format!("Failed to read scheduler state safely: {e}")))?;
+            .map_err(|e| project_file_err("the validation scheduler state", e))?;
 
         // If an interval was provided, update the schedule.
         if let Some(ref interval_str) = params.interval {
@@ -5558,18 +5529,16 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         use phantom_core::validation_scheduler::{state_file_path, SchedulerState, MAX_HISTORY};
 
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
         let state_path = state_file_path(config.local_project_id());
         let state = SchedulerState::load(&state_path)
-            .map_err(|error| internal_err(format!("Failed to read scheduler state: {error}")))?;
+            .map_err(|error| project_file_err("the validation scheduler state", error))?;
 
         let limit = params.limit.min(MAX_HISTORY);
         let entries: Vec<_> = state.history.iter().rev().take(limit).collect();
@@ -5998,7 +5967,7 @@ fn read_package_scripts_anchored(
 ) -> Result<(serde_json::Value, AnchoredRead), McpError> {
     let before = target
         .read_regular()
-        .map_err(|error| internal_err(format!("Failed to safely read package.json: {error}")))?
+        .map_err(|error| project_file_err("package.json", error))?
         .ok_or_else(|| internal_err("No package.json found in project directory."))?;
     let package = serde_json::from_slice(before.bytes())
         .map_err(|error| internal_err(format!("Failed to parse package.json: {error}")))?;
@@ -6212,7 +6181,7 @@ fn ensure_doctor_dotenv_unchanged(
         return Ok(());
     };
     let current = phantom_core::fs::read_regular_file(path)
-        .map_err(|error| internal_err(format!("Failed to re-read managed dotenv: {error}")))?;
+        .map_err(|error| project_file_err("the managed dotenv", error))?;
     let matches = match (expected.as_deref(), current.as_deref()) {
         (Some(expected), Some(current)) => expected.as_slice() == current,
         (None, None) => true,
@@ -6488,6 +6457,78 @@ fn validate_mcp_secret_name(name: &str) -> Result<(), McpError> {
     Ok(())
 }
 
+/// The project directory could not be resolved or retained under the
+/// review checks: user-fixable project state (INVALID_REQUEST), so the
+/// reply names what to check and to retry.
+fn project_dir_err(error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to resolve the project directory: {error}. Check the directory exists and is \
+         readable, then retry the call."
+    ))
+}
+
+/// `.phantom.toml` could not be read or rechecked: user-fixable project
+/// state naming the file and the doctor command that shows the failing check.
+fn config_read_err(error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to safely read .phantom.toml: {error}. Run `phantom doctor` in a trusted terminal \
+         to see the failing check, fix the file, then retry the call."
+    ))
+}
+
+/// The per-project transaction lock could not be acquired: almost always a
+/// concurrent phantom write the caller waits out, then retries.
+fn project_lock_err(error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to acquire the project lock: {error}. Another phantom command may be writing to \
+         this project; wait for it to finish, then retry the call."
+    ))
+}
+
+/// A named project file could not be retained or read under the
+/// review-and-lock checks: user-fixable project state naming the path.
+fn project_file_err(what: &str, error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to safely access {what}: {error}. Check the path exists and is readable in the \
+         project, then retry the call."
+    ))
+}
+
+#[cfg(test)]
+mod project_state_err_tests {
+    use super::*;
+
+    /// Project-state failures answer as INVALID_REQUEST (the caller can fix
+    /// them) and each message names the file to check, the command to run,
+    /// or the writer to wait out.
+    #[test]
+    fn project_state_errors_name_the_fix() {
+        let io = || std::io::Error::from(std::io::ErrorKind::NotFound);
+
+        let dir = project_dir_err(io());
+        assert_eq!(dir.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(dir.message.contains("exists and is readable"), "{dir}");
+
+        let config = config_read_err(io());
+        assert_eq!(config.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(config.message.contains(".phantom.toml"), "{config}");
+        assert!(config.message.contains("`phantom doctor`"), "{config}");
+
+        let lock = project_lock_err(io());
+        assert_eq!(lock.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(
+            lock.message
+                .contains("Another phantom command may be writing"),
+            "{lock}"
+        );
+
+        let file = project_file_err("package.json", io());
+        assert_eq!(file.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(file.message.contains("package.json"), "{file}");
+        assert!(file.message.contains("readable"), "{file}");
+    }
+}
+
 /// Reads `.phantom.toml` only as a regular, non-symlink file, the way
 /// `phantom check` does. Absent is `Ok(None)`. A symlink is never "no config"
 /// and never followed (its target may lie outside the project and would choose
@@ -6502,18 +6543,18 @@ fn read_project_config(
 fn load_mcp_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>), McpError> {
     PhantomConfig::read_regular(path)
         .map_err(|error| match error {
-            phantom_core::config::ConfigReadError::NotRegular => {
-                internal_err(format!("Failed to safely read config: {error}"))
-            }
+            phantom_core::config::ConfigReadError::NotRegular => config_read_err(error),
             phantom_core::config::ConfigReadError::Invalid(error) => config_invalid_err(error),
         })?
-        .ok_or_else(|| invalid_params_err("Target .phantom.toml does not exist"))
+        .ok_or_else(|| {
+            invalid_params_err(
+                "Target .phantom.toml does not exist; run `phantom init` in the target project first",
+            )
+        })
 }
 
 fn require_exact_config_before_effect(path: &Path, expected: &[u8]) -> Result<(), McpError> {
-    if !phantom_core::fs::file_unchanged(path, Some(expected))
-        .map_err(|error| internal_err(format!("Failed to recheck project config: {error}")))?
-    {
+    if !phantom_core::fs::file_unchanged(path, Some(expected)).map_err(config_read_err)? {
         return Err(internal_err(
             ".phantom.toml changed after approval; no secret value or network effect was attempted",
         ));
@@ -7248,23 +7289,23 @@ fn resolve_env_path_anchored(
         path: &Path,
     ) -> Result<Option<DotenvFile>, McpError> {
         let target = transaction_lock.target(path).map_err(|error| {
-            internal_err(format!(
-                "Failed to retain managed dotenv candidate {}: {error}",
-                path.display()
-            ))
+            project_file_err(
+                &format!("managed dotenv candidate {}", path.display()),
+                error,
+            )
         })?;
         let Some(read) = target.read_regular().map_err(|error| {
-            internal_err(format!(
-                "Failed to safely read managed dotenv candidate {}: {error}",
-                path.display()
-            ))
+            project_file_err(
+                &format!("managed dotenv candidate {}", path.display()),
+                error,
+            )
         })?
         else {
             return Ok(None);
         };
         let text = std::str::from_utf8(read.bytes()).map_err(|_| {
-            internal_err(format!(
-                "Managed dotenv candidate {} is not valid UTF-8",
+            state_err(format!(
+                "Managed dotenv candidate {} is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
                 path.display()
             ))
         })?;
@@ -7344,12 +7385,7 @@ fn remap_phantom_tokens_with(
     before_commit: impl FnOnce(),
 ) -> Result<(), McpError> {
     let transaction_lock =
-        phantom_vault::acquire_project_transaction_lock(project_dir).map_err(|error| {
-            internal_err(format!(
-                "Failed to acquire transaction lock for {}: {error}",
-                project_dir.display()
-            ))
-        })?;
+        phantom_vault::acquire_project_transaction_lock(project_dir).map_err(project_lock_err)?;
     remap_phantom_tokens_locked_with(&transaction_lock, env_path, names, before_commit)
 }
 
@@ -7366,18 +7402,12 @@ fn validate_mcp_dotenv_for_mutation(
     env_path: &Path,
 ) -> Result<(), McpError> {
     let target = transaction_lock.target(env_path).map_err(|error| {
-        internal_err(format!(
-            "Failed to retain managed dotenv {}: {error}",
-            env_path.display()
-        ))
+        project_file_err(&format!("managed dotenv {}", env_path.display()), error)
     })?;
     let before = target
         .read_regular()
         .map_err(|error| {
-            internal_err(format!(
-                "Failed to read managed dotenv {}: {error}",
-                env_path.display()
-            ))
+            project_file_err(&format!("managed dotenv {}", env_path.display()), error)
         })?
         .ok_or_else(|| {
             invalid_params_err(format!(
@@ -7385,8 +7415,11 @@ fn validate_mcp_dotenv_for_mutation(
                 env_path.display()
             ))
         })?;
-    let text = std::str::from_utf8(before.bytes())
-        .map_err(|_| internal_err("Managed dotenv is not valid UTF-8"))?;
+    let text = std::str::from_utf8(before.bytes()).map_err(|_| {
+        state_err(
+            "Managed dotenv is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
+        )
+    })?;
     DotenvFile::parse_str(text)
         .validate_for_mutation()
         .map_err(|error| invalid_params_err(error.to_string()))
@@ -7399,18 +7432,12 @@ fn remap_phantom_tokens_locked_with(
     before_commit: impl FnOnce(),
 ) -> Result<(), McpError> {
     let target = transaction_lock.target(env_path).map_err(|error| {
-        internal_err(format!(
-            "Failed to retain managed dotenv {}: {error}",
-            env_path.display()
-        ))
+        project_file_err(&format!("managed dotenv {}", env_path.display()), error)
     })?;
     let before = target
         .read_regular()
         .map_err(|error| {
-            internal_err(format!(
-                "Failed to snapshot {} through the retained project root: {error}",
-                env_path.display()
-            ))
+            project_file_err(&format!("managed dotenv {}", env_path.display()), error)
         })?
         .ok_or_else(|| {
             invalid_params_err(format!(
@@ -7419,8 +7446,8 @@ fn remap_phantom_tokens_locked_with(
             ))
         })?;
     let env_text = std::str::from_utf8(before.bytes()).map_err(|_| {
-        internal_err(format!(
-            "Failed to parse {}: managed dotenv is not valid UTF-8",
+        state_err(format!(
+            "Managed dotenv {} is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
             env_path.display()
         ))
     })?;

@@ -18,6 +18,21 @@ pub(crate) fn non_utf8_gitignore_message(dotenv_name: &str) -> String {
     )
 }
 
+/// How to clear a `.env.example` that is a symlink or not a regular file;
+/// shared with `phantom agent setup`, which creates the same file.
+pub(crate) const UNSAFE_ENV_EXAMPLE_FIX: &str = "Phantom writes .env.example only as a regular file in the project root, never through a link. Replace it with a regular file (for a symlink: `cp -L .env.example .env.example.tmp && mv .env.example.tmp .env.example`), then rerun the command";
+
+/// The fix for a managed dotenv that is not valid UTF-8.
+pub(crate) const NON_UTF8_DOTENV_FIX: &str = "Managed dotenv is not valid UTF-8; re-save it as UTF-8 or move it aside, then rerun the command";
+
+/// The fix for a managed dotenv that does not parse, prefixed by the action
+/// that was skipped (`doctor made no repairs`, `no .env.example was written`).
+pub(crate) fn malformed_dotenv_message(skipped: &str) -> String {
+    format!(
+        "Managed dotenv is malformed; {skipped}. Run `phantom doctor` to see the line that does not parse, fix it, then rerun the command"
+    )
+}
+
 fn doctor_can_open_vault(_fix: bool) -> bool {
     // Diagnostics and repository-local repairs must not provision keychain or
     // vault state merely because --fix was supplied. Commands that explicitly
@@ -46,13 +61,13 @@ type DotenvRepairGuard = (std::path::PathBuf, Option<Zeroizing<Vec<u8>>>);
 
 fn prepare_dotenv_repair_guard(env_path: &std::path::Path) -> Result<DotenvRepairGuard> {
     let before = phantom_core::fs::read_regular_file(env_path)
-        .context("Failed to read managed dotenv before doctor repairs")?
+        .context("Failed to read managed dotenv before doctor repairs; check it is a regular file you can read, then rerun `phantom doctor --fix`")?
         .map(Zeroizing::new);
     if let Some(bytes) = before.as_deref() {
-        let text = std::str::from_utf8(bytes).context("Managed dotenv is not valid UTF-8")?;
+        let text = std::str::from_utf8(bytes).context(NON_UTF8_DOTENV_FIX)?;
         DotenvFile::parse_str(text)
             .validate_for_mutation()
-            .context("Managed dotenv is malformed; doctor made no repairs")?;
+            .with_context(|| malformed_dotenv_message("doctor made no repairs"))?;
     }
     Ok((env_path.to_path_buf(), before))
 }
@@ -63,7 +78,7 @@ fn ensure_dotenv_repair_guard(guard: Option<&DotenvRepairGuard>) -> Result<()> {
     };
     let matches =
         phantom_core::fs::file_unchanged(path, expected.as_ref().map(|bytes| bytes.as_slice()))
-            .context("Failed to re-read managed dotenv before doctor repair")?;
+            .context("Failed to re-read managed dotenv before doctor repair; it may have been moved or replaced while doctor ran. Rerun `phantom doctor --fix`")?;
     if !matches {
         anyhow::bail!(
             "Managed dotenv changed after doctor preflight; no further repair was attempted. Another process or an editor wrote to it while doctor ran: let that finish, then rerun `phantom doctor --fix`"
@@ -80,7 +95,7 @@ fn guarded_dotenv(guard: Option<&DotenvRepairGuard>) -> Result<Option<DotenvFile
     let Some(bytes) = guard.and_then(|(_, before)| before.as_deref()) else {
         return Ok(None);
     };
-    let text = std::str::from_utf8(bytes).context("Managed dotenv is not valid UTF-8")?;
+    let text = std::str::from_utf8(bytes).context(NON_UTF8_DOTENV_FIX)?;
     Ok(Some(DotenvFile::parse_str(text)))
 }
 
@@ -520,8 +535,9 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
 
     // Check 5: .env.example exists
     let example_path = project_dir.join(".env.example");
-    let example_before = phantom_core::fs::read_regular_file(&example_path)
-        .map_err(|error| anyhow::anyhow!("Refusing unsafe .env.example target: {error}"))?;
+    let example_before = phantom_core::fs::read_regular_file(&example_path).map_err(|error| {
+        anyhow::anyhow!("Refusing unsafe .env.example target: {error}. {UNSAFE_ENV_EXAMPLE_FIX}")
+    })?;
     if example_before.is_some() {
         check_pass(".env.example found (team onboarding ready)");
     } else {
@@ -531,7 +547,7 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
             if let Some(dotenv) = guarded_dotenv(repair_dotenv_guard.as_ref())? {
                 let content = dotenv
                     .generate_example_content(loaded_config.as_ref())
-                    .context("Managed dotenv is malformed; doctor made no .env.example repair")?;
+                    .with_context(|| malformed_dotenv_message("no .env.example was written"))?;
                 ensure_dotenv_repair_guard(repair_dotenv_guard.as_ref())?;
                 write_project_file_exact(
                     &project_dir,
@@ -990,7 +1006,10 @@ fn write_project_file_exact_with(
     let target = lock.target(path)?;
     let reviewed = target.read_regular()?;
     if reviewed.as_ref().map(phantom_core::fs::AnchoredRead::bytes) != before {
-        anyhow::bail!("{} changed after it was inspected", path.display());
+        anyhow::bail!(
+            "{} changed after it was inspected; another process or an editor wrote to it while doctor ran. Let that finish, then rerun `phantom doctor --fix`",
+            path.display()
+        );
     }
     let permissions = reviewed
         .as_ref()
@@ -1008,7 +1027,7 @@ fn write_project_file_exact_with(
         }
         phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => {
             anyhow::bail!(
-                "{} was replaced, but durability could not be verified: {error}",
+                "{} was replaced, but durability could not be verified: {error}. Check the file's contents before relying on the repair; rerun `phantom doctor --fix` to retry",
                 path.display()
             )
         }
@@ -1267,6 +1286,62 @@ mod tests {
         assert!(error.to_string().contains("changed after doctor preflight"));
         assert!(error.to_string().contains("rerun `phantom doctor --fix`"));
         assert!(!project.path().join(".gitignore").exists());
+    }
+
+    /// The managed-dotenv refusals the repair guard can raise must each say
+    /// what to do next, the way the gitignore refusals do.
+    #[test]
+    fn dotenv_repair_guard_refusals_say_why_and_how_to_fix() {
+        assert!(super::UNSAFE_ENV_EXAMPLE_FIX
+            .contains("`cp -L .env.example .env.example.tmp && mv .env.example.tmp .env.example`"));
+        assert!(super::NON_UTF8_DOTENV_FIX.contains("re-save it as UTF-8"));
+        let malformed = super::malformed_dotenv_message("doctor made no repairs");
+        assert!(malformed.contains("`phantom doctor`"), "{malformed}");
+        assert!(malformed.contains("made no repairs"), "{malformed}");
+
+        let project = tempfile::tempdir().unwrap();
+        let env_path = project.path().join(".env");
+
+        std::fs::write(&env_path, [0xff, 0xfe, b'\n']).unwrap();
+        let error = super::prepare_dotenv_repair_guard(&env_path).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("not valid UTF-8"), "{message}");
+        assert!(message.contains("re-save it as UTF-8"), "{message}");
+
+        std::fs::write(&env_path, b"A=1\nA=2\n").unwrap();
+        let error = super::prepare_dotenv_repair_guard(&env_path).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("malformed"), "{message}");
+        assert!(message.contains("`phantom doctor`"), "{message}");
+        assert!(message.contains("doctor made no repairs"), "{message}");
+    }
+
+    /// A file swapped between inspection and commit names who likely wrote
+    /// it and the re-run, instead of a bare "changed after it was inspected".
+    #[test]
+    fn doctor_writer_refusal_says_why_it_changed_and_what_to_rerun() {
+        let project = tempfile::tempdir().unwrap();
+        let target = project.path().join(".gitignore");
+        std::fs::write(&target, b"before\n").unwrap();
+        std::fs::write(&target, b"concurrent\n").unwrap();
+
+        let error = super::write_project_file_exact(
+            project.path(),
+            &target,
+            Some(b"before\n"),
+            b"phantom\n",
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("changed after it was inspected"),
+            "{message}"
+        );
+        assert!(
+            message.contains("rerun `phantom doctor --fix`"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"concurrent\n");
     }
 
     /// Run `check_managed_dotenv` with the JSON report capturing its lines.

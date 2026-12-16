@@ -42,9 +42,12 @@ pub fn jobs_from_env() -> Option<usize> {
 }
 
 pub fn run(root: PathBuf, dry_run: bool, jobs: usize) -> Result<()> {
-    let root = root
-        .canonicalize()
-        .with_context(|| format!("Could not resolve {}", root.display()))?;
+    let root = root.canonicalize().with_context(|| {
+        format!(
+            "Could not resolve {}; check the --all directory exists and is readable",
+            root.display()
+        )
+    })?;
 
     println!(
         "{} Scanning {} for repos with .env files...",
@@ -304,15 +307,21 @@ fn repo_state(repo: &Path) -> RepoState {
     }
 }
 
+/// `run_init_for` failures get this fix: the executable itself is what ran
+/// the outer `phantom init --all`, so it is the thing to check.
+const EXE_RESOLVE_FIX: &str = "Could not resolve the phantom executable; check the installation (`which phantom`), then retry";
+const SPAWN_INIT_FIX: &str =
+    "Failed to spawn `phantom init`; check the executable runs (`phantom --version`), then retry";
+
 /// Spawn a child `phantom init` in `repo`. Captures output and returns the
 /// number of secrets protected (parsed from stdout) on success.
 fn run_init_for(repo: &Path) -> Result<usize> {
-    let exe = std::env::current_exe().context("Could not resolve current exe")?;
+    let exe = std::env::current_exe().context(EXE_RESOLVE_FIX)?;
     let output = Command::new(&exe)
         .arg("init")
         .current_dir(repo)
         .output()
-        .context("Failed to spawn `phantom init`")?;
+        .context(SPAWN_INIT_FIX)?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -359,6 +368,25 @@ mod tests {
             failed_repos_error(2).to_string(),
             "2 repo(s) failed to initialize. Fix the errors printed above, then run this command again."
         );
+    }
+
+    /// Every `init --all` failure names what to check: the `--all` directory
+    /// when it cannot be resolved, and the phantom executable for a spawn
+    /// failure.
+    #[test]
+    fn init_all_failures_name_what_to_check() {
+        let error = super::run(
+            PathBuf::from("/nonexistent-phantom-init-all-fixture"),
+            true,
+            1,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("--all"), "{error}");
+        assert!(error.contains("exists and is readable"), "{error}");
+
+        assert!(super::EXE_RESOLVE_FIX.contains("`which phantom`"));
+        assert!(super::SPAWN_INIT_FIX.contains("`phantom --version`"));
     }
     use tempfile::tempdir;
 

@@ -142,9 +142,15 @@ pub fn load_project_config(
 ) -> anyhow::Result<phantom_core::config::PhantomConfig> {
     use anyhow::Context;
     load_config_if_present(&project_dir.join(".phantom.toml"))
-        .context("Failed to load .phantom.toml")?
+        .context(LOAD_CONFIG_FIX)?
         .ok_or_else(|| missing_config_error(project_dir))
 }
+
+/// The `load_project_config` failure headline. The cause under it says what
+/// was found (a non-regular file, a TOML parse error with its line/column);
+/// this adds the fix: make it a regular file again, or repair the syntax.
+pub const LOAD_CONFIG_FIX: &str = "Failed to load .phantom.toml; check it is a readable \
+     regular file (never a symlink) and fix the reported problem, then retry";
 
 /// Open the vault for `project_id`. Tests install a stub backend with
 /// [`test_seam::TestProject`].
@@ -771,6 +777,31 @@ mod tests {
         std::fs::create_dir(dir.path().join(".phantom.toml")).unwrap();
         let message = load_with_deadline(dir.path()).unwrap_err();
         assert!(message.contains(".phantom.toml"), "unexpected refusal text");
+    }
+
+    /// `load_project_config` wraps every read failure with the fix: a
+    /// non-regular `.phantom.toml` and a malformed one both name the check to
+    /// run and the retry, instead of a bare "Failed to load".
+    #[test]
+    fn load_project_config_failure_names_the_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".phantom.toml")).unwrap();
+        let message = format!("{:#}", load_project_config(dir.path()).unwrap_err());
+        assert!(
+            message.starts_with("Failed to load .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("never a symlink"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+
+        std::fs::remove_dir(dir.path().join(".phantom.toml")).unwrap();
+        std::fs::write(dir.path().join(".phantom.toml"), "[phantom\n").unwrap();
+        let message = format!("{:#}", load_project_config(dir.path()).unwrap_err());
+        assert!(
+            message.starts_with("Failed to load .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("TOML parse error"), "{message}");
     }
 
     #[test]
