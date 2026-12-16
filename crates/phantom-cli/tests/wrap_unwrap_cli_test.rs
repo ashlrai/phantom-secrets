@@ -169,7 +169,8 @@ fn missing_or_invalid_package_json_fails_without_writing() {
         let output = run(&dir, &[command]);
         assert_eq!(output.status.code(), Some(1), "{command}");
         assert!(
-            text(&output.stderr).contains("No package.json found"),
+            text(&output.stderr).contains("No package.json found")
+                && text(&output.stderr).contains(&format!("`phantom {command}` again")),
             "{command}: {}",
             text(&output.stderr)
         );

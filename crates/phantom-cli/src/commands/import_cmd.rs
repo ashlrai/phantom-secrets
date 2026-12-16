@@ -36,7 +36,7 @@ pub fn run(
 
     // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
     let decrypted = phantom_vault::crypto::decrypt(&source.bytes, passphrase.as_str())
-        .context("Failed to decrypt import file — wrong passphrase or corrupt data")?;
+        .context("Failed to decrypt the backup, so nothing was imported. Re-run `phantom import <FILE>` and enter the passphrase chosen at `phantom export`")?;
 
     let secrets = ImportedSecrets::parse(&decrypted)
         .context("Failed to parse import data — file may be corrupt")?;
@@ -506,10 +506,7 @@ fn parse_competitor_source(
         "dotenvx" => phantom_core::importers::dotenvx::DotenvxImporter::parse(bytes),
         "1password" => phantom_core::importers::onepassword::OnePasswordImporter::parse(bytes),
         "env" => parse_env_source(bytes),
-        other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
-        ),
+        other => Err(phantom_core::importers::unknown_source(other)),
     }
 }
 

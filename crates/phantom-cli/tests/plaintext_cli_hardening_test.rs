@@ -61,7 +61,9 @@ fn reveal_requires_attached_input_and_error_terminals() {
 
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stdout).contains(SECRET_VALUE));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("attached stdin and stderr terminals"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("attached stdin and stderr terminals"));
+    assert!(stderr.contains("`phantom exec -- <command>`"), "{stderr}");
 }
 
 #[test]

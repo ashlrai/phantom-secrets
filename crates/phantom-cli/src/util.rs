@@ -12,6 +12,23 @@ pub fn docs_url(slug: &str) -> String {
     )
 }
 
+/// `phantom env` and `phantom why` read the project's .env; without one there
+/// is nothing to answer from.
+pub fn no_dotenv_file() -> anyhow::Error {
+    anyhow::anyhow!(
+        "No .env file found in current directory. cd to the project root (the directory that holds .env), or create one with KEY=value lines and run `phantom init`.\n  {}",
+        docs_url("getting-started")
+    )
+}
+
+/// A `phantom sync --platform` or `phantom pull --from` value that is not a
+/// supported deployment platform. `example` is a complete working command.
+pub fn unknown_platform(flag: &str, given: &str, example: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Unknown {flag} '{given}'. Supported: vercel, railway. Re-run with one of them, for example `{example}`."
+    )
+}
+
 /// Whether stdin, stdout, and stderr are all attached to a terminal: the
 /// precondition every trusted-terminal ceremony checks before it prompts.
 /// Each caller keeps its own refusal message.
@@ -689,6 +706,31 @@ pub(crate) mod test_seam {
 mod tests {
     use super::test_seam::{empty_keychain, keychain_with_one, LockedProject};
     use super::*;
+
+    #[test]
+    fn missing_dotenv_and_unknown_platform_name_the_fix() {
+        let dotenv = no_dotenv_file().to_string();
+        assert!(
+            dotenv.starts_with("No .env file found in current directory."),
+            "{dotenv}"
+        );
+        assert!(dotenv.contains("`phantom init`"), "{dotenv}");
+        assert!(
+            dotenv.contains("https://phm.dev/docs/getting-started"),
+            "{dotenv}"
+        );
+
+        let platform = unknown_platform(
+            "--from",
+            "heroku",
+            "phantom pull --from vercel --project <ID>",
+        )
+        .to_string();
+        assert_eq!(
+            platform,
+            "Unknown --from 'heroku'. Supported: vercel, railway. Re-run with one of them, for example `phantom pull --from vercel --project <ID>`."
+        );
+    }
 
     #[test]
     fn confirmation_nonce_is_fresh_128_bit_lowercase_hex() {

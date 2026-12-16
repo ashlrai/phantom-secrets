@@ -49,22 +49,12 @@ fn run_in(
             let bytes = transaction_lock
                 .target(&path)?
                 .read_regular()?
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "No .env file found in current directory.\n  {}",
-                        crate::util::docs_url("getting-started")
-                    )
-                })?;
+                .ok_or_else(crate::util::no_dotenv_file)?;
             let content = std::str::from_utf8(bytes.bytes()).context("Failed to read .env")?;
             (path, Some(DotenvFile::parse_str(content)))
         }
     };
-    let dotenv = dotenv.ok_or_else(|| {
-        anyhow::anyhow!(
-            "No .env file found in current directory.\n  {}",
-            crate::util::docs_url("getting-started")
-        )
-    })?;
+    let dotenv = dotenv.ok_or_else(crate::util::no_dotenv_file)?;
     dotenv
         .validate_for_mutation()
         .context("Managed dotenv is malformed; no example was written")?;

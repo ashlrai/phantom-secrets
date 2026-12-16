@@ -243,6 +243,11 @@ fn stdin_content_rejection_writes_no_project_files() {
 
     let output = run_rejected(&project, &home, &["add", "EMPTY_KEY", "--stdin"], "\n");
 
-    assert!(String::from_utf8_lossy(&output.stderr).contains("empty value"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("stdin was empty, so nothing was stored"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("phantom add NAME --stdin"), "{stderr}");
     assert_unchanged(&project_before, &snapshot(project.path()));
 }

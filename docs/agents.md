@@ -190,7 +190,7 @@ returns only a value-free receipt (see
 ```
 
 ```text
-Error: Refusing to reveal a secret without attached stdin and stderr terminals
+Error: Refusing to reveal a secret without attached stdin and stderr terminals. Run `phantom reveal OPENAI_API_KEY` yourself in an interactive terminal; scripts and agents should use `phantom exec -- <command>`, which uses the secret without printing it.
 ```
 
 There is no stdout path by which an agent turns a `phm_` back into a value.

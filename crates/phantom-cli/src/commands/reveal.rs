@@ -24,7 +24,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     let config = crate::util::load_project_config(&project_dir)?;
 
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-        anyhow::bail!("Refusing to reveal a secret without attached stdin and stderr terminals");
+        anyhow::bail!("{}", no_terminal_refusal(name));
     }
 
     eprintln!(
@@ -37,7 +37,9 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     let mut confirmation = String::new();
     std::io::stdin().read_line(&mut confirmation)?;
     if confirmation.trim() != format!("reveal {name}") {
-        anyhow::bail!("Secret reveal cancelled: typed confirmation did not match");
+        anyhow::bail!(
+            "Secret reveal cancelled: typed confirmation did not match, so nothing was read. Run `phantom reveal {name}` again and type `reveal {name}` exactly."
+        );
     }
 
     let vault = phantom_vault::try_create_vault(config.local_project_id())?;
@@ -102,8 +104,18 @@ fn require_clipboard_copy(copied: bool) -> Result<()> {
     if copied {
         Ok(())
     } else {
-        anyhow::bail!("Clipboard access failed; refusing to fall back to plaintext stdout")
+        anyhow::bail!(
+            "Clipboard access failed; refusing to fall back to plaintext stdout. Nothing was copied. Retry `phantom reveal NAME --clipboard` from a desktop session; over SSH or on a headless machine there is no clipboard, so run `phantom reveal NAME` in a terminal instead."
+        )
     }
+}
+
+/// Why reveal stopped outside a terminal, and what to run instead. Agents and
+/// scripts hit this most, so it names the value-free alternative.
+fn no_terminal_refusal(name: &str) -> String {
+    format!(
+        "Refusing to reveal a secret without attached stdin and stderr terminals. Run `phantom reveal {name}` yourself in an interactive terminal; scripts and agents should use `phantom exec -- <command>`, which uses the secret without printing it."
+    )
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
@@ -387,6 +399,30 @@ pub fn run_clear_after(secs: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_name_the_command_to_run_instead() {
+        let headless = no_terminal_refusal("OPENAI_API_KEY");
+        assert!(
+            headless.starts_with(
+                "Refusing to reveal a secret without attached stdin and stderr terminals"
+            ),
+            "{headless}"
+        );
+        assert!(
+            headless.contains("`phantom reveal OPENAI_API_KEY`"),
+            "{headless}"
+        );
+        assert!(
+            headless.contains("`phantom exec -- <command>`"),
+            "{headless}"
+        );
+
+        assert!(require_clipboard_copy(true).is_ok());
+        let clipboard = require_clipboard_copy(false).unwrap_err().to_string();
+        assert!(clipboard.contains("Nothing was copied"), "{clipboard}");
+        assert!(clipboard.contains("`phantom reveal NAME`"), "{clipboard}");
+    }
 
     /// `phantom reveal` printed an overdue enforced secret that
     /// `phantom exec` refuses to inject. The gate now refuses it before the

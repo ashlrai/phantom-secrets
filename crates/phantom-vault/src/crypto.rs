@@ -258,11 +258,11 @@ fn decrypt_uncached(
     }
     if let Tag::Unsupported { version, alg } = tag {
         return Err(PhantomError::VaultError(format!(
-            "Unsupported vault format (version {version}, algorithm {alg}); upgrade phantom"
+            "Unsupported vault format (version {version}, algorithm {alg}): it was written by a newer Phantom. Run `phantom upgrade`, then retry"
         )));
     }
     Err(PhantomError::VaultError(
-        "Decryption failed — wrong passphrase or corrupt data".to_string(),
+        "Decryption failed: wrong passphrase or damaged data. For the project vault, set PHANTOM_VAULT_PASSPHRASE to the passphrase the vault was created with; for a backup, re-enter the passphrase chosen at export".to_string(),
     ))
 }
 
@@ -471,7 +471,11 @@ mod tests {
     fn test_wrong_passphrase_fails() {
         let plaintext = b"secret";
         let encrypted = encrypt(plaintext, "correct").unwrap();
-        assert!(decrypt(&encrypted, "wrong").is_err());
+        let error = decrypt(&encrypted, "wrong").unwrap_err().to_string();
+        // phantom-mcp keys its locked-vault next step off "Decryption failed".
+        assert!(error.contains("Decryption failed"), "{error}");
+        assert!(error.contains("PHANTOM_VAULT_PASSPHRASE"), "{error}");
+        assert!(error.contains("`phantom doctor`"), "{error}");
     }
 
     #[test]
@@ -567,6 +571,7 @@ mod tests {
         blob[4] = 9;
         let err = decrypt(&blob, "p").unwrap_err().to_string();
         assert!(err.contains("Unsupported vault format"), "{err}");
+        assert!(err.contains("`phantom upgrade`"), "{err}");
     }
 
     #[test]

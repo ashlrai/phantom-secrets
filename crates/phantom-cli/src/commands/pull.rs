@@ -71,9 +71,9 @@ async fn run_async(
         .context("Failed to resolve the local project directory")?;
     let config_path = project_dir.join(".phantom.toml");
 
-    let platform: Platform = from
-        .parse()
-        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway"))?;
+    let platform: Platform = from.parse().map_err(|_| {
+        crate::util::unknown_platform("--from", from, "phantom pull --from vercel --project <ID>")
+    })?;
     let token_env = match platform {
         Platform::Vercel => "VERCEL_TOKEN",
         Platform::Railway => "RAILWAY_TOKEN",
@@ -483,13 +483,31 @@ fn provider_token(
     platform: &Platform,
 ) -> Result<Zeroizing<String>> {
     value.map(Zeroizing::new).map_err(|_| {
-        anyhow::anyhow!("{token_env} missing or not valid UTF-8. Export your {platform} API token.")
+        anyhow::anyhow!(
+            "{token_env} is not set (or is not valid UTF-8), so Phantom cannot sign in to {platform}. Create an API token in your {platform} account settings, set {token_env} to it in this shell, then re-run `phantom pull --from {platform} --project <ID>`."
+        )
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unset_provider_token_names_the_variable_and_the_rerun() {
+        let error = provider_token(
+            Err(std::env::VarError::NotPresent),
+            "RAILWAY_TOKEN",
+            &Platform::Railway,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("RAILWAY_TOKEN is not set"), "{error}");
+        assert!(
+            error.contains("`phantom pull --from railway --project <ID>`"),
+            "{error}"
+        );
+    }
 
     /// Beside an encrypted-file vault this process cannot open, the local
     /// listing came from the OS keychain alone, so names already in the

@@ -46,7 +46,7 @@ pub fn run() -> Result<()> {
     // Initiate device flow
     let flow = rt
         .block_on(auth::initiate_device_flow(&api_base))
-        .map_err(|_| anyhow::anyhow!("Failed to start the Phantom login flow"))?;
+        .map_err(|error| login_start_failure(&error))?;
     let schedule = validate_device_flow(&flow)?;
     let browser_plan = LoginBrowserPlan {
         operation: "open-device-verification-and-poll",
@@ -188,6 +188,15 @@ fn polling_failed_error() -> anyhow::Error {
     )
 }
 
+/// The device flow could not be started, so nothing was opened or stored.
+/// Names the failure class only: the error text may quote a response.
+fn login_start_failure(error: &phantom_core::error::PhantomError) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Could not start the Phantom login flow: {}. Nothing was stored. Check your network and proxy settings, then run `phantom login` again.",
+        error.cloud_failure_class()
+    )
+}
+
 fn require_login_terminals() -> Result<()> {
     validate_login_terminals(
         std::io::stdin().is_terminal(),
@@ -314,6 +323,18 @@ mod tests {
             polling_failed_error().to_string(),
             "Login polling failed and no authorization was stored. Run `phantom login` again to start a new sign-in."
         );
+    }
+
+    #[test]
+    fn start_failure_names_the_class_and_the_retry_without_the_response_text() {
+        let error = phantom_core::error::PhantomError::CloudError {
+            status: 503,
+            message: "upstream body text".to_string(),
+        };
+        let message = login_start_failure(&error).to_string();
+        assert!(message.contains("server error, HTTP 503"), "{message}");
+        assert!(message.contains("`phantom login`"), "{message}");
+        assert!(!message.contains("upstream body text"), "{message}");
     }
 
     fn flow(uri: &str) -> auth::DeviceFlowResponse {

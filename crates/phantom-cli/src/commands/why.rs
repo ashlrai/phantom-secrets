@@ -143,10 +143,7 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
     }
 
     let Some(dotenv) = dotenv else {
-        anyhow::bail!(
-            "No .env file found in current directory.\n  {}",
-            crate::util::docs_url("getting-started")
-        );
+        return Err(crate::util::no_dotenv_file());
     };
 
     dotenv

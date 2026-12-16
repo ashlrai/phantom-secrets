@@ -38,6 +38,15 @@ pub trait Importer {
     fn parse(input: &[u8]) -> Result<SecretMap>;
 }
 
+/// The one refusal for a `--from` value Phantom has no importer for, shared by
+/// every dispatcher so the supported list cannot drift between them. The
+/// list stays last: the CLI's doc-facts test reads it from this message.
+pub fn unknown_source(source: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Unknown import source '{source}'. Re-run with a supported one, for example `phantom import --from env --file .env`. Supported: doppler, infisical, dotenvx, 1password, env"
+    )
+}
+
 /// Top-level entry point: read `file`, detect the format by `source` name,
 /// parse it with the appropriate importer, and return the secret map.
 ///
@@ -49,10 +58,7 @@ pub fn import_from(source: &str, file: &Path) -> Result<SecretMap> {
         "dotenvx" => dotenvx::DotenvxImporter::parse,
         "1password" => onepassword::OnePasswordImporter::parse,
         "env" => env_importer,
-        other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
-        ),
+        other => return Err(unknown_source(other)),
     };
     let bytes = read_competitor_export(file)?;
     parser(bytes.as_slice())
@@ -979,6 +985,18 @@ mod secure_read_tests {
         assert!(map.get("FIRST_NAME").map(|v| v.as_str()) == Some(held.as_str()));
         assert!(map.get("SECOND_NAME").map(|v| v.as_str()) == Some(held.as_str()));
         assert!(!map.contains_key("EMPTY_NAME"));
+    }
+
+    #[test]
+    fn unknown_source_lists_the_supported_ones_before_reading_the_file() {
+        let error = import_from("vault9", Path::new("/nonexistent/never-read"))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert_eq!(
+            error,
+            "Unknown import source 'vault9'. Re-run with a supported one, for example `phantom import --from env --file .env`. Supported: doppler, infisical, dotenvx, 1password, env"
+        );
     }
 
     #[test]

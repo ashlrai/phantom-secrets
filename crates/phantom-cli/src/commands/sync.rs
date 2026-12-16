@@ -34,6 +34,20 @@ fn gate_sync_selection(
     )
 }
 
+/// Next step shared by both "the vault is empty" refusals.
+const STORE_A_SECRET_FIRST: &str = "Store one with `phantom add NAME --stdin` (or import a .env with `phantom init`), then re-run `phantom sync`.";
+
+/// `--platform` named a platform that no `[[sync]]` entry uses. Lists the
+/// platforms that are configured so the fix is one edit away.
+fn no_matching_targets_message(mut configured: Vec<String>, platform_filter: &str) -> String {
+    configured.sort();
+    configured.dedup();
+    format!(
+        "No sync target in .phantom.toml matches --platform {platform_filter}. Configured platform(s): {}. Re-run `phantom sync` without --platform, or with one of those (lowercase).",
+        configured.join(", ")
+    )
+}
+
 fn no_sync_targets_message() -> String {
     format!(
         "No sync targets configured.\n\n\
@@ -155,10 +169,10 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets.");
+        anyhow::bail!("Sync dry run found no vault secrets. {STORE_A_SECRET_FIRST}");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!("No secrets in vault to sync. {STORE_A_SECRET_FIRST}");
     }
 
     // Determine sync targets
@@ -166,7 +180,11 @@ async fn run_async(
         // No sync targets configured — try to infer from platform arg
         if let Some(platform_str) = &platform_filter {
             let platform: Platform = platform_str.parse().map_err(|_| {
-                anyhow::anyhow!("Unknown --platform '{platform_str}'. Supported: vercel, railway")
+                crate::util::unknown_platform(
+                    "--platform",
+                    platform_str,
+                    "phantom sync --platform vercel --project <ID>",
+                )
             })?;
 
             let token_env = match platform {
@@ -242,7 +260,13 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!(
+            "{}",
+            no_matching_targets_message(
+                config.sync.iter().map(|t| t.platform.to_string()).collect(),
+                platform_filter.as_deref().unwrap_or_default(),
+            )
+        );
     }
 
     if dry_run {
@@ -789,6 +813,22 @@ fn filter_key_names(secret_names: &[String], patterns: &[String]) -> (Vec<String
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn empty_vault_and_unmatched_platform_name_the_next_command() {
+        assert!(STORE_A_SECRET_FIRST.contains("`phantom add NAME --stdin`"));
+        assert!(STORE_A_SECRET_FIRST.contains("`phantom sync`"));
+        let message = no_matching_targets_message(
+            vec!["vercel".into(), "railway".into(), "vercel".into()],
+            "Vercel",
+        );
+        assert!(message.contains("matches --platform Vercel"), "{message}");
+        assert!(
+            message.contains("Configured platform(s): railway, vercel."),
+            "{message}"
+        );
+        assert!(message.contains("`phantom sync`"), "{message}");
+    }
 
     fn plan_selecting(keys: &[&str]) -> LiveTargetPlan {
         LiveTargetPlan {

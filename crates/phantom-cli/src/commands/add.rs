@@ -230,7 +230,9 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
-        anyhow::bail!("Empty value — aborting.");
+        anyhow::bail!(
+            "No value was entered for {name}, so nothing was stored. Run `phantom add {name}` again and type or paste the value at the hidden prompt."
+        );
     }
     Ok(Zeroizing::new(secret))
 }
@@ -257,7 +259,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         .context("Failed to read value from stdin")?;
     if bytes.len() > MAX_STDIN_VALUE_BYTES {
         anyhow::bail!(
-            "Value on stdin exceeds {} KiB; nothing was stored.",
+            "Value on stdin exceeds {} KiB, the largest secret Phantom stores; nothing was stored. Check that the pipe carries only the secret (not a whole file or log), then re-run `phantom add NAME --stdin`.",
             MAX_STDIN_VALUE_BYTES / 1024
         );
     }
@@ -283,10 +285,16 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         }
     }
     if bytes.is_empty() {
-        anyhow::bail!("Received empty value on stdin — aborting.");
+        anyhow::bail!(
+            "stdin was empty, so nothing was stored. Check that the command feeding the pipe printed the value, then re-run it as `<command> | phantom add NAME --stdin`."
+        );
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Value on stdin is not valid UTF-8; nothing was stored. Phantom stores text secrets: for binary material, pipe a text encoding instead, for example `base64 < FILE | phantom add NAME --stdin`."
+            )
+        })?;
     Ok(Zeroizing::new(text.to_owned()))
 }
 
@@ -371,7 +379,7 @@ pub(super) fn validate_secret_name(name: &str) -> Result<()> {
         || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     {
         anyhow::bail!(
-            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
+            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]* (letters, digits and underscores, not starting with a digit). Pick a name like MY_API_KEY and run `phantom add MY_API_KEY --stdin`."
         );
     }
     Ok(())
@@ -462,6 +470,42 @@ pub(super) fn rewrite_dotenv(before: Option<&[u8]>, name: &str) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_stdin_values_say_nothing_was_stored_and_how_to_retry() {
+        let read = |bytes: Vec<u8>| {
+            read_stdin_value(std::io::Cursor::new(bytes), StdinLines::SingleOnly)
+                .unwrap_err()
+                .to_string()
+        };
+        let cases = [
+            (b"\r\n".to_vec(), "stdin was empty"),
+            (vec![b'a'; MAX_STDIN_VALUE_BYTES + 1], "KiB"),
+            (vec![0xff, 0xfe, 0xfd], "not valid UTF-8"),
+        ];
+        for (bytes, what) in cases {
+            let error = read(bytes);
+            assert!(error.contains(what), "{error}");
+            assert!(error.contains("nothing was stored"), "{error}");
+            assert!(error.contains("phantom add NAME --stdin`"), "{error}");
+        }
+        assert!(read(vec![0xff]).contains("base64 < FILE"));
+    }
+
+    #[test]
+    fn invalid_name_states_the_rule_and_an_example_without_echoing_the_input() {
+        for name in ["9LIVES", "has-dash", "", "sp ace"] {
+            let error = validate_secret_name(name).unwrap_err().to_string();
+            assert!(error.starts_with("Invalid secret name"), "{error}");
+            assert!(error.contains("not starting with a digit"), "{error}");
+            assert!(
+                error.contains("`phantom add MY_API_KEY --stdin`"),
+                "{error}"
+            );
+            assert!(name.is_empty() || !error.contains(name), "{error}");
+        }
+        assert!(validate_secret_name("MY_API_KEY").is_ok());
+    }
     use crate::util::test_seam::{tree_snapshot, EnvRestore};
     use phantom_core::error::Result as PhantomResult;
     use phantom_vault::file::FileVault;
@@ -684,7 +728,7 @@ mod tests {
             )
             .unwrap_err()
             .to_string();
-            assert!(error.contains("empty value"), "{error}");
+            assert!(error.contains("stdin was empty"), "{error}");
         }
     }
 

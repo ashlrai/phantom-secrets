@@ -27,12 +27,7 @@ fn run_in(
     let before = target
         .read_regular()
         .context("Failed to inspect package.json")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No package.json found in current directory.\n\
-                 Run this command from your project root."
-            )
-        })?;
+        .ok_or_else(|| no_package_json("wrap"))?;
     let content = std::str::from_utf8(before.bytes()).context("package.json is not valid UTF-8")?;
     let mut pkg: serde_json::Value =
         serde_json::from_str(content).context("Failed to parse package.json")?;
@@ -129,11 +124,31 @@ fn apply_wrap(
     )?)
 }
 
+/// `phantom wrap` and `phantom unwrap` edit package.json scripts; shared so
+/// both name the same fix.
+pub(super) fn no_package_json(command: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "No package.json found in current directory, so there are no scripts to {command}. cd to the directory that holds package.json (usually the project root), then run `phantom {command}` again."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use phantom_core::package_scripts::{selected_by_default, wrapped_script_command};
+
+    #[test]
+    fn missing_package_json_names_the_command_to_rerun() {
+        for command in ["wrap", "unwrap"] {
+            let message = no_package_json(command).to_string();
+            assert!(message.starts_with("No package.json found in current directory"));
+            assert!(
+                message.contains(&format!("`phantom {command}`")),
+                "{message}"
+            );
+        }
+    }
 
     #[test]
     fn generated_script_uses_installed_local_binary() {
