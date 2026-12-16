@@ -53,7 +53,6 @@
 use crate::clock::now_unix;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fs2::FileExt;
-use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -61,8 +60,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-
-type HmacSha256 = Hmac<Sha256>;
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Encryption types
@@ -978,7 +975,7 @@ fn compute_hmac_for_event(event: &AuditEvent, key: &[u8]) -> String {
     }
 
     let canonical = serde_json::to_string(&map).expect("BTreeMap serialization is infallible");
-    hmac_sha256(key, canonical.as_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 /// Compute HMAC from a `serde_json::Value` (the recorded line, `hmac` field
@@ -1009,13 +1006,7 @@ fn compute_hmac_for_line(v: &serde_json::Value, key: &[u8]) -> String {
         .or_insert_with(|| "GENESIS".to_string());
 
     let canonical = serde_json::to_string(&map).expect("BTreeMap serialization is infallible");
-    hmac_sha256(key, canonical.as_bytes())
-}
-
-fn hmac_sha256(key: &[u8], data: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
-    mac.update(data);
-    hex::encode(mac.finalize().into_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 fn compute_hmac_for_head(version: u8, last_seq: u64, last_hmac: &str, key: &[u8]) -> String {
@@ -1024,7 +1015,7 @@ fn compute_hmac_for_head(version: u8, last_seq: u64, last_hmac: &str, key: &[u8]
     map.insert("last_seq", last_seq.to_string());
     map.insert("version", version.to_string());
     let canonical = serde_json::to_string(&map).expect("BTreeMap serialization is infallible");
-    hmac_sha256(key, canonical.as_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 fn write_head(log_path: &Path, last_seq: u64, last_hmac: &str, key: &[u8]) -> std::io::Result<()> {
