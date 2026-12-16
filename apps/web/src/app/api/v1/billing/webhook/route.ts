@@ -17,40 +17,48 @@ type BillingEventInput = {
   p_plan_expires_at: string | null;
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function getProperty(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined;
+}
+
+function getNestedProperty(value: unknown, path: readonly string[]): unknown {
+  let current: unknown = value;
+  for (const key of path) {
+    current = getProperty(current, key);
+    if (current === undefined) return undefined;
+  }
+  return current;
+}
+
+function getNumberProperty(value: unknown, key: string): number | null {
+  const property = getProperty(value, key);
+  return typeof property === "number" ? property : null;
+}
+
 // API 2025-04-30.basil moved current_period_end from Subscription to its items.
 function getSubscriptionPeriodEnd(sub: Stripe.Subscription): number | null {
-  const top = (sub as unknown as { current_period_end?: number }).current_period_end;
-  if (typeof top === "number") return top;
-  const item = sub.items?.data?.[0] as
-    | { current_period_end?: number }
-    | undefined;
-  return item?.current_period_end ?? null;
+  const top = getNumberProperty(sub, "current_period_end");
+  if (top !== null) return top;
+  return getNumberProperty(sub.items?.data?.[0], "current_period_end");
 }
 
 // API 2025-04-30.basil moved subscription off Invoice onto parent.subscription_details.
 function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
-  const direct = (invoice as unknown as {
-    subscription?: string | { id: string };
-  }).subscription;
-  if (typeof direct === "string") return direct;
-  if (direct && typeof direct === "object" && "id" in direct) return direct.id;
-  const fromParent = (invoice as unknown as {
-    parent?: {
-      subscription_details?: { subscription?: string | { id: string } };
-    };
-  }).parent?.subscription_details?.subscription;
-  if (typeof fromParent === "string") return fromParent;
-  if (fromParent && typeof fromParent === "object" && "id" in fromParent) {
-    return fromParent.id;
-  }
-  return null;
+  const direct = getProperty(invoice, "subscription");
+  if (direct !== undefined) return getExpandableId(direct);
+  return getExpandableId(
+    getNestedProperty(invoice, ["parent", "subscription_details", "subscription"]),
+  );
 }
 
-function getExpandableId(
-  value: string | { id: string } | null | undefined,
-): string | null {
+function getExpandableId(value: unknown): string | null {
   if (typeof value === "string") return value;
-  return value?.id ?? null;
+  const id = getProperty(value, "id");
+  return typeof id === "string" ? id : null;
 }
 
 function billingEventInput(event: Stripe.Event): BillingEventInput | null {
