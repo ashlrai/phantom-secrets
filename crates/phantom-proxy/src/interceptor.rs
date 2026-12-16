@@ -576,9 +576,6 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> 
 pub struct Interceptor {
     /// phantom_token_string -> real_secret_value (for outgoing requests)
     token_map: HashMap<String, SecretValue>,
-    /// Legacy phantom-token ownership metadata retained for compatibility.
-    /// No client token resolves on a proxy route.
-    token_secret_keys: HashMap<String, String>,
     /// env var / secret name -> real_secret_value (for configured header injection)
     named_secrets: HashMap<String, SecretValue>,
 }
@@ -595,41 +592,24 @@ impl Interceptor {
         mappings: HashMap<String, String>,
         named_mappings: HashMap<String, String>,
     ) -> Self {
-        let token_secret_keys = mappings
-            .iter()
-            .filter_map(|(token, value)| {
-                let mut matches = named_mappings
-                    .iter()
-                    .filter(|(_, named_value)| *named_value == value)
-                    .map(|(name, _)| name.clone());
-                let name = matches.next()?;
-                matches.next().is_none().then_some((token.clone(), name))
-            })
-            .collect();
-        Self::new_scoped_inner(mappings, token_secret_keys, named_mappings)
+        Self::new_inner(mappings, named_mappings)
     }
 
-    /// Create an interceptor with explicit token ownership. This avoids
-    /// inferring ownership from equal secret values and is the production
-    /// constructor used by CLI sessions.
+    /// Create an interceptor from explicitly named token mappings. This is
+    /// the production constructor used by CLI sessions.
     pub fn new_scoped(
         mappings: HashMap<String, (String, String)>,
         named_mappings: HashMap<String, String>,
     ) -> Self {
-        let token_secret_keys = mappings
-            .iter()
-            .map(|(token, (name, _))| (token.clone(), name.clone()))
-            .collect();
         let values = mappings
             .into_iter()
             .map(|(token, (_, value))| (token, value))
             .collect();
-        Self::new_scoped_inner(values, token_secret_keys, named_mappings)
+        Self::new_inner(values, named_mappings)
     }
 
-    fn new_scoped_inner(
+    fn new_inner(
         mappings: HashMap<String, String>,
-        token_secret_keys: HashMap<String, String>,
         named_mappings: HashMap<String, String>,
     ) -> Self {
         let token_map = mappings
@@ -642,7 +622,6 @@ impl Interceptor {
             .collect();
         Self {
             token_map,
-            token_secret_keys,
             named_secrets,
         }
     }
@@ -722,11 +701,6 @@ impl Interceptor {
 
     /// Compatibility API: client token inspection never authorizes resolution.
     pub fn contains_phantom_token(&self, _value: &str) -> bool {
-        false
-    }
-
-    pub fn contains_phantom_token_for_secret(&self, _value: &str, _secret_key: &str) -> bool {
-        let _ = &self.token_secret_keys;
         false
     }
 
@@ -848,7 +822,6 @@ mod tests {
         assert!(!text_changed);
         assert_eq!(bytes, token.as_bytes());
         assert!(!bytes_changed);
-        assert!(!interceptor.contains_phantom_token_for_secret(token, "OPENAI_API_KEY"));
         assert_eq!(
             interceptor.format_header_value("Bearer {secret}", token),
             None
