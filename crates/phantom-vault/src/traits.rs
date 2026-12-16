@@ -1,6 +1,7 @@
 use crate::metadata::SecretMetadata;
 use phantom_core::error::Result;
 use phantom_core::validator::ValidationMetadata;
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
@@ -198,6 +199,22 @@ pub trait VaultBackend: Send + Sync {
     fn get_validation_metadata(&self, name: &str) -> Result<ValidationMetadata> {
         let _ = name;
         Ok(ValidationMetadata::default())
+    }
+
+    /// Every stored validation record, keyed by secret name; a name with no
+    /// record is absent. Callers that need the state of many secrets use this
+    /// instead of one `get_validation_metadata*` call per name: file and
+    /// keychain backends override it to read and authenticate their store
+    /// once, and a single call also cannot mix two states if another process
+    /// writes midway. The default falls back to one exact read per name.
+    fn list_validation_metadata(&self) -> Result<BTreeMap<String, ValidationMetadata>> {
+        let mut out = BTreeMap::new();
+        for name in self.list()? {
+            if let Some(meta) = self.get_validation_metadata_exact(&name)? {
+                out.insert(name, meta);
+            }
+        }
+        Ok(out)
     }
 
     /// Persist validation result metadata for a secret.

@@ -790,17 +790,21 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
                     let mut unchecked_count = 0usize;
                     let mut unreadable_count = 0usize;
                     let mut first_read_error = None;
+                    // A read error is not "never checked": the state is
+                    // unknown, the same rule as phantom_validate_secret.
+                    let mut stored = match vault.list_validation_metadata() {
+                        Ok(stored) => stored,
+                        Err(error) => {
+                            unreadable_count = names.len();
+                            first_read_error = Some(error.to_string());
+                            Default::default()
+                        }
+                    };
                     for name in &names {
-                        // A read error is not "never checked": the state is
-                        // unknown, the same rule as phantom_validate_secret.
-                        let meta = match vault.get_validation_metadata(name) {
-                            Ok(meta) => meta,
-                            Err(error) => {
-                                unreadable_count += 1;
-                                first_read_error.get_or_insert_with(|| error.to_string());
-                                continue;
-                            }
-                        };
+                        if first_read_error.is_some() {
+                            break;
+                        }
+                        let meta = stored.remove(name).unwrap_or_default();
                         if meta.never_checked() {
                             // Not yet validated — not an issue, just informational.
                             unchecked_count += 1;

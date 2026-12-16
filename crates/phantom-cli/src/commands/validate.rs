@@ -379,7 +379,10 @@ fn run_watch_loop(
             );
         }
 
-        // Determine which secrets are due for a re-check.
+        // Determine which secrets are due for a re-check. One read of the
+        // stored records; an unreadable store counts every secret as never
+        // checked, as a per-name read error did.
+        let stored_checks = vault.list_validation_metadata().unwrap_or_default();
         let mut due_names = Vec::new();
 
         for name in &names {
@@ -392,10 +395,10 @@ fn run_watch_loop(
                 .unwrap_or_default();
 
             // Load the last check timestamp from vault metadata.
-            let last_check_ts = vault
-                .get_validation_metadata(name)
-                .unwrap_or_default()
-                .last_check_ts;
+            let last_check_ts = stored_checks
+                .get(name)
+                .map(|meta| meta.last_check_ts)
+                .unwrap_or_default();
 
             if val_cfg.is_due(last_check_ts) {
                 due_names.push(name.clone());
@@ -503,10 +506,11 @@ fn snapshot_validation_metadata(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> Result<BTreeMap<String, Option<ValidationMetadata>>> {
-    names
+    let mut stored = vault.list_validation_metadata()?;
+    Ok(names
         .iter()
-        .map(|name| Ok((name.clone(), vault.get_validation_metadata_exact(name)?)))
-        .collect()
+        .map(|name| (name.clone(), stored.remove(name)))
+        .collect())
 }
 
 #[allow(clippy::too_many_arguments)]
