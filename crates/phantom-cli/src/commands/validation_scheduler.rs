@@ -18,14 +18,10 @@ pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: b
     let config_path = project_dir.join(".phantom.toml");
 
     let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
+        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
+    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?;
     let state_path = state_file_path(config.local_project_id());
     let (mut state, before) = SchedulerState::load_exact(&state_path)?;
 
@@ -136,14 +132,10 @@ pub fn run_history(last: Option<usize>, json: bool) -> Result<()> {
     let config_path = project_dir.join(".phantom.toml");
 
     let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
+        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
+    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?;
     let state_path = state_file_path(config.local_project_id());
     let state = SchedulerState::load(&state_path)?;
 

@@ -362,16 +362,16 @@ impl DotenvFile {
     pub fn validate_for_mutation(&self) -> Result<()> {
         if let Some(issue) = self.issues.first() {
             return Err(PhantomError::DotenvParseError(format!(
-                "refusing to mutate malformed dotenv at line {}, column {}: {}",
-                issue.line, issue.column, issue.kind
+                "refusing to mutate malformed dotenv at line {}, column {}: {}. Phantom stops on syntax errors so rewriting cannot corrupt or drop secrets. Fix line {} in your dotenv file, then run `phantom check` to verify.",
+                issue.line, issue.column, issue.kind, issue.line
             )));
         }
         let mut keys = BTreeSet::new();
         for record in &self.records {
             if !keys.insert(record.entry.key.as_str()) {
                 return Err(PhantomError::DotenvParseError(format!(
-                    "refusing to mutate dotenv with duplicate mapping '{}'",
-                    record.entry.key
+                    "refusing to mutate dotenv with duplicate mapping '{}'. Duplicate keys are ambiguous and could protect or inject the wrong credential. Remove the duplicate '{}' line from your dotenv file, then run `phantom check` to verify.",
+                    record.entry.key, record.entry.key
                 )));
             }
         }

@@ -43,8 +43,13 @@ pub fn run(
 ) -> Result<()> {
     if let Some(mut value) = value_arg {
         value.zeroize();
+        let target = if validate_secret_name(name).is_ok() {
+            name
+        } else {
+            "<NAME>"
+        };
         anyhow::bail!(
-            "Positional secret values are disabled because command-line arguments can be exposed by process inspection. Omit the value for a hidden terminal prompt, or use --stdin."
+            "Positional secret values are disabled because command-line arguments can be exposed by process inspection. Run `phantom add {target}` in a terminal for a hidden prompt, or pipe it with `phantom add {target} --stdin`."
         );
     }
     validate_secret_name(name)?;
@@ -55,9 +60,7 @@ pub fn run(
     let config_path = project_dir.join(".phantom.toml");
     let (config, config_before) = load_config_exact(&config_path).map_err(|error| {
         if error.downcast_ref::<NotInitialized>().is_some() {
-            anyhow::anyhow!(
-                "Project is not initialized. Run `phantom init --empty` first; `phantom add` will not create config, gitignore, or vault state outside its secret transaction."
-            )
+            crate::util::missing_config_error(&project_dir)
         } else {
             error
         }
@@ -207,13 +210,13 @@ fn ensure_readable_value_source(from_stdin: bool) -> Result<()> {
     if from_stdin {
         if stdin_is_tty() {
             anyhow::bail!(
-                "--stdin reads from a pipe, but stdin is a terminal, where typed input would echo. Omit {} for the hidden prompt.",
+                "--stdin reads from a pipe, but stdin is a terminal where typed input would echo on screen. Run `phantom add <NAME>` without {} for a hidden prompt, or pipe input into `phantom add <NAME> --stdin`.",
                 "--stdin".cyan().bold()
             );
         }
     } else if !stdin_is_tty() {
         anyhow::bail!(
-            "stdin is not a terminal. Omit the value for a hidden prompt, or use {} to read it from a pipe.",
+            "stdin is not a terminal, so Phantom cannot open a hidden interactive prompt. Pipe the value with `phantom add <NAME> {}`, generate one locally with `phantom add <NAME> --generate`, or run `phantom add <NAME>` in an interactive terminal.",
             "--stdin".cyan().bold()
         );
     }
@@ -230,7 +233,9 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
-        anyhow::bail!("Empty value — aborting.");
+        anyhow::bail!(
+            "Empty value — aborting. Blank secrets are refused because they break downstream auth. Re-run `phantom add {name}` and enter a non-empty value, or run `phantom add {name} --generate` to generate one."
+        );
     }
     Ok(Zeroizing::new(secret))
 }
@@ -283,7 +288,9 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         }
     }
     if bytes.is_empty() {
-        anyhow::bail!("Received empty value on stdin — aborting.");
+        anyhow::bail!(
+            "Received empty value on stdin — aborting. Blank secrets are refused because they break downstream auth. Pipe a non-empty value (`printf '%s' \"$VALUE\" | phantom add <NAME> --stdin`), or run `phantom add <NAME> --generate`."
+        );
     }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;
@@ -371,7 +378,7 @@ pub(super) fn validate_secret_name(name: &str) -> Result<()> {
         || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     {
         anyhow::bail!(
-            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
+            "Invalid secret name: must start with a letter or '_' and contain only ASCII letters, digits, and '_' (matching [A-Za-z_][A-Za-z0-9_]*), because secret names are exported as shell environment variables. Retry with a valid key name, e.g. `phantom add OPENAI_API_KEY`."
         );
     }
     Ok(())
@@ -393,10 +400,10 @@ impl std::error::Error for NotInitialized {}
 /// non-symlink file (see [`crate::util::load_config_if_present`]).
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
     let before = crate::util::read_config_if_present(path)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
         .ok_or(NotInitialized)?;
     let config =
-        PhantomConfig::load_from_bytes(path, &before).context("Failed to load .phantom.toml")?;
+        PhantomConfig::load_from_bytes(path, &before).context(crate::util::CONFIG_LOAD_CONTEXT)?;
     if crate::util::read_config_if_present(path)
         .context("Failed to recheck .phantom.toml")?
         .as_deref()

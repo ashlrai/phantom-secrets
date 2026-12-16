@@ -143,7 +143,7 @@ async fn run_async() -> Result<()> {
     let config_path = project_dir.join(".phantom.toml");
 
     let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
     else {
         return Err(crate::util::missing_config_error(&project_dir));
     };

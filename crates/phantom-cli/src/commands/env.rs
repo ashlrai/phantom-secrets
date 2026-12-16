@@ -31,7 +31,7 @@ fn run_in(
         .is_some()
     {
         anyhow::bail!(
-            "Refusing to overwrite existing output {}. This command has no overwrite policy; choose a new filename.",
+            "Refusing to overwrite existing output {}. `phantom env` never overwrites existing files to avoid losing local edits. Choose another path (e.g. `phantom env --output .env.example.new`) or remove/rename the existing file first.",
             output_path.display()
         );
     }
@@ -49,22 +49,12 @@ fn run_in(
             let bytes = transaction_lock
                 .target(&path)?
                 .read_regular()?
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "No .env file found in current directory.\n  {}",
-                        crate::util::docs_url("getting-started")
-                    )
-                })?;
+                .ok_or_else(missing_env_file_error)?;
             let content = std::str::from_utf8(bytes.bytes()).context("Failed to read .env")?;
             (path, Some(DotenvFile::parse_str(content)))
         }
     };
-    let dotenv = dotenv.ok_or_else(|| {
-        anyhow::anyhow!(
-            "No .env file found in current directory.\n  {}",
-            crate::util::docs_url("getting-started")
-        )
-    })?;
+    let dotenv = dotenv.ok_or_else(missing_env_file_error)?;
     dotenv
         .validate_for_mutation()
         .context("Managed dotenv is malformed; no example was written")?;
@@ -268,6 +258,13 @@ fn read_dotenv_anchored(
     let content = std::str::from_utf8(bytes.bytes())
         .with_context(|| format!("Failed to read {}", path.display()))?;
     Ok((path, DotenvFile::parse_str(content)))
+}
+
+fn missing_env_file_error() -> anyhow::Error {
+    anyhow::anyhow!(
+        "No .env file found in current directory. `phantom env` generates a template from your project's dotenv file, which does not exist here. Create a .env file or run `phantom init` first, then re-run `phantom env`.\n  {}",
+        crate::util::docs_url("getting-started")
+    )
 }
 
 fn validated_output_path(

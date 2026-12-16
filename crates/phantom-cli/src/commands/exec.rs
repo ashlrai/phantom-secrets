@@ -47,7 +47,9 @@ pub fn run(
     refs_only: bool,
 ) -> Result<()> {
     if cmd.is_empty() {
-        anyhow::bail!("No command specified. Usage: phantom exec -- <command>");
+        anyhow::bail!(
+            "No command specified. `phantom exec` needs a child command to run behind the local proxy. Run `phantom exec -- <command>` (for example, `phantom exec -- npm run dev`)."
+        );
     }
 
     let rt = crate::util::oneshot_runtime()?;
@@ -114,12 +116,9 @@ async fn run_async(
     let config_path = project_dir.join(".phantom.toml");
 
     let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
     else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
+        return Err(crate::util::missing_config_error(&project_dir));
     };
     validate_routes_for_launch(&config)?;
 
@@ -132,7 +131,7 @@ async fn run_async(
     // loaded and their routes are not served.
     if refs_only && launcher_refs.is_empty() {
         anyhow::bail!(
-            "--refs-only needs at least one NAME=secret://NAME reference in the environment; nothing was launched"
+            "--refs-only needs at least one NAME=secret://NAME reference in the environment; nothing was launched because `--refs-only` ignores .env tokens. Pass a reference (e.g. `OPENAI_API_KEY=secret://OPENAI_API_KEY phantom exec --refs-only -- <command>`), or omit `--refs-only` to proxy .env tokens."
         );
     }
 
@@ -674,6 +673,18 @@ fn sanitized_child_command(
     for key in scrub_env_keys {
         command.env_remove(key);
     }
+    // If `--debug` enabled RUST_LIB_BACKTRACE for Phantom's own error stack
+    // traces, restore the user's original value for the child process.
+    if let Some(previous) = crate::lib_backtrace_restore() {
+        match previous {
+            Some(value) => {
+                command.env("RUST_LIB_BACKTRACE", value);
+            }
+            None => {
+                command.env_remove("RUST_LIB_BACKTRACE");
+            }
+        }
+    }
     command
 }
 
@@ -878,13 +889,21 @@ fn spawn_failure(error: &std::io::Error) -> (i32, String) {
     match error.kind() {
         std::io::ErrorKind::NotFound => (
             127,
-            "Command not found. Check that it is installed and on PATH, or pass its full path after `--`.".to_string(),
+            "Command not found. `phantom exec` runs the program directly without a shell, so it must be installed on PATH (shell aliases and `VAR=val cmd` prefixes are not expanded). Check `PATH`, pass its full path (`phantom exec -- /path/to/cmd`), or run through a shell (`phantom exec -- sh -c '<command>'`)."
+                .to_string(),
         ),
         std::io::ErrorKind::PermissionDenied => (
             126,
-            "Command is not executable. Check its permissions.".to_string(),
+            "Command is not executable because the path lacks execute permission or is a directory. Grant execute permission (`chmod +x <path>`) or pass an executable program after `phantom exec --`."
+                .to_string(),
         ),
-        _ => (1, format!("Failed to start command: {}", error.kind())),
+        _ => (
+            1,
+            format!(
+                "Failed to start command ({}). Check that the command path is valid and retry with `phantom exec -- <command>`.",
+                error.kind()
+            ),
+        ),
     }
 }
 
@@ -1302,12 +1321,18 @@ mod tests {
             super::spawn_failure(&std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(code, 127);
         assert!(message.contains("Command not found"), "{message}");
+        assert!(message.contains("without a shell"), "{message}");
         assert!(message.contains("PATH"), "{message}");
+        assert!(
+            message.contains("phantom exec -- /path/to/cmd"),
+            "{message}"
+        );
 
         let (code, message) =
             super::spawn_failure(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert_eq!(code, 126);
         assert!(message.contains("not executable"), "{message}");
+        assert!(message.contains("chmod +x"), "{message}");
     }
 
     #[test]

@@ -230,13 +230,15 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
     let config_path = project_dir.join(".phantom.toml");
 
     let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?
         .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
-        format!("Secret '{key}' not found in vault; no policy was written.")
+        format!(
+            "Secret '{key}' not found in vault; no policy was written. Secret names are case-sensitive and must exist in this project's vault first. Run `phantom list` to see stored names, or `phantom add {key}` first."
+        )
     })?;
     let before = vault
         .get_metadata(key)
@@ -459,7 +461,7 @@ pub fn run_rotate(key: &str) -> Result<()> {
     // Ensure the secret exists (beside a locked file vault, refuse with the
     // unlock step rather than report it as not found).
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
-        format!("Secret '{key}' not found in vault.")
+        crate::util::secret_not_found_message(key)
     })?;
 
     let metadata_before = vault

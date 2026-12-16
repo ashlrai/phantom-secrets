@@ -203,6 +203,7 @@ fn contract_pin_and_every_handshake_field_conform() {
         ["--ashlr-handshake", "--json"],
         ["--json", "--ashlr-handshake"],
         ["--verbose", "--ashlr-handshake"],
+        ["--debug", "--ashlr-handshake"],
     ] {
         assert!(h == handshake(home.path(), cwd.path(), &args));
     }

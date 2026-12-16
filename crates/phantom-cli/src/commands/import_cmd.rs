@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use phantom_core::importers::Importer;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::export_cmd::{self, PassphrasePurpose, MAX_ENCRYPTED_BACKUP_BYTES};
@@ -35,8 +34,9 @@ pub fn run(
     let source = read_import_source(Path::new(file), "encrypted backup")?;
 
     // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
-    let decrypted = phantom_vault::crypto::decrypt(&source.bytes, passphrase.as_str())
-        .context("Failed to decrypt import file — wrong passphrase or corrupt data")?;
+    let decrypted = phantom_vault::crypto::decrypt(&source.bytes, passphrase.as_str()).context(
+        "Failed to decrypt import file — the backup passphrase did not match or the file is corrupt. Re-run `phantom import <FILE>` and enter the passphrase used when creating the backup",
+    )?;
 
     let secrets = ImportedSecrets::parse(&decrypted)
         .context("Failed to parse import data — file may be corrupt")?;
@@ -500,34 +500,7 @@ fn parse_competitor_source(
     source: &str,
     bytes: &[u8],
 ) -> Result<BTreeMap<String, Zeroizing<String>>> {
-    match source {
-        "doppler" => phantom_core::importers::doppler::DopplerImporter::parse(bytes),
-        "infisical" => phantom_core::importers::infisical::InfisicalImporter::parse(bytes),
-        "dotenvx" => phantom_core::importers::dotenvx::DotenvxImporter::parse(bytes),
-        "1password" => phantom_core::importers::onepassword::OnePasswordImporter::parse(bytes),
-        "env" => parse_env_source(bytes),
-        other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
-        ),
-    }
-}
-
-fn parse_env_source(bytes: &[u8]) -> Result<BTreeMap<String, Zeroizing<String>>> {
-    phantom_core::importers::refuse_non_utf8_encoding("env", bytes)?;
-    let content = std::str::from_utf8(bytes).context("File is not valid UTF-8")?;
-    let dotenv = phantom_core::dotenv::DotenvFile::parse_str(content);
-    dotenv
-        .validate_for_mutation()
-        .context("Import source is malformed; no destination mutation was prepared")?;
-    phantom_core::importers::refuse_dotenvx_ciphertext(&dotenv)?;
-    let mut secrets = BTreeMap::new();
-    for entry in dotenv.entries() {
-        if !entry.value.is_empty() {
-            secrets.insert(entry.key.clone(), Zeroizing::new(entry.value.clone()));
-        }
-    }
-    Ok(secrets)
+    phantom_core::importers::parse_from_bytes(source, bytes)
 }
 
 struct ImportProject {
@@ -548,9 +521,9 @@ fn load_import_project_exact() -> Result<ImportProject> {
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
         .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
+        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+        .context(crate::util::CONFIG_LOAD_CONTEXT)?;
     let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv before import")?;
     if let Some(dotenv) = managed.file.as_ref() {

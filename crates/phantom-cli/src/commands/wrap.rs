@@ -28,10 +28,7 @@ fn run_in(
         .read_regular()
         .context("Failed to inspect package.json")?
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No package.json found in current directory.\n\
-                 Run this command from your project root."
-            )
+            crate::util::missing_package_json_error(project_dir, "phantom wrap", true)
         })?;
     let content = std::str::from_utf8(before.bytes()).context("package.json is not valid UTF-8")?;
     let mut pkg: serde_json::Value =

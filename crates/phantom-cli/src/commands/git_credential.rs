@@ -36,10 +36,16 @@ pub fn run(operation: Operation, secret: &str) -> Result<()> {
     )?;
     phantom_core::audit::log_result("vault.git_credential", Some(secret))
         .context("Failed to audit Git credential access")?;
-    let value =
-        crate::util::retrieve_secret(vault.as_ref(), config.local_project_id(), secret, || {
-            "Git credential unavailable in project vault".to_owned()
-        })?;
+    let value = crate::util::retrieve_secret(
+        vault.as_ref(),
+        config.local_project_id(),
+        secret,
+        || {
+            format!(
+                "Git credential '{secret}' unavailable in project vault. Secret names are case-sensitive and must be stored before Git can request them. Run `phantom add {secret}` to store it, or `phantom list` to inspect stored names."
+            )
+        },
+    )?;
     write_credential(std::io::stdout().lock(), &value)
 }
 

@@ -80,6 +80,20 @@ pub fn find_env_file(project_dir: &Path, user_specified: &str) -> Option<PathBuf
     None
 }
 
+/// Shared actionable error when `phantom init` or `phantom init --dry-run`
+/// cannot locate a dotenv file.
+pub fn missing_dotenv_error(requested: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "No .env file found ({requested}).\n\
+         `phantom init` imports existing secrets from a dotenv file (checked .env, .env.local, .env.development, .env.development.local, and immediate subdirectories).\n\n\
+         Specify an existing file or start an empty project:\n  \
+         {}\n  \
+         {}",
+        "phantom init --from <path>".cyan().bold(),
+        "phantom init --empty".cyan().bold()
+    )
+}
+
 /// Prepare the exact ignore-file update for inclusion in init's transaction.
 pub fn prepare_gitignore(project_dir: &Path) -> Result<Option<phantom_vault::InitFile>> {
     let gitignore_path = project_dir.join(".gitignore");
