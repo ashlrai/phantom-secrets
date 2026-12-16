@@ -21,6 +21,7 @@
 //! that names a secret and falls within the requested period). The caller
 //! drives CSV or JSON serialisation.
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
@@ -685,13 +686,6 @@ struct RawEvent {
     op: String,
     name: Option<String>,
     process: String,
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Format a Unix epoch (seconds) as `YYYY-MM-DDTHH:MM:SSZ`.

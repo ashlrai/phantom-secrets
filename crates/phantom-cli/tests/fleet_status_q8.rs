@@ -124,7 +124,7 @@ fn fleet_project() -> TempDir {
     );
     config.save(&config_path).unwrap();
 
-    let now = phantom_vault::metadata::now_secs();
+    let now = phantom_core::clock::now_unix();
     let vault = open_vault(&dir);
     let put = |name: &str, value: &str, meta: phantom_vault::SecretMetadata| {
         vault.store(name, value).unwrap();
@@ -300,7 +300,7 @@ fn fleet_status_json_reports_names_expiry_validation_and_overdue_rotations() {
 fn fleet_status_json_expiring_within_window_and_env_scoped_names() {
     use phantom_vault::VaultBackend;
     let dir = fleet_project();
-    let now = phantom_vault::metadata::now_secs();
+    let now = phantom_core::clock::now_unix();
     let vault = open_vault(&dir);
     vault
         .store("staging/SCOPED_KEY", "fake-fleet-q8-scoped-5")

@@ -417,7 +417,7 @@ fn apply_platform_pull_transaction(
         vault,
         written,
         PLATFORM_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     let mut files = Vec::new();

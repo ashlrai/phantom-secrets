@@ -1,3 +1,4 @@
+use phantom_core::clock::now_unix;
 use std::collections::HashMap;
 use zeroize::Zeroize;
 
@@ -566,13 +567,6 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> 
         }
     }
     result
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// The interceptor injects configured route-owned secrets into fixed auth

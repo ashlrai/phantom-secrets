@@ -47,11 +47,11 @@
 //! the exact vault value isn't present (e.g. rotated keys that share
 //! the same structural location).
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::home::home_dir;
 
@@ -934,13 +934,6 @@ fn build_remediation(secret_name: &str) -> String {
             secret_name
         )
     }
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

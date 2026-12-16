@@ -202,7 +202,7 @@ async fn run_async() -> Result<()> {
         vault.as_ref(),
         &vault_names,
         resolved.file.as_ref(),
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     if token_to_secret.is_empty() {

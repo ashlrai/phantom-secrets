@@ -45,7 +45,7 @@ fn gate_validation(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> ValidationGate {
-    let now = super::rotation_gate::now_secs();
+    let now = phantom_core::clock::now_unix();
     let mut gate = ValidationGate::default();
     for name in names {
         match super::rotation_gate::enforce_lifecycle_on_propagation(
@@ -242,7 +242,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
         }
 
         let validators = default_validators();
-        validated_from = (sending > 0).then(phantom_vault::metadata::now_secs);
+        validated_from = (sending > 0).then(phantom_core::clock::now_unix);
         let report = run_validation_pipeline(secrets, &validators, n_jobs, timeout);
         persist_validation_metadata(vault.as_ref(), &report, &metadata_before)?;
         report

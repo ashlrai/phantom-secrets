@@ -12,6 +12,7 @@
 //! step, reused by [`super::device::DeviceFlowEngine`] so both refresh-grant
 //! engines vault under identical `phm:` names and rotation config.
 
+use crate::clock::now_unix;
 use base64::Engine as _;
 use zeroize::Zeroizing;
 
@@ -233,14 +234,6 @@ pub(crate) fn refresh_token_name(provider: &str) -> String {
         })
         .collect();
     format!("{sanitized}_REFRESH_TOKEN")
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-pub(crate) fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// 32 random bytes, base64url-nopad (43 chars — within RFC 7636's 43–128).

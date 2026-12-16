@@ -1849,7 +1849,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             CLOUD_PUSH_ACTION,
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         // A pulled copy is stored read-write: a secret demoted to read-only
         // must not reach the cloud snapshot either.
@@ -1894,7 +1894,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             CLOUD_PUSH_ACTION,
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         crate::tools::helpers::refuse_read_only_entries(
             vault.as_ref(),
@@ -2188,7 +2188,7 @@ impl PhantomMcpServer {
                 source_vault.as_ref(),
                 [params.name.as_str()],
                 "copy",
-                phantom_vault::rotation_gate::now_secs(),
+                phantom_core::clock::now_unix(),
             )?;
         }
 
@@ -2222,7 +2222,7 @@ impl PhantomMcpServer {
             source_vault.as_ref(),
             [params.name.as_str()],
             "copy",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         // Read before the value, so the rotation anchor the destination
         // inherits is never newer than the copied value.
@@ -3377,7 +3377,7 @@ impl PhantomMcpServer {
             selections
                 .iter()
                 .flat_map(|(selected, _)| selected.iter().map(String::as_str)),
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         );
         let target_reports: Vec<serde_json::Value> = targets
             .iter()
@@ -3765,7 +3765,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             "push the team vault",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         // A secret demoted to read-only is not handed to team members either.
         crate::tools::helpers::refuse_read_only_entries(
@@ -3808,7 +3808,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             "push the team vault",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         crate::tools::helpers::refuse_read_only_entries(
             vault.as_ref(),
@@ -5405,7 +5405,7 @@ impl PhantomMcpServer {
         let timeout = std::time::Duration::from_secs(timeout_secs);
         let validators = phantom_core::validator::default_validators();
 
-        let started_at = phantom_vault::metadata::now_secs();
+        let started_at = phantom_core::clock::now_unix();
         let mut report =
             phantom_core::validator::run_validation_pipeline(secrets, &validators, jobs, timeout);
 
@@ -5761,7 +5761,7 @@ impl PhantomMcpServer {
         let entries = vault
             .list_with_metadata()
             .map_err(|e| vault_read_err("Failed to read vault lifecycle metadata", e))?;
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         // One builder for this tool and `phantom expiry enforce --json`.
         let report =
             phantom_vault::metadata::expiry_enforce_report(&entries, params.fail_closed, now);
@@ -5809,7 +5809,7 @@ impl PhantomMcpServer {
             ));
         }
 
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
 
         let mut schedule = config
             .get_rotation_schedule(&params.name)
@@ -5874,7 +5874,7 @@ impl PhantomMcpServer {
         use phantom_vault::metadata::VaultMode;
 
         let (config, vault) = self.load_config_and_vault()?;
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
 
         let entries = vault
             .list_with_metadata()
@@ -6252,7 +6252,7 @@ fn gate_validation_mcp(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> (Vec<String>, Vec<(String, String)>) {
-    let now = phantom_vault::rotation_gate::now_secs();
+    let now = phantom_core::clock::now_unix();
     let mut allowed = Vec::new();
     let mut refused = Vec::new();
     for name in names {
@@ -6963,7 +6963,7 @@ fn apply_team_vault_pull_transaction(
         vault,
         changed,
         TEAM_PULL_ACTION,
-        phantom_vault::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let written = mutations.len();
     let config_guard = phantom_vault::InitFile::replace_if_unchanged(
@@ -7172,7 +7172,7 @@ fn apply_cloud_pull_transaction(
         vault,
         written,
         CLOUD_PULL_ACTION,
-        phantom_vault::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     update_cloud_reconciliation_mcp(&mut config, remote_version, skipped);
@@ -11630,7 +11630,7 @@ mod tests {
                 ..phantom_core::config::SecretOverride::default()
             },
         );
-        let in_two_days = phantom_vault::rotation_gate::now_secs() + 2 * 86_400;
+        let in_two_days = phantom_core::clock::now_unix() + 2 * 86_400;
         let refusals = phantom_vault::rotation_gate::rotation_refusals(
             &target_config,
             target_vault.as_ref(),
@@ -11660,7 +11660,7 @@ mod tests {
         let source_config = PhantomConfig::load(&source_dir.path().join(".phantom.toml")).unwrap();
         let source_vault =
             phantom_vault::try_create_vault(source_config.local_project_id()).unwrap();
-        let now = phantom_vault::rotation_gate::now_secs();
+        let now = phantom_core::clock::now_unix();
         let protected = phantom_vault::SecretMetadata {
             created_at: Some(now - 40 * 86_400),
             rotated_at: Some(now - 35 * 86_400),
@@ -11855,7 +11855,7 @@ mod tests {
         let _home = TestHome::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let read_only = |rotated_at: u64, expires_at: u64| phantom_vault::SecretMetadata {
             created_at: Some(1_000),
             rotated_at: Some(rotated_at),
@@ -11903,7 +11903,7 @@ mod tests {
         let _home = TestHome::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let with_expiry = |expires_at: u64| phantom_vault::SecretMetadata {
             created_at: Some(1_000),
             expires_at: Some(expires_at),
@@ -16762,7 +16762,7 @@ mod tests {
     fn write_leak_events(home: &std::path::Path, names: &[&str]) {
         let dir = home.join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let mut lines = String::new();
         for (offset, name) in names.iter().enumerate() {
             lines.push_str(&format!(
@@ -17515,7 +17515,7 @@ mod tests {
         let (server, dir) = setup_initialized_project();
         set_rotate_every(&dir, "OPENAI_API_KEY", "90d", false);
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let next = |rotated_at: u64| {
             let mut metadata = vault
                 .get_metadata("OPENAI_API_KEY")
@@ -17716,7 +17716,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let expires_at = phantom_vault::metadata::now_secs() + 30 * 86_400;
+        let expires_at = phantom_core::clock::now_unix() + 30 * 86_400;
         for entry_name in vault.list().unwrap() {
             vault
                 .set_metadata(
@@ -17838,7 +17838,7 @@ mod tests {
     fn test_rotation_due_classifies_expiry_without_rotation_policy() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17869,7 +17869,7 @@ mod tests {
     fn test_rotation_due_warns_on_expiry_without_rotation_policy() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17898,7 +17898,7 @@ mod tests {
     fn test_expiry_check_recently_expired_is_negative_and_flagged() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17927,7 +17927,7 @@ mod tests {
     fn test_expiry_check_zero_days_omits_secret_expiring_later_today() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
