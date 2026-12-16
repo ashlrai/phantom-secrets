@@ -22,7 +22,7 @@ type PushBody = {
 
 function isLegacyKeyShare(value: unknown): value is LegacyKeyShare {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const candidate = value as Partial<LegacyKeyShare>;
+  const candidate: Record<string, unknown> = Object.fromEntries(Object.entries(value));
   return (
     typeof candidate.ephemeral_pk === "string" &&
     typeof candidate.nonce === "string" &&
@@ -94,8 +94,12 @@ export async function GET(
     return Response.json({ error: "vault not found" }, { status: 404 });
   }
 
-  const wrappedKeys = (vault.key_shares ?? {}) as Record<string, StoredWrappedKey>;
-  const wrappedKey = wrappedKeys[authResult.userId];
+  const shares: unknown = vault.key_shares;
+  const share =
+    shares && typeof shares === "object" && !Array.isArray(shares)
+      ? Object.fromEntries(Object.entries(shares))[authResult.userId]
+      : undefined;
+  const wrappedKey = isStoredWrappedKey(share) && share ? share : undefined;
   if (!wrappedKey) {
     // Vault exists but no share for this member — they were added after
     // last push. The next pusher must include them.
