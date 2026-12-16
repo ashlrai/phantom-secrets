@@ -1707,10 +1707,7 @@ impl PhantomMcpServer {
 
                 // Persist rotation metadata (rotated_at + recomputed
                 // expires_at). GitHub App installation tokens expire in 1 h.
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
+                let now = phantom_core::clock::now_unix();
                 let expires_override = if effective_provider.eq_ignore_ascii_case("github") {
                     Some(now + phantom_core::rotation_provider::GITHUB_INSTALLATION_TOKEN_TTL_SECS)
                 } else {
@@ -4275,10 +4272,7 @@ impl PhantomMcpServer {
             })
             .collect();
 
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::clock::now_unix();
 
         // Already highest score first: the cut keeps the strongest findings.
         let base = serde_json::json!({
@@ -4373,10 +4367,7 @@ impl PhantomMcpServer {
             alerts.retain(|a| a.ack_status == HotspotAckStatus::Unacked);
         }
 
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::clock::now_unix();
 
         let alert_records: Vec<serde_json::Value> = alerts.iter().map(|a| a.to_json()).collect();
 
@@ -4434,10 +4425,7 @@ impl PhantomMcpServer {
 
         // One read of the log against one clock reading, so the summary and
         // the records describe the same events.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
         let export = export_analytics(period, min_anomaly_score, now)
             .map_err(|e| internal_err(format!("Failed to compute analytics: {e}")))?;
 
@@ -7978,9 +7966,8 @@ mod tests {
     #[test]
     fn anchored_loader_rejects_project_replacement_during_vault_open() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
+        let _home = TestHome::new();
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -8561,9 +8548,7 @@ mod tests {
     #[test]
     fn mcp_copy_approval_binding_changes_with_target_identity_or_config() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
-        let previous_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
         let first = TempDir::new().unwrap();
         let second = TempDir::new().unwrap();
         let first_env = first.path().join(".env");
@@ -8638,13 +8623,6 @@ mod tests {
             "source-project",
         )
         .unwrap();
-
-        unsafe {
-            match previous_home {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-        }
     }
 
     #[test]
@@ -9739,6 +9717,10 @@ mod tests {
                 _dir: dir,
                 previous,
             }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            self._dir.path()
         }
     }
 
@@ -12802,13 +12784,12 @@ mod tests {
         confirm: bool,
     ) -> (
         Vec<(&'static str, Result<CallToolResult, McpError>)>,
-        [TempDir; 3],
+        (TestHome, TempDir, TempDir),
     ) {
-        let home = canonical_temp_dir();
+        let home = TestHome::new();
         let project = TempDir::new().unwrap();
         let target = TempDir::new().unwrap();
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -12867,7 +12848,7 @@ mod tests {
             ("phantom_secrets_auto_rotate", server.phantom_secrets_auto_rotate(p(serde_json::json!({"confirm": confirm, "name": "OPENAI_API_KEY"})))),
             ("phantom_apply_expiry_policy", server.phantom_apply_expiry_policy(p(c()))),
         ];
-        (calls, [home, project, target])
+        (calls, (home, project, target))
     }
 
     /// Removing the approval gate from any of these tools kept every MCP test
@@ -12924,10 +12905,9 @@ mod tests {
     #[test]
     fn effectful_tools_stop_at_out_of_band_approval_without_a_token() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
+        let _home = TestHome::new();
         let project = TempDir::new().unwrap();
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -12996,16 +12976,10 @@ mod tests {
     #[test]
     fn test_init_requires_real_mcp_approval_and_rejects_replay() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
+        let _home = TestHome::new();
         let project = TempDir::new().unwrap();
 
-        let prev_home = std::env::var("HOME").ok();
-        let prev_passphrase = std::env::var("PHANTOM_VAULT_PASSPHRASE").ok();
-        let prev_skip = std::env::var("PHANTOM_MCP_SKIP_APPROVAL").ok();
-        let prev_effects = std::env::var("PHANTOM_MCP_EFFECTS").ok();
-
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -13081,25 +13055,6 @@ mod tests {
         assert!(
             replay_err.message.contains("consumed") || replay_err.message.contains("not found")
         );
-
-        unsafe {
-            match prev_home {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_passphrase {
-                Some(value) => std::env::set_var("PHANTOM_VAULT_PASSPHRASE", value),
-                None => std::env::remove_var("PHANTOM_VAULT_PASSPHRASE"),
-            }
-            match prev_skip {
-                Some(value) => std::env::set_var("PHANTOM_MCP_SKIP_APPROVAL", value),
-                None => std::env::remove_var("PHANTOM_MCP_SKIP_APPROVAL"),
-            }
-            match prev_effects {
-                Some(value) => std::env::set_var("PHANTOM_MCP_EFFECTS", value),
-                None => std::env::remove_var("PHANTOM_MCP_EFFECTS"),
-            }
-        }
     }
 
     #[test]
@@ -14936,9 +14891,7 @@ mod tests {
     fn test_audit_recent_returns_events_key() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -14978,8 +14931,7 @@ mod tests {
     fn test_audit_recent_refuses_dangling_symlinked_log() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let dir = home.path().join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink(home.path().join("missing.log"), dir.join("audit.log")).unwrap();
@@ -14998,8 +14950,7 @@ mod tests {
     fn test_audit_recent_refuses_log_in_symlinked_phantom_dir() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let elsewhere = home.path().join("elsewhere");
         write_synthetic_audit_log(
             &elsewhere,
@@ -15020,9 +14971,7 @@ mod tests {
     fn test_audit_recent_never_exposes_secret_values() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(home.path(), &[(now, "vault.store", Some("OPENAI_API_KEY"))]);
 
@@ -15053,9 +15002,7 @@ mod tests {
     fn test_audit_recent_op_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15084,9 +15031,7 @@ mod tests {
     fn test_audit_recent_name_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15114,9 +15059,7 @@ mod tests {
     fn test_audit_recent_n_limit() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         let entries: Vec<(u64, &str, Option<&str>)> = (0..20_u64)
             .map(|i| (now - i * 10, "vault.retrieve", Some("OPENAI_API_KEY")))
@@ -15141,9 +15084,7 @@ mod tests {
     fn test_audit_recent_no_log_returns_empty_with_note() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let empty_home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", empty_home.path()) };
+        let _empty_home = TestHome::new();
 
         let result = server
             .phantom_audit_recent(Parameters(AuditRecentParams {
@@ -15163,9 +15104,7 @@ mod tests {
     fn test_audit_recent_event_has_no_value_field() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(home.path(), &[(now, "vault.store", Some("OPENAI_API_KEY"))]);
 
@@ -15190,8 +15129,7 @@ mod tests {
     fn test_audit_recent_counts_unparsable_lines_without_echoing_them() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15279,9 +15217,7 @@ mod tests {
     fn test_audit_anomalies_returns_findings_array() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         let result = server
             .phantom_audit_anomalies(Parameters(AuditAnomaliesParams {
@@ -15308,9 +15244,7 @@ mod tests {
     fn test_audit_anomalies_detects_spike() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let base_day = 1_700_000_000_u64 / 86400 * 86400;
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -15347,9 +15281,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         // Use a separate isolated HOME so this test sees only its own audit events.
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let t0 = 1_700_000_000_u64;
         // Two accesses separated by 10 days: only quiet-period rule fires (score 0.5).
@@ -15393,9 +15325,7 @@ mod tests {
     fn test_audit_anomalies_finding_schema_no_value() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let t0 = 1_700_000_000_u64;
         write_synthetic_audit_log(
@@ -15442,9 +15372,7 @@ mod tests {
     fn test_audit_anomalies_min_score_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         // Use uniform pattern (10 daily accesses + 8-day gap) that only triggers dormant (0.5)
         let t0 = 1_700_000_000_u64;
@@ -15494,8 +15422,7 @@ mod tests {
     fn test_hotspot_alerts_returns_required_schema() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         let result = server
             .phantom_audit_hotspot_alerts(Parameters(AuditHotspotAlertsParams {
@@ -15530,15 +15457,11 @@ mod tests {
     fn test_hotspot_alerts_detects_velocity_spike() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         // Build a spike: 2 accesses/day baseline × 7 days, then 30 in the last 24h.
         // 30 > 5 × 2 = 10 → velocity spike fires.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
@@ -15608,13 +15531,9 @@ mod tests {
     fn test_hotspot_alerts_ack_clears_alert() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
@@ -15651,13 +15570,9 @@ mod tests {
     fn test_hotspot_alerts_secret_name_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
 
         // Two spiking keys.
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -15698,13 +15613,9 @@ mod tests {
     fn test_hotspot_alerts_never_exposes_value_field() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
             entries.push((now - day * 86400, "vault.retrieve", Some("OPENAI_API_KEY")));
@@ -15750,8 +15661,7 @@ mod tests {
     fn test_audit_analytics_returns_required_keys() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15792,8 +15702,7 @@ mod tests {
     fn test_audit_analytics_window_days_is_the_exact_lookback() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -15895,8 +15804,7 @@ mod tests {
     fn test_audit_analytics_returns_only_the_newest_max_records() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -15973,8 +15881,7 @@ mod tests {
     fn test_audit_analytics_response_fits_the_byte_ceiling() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -16019,8 +15926,7 @@ mod tests {
     fn test_audit_score_thresholds_are_clamped_and_nan_is_refused() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -16103,8 +16009,7 @@ mod tests {
     fn test_audit_analytics_spike_exceeds_threshold() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let base_day = 1_700_000_000_u64 / 86400 * 86400;
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -16151,8 +16056,7 @@ mod tests {
     fn test_audit_analytics_csv_format() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -16193,8 +16097,7 @@ mod tests {
     fn test_audit_formats_are_case_insensitive_and_reject_unknown() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -16253,8 +16156,7 @@ mod tests {
     fn test_audit_export_report_rejects_bad_dates() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_synthetic_audit_log(
             home.path(),
             &[(1_700_000_000, "vault.retrieve", Some("DATE_KEY"))],
@@ -16318,8 +16220,7 @@ mod tests {
     fn test_audit_export_empty_match_is_valid_output_for_the_format() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_synthetic_audit_log(
             home.path(),
             &[(1_700_000_000, "vault.retrieve", Some("EMPTY_MATCH_ENTRY"))],
@@ -16365,8 +16266,7 @@ mod tests {
     fn test_audit_export_returns_only_the_newest_max_records() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let base = 1_700_000_000_u64;
         let entries: Vec<(u64, &str, Option<&str>)> = (0..30_u64)
             .map(|i| (base + i, "vault.retrieve", Some("CAPPED_EXPORT_ENTRY")))
@@ -16419,8 +16319,7 @@ mod tests {
     fn test_audit_export_response_fits_the_byte_ceiling() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let long_name = format!("LONG_EXPORT_ENTRY_{}", "X".repeat(240));
         let entries: Vec<(u64, &str, Option<&str>)> = (0..6000_u64)
             .map(|i| {
@@ -16520,8 +16419,7 @@ mod tests {
     fn test_audit_report_lists_are_capped_with_exact_totals() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_report_fixture(home.path());
 
         let result = server
@@ -16591,8 +16489,7 @@ mod tests {
     fn test_audit_report_response_fits_the_byte_ceiling() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let names: Vec<String> = (0..4000)
             .map(|i| format!("LONG_REPORT_ENTRY_{i:04}_{}", "X".repeat(240)))
             .collect();
@@ -16632,8 +16529,7 @@ mod tests {
     fn test_audit_report_save_keeps_the_file_complete() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         unsafe { std::env::set_var("PHANTOM_MCP_SKIP_APPROVAL", "1") };
         write_report_fixture(home.path());
 
@@ -16663,8 +16559,7 @@ mod tests {
     fn test_incident_tools_reject_out_of_range_min_confidence() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         for bad in [5.0, 1.01, -0.1, f64::NAN] {
             let err = server
@@ -16727,8 +16622,7 @@ mod tests {
     fn test_incident_tools_report_leak_events_no_backfill_persisted() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_leak_events(home.path(), &["OPENAI_API_KEY", "OPENAI_API_KEY"]);
 
         let result = server
@@ -16791,8 +16685,7 @@ mod tests {
     fn test_incident_tools_without_audit_log_say_leaks_are_unobservable() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         for json in [
             parse_result_json(
@@ -16828,8 +16721,7 @@ mod tests {
     fn test_incident_tools_cap_lists_and_keep_exact_counts() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let names: Vec<String> = (0..5).map(|i| format!("LEAKED_NAME_{i}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         write_leak_events(home.path(), &names);
@@ -16971,8 +16863,7 @@ mod tests {
     fn test_audit_analytics_no_log_returns_empty() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
         // No audit log written.
 
         let result = server

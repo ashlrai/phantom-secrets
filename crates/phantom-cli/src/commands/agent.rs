@@ -37,10 +37,7 @@ pub fn status(json: bool) -> Result<()> {
     let pending = entries.iter().filter(|e| !e.approved && !e.expired).count();
     let approved_unused = entries.iter().filter(|e| e.approved && !e.expired).count();
     let expired = entries.iter().filter(|e| e.expired).count();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::clock::now_unix();
 
     if json {
         println!("{}", serde_json::to_string_pretty(&status_json()?)?);
@@ -97,10 +94,7 @@ pub fn status_json() -> Result<serde_json::Value> {
     let pending = entries.iter().filter(|e| !e.approved && !e.expired).count();
     let approved_unused = entries.iter().filter(|e| e.approved && !e.expired).count();
     let expired = entries.iter().filter(|e| e.expired).count();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::clock::now_unix();
     let approvals: Vec<_> = entries
         .iter()
         .map(|e| {

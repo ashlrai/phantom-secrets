@@ -21,6 +21,51 @@ pub(crate) mod test_support {
             .canonicalize()
             .expect("temporary directory should canonicalize")
     }
+
+    /// Run `test` with `HOME` pointed at a fresh temporary directory,
+    /// serialized under [`ENV_LOCK`]. The prior `HOME` (present or absent) is
+    /// restored before the guard is released, and the directory lives for the
+    /// call so `test` can build state paths inside it.
+    pub(crate) fn with_temp_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&tempfile::TempDir) -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = tempfile::TempDir::new().unwrap();
+        let previous = std::env::var_os("HOME");
+        std::env::set_var("HOME", home.path());
+        let result = test(&home);
+        match previous {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        result
+    }
+
+    /// Run `test` with `HOME` pointed at a fresh temporary directory and
+    /// `PHANTOM_AUDIT=1`, serialized under [`ENV_LOCK`] and restoring both
+    /// variables afterwards. `test` receives the temporary home's path.
+    pub(crate) fn with_audit_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&std::path::Path) -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = tempfile::TempDir::new().unwrap();
+        let previous_home = std::env::var_os("HOME");
+        let previous_audit = std::env::var_os("PHANTOM_AUDIT");
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("PHANTOM_AUDIT", "1");
+        let result = test(home.path());
+        match previous_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        match previous_audit {
+            Some(value) => std::env::set_var("PHANTOM_AUDIT", value),
+            None => std::env::remove_var("PHANTOM_AUDIT"),
+        }
+        result
+    }
 }
 
 use clap::{Parser, Subcommand};

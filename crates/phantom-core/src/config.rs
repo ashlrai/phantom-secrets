@@ -342,10 +342,7 @@ impl ValidationScheduleConfig {
         if last_check_ts == 0 {
             return true; // never checked
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = crate::clock::now_unix();
         now.saturating_sub(last_check_ts) >= interval
     }
 }

@@ -184,6 +184,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use crate::test_support::with_temp_home;
     use phantom_core::mcp_approval;
     use rand::RngCore;
     use tempfile::TempDir;
@@ -261,21 +262,6 @@ mod tests {
         }
     }
 
-    fn with_temp_home<F: FnOnce() -> T, T>(f: F) -> T {
-        let dir = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let prev = std::env::var("HOME").ok();
-        std::env::set_var("HOME", dir.path());
-        let result = f();
-        match prev {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        result
-    }
-
     struct PanicOnRead;
 
     impl Read for PanicOnRead {
@@ -325,7 +311,7 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         let project_path = project.path().to_path_buf();
-        let (acquired_rx, contender) = with_temp_home(|| {
+        let (acquired_rx, contender) = with_temp_home(|_| {
             let nonce = random_hex::<32>();
 
             // A transaction contender must wait while this test owns the

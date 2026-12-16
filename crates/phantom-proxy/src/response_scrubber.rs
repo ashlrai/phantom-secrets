@@ -674,7 +674,7 @@ fn redact_pending_prefix(
         event.match_count += 1;
     } else {
         events.push(LeakEvent {
-            ts: stream_now_unix(),
+            ts: phantom_core::clock::now_unix(),
             location: LeakLocation::Body,
             severity,
             secret_name,
@@ -694,7 +694,7 @@ fn record_partial_event(events: &mut Vec<LeakEvent>, name: &str) {
         event.match_count += 1;
     } else {
         events.push(LeakEvent {
-            ts: stream_now_unix(),
+            ts: phantom_core::clock::now_unix(),
             location: LeakLocation::Body,
             severity: LeakSeverity::High,
             secret_name: Some(name.to_string()),
@@ -702,13 +702,6 @@ fn record_partial_event(events: &mut Vec<LeakEvent>, name: &str) {
             match_count: 1,
         });
     }
-}
-
-fn stream_now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
 }
 
 // ────────────────────────────────────────────────────────────────────────────

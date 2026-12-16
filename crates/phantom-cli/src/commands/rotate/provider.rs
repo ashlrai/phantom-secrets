@@ -638,10 +638,7 @@ pub fn run_batch(
         return Ok(());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = now_unix();
 
     // Build the scan input: (name, expires_at, provider_config)
     let mut scan_input: Vec<(
