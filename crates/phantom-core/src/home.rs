@@ -96,6 +96,47 @@ mod tests {
         );
     }
 
+    /// An empty or relative override never wins: Phantom would otherwise put
+    /// the vault and audit log under whatever directory it was started in.
+    /// With nothing absolute left, resolution fails instead of guessing.
+    #[test]
+    fn unusable_overrides_fall_through_and_nothing_usable_is_none() {
+        let user_profile = tempdir().unwrap();
+        let platform = tempdir().unwrap();
+
+        assert_eq!(
+            select_home_dir(
+                Some(OsString::new()),
+                Some(user_profile.path().as_os_str().to_owned()),
+                Some(platform.path().to_path_buf()),
+            )
+            .unwrap(),
+            user_profile.path()
+        );
+        for (home, profile) in [
+            (Some(OsString::new()), Some(OsString::new())),
+            (Some(OsString::from(".")), Some(OsString::from("profile"))),
+            (None, None),
+        ] {
+            assert_eq!(
+                select_home_dir(home.clone(), profile.clone(), Some(platform.path().into()))
+                    .unwrap(),
+                platform.path(),
+                "{home:?} {profile:?}"
+            );
+            assert_eq!(
+                select_home_dir(home.clone(), profile.clone(), None),
+                None,
+                "{home:?} {profile:?}"
+            );
+        }
+        // A relative platform answer is refused too.
+        assert_eq!(
+            select_home_dir(None, None, Some(PathBuf::from("relative"))),
+            None
+        );
+    }
+
     #[test]
     fn tilde_path_uses_forward_slashes_under_home() {
         let home = tempdir().unwrap();
@@ -116,6 +157,14 @@ mod tests {
         let outside = tempdir().unwrap();
         assert_eq!(
             tilde_path(&outside.path().join("x.json"), home.path()),
+            None
+        );
+        // Prefix matching is by whole components: a sibling whose name
+        // merely starts with the home directory's name is not under it.
+        let mut sibling = home.path().as_os_str().to_owned();
+        sibling.push("-other");
+        assert_eq!(
+            tilde_path(&PathBuf::from(sibling).join("x.json"), home.path()),
             None
         );
     }

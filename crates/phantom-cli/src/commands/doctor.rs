@@ -1682,11 +1682,20 @@ mod tests {
     /// un-ignores it) passed.
     #[test]
     fn gitignore_check_follows_git_rules_not_one_literal_line() {
-        let cases: [(&str, &str, &str); 4] = [
+        let cases: [(&str, &str, &str); 6] = [
             ("/.env\n", "pass", ".env is in .gitignore"),
             (".env*\n", "pass", ".env is in .gitignore"),
             (".env\n!.env\n", "warn", ".env is un-ignored"),
             ("node_modules\n", "warn", ".env is NOT in .gitignore"),
+            // As a Windows editor saves it (UTF-8 BOM, CRLF): Git ignores
+            // `.env`, so doctor passed nothing here before and offered to
+            // append a duplicate rule.
+            (
+                "\u{feff}.env\r\nnode_modules\r\n",
+                "pass",
+                ".env is in .gitignore",
+            ),
+            ("\u{feff}.env\r\n!.env\r\n", "warn", ".env is un-ignored"),
         ];
         for (body, status, message) in cases {
             let project = tempfile::tempdir().unwrap();
