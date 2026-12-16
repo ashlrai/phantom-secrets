@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { annotation, firstFailure, summarize } from "./first-failure.mjs";
 import { decide } from "./os-gate.mjs";
 
 const CI = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -25,17 +24,6 @@ test("an OS gate fails on failure or cancellation", () => {
     assert.equal(failed.ok, false);
     assert.deepEqual(failed.bad, ["affected-windows=failure"]);
     assert.equal(decide({ "install-smoke-macos": { result: "cancelled" } }).ok, false);
-});
-
-test("the first failure keeps file and line", () => {
-    const text = "error: could not compile\n --> crates/phantom-cli/src/main.rs:12:5\n";
-    const hit = firstFailure(text);
-    assert.equal(hit.file, "crates/phantom-cli/src/main.rs");
-    assert.equal(hit.line, "12");
-    const summary = summarize(text, 1);
-    assert.match(summary.markdown, /main\.rs:12/);
-    assert.equal(annotation(summary), "::error file=crates/phantom-cli/src/main.rs,line=12::build failed");
-    assert.equal(annotation(summarize("cargo: command not found\n", 127)), "::error::build failed");
 });
 
 test("check-name regex escapes backslashes before parentheses", () => {

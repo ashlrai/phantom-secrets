@@ -575,16 +575,13 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// The interceptor injects configured route-owned secrets into fixed auth
-/// headers and scrubs real secrets from API responses to prevent leakage.
-/// Client-controlled phantom-token substitution is disabled in this release.
+/// The interceptor formats configured route-owned secrets for fixed auth
+/// headers and builds the scrubber that keeps real secrets out of API
+/// responses. It never substitutes client-controlled phantom tokens.
 #[derive(Clone)]
 pub struct Interceptor {
-    /// phantom_token_string -> real_secret_value (for outgoing requests)
+    /// phantom_token_string -> real_secret_value (for response scrubbing)
     token_map: HashMap<String, SecretValue>,
-    /// Legacy phantom-token ownership metadata retained for compatibility.
-    /// No client token resolves on a proxy route.
-    token_secret_keys: HashMap<String, String>,
     /// env var / secret name -> real_secret_value (for configured header injection)
     named_secrets: HashMap<String, SecretValue>,
 }
@@ -601,43 +598,6 @@ impl Interceptor {
         mappings: HashMap<String, String>,
         named_mappings: HashMap<String, String>,
     ) -> Self {
-        let token_secret_keys = mappings
-            .iter()
-            .filter_map(|(token, value)| {
-                let mut matches = named_mappings
-                    .iter()
-                    .filter(|(_, named_value)| *named_value == value)
-                    .map(|(name, _)| name.clone());
-                let name = matches.next()?;
-                matches.next().is_none().then_some((token.clone(), name))
-            })
-            .collect();
-        Self::new_scoped_inner(mappings, token_secret_keys, named_mappings)
-    }
-
-    /// Create an interceptor with explicit token ownership. This avoids
-    /// inferring ownership from equal secret values and is the production
-    /// constructor used by CLI sessions.
-    pub fn new_scoped(
-        mappings: HashMap<String, (String, String)>,
-        named_mappings: HashMap<String, String>,
-    ) -> Self {
-        let token_secret_keys = mappings
-            .iter()
-            .map(|(token, (name, _))| (token.clone(), name.clone()))
-            .collect();
-        let values = mappings
-            .into_iter()
-            .map(|(token, (_, value))| (token, value))
-            .collect();
-        Self::new_scoped_inner(values, token_secret_keys, named_mappings)
-    }
-
-    fn new_scoped_inner(
-        mappings: HashMap<String, String>,
-        token_secret_keys: HashMap<String, String>,
-        named_mappings: HashMap<String, String>,
-    ) -> Self {
         let token_map = mappings
             .into_iter()
             .map(|(token, secret)| (token, SecretValue::new(secret)))
@@ -648,34 +608,22 @@ impl Interceptor {
             .collect();
         Self {
             token_map,
-            token_secret_keys,
             named_secrets,
         }
     }
 
-    /// Compatibility API: client-controlled strings are never substituted.
-    pub fn replace_in_str(&self, input: &str) -> (String, bool) {
-        (input.to_string(), false)
-    }
-
-    /// Compatibility API: client-controlled bytes are never substituted.
-    pub fn replace_in_bytes(&self, input: &[u8]) -> (Vec<u8>, bool) {
-        (input.to_vec(), false)
-    }
-
-    /// Compatibility API: route ownership does not authorize substitution.
-    pub fn replace_in_str_for_secret(&self, input: &str, _secret_key: &str) -> (String, bool) {
-        (input.to_string(), false)
-    }
-
-    /// Byte-buffer equivalent of [`Self::replace_in_str_for_secret`].
-    pub fn replace_in_bytes_for_secret(&self, input: &[u8], _secret_key: &str) -> (Vec<u8>, bool) {
-        (input.to_vec(), false)
-    }
-
-    /// Compatibility API: phantom tokens cannot select an auth secret.
-    pub fn format_header_value(&self, _format: &str, _phantom_token: &str) -> Option<String> {
-        None
+    /// Create an interceptor from `token -> (secret name, value)` mappings,
+    /// the shape CLI sessions build. The name is not used: no client token
+    /// resolves on a proxy route, and the value only feeds response scrubbing.
+    pub fn new_scoped(
+        mappings: HashMap<String, (String, String)>,
+        named_mappings: HashMap<String, String>,
+    ) -> Self {
+        let values = mappings
+            .into_iter()
+            .map(|(token, (_, value))| (token, value))
+            .collect();
+        Self::new_with_named(values, named_mappings)
     }
 
     /// Format a header value using a configured secret name.
@@ -721,69 +669,8 @@ impl Interceptor {
         Some(value)
     }
 
-    /// Compatibility API: phantom tokens never resolve to real values.
-    pub fn resolve(&self, _phantom_token: &str) -> Option<&str> {
-        None
-    }
-
-    /// Compatibility API: client token inspection never authorizes resolution.
-    pub fn contains_phantom_token(&self, _value: &str) -> bool {
-        false
-    }
-
-    pub fn contains_phantom_token_for_secret(&self, _value: &str, _secret_key: &str) -> bool {
-        let _ = &self.token_secret_keys;
-        false
-    }
-
-    /// Number of token mappings.
-    pub fn len(&self) -> usize {
-        self.token_map.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.token_map.is_empty()
-    }
-
-    /// Maximum length of any real secret in the zeroizing token map.
-    /// Used to size the overlap window for streaming response scrubbing.
-    pub fn max_secret_len(&self) -> usize {
-        self.token_map
-            .values()
-            .map(|secret| secret.as_str().len())
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Scrub real secrets from a response string, replacing them with phantom tokens.
-    /// Prevents API responses from leaking real credentials back to AI agents.
-    pub fn scrub_response_str(&self, input: &str) -> (String, bool) {
-        let pairs: Vec<(&str, &str)> = self
-            .token_map
-            .iter()
-            .map(|(token, secret)| (secret.as_str(), token.as_str()))
-            .collect();
-        find_replace_str(input, &pairs)
-    }
-
-    /// Scrub real secrets from response bytes.
-    pub fn scrub_response_bytes(&self, input: &[u8]) -> (Vec<u8>, bool) {
-        let pairs: Vec<(&str, &str)> = self
-            .token_map
-            .iter()
-            .map(|(token, secret)| (secret.as_str(), token.as_str()))
-            .collect();
-        find_replace_bytes_via_str(input, &pairs)
-    }
-
-    /// Build a [`crate::response_scrubber::ResponseScrubber`] from this interceptor's
-    /// token→secret mapping.  The scrubber adds audit logging and stderr warnings on
-    /// top of the basic byte-replacement already performed by [`scrub_response_bytes`].
-    pub fn to_response_scrubber(&self) -> crate::response_scrubber::ResponseScrubber {
-        self.to_response_scrubber_with_injected(None)
-    }
-
-    /// Like [`Self::to_response_scrubber`], plus one request-specific value
+    /// Build the response scrubber for this interceptor's token→secret mapping,
+    /// plus one request-specific value
     /// the proxy derived from a vault value and sent upstream, as
     /// `(secret_key_name, derived_value)`. Used for the encoded
     /// `base64(username:secret)` of a Basic route: an upstream that echoes
@@ -801,125 +688,14 @@ impl Interceptor {
     }
 }
 
-/// Find-and-replace multiple string patterns. Returns the result and whether any replacement was made.
-fn find_replace_str(input: &str, pairs: &[(&str, &str)]) -> (String, bool) {
-    let mut result = input.to_string();
-    let mut replaced = false;
-    for &(needle, replacement) in pairs {
-        if result.contains(needle) {
-            let next = result.replace(needle, replacement);
-            result.zeroize();
-            result = next;
-            replaced = true;
-        }
-    }
-    (result, replaced)
-}
-
-/// Find-and-replace in bytes, using the string path for valid UTF-8 and a byte-level
-/// scan for non-UTF-8 input.
-fn find_replace_bytes_via_str(input: &[u8], pairs: &[(&str, &str)]) -> (Vec<u8>, bool) {
-    if let Ok(s) = std::str::from_utf8(input) {
-        let (replaced, did) = find_replace_str(s, pairs);
-        return (replaced.into_bytes(), did);
-    }
-    // Non-UTF-8 fallback: byte-level scan
-    let byte_pairs: Vec<(&[u8], &[u8])> = pairs
-        .iter()
-        .map(|(n, r)| (n.as_bytes(), r.as_bytes()))
-        .collect();
-    let mut result = input.to_vec();
-    let mut replaced = false;
-    for &(needle, replacement) in &byte_pairs {
-        let mut i = 0;
-        let mut new_result = Vec::with_capacity(result.len());
-        while i < result.len() {
-            if i + needle.len() <= result.len() && &result[i..i + needle.len()] == needle {
-                new_result.extend_from_slice(replacement);
-                i += needle.len();
-                replaced = true;
-            } else {
-                new_result.push(result[i]);
-                i += 1;
-            }
-        }
-        result.zeroize();
-        result = new_result;
-    }
-    (result, replaced)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_interceptor() -> Interceptor {
-        let mut mappings = HashMap::new();
-        mappings.insert(
-            "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222".to_string(),
-            "sk-real-openai-key-12345".to_string(),
-        );
-        mappings.insert(
-            "phm_1111222233334444555566667777888899990000aaaabbbbccccddddeeee0000".to_string(),
-            "sk-ant-real-anthropic-key".to_string(),
-        );
-        Interceptor::new(mappings)
-    }
-
     #[test]
-    fn test_client_header_value_is_inert() {
-        let interceptor = test_interceptor();
-        let (result, replaced) = interceptor.replace_in_str(
-            "Bearer phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222",
-        );
-        assert!(!replaced);
-        assert!(result.contains("phm_"));
-        assert!(!result.contains("sk-real-openai-key-12345"));
-    }
-
-    #[test]
-    fn test_client_body_is_inert() {
-        let interceptor = test_interceptor();
-        let body = r#"{"api_key": "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"}"#;
-        let (result, replaced) = interceptor.replace_in_bytes(body.as_bytes());
-        assert!(!replaced);
-        let result_str = String::from_utf8(result).unwrap();
-        assert!(!result_str.contains("sk-real-openai-key-12345"));
-        assert!(result_str.contains("phm_"));
-    }
-
-    #[test]
-    fn test_no_replacement_needed() {
-        let interceptor = test_interceptor();
-        let (result, replaced) = interceptor.replace_in_str("Bearer sk-real-key");
-        assert!(!replaced);
-        assert_eq!(result, "Bearer sk-real-key");
-    }
-
-    #[test]
-    fn test_compatibility_token_checks_are_inert() {
-        let interceptor = test_interceptor();
-        assert!(!interceptor.contains_phantom_token(
-            "Bearer phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"
-        ));
-        assert!(!interceptor.contains_phantom_token("Bearer sk-real-key"));
-    }
-
-    #[test]
-    fn test_resolve() {
-        let interceptor = test_interceptor();
-        assert_eq!(
-            interceptor
-                .resolve("phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"),
-            None
-        );
-        assert_eq!(interceptor.resolve("phm_nonexistent"), None);
-    }
-
-    #[test]
-    fn all_client_token_compatibility_apis_fail_closed() {
+    fn header_value_is_formatted_from_the_named_route_secret_only() {
         let token = "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222";
-        let secret = "sk-real-openai-key-12345";
+        let secret = "route-owned-value";
         let mut scoped = HashMap::new();
         scoped.insert(
             token.to_string(),
@@ -929,21 +705,14 @@ mod tests {
         named.insert("OPENAI_API_KEY".to_string(), secret.to_string());
         let interceptor = Interceptor::new_scoped(scoped, named);
 
-        let (text, text_changed) = interceptor.replace_in_str_for_secret(token, "OPENAI_API_KEY");
-        let (bytes, bytes_changed) =
-            interceptor.replace_in_bytes_for_secret(token.as_bytes(), "OPENAI_API_KEY");
-        assert_eq!(text, token);
-        assert!(!text_changed);
-        assert_eq!(bytes, token.as_bytes());
-        assert!(!bytes_changed);
-        assert!(!interceptor.contains_phantom_token_for_secret(token, "OPENAI_API_KEY"));
-        assert_eq!(
-            interceptor.format_header_value("Bearer {secret}", token),
-            None
-        );
         assert_eq!(
             interceptor.format_header_for_secret_key("Bearer {secret}", "OPENAI_API_KEY"),
             Some(format!("Bearer {secret}"))
+        );
+        // A phantom token is not a secret name and selects nothing.
+        assert_eq!(
+            interceptor.format_header_for_secret_key("Bearer {secret}", token),
+            None
         );
     }
 
@@ -985,133 +754,5 @@ mod tests {
         assert!(interceptor
             .format_basic_auth_for_secret_key("acct", "MISSING")
             .is_none());
-    }
-
-    #[test]
-    fn test_scrub_response_str() {
-        let interceptor = test_interceptor();
-        // Simulate an API response that echoes back the real secret
-        let response = r#"{"error":"Invalid key: sk-real-openai-key-12345","status":401}"#;
-        let (scrubbed, did_scrub) = interceptor.scrub_response_str(response);
-        assert!(did_scrub);
-        assert!(scrubbed
-            .contains("phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222"));
-        assert!(!scrubbed.contains("sk-real-openai-key-12345"));
-    }
-
-    #[test]
-    fn test_scrub_response_bytes() {
-        let interceptor = test_interceptor();
-        let response = b"key echoed: sk-real-openai-key-12345 in response";
-        let (scrubbed, did_scrub) = interceptor.scrub_response_bytes(response);
-        assert!(did_scrub);
-        let scrubbed_str = String::from_utf8(scrubbed).unwrap();
-        assert!(!scrubbed_str.contains("sk-real-openai-key-12345"));
-        assert!(scrubbed_str.contains("phm_"));
-    }
-
-    #[test]
-    fn test_scrub_no_secrets_in_response() {
-        let interceptor = test_interceptor();
-        let response = r#"{"data":"safe content","status":200}"#;
-        let (scrubbed, did_scrub) = interceptor.scrub_response_str(response);
-        assert!(!did_scrub);
-        assert_eq!(scrubbed, response);
-    }
-
-    #[test]
-    fn test_multiple_client_tokens_remain_inert() {
-        let interceptor = test_interceptor();
-        let body = "key1=phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222&key2=phm_1111222233334444555566667777888899990000aaaabbbbccccddddeeee0000";
-        let (result, replaced) = interceptor.replace_in_str(body);
-        assert!(!replaced);
-        assert!(!result.contains("sk-real-openai-key-12345"));
-        assert!(!result.contains("sk-ant-real-anthropic-key"));
-        assert_eq!(result.matches("phm_").count(), 2);
-    }
-
-    #[test]
-    fn test_max_secret_len() {
-        let interceptor = test_interceptor();
-        // "sk-ant-real-anthropic-key" is 25 chars, "sk-real-openai-key-12345" is 24 chars
-        assert_eq!(interceptor.max_secret_len(), 25);
-    }
-
-    #[test]
-    fn test_max_secret_len_empty() {
-        let interceptor = Interceptor::new(HashMap::new());
-        assert_eq!(interceptor.max_secret_len(), 0);
-    }
-
-    #[test]
-    fn test_max_secret_len_varied() {
-        let mut mappings = HashMap::new();
-        mappings.insert("phm_short".to_string(), "abc".to_string());
-        mappings.insert(
-            "phm_long".to_string(),
-            "a-much-longer-secret-value-here".to_string(),
-        );
-        let interceptor = Interceptor::new(mappings);
-        assert_eq!(interceptor.max_secret_len(), 31); // "a-much-longer-secret-value-here"
-    }
-
-    /// Simulate streaming scrub with overlap window to verify cross-chunk secret detection.
-    #[test]
-    fn test_streaming_scrub_overlap_window() {
-        let interceptor = test_interceptor();
-        let secret = "sk-real-openai-key-12345";
-        let phantom = "phm_aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222";
-
-        // Split secret across two chunks at various positions
-        for split_pos in 1..secret.len() {
-            let chunk1 = format!("prefix-{}", &secret[..split_pos]);
-            let chunk2 = format!("{}-suffix", &secret[split_pos..]);
-
-            let overlap_len = interceptor.max_secret_len().saturating_sub(1);
-            let mut carry: Vec<u8> = Vec::new();
-            let mut emitted = Vec::new();
-
-            // Process chunk 1
-            let mut combined = Vec::new();
-            combined.extend_from_slice(&carry);
-            combined.extend_from_slice(chunk1.as_bytes());
-            let (scrubbed, _) = interceptor.scrub_response_bytes(&combined);
-            if scrubbed.len() > overlap_len {
-                let emit_end = scrubbed.len() - overlap_len;
-                emitted.extend_from_slice(&scrubbed[..emit_end]);
-                carry = scrubbed[emit_end..].to_vec();
-            } else {
-                carry = scrubbed;
-            }
-
-            // Process chunk 2
-            let mut combined = Vec::new();
-            combined.extend_from_slice(&carry);
-            combined.extend_from_slice(chunk2.as_bytes());
-            let (scrubbed, _) = interceptor.scrub_response_bytes(&combined);
-            if scrubbed.len() > overlap_len {
-                let emit_end = scrubbed.len() - overlap_len;
-                emitted.extend_from_slice(&scrubbed[..emit_end]);
-                carry = scrubbed[emit_end..].to_vec();
-            } else {
-                carry = scrubbed;
-            }
-
-            // Flush carry
-            if !carry.is_empty() {
-                let (scrubbed, _) = interceptor.scrub_response_bytes(&carry);
-                emitted.extend_from_slice(&scrubbed);
-            }
-
-            let result = String::from_utf8(emitted).unwrap();
-            assert!(
-                !result.contains(secret),
-                "Secret leaked at split_pos={split_pos}: {result}"
-            );
-            assert!(
-                result.contains(phantom),
-                "Phantom token missing at split_pos={split_pos}: {result}"
-            );
-        }
     }
 }
