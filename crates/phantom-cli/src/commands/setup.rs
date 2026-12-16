@@ -12,7 +12,7 @@ pub(crate) use claude::{prepare_claude_settings, print_claude_changes, ClaudeSet
 use colored::Colorize;
 use global::{setup_codex, setup_cursor, setup_gemini, setup_windsurf};
 pub(crate) use runtime::mcp_command_spec;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Audit mode to configure via `phantom setup --audit-mode`.
 #[derive(Copy, Clone, Debug, ValueEnum, PartialEq, Eq)]
@@ -51,6 +51,26 @@ impl Client {
             Client::Windsurf => "Windsurf",
             Client::Codex => "Codex",
             Client::Gemini => "Gemini CLI",
+        }
+    }
+
+    pub(crate) fn global_config_relative_path(self) -> Option<&'static Path> {
+        match self {
+            Client::Cursor => Some(Path::new(".cursor/mcp.json")),
+            Client::Windsurf => Some(Path::new(".codeium/windsurf/mcp_config.json")),
+            Client::Gemini => Some(Path::new(".gemini/settings.json")),
+            Client::Codex => Some(Path::new(".codex/config.toml")),
+            Client::ClaudeCode => None,
+        }
+    }
+
+    pub(crate) fn global_config_display(self) -> Option<&'static str> {
+        match self {
+            Client::Cursor => Some("~/.cursor/mcp.json"),
+            Client::Windsurf => Some("~/.codeium/windsurf/mcp_config.json"),
+            Client::Gemini => Some("~/.gemini/settings.json"),
+            Client::Codex => Some("~/.codex/config.toml"),
+            Client::ClaudeCode => None,
         }
     }
 }
@@ -159,10 +179,10 @@ fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
             });
             let target = match client {
                 Client::ClaudeCode => ".mcp.json (project; approve this server in Claude Code)",
-                Client::Cursor => "~/.cursor/mcp.json",
-                Client::Windsurf => "~/.codeium/windsurf/mcp_config.json",
                 Client::Gemini => "~/.gemini/settings.json (merge into mcpServers)",
-                _ => unreachable!(),
+                _ => client
+                    .global_config_display()
+                    .expect("global MCP config path"),
             };
             println!("# {} — {}", client.label(), target);
             println!("{}", serde_json::to_string_pretty(&body)?);
@@ -178,8 +198,6 @@ fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
     }
     Ok(())
 }
-
-// ─────────────────────────── Helpers ───────────────────────────
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Audit mode setup
@@ -220,14 +238,6 @@ fn audit_mode_profile_command(syntax: ShellSyntax) -> String {
     format_export(syntax, "PHANTOM_AUDIT_ENCRYPTION", "local")
         .trim_start()
         .to_string()
-}
-
-fn home_dir() -> Result<PathBuf> {
-    phantom_core::home::home_dir_with_platform_fallback().map_err(Into::into)
-}
-
-fn display(path: &Path) -> String {
-    phantom_core::home::display_home_relative(path)
 }
 
 #[cfg(test)]
