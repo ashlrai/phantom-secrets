@@ -227,8 +227,9 @@ grant: enrollment and remote revocation hard-deny before credentials or network
 (see `crates/phantom-cli/src/commands/grant/`). A
 provider-grant record must never be accepted as a Locus credential, broker
 lease, or execution permit. Current behavior is specified in
-[`docs/grants-spec.md`](docs/grants-spec.md); the root
-[`ISSUANCE_CONTRACT.md`](ISSUANCE_CONTRACT.md) is the original design contract.
+[`docs/grants-spec.md`](docs/grants-spec.md);
+[`docs/design/issuance-contract.md`](docs/design/issuance-contract.md) is the
+original design contract.
 
 ### Root files
 
@@ -241,7 +242,6 @@ changes touch none of them.
 | `SECURITY.md`, `THREAT_MODEL.md`, `GOVERNANCE.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, `LICENSE` | Project policy. A documentation pull request does not change what a policy means. |
 | `CHANGELOG.md`, `ROADMAP.md`, `CITATION.cff` | Release history (add a `changelog.d/` fragment instead of editing it), the roadmap and its evidence gates, and citation metadata. |
 | `INTEGRATION.md` | How this repository connects to the Phantom workbench through the CLI, the MCP server, and versioned JSON contracts. |
-| `ISSUANCE_CONTRACT.md` | Historical provider-issuance design contract. It does not describe shipped behavior; other design proposals live under `docs/design/`. |
 | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `Makefile` | The workspace, the pinned toolchain, the `cargo deny` policy, and the `make test-affected` shortcut. |
 | `.cursorrules`, `.devin/wiki.json` | The Cursor agent entry point and the DeepWiki outline; the same test checks both, along with `.github/copilot-instructions.md`. |
 | `.pre-commit-hooks.yaml` | The `phantom-check` hook that other repositories install with pre-commit. It is not a hook for developing this repository. |
