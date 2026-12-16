@@ -10531,7 +10531,8 @@ mod tests {
 
         // The MCP report and `phantom why --json` stay the same shape.
         let config = PhantomConfig::load(&dir.path().join(".phantom.toml")).unwrap();
-        let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+        let dotenv =
+            DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
         for key in ["OPENAI_API_KEY", "GROQ_API_KEY", "NODE_ENV", "NOPE"] {
             assert_eq!(
                 structured_report(&why(key)),
@@ -10573,7 +10574,8 @@ mod tests {
         assert_no_value_leak(&unprotected, &[value]);
 
         // Same report as `phantom why --json` in an uninitialized project.
-        let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+        let dotenv =
+            DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
         for key in ["STRIPE_SECRET_KEY", "NODE_ENV", "NOPE"] {
             assert_eq!(
                 structured_report(&why(key).unwrap()),
@@ -10668,7 +10670,8 @@ mod tests {
             assert!(text.contains("vault/dotenv drift"), "{text}");
             assert!(text.contains("phantom_doctor"), "{text}");
             // The JSON shape is unchanged.
-            let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+            let dotenv =
+                DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
             let config = PhantomConfig::load(&config_path).unwrap();
             assert_eq!(
                 structured_report(&result),
