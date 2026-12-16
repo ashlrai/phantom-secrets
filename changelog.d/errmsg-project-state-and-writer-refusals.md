@@ -1,0 +1,5 @@
+### Changed (project-state, lock and writer-refusal errors name the fix)
+
+- `phantom doctor` and `phantom agent` refusals — an unreadable or non-UTF-8 `.env`, a file that changed mid-repair, an unsafe `.env.example` target, a busy project lock, and unreadable approval state — now say what happened and the exact command or file to fix (`phantom doctor`, `--dry-run`, the approval-state path).
+- MCP tools report user-fixable project state as INVALID_REQUEST instead of INTERNAL_ERROR: an unresolvable project directory, an unreadable `.phantom.toml` (naming `phantom doctor`), a busy project transaction lock (naming the other writer), and unreadable managed dotenv, `package.json`, `.gitignore` or `.env.example` files each name the path to check and say to retry.
+- `phantom vault gc`, `phantom init --all`, `phantom setup --undo`, `phantom mcp serve`, report-file writes and `phantom redact` input-limit refusals now name the flag to fix or the command to rerun; the vault transaction-lock path and target messages say whether to wait for the other writer or check directory permissions.

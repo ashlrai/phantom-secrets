@@ -4,6 +4,14 @@ use phantom_core::agent::{self, AgentReadinessOptions, AgentReadinessReport, Vau
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 
+/// `apply_setup` stops before any change when `.phantom.toml` cannot be
+/// loaded; the fix is the file, not the command flags.
+const AGENT_CONFIG_FIX: &str = "Failed to load .phantom.toml; agent setup made no changes. Fix or restore it — `phantom doctor` shows the failing check — then retry";
+
+/// A contended project transaction lock almost always means another phantom
+/// command is mid-write on this project.
+const AGENT_LOCK_FIX: &str = "Failed to acquire the project transaction lock; another phantom command may be writing to this project. Wait for it to finish, then retry";
+
 /// Readiness report for the current directory, for the combined doctor.
 pub fn readiness_for_cwd() -> Result<AgentReadinessReport> {
     Ok(readiness_report(&std::env::current_dir()?))
@@ -31,9 +39,12 @@ pub fn report(json: bool) -> Result<()> {
 /// Never prints nonces, argument hashes, parameter summaries, or key material.
 pub fn status(json: bool) -> Result<()> {
     use phantom_core::mcp_approval;
-    let entries = mcp_approval::read_approval_status().context("reading MCP approval state")?;
-    let key_present =
-        mcp_approval::approval_key_present().context("checking the MCP approval key")?;
+    let entries = mcp_approval::read_approval_status().context(
+        "Failed to read MCP approval state; fix or remove ~/.phantom/mcp-approvals.jsonl, then retry",
+    )?;
+    let key_present = mcp_approval::approval_key_present().context(
+        "Failed to check the MCP approval key; check ~/.phantom is readable, then retry",
+    )?;
     let pending = entries.iter().filter(|e| !e.approved && !e.expired).count();
     let approved_unused = entries.iter().filter(|e| e.approved && !e.expired).count();
     let expired = entries.iter().filter(|e| e.expired).count();
@@ -88,9 +99,12 @@ pub fn status(json: bool) -> Result<()> {
 /// Read-only and value-free, like `status`.
 pub fn status_json() -> Result<serde_json::Value> {
     use phantom_core::mcp_approval;
-    let entries = mcp_approval::read_approval_status().context("reading MCP approval state")?;
-    let key_present =
-        mcp_approval::approval_key_present().context("checking the MCP approval key")?;
+    let entries = mcp_approval::read_approval_status().context(
+        "Failed to read MCP approval state; fix or remove ~/.phantom/mcp-approvals.jsonl, then retry",
+    )?;
+    let key_present = mcp_approval::approval_key_present().context(
+        "Failed to check the MCP approval key; check ~/.phantom is readable, then retry",
+    )?;
     let pending = entries.iter().filter(|e| !e.approved && !e.expired).count();
     let approved_unused = entries.iter().filter(|e| e.approved && !e.expired).count();
     let expired = entries.iter().filter(|e| e.expired).count();
@@ -139,7 +153,9 @@ pub fn doctor(json: bool, vault: bool, strict: bool) -> Result<()> {
         return doctor_preflight(vault, strict);
     }
     if vault || strict {
-        anyhow::bail!("`--vault` and `--strict` apply to `phantom agent doctor --json`.");
+        anyhow::bail!(
+            "`--vault` and `--strict` apply to `phantom agent doctor --json`; run that form, or drop them. Nothing was done."
+        );
     }
     let project_dir = std::env::current_dir()?;
     let report = readiness_report(&project_dir);
@@ -154,7 +170,7 @@ pub fn doctor(json: bool, vault: bool, strict: bool) -> Result<()> {
 pub fn setup(dry_run: bool, apply: bool) -> Result<()> {
     if !dry_run && !apply {
         anyhow::bail!(
-            "Choose either `phantom agent setup --dry-run` or `phantom agent setup --apply`."
+            "Choose either `phantom agent setup --dry-run` or `phantom agent setup --apply`. Nothing was changed; preview first with --dry-run."
         );
     }
 
@@ -295,8 +311,7 @@ fn apply_setup(project_dir: &std::path::Path, before: &AgentReadinessReport) -> 
     }
 
     let config_path = project_dir.join(".phantom.toml");
-    let config = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml; agent setup made no changes")?;
+    let config = crate::util::load_config_if_present(&config_path).context(AGENT_CONFIG_FIX)?;
     let env_path = match config.as_ref() {
         Some(config) => {
             phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])?.path
@@ -367,15 +382,21 @@ fn agent_dotenv_guard(
         None => project_dir.join(".env"),
     };
     let target = lock.target(&env_path)?;
-    let before = target
-        .read_regular()
-        .with_context(|| format!("Failed to retain managed dotenv {}", env_path.display()))?;
+    let before = target.read_regular().with_context(|| {
+        format!(
+            "Failed to retain managed dotenv {}; check it is a regular file you can read, then rerun `phantom agent setup --apply`",
+            env_path.display()
+        )
+    })?;
     if let Some(bytes) = before.as_ref() {
-        let text = std::str::from_utf8(bytes.bytes())
-            .context("Managed dotenv is not valid UTF-8; agent setup made no changes")?;
+        let text = std::str::from_utf8(bytes.bytes()).context(
+            "Managed dotenv is not valid UTF-8; agent setup made no changes. Re-save it as UTF-8 or move it aside, then rerun `phantom agent setup --apply`",
+        )?;
         DotenvFile::parse_str(text)
             .validate_for_mutation()
-            .context("Managed dotenv is malformed; agent setup made no changes")?;
+            .with_context(|| {
+                super::doctor::malformed_dotenv_message("agent setup made no changes")
+            })?;
     }
     Ok((target, before))
 }
@@ -384,9 +405,9 @@ fn ensure_agent_dotenv_unchanged(
     target: &phantom_core::fs::AnchoredTarget,
     expected: Option<&phantom_core::fs::AnchoredRead>,
 ) -> Result<()> {
-    let current = target
-        .read_regular()
-        .context("Failed to re-read managed dotenv before agent setup mutation")?;
+    let current = target.read_regular().context(
+        "Failed to re-read managed dotenv before agent setup mutation; it may have been moved or replaced while setup ran. Rerun `phantom agent setup --apply`",
+    )?;
     let matches = match (expected, current.as_ref()) {
         (Some(expected), Some(current)) => {
             expected.identity() == current.identity()
@@ -406,15 +427,15 @@ fn ensure_agent_dotenv_unchanged(
 
 fn ensure_gitignore(project_dir: &std::path::Path) -> Result<bool> {
     let path = project_dir.join(".gitignore");
-    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+    let lock =
+        phantom_vault::acquire_project_transaction_lock(project_dir).context(AGENT_LOCK_FIX)?;
     let config_path = project_dir.join(".phantom.toml");
     let config = lock
         .target(&config_path)?
         .read_regular()?
         .map(|bytes| PhantomConfig::load_from_bytes(&config_path, bytes.bytes()))
         .transpose()
-        .context("Failed to load .phantom.toml; agent setup made no changes")?;
+        .context(AGENT_CONFIG_FIX)?;
     let (dotenv_target, dotenv_before) = agent_dotenv_guard(&lock, project_dir, config.as_ref())?;
     let target = lock.target(&path)?;
     let before = target.read_regular().with_context(|| {
@@ -451,28 +472,31 @@ fn ensure_gitignore(project_dir: &std::path::Path) -> Result<bool> {
 }
 
 fn ensure_env_example(project_dir: &std::path::Path) -> Result<bool> {
-    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+    let lock =
+        phantom_vault::acquire_project_transaction_lock(project_dir).context(AGENT_LOCK_FIX)?;
     let config_path = project_dir.join(".phantom.toml");
     let config = lock
         .target(&config_path)?
         .read_regular()?
         .map(|bytes| PhantomConfig::load_from_bytes(&config_path, bytes.bytes()))
         .transpose()
-        .context("Failed to load .phantom.toml; agent setup made no changes")?;
+        .context(AGENT_CONFIG_FIX)?;
     let (dotenv_target, dotenv_before) = agent_dotenv_guard(&lock, project_dir, config.as_ref())?;
     let Some(dotenv_before) = dotenv_before else {
         return Ok(false);
     };
     let dotenv = DotenvFile::parse_str(
-        std::str::from_utf8(dotenv_before.bytes()).context("Failed to read managed dotenv")?,
+        std::str::from_utf8(dotenv_before.bytes()).context(
+            "Managed dotenv is not valid UTF-8; no .env.example was written. Re-save it as UTF-8 or move it aside, then rerun `phantom agent setup --apply`",
+        )?,
     );
     let example_path = project_dir.join(".env.example");
     let example_target = lock.target(&example_path)?;
     let example_before = example_target.read_regular().with_context(|| {
         format!(
-            "Refusing unsafe .env.example target {}",
-            example_path.display()
+            "Refusing unsafe .env.example target {}. {}",
+            example_path.display(),
+            super::doctor::UNSAFE_ENV_EXAMPLE_FIX
         )
     })?;
     if example_before.is_some() {
@@ -481,7 +505,7 @@ fn ensure_env_example(project_dir: &std::path::Path) -> Result<bool> {
 
     let content = dotenv
         .generate_example_content(config.as_ref())
-        .context("Managed dotenv is malformed; no agent example was written")?;
+        .with_context(|| super::doctor::malformed_dotenv_message("no .env.example was written"))?;
     ensure_agent_dotenv_unchanged(&dotenv_target, Some(&dotenv_before))?;
     replace_agent_target(&example_target, None, content.as_bytes(), &example_path)?;
     println!("{} Generated .env.example", "ok".green().bold());
@@ -506,18 +530,18 @@ fn write_agent_file_exact_with(
     content: &[u8],
     before_commit: impl FnOnce(),
 ) -> Result<()> {
-    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+    let lock =
+        phantom_vault::acquire_project_transaction_lock(project_dir).context(AGENT_LOCK_FIX)?;
     let target = lock.target(path)?;
     let reviewed = target.read_regular().with_context(|| {
         format!(
-            "Failed to inspect {} through the retained project root",
+            "Failed to inspect {} through the retained project root; check it is a regular file you can read, then rerun `phantom agent setup --apply`",
             path.display()
         )
     })?;
     if reviewed.as_ref().map(phantom_core::fs::AnchoredRead::bytes) != before {
         anyhow::bail!(
-            "{} changed during agent setup; refusing to overwrite it",
+            "{} changed during agent setup; refusing to overwrite it. Another process or an editor wrote to it: let that finish, then rerun `phantom agent setup --apply`",
             path.display()
         );
     }
@@ -545,7 +569,7 @@ fn replace_agent_target(
         }
         phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => {
             anyhow::bail!(
-                "{} was replaced, but durability could not be verified: {error}",
+                "{} was replaced, but durability could not be verified: {error}. Check the file's contents before relying on it; rerun `phantom agent setup --apply` to retry",
                 path.display()
             )
         }
@@ -696,6 +720,73 @@ mod tests {
                 "unexpected mutation: {path}"
             );
         }
+    }
+
+    /// Flag misuse and a missing --apply/--dry-run both refuse before any
+    /// work; each refusal names the form that would have been accepted.
+    #[test]
+    fn usage_refusals_name_the_accepted_form() {
+        let error = super::doctor(false, true, false).unwrap_err().to_string();
+        assert!(error.contains("phantom agent doctor --json"), "{error}");
+        assert!(error.contains("Nothing was done"), "{error}");
+
+        let error = super::setup(false, false).unwrap_err().to_string();
+        assert!(error.contains("--dry-run"), "{error}");
+        assert!(error.contains("--apply"), "{error}");
+        assert!(error.contains("Nothing was changed"), "{error}");
+    }
+
+    /// `phantom agent status` reads `~/.phantom/mcp-approvals.jsonl`; when it
+    /// cannot, the error names the file to fix or remove.
+    #[test]
+    fn unreadable_approval_state_names_the_file_to_fix() {
+        crate::test_support::with_temp_home(|home| {
+            let approvals = home.path().join(".phantom/mcp-approvals.jsonl");
+            std::fs::create_dir_all(&approvals).unwrap();
+
+            for json in [false, true] {
+                let error = super::status(json).unwrap_err().to_string();
+                assert!(error.contains("MCP approval state"), "{error}");
+                assert!(error.contains("mcp-approvals.jsonl"), "{error}");
+                assert!(error.contains("retry"), "{error}");
+            }
+            std::fs::remove_dir(&approvals).unwrap();
+        });
+    }
+
+    /// A malformed managed dotenv stops `ensure_gitignore` before any write,
+    /// with the same `phantom doctor` fix `apply_setup` names.
+    #[test]
+    fn malformed_dotenv_guard_names_the_check_to_run() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join(".env"), b"A=1\nA=2\n").unwrap();
+
+        let error = super::ensure_gitignore(project.path()).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("malformed"), "{message}");
+        assert!(message.contains("agent setup made no changes"), "{message}");
+        assert!(message.contains("`phantom doctor`"), "{message}");
+        assert!(!project.path().join(".gitignore").exists());
+    }
+
+    /// A file swapped between inspection and commit names who likely wrote
+    /// it and the re-run, instead of a bare "changed during agent setup".
+    #[test]
+    fn agent_writer_refusal_says_why_it_changed_and_what_to_rerun() {
+        let project = tempfile::tempdir().unwrap();
+        let target = project.path().join(".gitignore");
+        std::fs::write(&target, b"concurrent\n").unwrap();
+
+        let error =
+            super::write_agent_file_exact(project.path(), &target, Some(b"before\n"), b"phantom\n")
+                .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("changed during agent setup"), "{message}");
+        assert!(
+            message.contains("rerun `phantom agent setup --apply`"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"concurrent\n");
     }
 
     #[test]
