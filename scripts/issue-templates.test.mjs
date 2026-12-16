@@ -50,3 +50,26 @@ test("documentation form asks for the exact version or commit SHA", () => {
   const doc = readFileSync(join(dir, "documentation.yml"), "utf8");
   assert.match(doc, /exact release version or commit SHA/);
 });
+
+test("every issue form places confirmation checkboxes last", () => {
+  for (const f of forms) {
+    const ids = [...readFileSync(join(dir, f), "utf8").matchAll(/^\s+id:\s+(\S+)\s*$/gm)]
+      .map((match) => match[1]);
+    assert.ok(ids.length > 0, `${f} has no form fields`);
+    assert.equal(ids.at(-1), "terms", `${f} should end with confirmation checkboxes (id: terms)`);
+  }
+});
+
+test("feature request editor integration option lists every setup client", () => {
+  const setup = readFileSync(resolve(dir, "../../crates/phantom-cli/src/commands/setup.rs"), "utf8");
+  const body = setup.split("pub enum Client {")[1]?.split("\n}")[0];
+  assert.ok(body, "setup Client enum missing");
+  const clients = [...body.matchAll(/(?:#\[value\(name = "([a-z-]+)"[^\n]*\)\]\s*)?^    ([A-Z][A-Za-z]+),/gm)]
+    .map((match) => match[1] ?? match[2].toLowerCase());
+  const feature = readFileSync(join(dir, "feature_request.yml"), "utf8");
+  const editorLine = feature.split("\n").find((line) => line.includes("Editor integration ("));
+  assert.ok(editorLine, "feature_request.yml is missing the Editor integration option");
+  for (const client of clients) {
+    assert.match(editorLine, new RegExp(`\\b${client}\\b`, "i"), `feature_request.yml omits setup client ${client}`);
+  }
+});
