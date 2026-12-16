@@ -16,7 +16,9 @@ const userEvent = require("@testing-library/user-event").default;
 after(() => dom.window.close());
 
 const docsDir = path.resolve(__dirname, "../../../docs");
-const reference = fs.readFileSync(path.join(docsDir, "device-code-format-reference.md"), "utf8");
+// The format reference, copy checklist, and display example were folded into
+// the single device code format page.
+const reference = fs.readFileSync(path.join(docsDir, "device-code-format.md"), "utf8");
 const sourcePath = path.join(__dirname, "../src/app/device/device-authorization-client.tsx");
 const source = fs.readFileSync(sourcePath, "utf8");
 
@@ -34,12 +36,11 @@ function compile(filename, dependencies = {}) {
 }
 
 test("the format reference records the exact displayed placeholder and length-error copy", async () => {
-  // The page records each quoted string on its own "> " line, matching the
-  // sibling device-code copy pages.
+  // The page records each quoted string on its own "> " line.
   const quotes = reference.split("\n").filter((line) => line.startsWith("> ")).map((line) => line.slice(2));
   assert.equal(quotes.length, 2, "the reference should record the hint and the length-error copy");
 
-  const recorded = reference.match(/displays `([^`]+)`/);
+  const recorded = reference.match(/placeholder `([^`]+)`/);
   assert.ok(recorded, "the reference should record the placeholder");
   const sourcePlaceholder = source.match(/placeholder="([^"]+)"/);
   assert.ok(sourcePlaceholder, "the form should set a placeholder attribute");
@@ -100,13 +101,12 @@ test("format reference source links resolve to tracked files", () => {
 });
 
 
-test("copy checklist matches the rendered placeholder and length error", async () => {
-  const checklist = fs.readFileSync(path.join(docsDir, "device-code-copy-checklist.md"), "utf8");
-  const placeholder = checklist.match(/\*\*Placeholder\*\*[^\n]*`([^`]+)`/);
-  const error = checklist.match(/^  > (.+)$/m);
-  assert.ok(placeholder, "checklist should include the placeholder");
-  assert.ok(error, "checklist should include the length error");
-  assert.ok(checklist.includes("](../apps/web/src/app/device/device-authorization-client.tsx)"));
+test("recorded placeholder and length error match every invalid length", async () => {
+  const placeholder = reference.match(/placeholder `([^`]+)`/);
+  const error = reference.match(/^> (Enter 8 letters or numbers\. The code .+)$/m);
+  assert.ok(placeholder, "the format page should include the placeholder");
+  assert.ok(error, "the format page should include the length error");
+  assert.ok(reference.includes("](../apps/web/src/app/device/device-authorization-client.tsx)"));
 
   let authCalls = 0;
   const dependencies = {
@@ -139,15 +139,15 @@ test("copy checklist matches the rendered placeholder and length error", async (
   }
 });
 
-test("display example matches the form's placeholder, hint, and length message", async () => {
-  const exampleDoc = fs.readFileSync(path.join(docsDir, "device-code-display-example.md"), "utf8");
-  const example = exampleDoc.match(/`([A-Z0-9]{4}-[A-Z0-9]{4})` is a\s+fictional/)?.[1];
+test("fictional example matches the form's placeholder, hint, and length message", async () => {
+  const exampleDoc = reference;
+  const example = exampleDoc.match(/fictional display `([A-Z0-9]{4}-[A-Z0-9]{4})`/)?.[1];
   assert.ok(example, "include a fictional formatted example");
   assert.equal(example.length, 9);
   assert.equal(example.replace("-", "").length, 8);
   assert.ok(exampleDoc.includes("](internal/notes.md#device-auth-wave)"));
   assert.ok(exampleDoc.includes("](../apps/web/src/app/device/device-authorization-client.tsx)"));
-  assert.ok(fs.readFileSync(path.join(docsDir, "README.md"), "utf8").includes("](device-code-display-example.md)"));
+  assert.ok(fs.readFileSync(path.join(docsDir, "README.md"), "utf8").includes("](device-code-format.md)"));
 
   const dependencies = {
     "next/image": { __esModule: true, default: () => null },
@@ -161,7 +161,7 @@ test("display example matches the form's placeholder, hint, and length message",
     const user = userEvent.setup();
     const screen = render(React.createElement(Component));
     const input = screen.getByRole("textbox", { name: "Device code" });
-    assert.ok(exampleDoc.includes(`placeholder and this hint`) && exampleDoc.includes(`\`${input.placeholder}\``));
+    assert.ok(exampleDoc.includes(`placeholder \`${input.placeholder}\``));
     assert.ok(exampleDoc.includes(`> ${screen.container.querySelector("#device-code-hint").textContent.trim()}`));
     for (const value of ["abcd234", "abcd23456"]) {
       await user.clear(input);

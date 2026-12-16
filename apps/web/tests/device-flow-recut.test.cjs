@@ -135,7 +135,7 @@ test("a server rejection replaces validation feedback in the editable field's de
 
 
 test("form states guide matches visible pending and success states", async () => {
-  const guide = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-code-form-states.md"), "utf8");
+  const guide = fs.readFileSync(path.resolve(__dirname, "../../../docs/device-code-ui.md"), "utf8");
   let releaseSession;
   let releaseApproval;
   const h = renderDevice({
