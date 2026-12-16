@@ -132,7 +132,7 @@ async fn run_async(
     // loaded and their routes are not served.
     if refs_only && launcher_refs.is_empty() {
         anyhow::bail!(
-            "--refs-only needs at least one NAME=secret://NAME reference in the environment; nothing was launched"
+            "--refs-only needs at least one NAME=secret://NAME reference in the environment, and none was set; nothing was launched. Set one, for example `OPENAI_API_KEY=secret://OPENAI_API_KEY phantom exec --refs-only -- <command>`, or drop --refs-only to serve the secrets in .env"
         );
     }
 
@@ -551,7 +551,7 @@ fn launch_vault_names(
 ) -> Result<Vec<String>> {
     let names = vault
         .list()
-        .context("Failed to list protected vault entries before child launch")?;
+        .context("Failed to list protected vault entries before child launch; nothing was launched. Run `phantom doctor` for a value-free diagnosis, then retry")?;
     crate::util::inventory_guard(vault, project_id, names.len())?;
     Ok(names)
 }
@@ -572,29 +572,29 @@ fn launcher_secret_refs(
         }
         let Some(key) = key.to_str() else {
             anyhow::bail!(
-                "An environment variable with a non-UTF-8 name holds a secret:// reference; child launch stopped"
+                "An environment variable with a non-UTF-8 name holds a secret:// reference; child launch stopped. Rename or unset it (`env | grep secret://` lists the offenders), then retry"
             );
         };
         let Some(text) = value.to_str() else {
             anyhow::bail!(
-                "Environment variable {key} holds a non-UTF-8 secret:// reference; child launch stopped"
+                "Environment variable {key} holds a non-UTF-8 secret:// reference; child launch stopped. Reset it to the plain form `{key}=secret://{key}`, then retry"
             );
         };
         let reference = match SecretRef::parse(text) {
             Some(Ok(reference)) => reference,
             Some(Err(error)) => anyhow::bail!(
-                "Environment variable {key} holds a malformed secret:// reference ({error}); child launch stopped"
+                "Environment variable {key} holds a malformed secret:// reference ({error}); child launch stopped. Reset it to the form `{key}=secret://{key}`, then retry"
             ),
             None => continue,
         };
         if reference.name() != key {
             anyhow::bail!(
-                "Environment variable {key} references a different secret name; launcher references must have the form NAME=secret://NAME"
+                "Environment variable {key} references a different secret name; child launch stopped. Launcher references must have the form NAME=secret://NAME, so set `{key}=secret://{key}`, then retry"
             );
         }
         if key.to_ascii_uppercase().starts_with("PHANTOM_") {
             anyhow::bail!(
-                "Environment variable {key} is reserved for Phantom and cannot hold a secret:// reference"
+                "Environment variable {key} is reserved for Phantom and cannot hold a secret:// reference; child launch stopped. Unset it (`unset {key}`) or use another name, then retry"
             );
         }
         names.insert(key.to_string());
@@ -620,7 +620,7 @@ fn retrieve_exec_secrets(
     let names: Vec<_> = namespaced.iter().map(String::as_str).collect();
     let results = vault
         .retrieve_many_for_injection(&names)
-        .context("Failed to read session secrets from the vault; refusing to launch the child")?;
+        .context("Failed to read session secrets from the vault; refusing to launch the child. Run `phantom doctor` for a value-free diagnosis, then retry")?;
     anyhow::ensure!(
         results.len() == keys.len(),
         "Incomplete vault response; refusing to launch the child"
@@ -672,13 +672,13 @@ pub(super) fn resolve_session_secret(
                 .map_err(|error| match error {
                     phantom_core::error::PhantomError::SecretNotFound(_) => missing(),
                     other => anyhow::anyhow!(
-                        "Failed to read legacy session secret '{bare}' from the vault: {other}"
+                        "Failed to read legacy session secret '{bare}' from the vault: {other}. Run `phantom doctor` for a value-free diagnosis, then retry"
                     ),
                 })
         }
         Err(phantom_core::error::PhantomError::SecretNotFound(_)) => Err(missing()),
         Err(error) => Err(anyhow::anyhow!(
-            "Failed to read namespaced session secret '{active_env}/{bare}' from the vault: {error}"
+            "Failed to read namespaced session secret '{active_env}/{bare}' from the vault: {error}. Run `phantom doctor` for a value-free diagnosis, then retry"
         )),
     }
 }
@@ -1123,6 +1123,25 @@ mod tests {
             if !tail.is_empty() && tail != key {
                 assert!(!error.contains(tail), "refusal echoed the reference");
             }
+        }
+    }
+
+    #[test]
+    fn launcher_ref_refusals_say_what_to_set_instead() {
+        for (key, value, needle) in [
+            ("K", "secret://not valid", "`K=secret://K`"),
+            ("K", "secret://OTHER", "`K=secret://K`"),
+            (
+                "PHANTOM_PROXY_TOKEN",
+                "secret://PHANTOM_PROXY_TOKEN",
+                "`unset PHANTOM_PROXY_TOKEN`",
+            ),
+        ] {
+            let error = super::launcher_secret_refs(vars(&[(key, value)]))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(needle), "{error}");
+            assert!(error.contains("child launch stopped"), "{error}");
         }
     }
 

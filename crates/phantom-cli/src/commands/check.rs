@@ -648,7 +648,7 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
         .output()
         .map_err(|_| {
             anyhow::anyhow!(
-                "Failed to inspect staged paths: could not run git (is it on PATH?); clean status is indeterminate"
+                "Failed to inspect staged paths: could not run git (is it on PATH?); clean status is indeterminate. Install git or add it to PATH, then run `phantom check --staged` again."
             )
         })?;
     if !output.status.success() {
@@ -662,7 +662,7 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
         );
     }
     let raw = String::from_utf8(output.stdout).map_err(|_| {
-        anyhow::anyhow!("Staged path list is not valid UTF-8; clean status is indeterminate")
+        anyhow::anyhow!("Staged path list is not valid UTF-8; clean status is indeterminate. Rename the staged file(s) with non-UTF-8 names (`git status` lists them), then run `phantom check --staged` again.")
     })?;
     parse_raw_entries(&raw)
 }
@@ -671,8 +671,9 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
 /// then one path, or two (source, destination) for a rename or copy.
 /// Anything unexpected fails closed.
 fn parse_raw_entries(raw: &str) -> Result<Vec<StagedEntry>> {
-    let malformed =
-        || anyhow::anyhow!("Unexpected staged path listing; clean status is indeterminate");
+    let malformed = || {
+        anyhow::anyhow!("Unexpected staged path listing from git; clean status is indeterminate. Run `git diff --cached --raw` to see what git reports, fix it, then run `phantom check --staged` again.")
+    };
     let mut fields = raw.split('\0');
     let mut entries = Vec::new();
     while let Some(header) = fields.next() {
@@ -741,7 +742,7 @@ fn read_staged_bytes(cwd: &Path, file: &str) -> Result<Vec<u8>> {
         .output()
         .map_err(|_| {
             anyhow::anyhow!(
-                "Failed to read staged file {}: could not run git (is it on PATH?); clean status is indeterminate",
+                "Failed to read staged file {}: could not run git (is it on PATH?); clean status is indeterminate. Install git or add it to PATH, then run `phantom check --staged` again.",
                 phantom_core::report::printable_name(file)
             )
         })?;
@@ -781,10 +782,10 @@ fn staged_added_lines_all(cwd: &Path, entries: &[StagedEntry]) -> Result<Vec<Str
         ])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate")
+            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.")
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate");
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
     if !diff.starts_with("diff --git ") {
@@ -874,10 +875,10 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
         ])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate")
+            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.")
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate");
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
     Ok(added_lines_of(&diff))
@@ -887,6 +888,14 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
 mod tests {
     use super::*;
     use phantom_core::token::PhantomToken;
+
+    #[test]
+    fn staged_listing_failures_name_the_git_command_to_run() {
+        let error = parse_raw_entries("garbage\0").unwrap_err().to_string();
+        assert!(error.contains("clean status is indeterminate"), "{error}");
+        assert!(error.contains("`git diff --cached --raw`"), "{error}");
+        assert!(error.contains("`phantom check --staged`"), "{error}");
+    }
 
     /// The liveness probe `--runtime` relies on, against the real proxy rather
     /// than a stand-in: 200 for the session's header, nothing for another

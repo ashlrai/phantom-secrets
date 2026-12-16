@@ -72,7 +72,7 @@ async fn run_async(
 
     let platform: Platform = from
         .parse()
-        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway"))?;
+        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway; for example `phantom pull --from vercel`"))?;
     let token_env = match platform {
         Platform::Vercel => "VERCEL_TOKEN",
         Platform::Railway => "RAILWAY_TOKEN",
@@ -484,6 +484,15 @@ fn provider_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_provider_names_the_supported_ones_with_an_example() {
+        let error = run("heroku", "proj", None, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Unknown --from 'heroku'"), "{error}");
+        assert!(error.contains("`phantom pull --from vercel`"), "{error}");
+    }
 
     /// Beside an encrypted-file vault this process cannot open, the local
     /// listing came from the OS keychain alone, so names already in the
