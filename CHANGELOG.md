@@ -4,9 +4,22 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.20] - 2026-12-15
+## [0.8.21] - 2026-12-15
 
-Versions 0.8.14 through 0.8.19 were tagged or prepared but never published. Their changes ship in 0.8.20.
+Versions 0.8.14 through 0.8.20 were tagged or prepared but never published. Their changes ship in 0.8.21.
+
+### Fixed (docs name the verified `v0.8.11` release consistently)
+
+- Install directions in `AGENTS.md`, `INTEGRATION.md`, `SECURITY.md`, the
+  Cursor and getting-started guides, both `llms-full.txt` files, the site
+  quickstart panel and `docs/index.html` still named `v0.8.7` next to
+  `v0.8.11` download links. They now name `v0.8.11`, the verified GitHub
+  release. `docs/distribution-status.md` records that release and says no
+  package-channel receipt exists for it.
+- The launch drafts (`docs/blog-launch.md`, `docs/blog-devto.md`) showed
+  `phantom init`, `phantom exec` and `phantom sync` output the CLI does not
+  print. They now show the real `Found N secret(s) to protect:` lines and
+  describe the rest.
 
 ### Breaking changes and migration
 
@@ -5057,9 +5070,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.20...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.21...HEAD
 <!-- fresh:end -->
-[0.8.20]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.20
+[0.8.21]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.21
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
