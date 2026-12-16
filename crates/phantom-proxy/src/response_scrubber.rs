@@ -183,12 +183,6 @@ impl StreamingScrubState {
         self.pending.len() + self.suppression_prefix.len() + self.partial_tail.len()
     }
 
-    /// Whether continuation bytes for an already-redacted unbounded credential
-    /// are currently being suppressed.
-    pub fn is_suppressing(&self) -> bool {
-        self.suppressing.is_some()
-    }
-
     fn from_legacy_carry(carry: Vec<u8>) -> Self {
         let suppressing = FORMAT_SPECS.iter().position(|spec| {
             spec.is_unbounded()

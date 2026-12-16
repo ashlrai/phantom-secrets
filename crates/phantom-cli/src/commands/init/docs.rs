@@ -169,77 +169,6 @@ npm run dev
     )
 }
 
-/// Append a section to a file if it doesn't already contain certain marker strings.
-/// Searches for the file in `cwd` first, then `project_dir`. If the file doesn't exist
-/// in either location, `create_if_missing` controls whether to create it in `project_dir`.
-#[cfg(test)]
-pub fn append_section_to_file(
-    file_name: &str,
-    project_dir: &Path,
-    cwd: &Path,
-    skip_markers: &[&str],
-    section: &str,
-    success_msg: &str,
-    create_if_missing: bool,
-) {
-    let file_path = if cwd.join(file_name).exists() {
-        cwd.join(file_name)
-    } else if project_dir.join(file_name).exists() || create_if_missing {
-        project_dir.join(file_name)
-    } else {
-        return;
-    };
-
-    let content = if file_path.exists() {
-        match std::fs::read_to_string(&file_path) {
-            Ok(c) => c,
-            Err(_) => return,
-        }
-    } else {
-        String::new()
-    };
-
-    let content_lower = content.to_lowercase();
-    if skip_markers
-        .iter()
-        .any(|m| content_lower.contains(&m.to_lowercase()))
-    {
-        return;
-    }
-
-    let mut updated = content;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str(section);
-
-    match std::fs::write(&file_path, &updated) {
-        Ok(_) => println!("{} {}", "ok".green().bold(), success_msg),
-        Err(e) => println!(
-            "{} Could not update {}: {}",
-            "warn".yellow().bold(),
-            file_name,
-            e
-        ),
-    }
-}
-
-/// Add a "Secrets" section to README.md so humans know the project uses Phantom.
-#[cfg(test)]
-pub fn auto_add_readme(project_dir: &Path, cwd: &Path) {
-    let section = readme_section();
-
-    append_section_to_file(
-        "README.md",
-        project_dir,
-        cwd,
-        &["## secrets", "## environment", "phantom"],
-        &section,
-        "Added \"Secrets\" section to README.md",
-        false,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,12 +212,7 @@ mod tests {
 
     #[test]
     fn generated_readme_uses_verified_local_binary_and_distinguishes_vaults() {
-        let project = TempDir::new().unwrap();
-        std::fs::write(project.path().join("README.md"), "# Example\n").unwrap();
-
-        auto_add_readme(project.path(), project.path());
-
-        let readme = std::fs::read_to_string(project.path().join("README.md")).unwrap();
+        let readme = readme_section();
         assert!(readme.contains("releases/tag/v"));
         assert!(readme.contains("phantom --version"));
         assert!(readme.contains("Personal backup only"));

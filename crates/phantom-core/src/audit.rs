@@ -1800,17 +1800,6 @@ pub fn log_batch_rotation_started(batch_id: &str, total_count: usize) {
     log("vault.batch_rotation.started", Some(&name));
 }
 
-/// Emit `vault.batch_rotation.item.succeeded` for a single successfully rotated secret.
-///
-/// Best-effort — never panics or propagates errors.
-pub fn log_batch_item_succeeded(batch_id: &str, secret_name: &str, provider: &str) {
-    if !enabled() {
-        return;
-    }
-    let name = format!("batch_id={batch_id} secret={secret_name} provider={provider}");
-    log("vault.batch_rotation.item.succeeded", Some(&name));
-}
-
 /// Emit `vault.batch_rotation.item.failed` for a secret that failed rotation.
 ///
 /// The `reason` field is a short human-readable error description; it MUST NOT
@@ -1839,34 +1828,6 @@ pub fn log_batch_rotation_completed(batch_id: &str, total: usize, succeeded: usi
     }
     let name = format!("batch_id={batch_id} total={total} succeeded={succeeded} failed={failed}");
     log("vault.batch_rotation.completed", Some(&name));
-}
-
-/// Emit a tamper-proof audit event when a member is revoked from a team vault.
-///
-/// Records:
-/// - `op`: `team.member.revoked`
-/// - `name`: the revoked member's GitHub login
-/// - Extra fields are embedded in the `name` field as structured data so
-///   they pass through the existing single-name audit pipeline. A richer
-///   structured-event system can be layered on top later.
-///
-/// Best-effort — never panics or propagates errors.
-pub fn log_team_member_revoked(
-    team_id: &str,
-    revoked_login: &str,
-    remaining_logins: &[String],
-    new_version: u64,
-) {
-    if !enabled() {
-        return;
-    }
-    // Encode structured context into the `name` field:
-    // "<team_id>/<revoked_login> remaining=N v=<version>"
-    let name = format!(
-        "{team_id}/{revoked_login} remaining={} v={new_version}",
-        remaining_logins.len()
-    );
-    log("team.member.revoked", Some(&name));
 }
 
 /// Emit a tamper-proof audit event when the vault symmetric key is rotated.

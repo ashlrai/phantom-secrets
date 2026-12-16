@@ -695,7 +695,6 @@ mod tests {
 
         // These must not panic regardless of whether audit is enabled.
         crate::audit::log_vault_key_rotated(team_id, project_id, version);
-        crate::audit::log_team_member_revoked(team_id, "@carol", &remaining, version);
         crate::audit::log_team_vault_rotation_members(team_id, &remaining, version);
     }
 

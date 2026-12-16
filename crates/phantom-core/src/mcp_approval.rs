@@ -1151,24 +1151,6 @@ fn approval_home_is_real_dir_if_present() -> std::io::Result<bool> {
     }
 }
 
-/// Prune expired and consumed records from the approvals file.
-pub fn prune_stale_approvals() -> std::io::Result<usize> {
-    let lock = acquire_storage_lock()?;
-    let Some(records) = load_records(&lock.dir)? else {
-        return Ok(0);
-    };
-    let kept: Vec<StoredApprovalRecord> = records
-        .iter()
-        .filter(|r| !r.is_expired())
-        .cloned()
-        .collect();
-    let pruned = records.len() - kept.len();
-    if pruned > 0 {
-        write_records(&lock.dir, &kept)?;
-    }
-    Ok(pruned)
-}
-
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -2172,46 +2154,6 @@ mod tests {
             approve_nonce(&nonce).unwrap();
             let err = approve_nonce(&nonce).unwrap_err();
             assert!(err.to_string().contains("already been approved"), "{err}");
-        });
-    }
-
-    #[test]
-    fn test_prune_stale_approvals() {
-        with_temp_home(|| {
-            // Write one expired + one valid pending record.
-            let path = approvals_path().unwrap();
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-
-            let expired = ApprovalRecord {
-                nonce: test_nonce().to_string(),
-                tool_name: "t".to_string(),
-                arg_hash: "h".to_string(),
-                project_id: "p".to_string(),
-                effect_summary: "Test effect.".to_string(),
-                parameter_summary: "{}".to_string(),
-                created_at: 0,
-                expires_at: Some(1),
-                approved: false,
-                approved_at: None,
-            };
-            let future_ts = now_unix() + 9999;
-            let valid_nonce = test_nonce();
-            let valid = ApprovalRecord {
-                nonce: valid_nonce.to_string(),
-                expires_at: Some(future_ts),
-                created_at: now_unix(),
-                ..expired.clone()
-            };
-
-            append_record(&expired).unwrap();
-            append_record(&valid).unwrap();
-
-            let pruned = prune_stale_approvals().unwrap();
-            assert_eq!(pruned, 1);
-
-            let remaining = load_all_records(&path).unwrap();
-            assert_eq!(remaining.len(), 1);
-            assert_eq!(remaining[0].nonce, valid_nonce);
         });
     }
 }
