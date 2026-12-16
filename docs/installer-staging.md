@@ -59,5 +59,5 @@ the installer creates sibling `.phantom-path.before.*` and
 checks the existing file and candidate, and moves the candidate into place.
 Handled failures remove the temporary files and produce a warning; PATH failure
 does not roll back the installation. An interruption can leave temporary files.
-See the [PATH update flow](installer-path-update-flow.md) for the two files'
+See the [PATH update steps](installer-path-update-steps.md) for the two files'
 roles, comparison checks, and cleanup limits in the repository installer.
