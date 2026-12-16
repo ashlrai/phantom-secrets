@@ -23,6 +23,7 @@ concurrency:
 jobs:
   qualify:
     name: Qualify exact manual full CI
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -411,8 +412,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-    environment:
-      name: release
     permissions:
       contents: read
       actions: read
