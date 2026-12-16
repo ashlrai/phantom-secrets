@@ -734,8 +734,53 @@ pub fn sync_parent_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether `path` resolves (following symlinks) to a regular file a process
+/// could be launched from: any execute bit on Unix, any regular file
+/// elsewhere. Used to pick a `phantom-mcp` binary and to judge a configured
+/// MCP command; a missing or unreadable path is simply not runnable.
+pub fn is_runnable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn is_runnable_file_requires_a_regular_launchable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool");
+        std::fs::write(&file, b"#!/bin/sh\n").unwrap();
+
+        assert!(!is_runnable_file(&dir.path().join("missing")));
+        assert!(!is_runnable_file(dir.path()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!is_runnable_file(&file));
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(is_runnable_file(&file));
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(is_runnable_file(&link));
+        }
+        #[cfg(not(unix))]
+        assert!(is_runnable_file(&file));
+    }
+
     use super::*;
     use tempfile::TempDir;
 

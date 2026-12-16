@@ -783,7 +783,7 @@ impl DotenvFile {
 /// Canonical portable environment-variable name accepted for newly appended
 /// mappings and provider-returned secret names.
 /// Prefix dotenvx 1.x writes in front of every value it encrypts in place.
-const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
+pub(crate) const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
 
 /// Key (or key prefix, for `DOTENV_PUBLIC_KEY_<ENV>`) of the header dotenvx
 /// 1.x writes into every `.env` it encrypts in place.

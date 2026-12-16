@@ -429,20 +429,6 @@ pub(crate) fn unsupported_entry(source: &str, name: &str, kind: &str) -> anyhow:
     )
 }
 
-/// Prefix dotenvx 1.x writes in front of every value it encrypts in place.
-const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
-
-/// Key (or key prefix, for `DOTENV_PUBLIC_KEY_<ENV>`) of the header dotenvx
-/// 1.x writes into every `.env` it encrypts in place.
-const DOTENVX_PUBLIC_KEY_NAME: &str = "DOTENV_PUBLIC_KEY";
-
-fn is_dotenvx_public_key_name(key: &str) -> bool {
-    key == DOTENVX_PUBLIC_KEY_NAME
-        || key
-            .strip_prefix(DOTENVX_PUBLIC_KEY_NAME)
-            .is_some_and(|rest| rest.starts_with('_'))
-}
-
 /// Refuse a dotenv source that dotenvx 1.x encrypted in place.
 ///
 /// Such a file carries a `DOTENV_PUBLIC_KEY` header and `KEY="encrypted:..."`
@@ -451,28 +437,17 @@ fn is_dotenvx_public_key_name(key: &str) -> bool {
 /// with noise that `phantom exec` and the proxy then inject. The check only
 /// fires when the header is present, so an ordinary value that happens to
 /// start with `encrypted:` keeps importing. The error names the entry, never
-/// a value.
+/// a value. Detection is [`crate::dotenv::DotenvFile::dotenvx_encrypted_entry`],
+/// shared with `phantom init` and MCP; only the import wording differs.
 pub fn refuse_dotenvx_ciphertext(dotenv: &crate::dotenv::DotenvFile) -> Result<()> {
-    let entries = dotenv.entries();
-    if !entries
-        .iter()
-        .any(|entry| is_dotenvx_public_key_name(&entry.key))
-    {
-        return Ok(());
-    }
-    if let Some(entry) = entries.iter().find(|entry| {
-        entry
-            .value
-            .trim_start()
-            .starts_with(DOTENVX_ENCRYPTED_PREFIX)
-    }) {
+    if let Some(entry) = dotenv.dotenvx_encrypted_entry() {
         anyhow::bail!(
             "Entry '{}' is still dotenvx-encrypted (the file has a {} header); \
              nothing was imported.\n\
              Run `dotenvx decrypt --stdout > .env.decrypted` first, then import \
              .env.decrypted instead.",
-            entry.key,
-            DOTENVX_PUBLIC_KEY_NAME
+            entry,
+            crate::dotenv::DOTENVX_PUBLIC_KEY_NAME
         );
     }
     Ok(())
