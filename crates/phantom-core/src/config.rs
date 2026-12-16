@@ -17,7 +17,7 @@ use std::path::Path;
 #[serde(deny_unknown_fields)]
 pub struct PhantomConfig {
     pub phantom: PhantomMeta,
-    /// Machine-local namespace for vault, shadow, and scheduler state.
+    /// Machine-local namespace for vault and scheduler state.
     ///
     /// This value is derived from the canonical directory containing
     /// `.phantom.toml` and is never accepted from or serialized into the
@@ -901,7 +901,7 @@ impl PhantomConfig {
 
         // `.phantom.toml` is repository-controlled. Its portable project_id is
         // retained for cloud/team identity, but it must never select
-        // machine-local vault, shadow, or scheduler state. Derive that local
+        // machine-local vault or scheduler state. Derive that local
         // namespace exclusively from the canonical checkout directory.
         // Non-project TOML fixtures retain a compatibility fallback to the
         // serialized project ID.
