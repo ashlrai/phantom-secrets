@@ -248,7 +248,7 @@ changes touch none of them.
 | `glama.json`, `smithery.yaml` | MCP directory listing metadata. |
 | `ashlr.verify.json` | A verification command list for the Ashlr fleet's own tooling. No workflow in this repository reads it; `CI Gate` and [Verification](#verification) are the contract. |
 | `CODEOWNERS` | Inactive. GitHub reads [`.github/CODEOWNERS`](.github/CODEOWNERS) first; see [GOVERNANCE.md](GOVERNANCE.md#roles). |
-| `.bridge-evidence/`, `.security/` | Dated triage notes from fleet agents and point-in-time security audit snapshots. They are records, not instructions or release attestations. |
+| `.security/` | Point-in-time security audit snapshots. They are records, not instructions or release attestations. |
 
 ## Making a change
 

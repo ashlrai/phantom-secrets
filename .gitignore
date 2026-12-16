@@ -26,4 +26,5 @@ seo/reports/
 /pr-clear-*.tsv
 /.test_write.tmp
 /RESULT.md
+/.bridge-evidence/
 /RQ-*.patch

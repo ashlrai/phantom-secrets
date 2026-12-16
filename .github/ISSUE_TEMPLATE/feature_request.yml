@@ -27,18 +27,6 @@ body:
     validations:
       required: false
 
-  - type: checkboxes
-    id: terms
-    attributes:
-      label: Confirmation
-      options:
-        - label: I searched [existing issues](https://github.com/ashlrai/phantom-secrets/issues?q=is%3Aissue) and discussions for this request
-          required: true
-        - label: This request contains no credentials, cookies, device codes, vault contents, or persistent `phm_` mappings
-          required: true
-        - label: This is not a vulnerability report; suspected vulnerabilities use [private reporting](https://github.com/ashlrai/phantom-secrets/security/advisories/new)
-          required: true
-
   - type: dropdown
     id: surface
     attributes:
@@ -52,7 +40,7 @@ body:
         - Vault or OS keychain
         - Workspace setup or execution-kernel foundation
         - Cloud sync (phm.dev)
-        - Editor integration (Claude Code / Cursor / Windsurf / Codex)
+        - Editor integration (Claude Code / Cursor / Windsurf / Codex / Gemini CLI)
         - Deployment-platform sync (Vercel / Railway / GitHub Actions)
         - Installation, packaging, or release trust
         - Documentation
@@ -99,3 +87,15 @@ body:
       description: Note expected macOS, Linux, Windows, shell, architecture, keychain, or packaging differences.
     validations:
       required: false
+
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Confirmation
+      options:
+        - label: I searched [existing issues](https://github.com/ashlrai/phantom-secrets/issues?q=is%3Aissue) and discussions for this request
+          required: true
+        - label: This request contains no credentials, cookies, device codes, vault contents, or persistent `phm_` mappings
+          required: true
+        - label: This is not a vulnerability report; suspected vulnerabilities use [private reporting](https://github.com/ashlrai/phantom-secrets/security/advisories/new) or [security@ashlr.ai](mailto:security@ashlr.ai)
+          required: true

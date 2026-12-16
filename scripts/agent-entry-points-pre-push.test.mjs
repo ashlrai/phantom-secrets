@@ -16,6 +16,7 @@ const ENTRY_POINTS = [
   "AGENTS.md",
   "CLAUDE.md",
   "CONTRIBUTING.md",
+  "GEMINI.md",
   "README.md",
   "llms.txt",
   "docs/llms.txt",
