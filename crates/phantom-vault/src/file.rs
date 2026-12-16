@@ -358,9 +358,9 @@ const RESTORE_STEP: &str = "move it aside (do not delete it), then restore the s
 /// A vault lock that could not be taken. The lock wait blocks on another
 /// Phantom process, so a failure here is a file-system problem, not contention.
 fn lock_error(lock: &str, vault_path: &Path, error: &std::io::Error) -> PhantomError {
-    let vaults = vault_path.parent().unwrap_or(vault_path).display();
+    let vaults = vault_path.parent().unwrap_or(vault_path);
     PhantomError::VaultError(format!(
-        "Cannot acquire {lock}: {error}. The lock lives beside the vault in {vaults}; make sure that directory and its parent are real directories owned by you and writable (`ls -ld {vaults}`), then retry"
+        "Cannot acquire {lock}: {error}. Check that the vault directory {vaults:?} and its parent are real directories you own and can write to. On Unix, run `ls -ld . ..` from the vault directory to inspect both, then retry"
     ))
 }
 
@@ -1205,12 +1205,13 @@ mod tests {
 
         let lock = lock_error(
             "stable vault lock",
-            &root.join("vaults/test-project.vault"),
+            &root.join("vaults with spaces\nand a newline/test-project.vault"),
             &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         )
         .to_string();
-        assert!(lock.contains("ls -ld"), "{lock}");
-        assert!(lock.contains("vaults"), "{lock}");
+        assert!(lock.contains("`ls -ld . ..`"), "{lock}");
+        assert!(lock.contains("vaults with spaces"), "{lock}");
+        assert!(!lock.contains('\n'));
     }
 
     #[test]

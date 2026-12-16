@@ -9,7 +9,7 @@ pub const PHANTOM_PREFIX: &str = "phm_";
 const TOKEN_RANDOM_BYTES: usize = 32;
 
 /// A phantom token that replaces a real secret. Contains only the token string, never the real value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct PhantomToken(String);
 
 impl PhantomToken {
@@ -40,6 +40,12 @@ impl PhantomToken {
     /// Check if a string looks like a phantom token.
     pub fn is_phantom_token(s: &str) -> bool {
         s.starts_with(PHANTOM_PREFIX)
+    }
+}
+
+impl std::fmt::Debug for PhantomToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PhantomToken([REDACTED])")
     }
 }
 
@@ -169,7 +175,15 @@ mod tests {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         let parsed = PhantomToken::parse(token.as_str()).unwrap();
         assert_eq!(parsed, token);
-        assert_eq!(parsed.to_string(), token.as_str());
+        assert!(parsed.to_string() == token.as_str());
+    }
+
+    #[test]
+    fn debug_redacts_the_mapping_including_inside_a_map() {
+        let mut map = TokenMap::new();
+        let token = map.insert("EXAMPLE".into());
+        assert!(!format!("{token:?}").contains(token.as_str()));
+        assert!(!format!("{map:?}").contains(token.as_str()));
     }
 
     #[test]

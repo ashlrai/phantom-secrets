@@ -275,14 +275,17 @@ mod tests {
         assert_eq!(config.phantom.dotenv_path.as_deref(), Some(".env"));
 
         let dotenv = std::fs::read_to_string(project.join(".env")).unwrap();
-        assert!(dotenv.contains("PORT=3000\n"), "{dotenv}");
+        assert!(dotenv.contains("PORT=3000\n"), "existing entry was lost");
         let value = vault.retrieve("FIRST_KEY").unwrap();
         assert!(!dotenv.contains(value.as_str()), "dotenv holds the value");
         let token = dotenv
             .lines()
             .find_map(|line| line.strip_prefix("FIRST_KEY="))
-            .unwrap_or_else(|| panic!("no FIRST_KEY line: {dotenv}"));
-        assert!(token.starts_with("phm_") && token.len() == 68, "{token}");
+            .expect("missing FIRST_KEY line");
+        assert!(
+            token.starts_with("phm_") && token.len() == 68,
+            "invalid mapping"
+        );
 
         // A second secret leaves the config bytes exactly as they were.
         generate_secret(&project, &vault, &config_after, "SECOND_KEY").unwrap();
