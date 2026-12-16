@@ -70,8 +70,7 @@ impl Importer for DotenvxImporter {
     }
 }
 
-/// Prefix dotenvx 1.x writes in front of every value it encrypts in place.
-const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
+use crate::dotenv::DOTENVX_ENCRYPTED_PREFIX;
 
 /// dotenvx 1.x encrypts values inside an ordinary `.env` file
 /// (`KEY="encrypted:..."`, plus a `DOTENV_PUBLIC_KEY` header). Phantom has no

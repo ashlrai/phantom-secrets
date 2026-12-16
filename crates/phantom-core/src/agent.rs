@@ -741,7 +741,7 @@ fn toml_mcp_command(entry: toml::Value) -> Option<(String, Vec<String>)> {
 
 fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
     let command_path = Path::new(command);
-    if !command_path.is_absolute() || !is_runnable_file(command_path) {
+    if !command_path.is_absolute() || !crate::fs::is_runnable_file(command_path) {
         return false;
     }
 
@@ -759,24 +759,6 @@ fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
         .and_then(|name| name.to_str())
         .is_some_and(|name| name == expected_name)
         && args.is_empty()
-}
-
-fn is_runnable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
 }
 
 /// Whether `phantom wrap`, with its default selection, would wrap at least
