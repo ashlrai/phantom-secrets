@@ -270,7 +270,7 @@ pub(super) fn render_stats_analytics(
 
 pub fn run_export(format: &str, period: &str, min_anomaly_score: Option<f64>) -> Result<()> {
     let period = phantom_core::analytics::Period::parse(period)
-        .ok_or_else(|| anyhow::anyhow!("Invalid period '{period}'. Use: 7d, 30d, or all"))?;
+        .ok_or_else(|| anyhow::anyhow!("Invalid period '{period}'. Re-run with one of: --period 7d, --period 30d, --period all"))?;
 
     if !matches!(format, "csv" | "json") {
         return Err(anyhow::anyhow!(

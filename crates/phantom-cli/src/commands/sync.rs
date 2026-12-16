@@ -35,6 +35,18 @@ fn gate_sync_selection(
     )
 }
 
+fn no_matching_targets_message(platform: Option<&str>) -> String {
+    match platform {
+        Some(platform) => format!(
+            "No sync target in .phantom.toml uses platform '{platform}'. \
+             Add a [[sync]] entry for it, or drop --platform to sync every configured target."
+        ),
+        None => "No sync targets matched. Add a [[sync]] entry to .phantom.toml, \
+                 or pass --platform vercel --project <project-id>."
+            .to_string(),
+    }
+}
+
 fn no_sync_targets_message() -> String {
     format!(
         "No sync targets configured.\n\n\
@@ -156,19 +168,19 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets.");
+        anyhow::bail!("{}", crate::util::NO_SECRETS_TO_SYNC);
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!("{}", crate::util::NO_SECRETS_TO_SYNC);
     }
 
     // Determine sync targets
     let targets: Vec<_> = if config.sync.is_empty() {
         // No sync targets configured — try to infer from platform arg
         if let Some(platform_str) = &platform_filter {
-            let platform: Platform = platform_str.parse().map_err(|_| {
-                anyhow::anyhow!("Unknown --platform '{platform_str}'. Supported: vercel, railway")
-            })?;
+            let platform: Platform = platform_str
+                .parse()
+                .map_err(|_| crate::util::unknown_platform("--platform", platform_str))?;
 
             let token_env = match platform {
                 Platform::Vercel => "VERCEL_TOKEN",
@@ -243,7 +255,10 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!(
+            "{}",
+            no_matching_targets_message(platform_filter.as_deref())
+        );
     }
 
     if dry_run {
@@ -799,6 +814,13 @@ fn filter_key_names(secret_names: &[String], patterns: &[String]) -> (Vec<String
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn no_matching_targets_names_platform_and_fix() {
+        let named = super::no_matching_targets_message(Some("railway"));
+        assert!(named.contains("'railway'") && named.contains("drop --platform"));
+        assert!(super::no_matching_targets_message(None).contains("[[sync]]"));
+    }
 
     fn plan_selecting(keys: &[&str]) -> LiveTargetPlan {
         LiveTargetPlan {

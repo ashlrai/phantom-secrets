@@ -230,7 +230,7 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
-        anyhow::bail!("Empty value — aborting.");
+        anyhow::bail!("{}", crate::util::EMPTY_SECRET_VALUE);
     }
     Ok(Zeroizing::new(secret))
 }
@@ -283,7 +283,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         }
     }
     if bytes.is_empty() {
-        anyhow::bail!("Received empty value on stdin — aborting.");
+        anyhow::bail!("{}", crate::util::EMPTY_SECRET_VALUE);
     }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;

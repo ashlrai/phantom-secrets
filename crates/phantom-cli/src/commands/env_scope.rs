@@ -97,7 +97,7 @@ fn prepare_environment_use(
     let config_path = project_dir.join(".phantom.toml");
     let config_before =
         read_project_regular(&project_anchor, Path::new(".phantom.toml"), ".phantom.toml")?
-            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run phantom init first."))?;
+            .ok_or_else(crate::util::no_project_config)?;
     let config = PhantomConfig::load_from_bytes(&config_path, config_before.bytes())
         .context("Failed to load the exact .phantom.toml snapshot")?;
     let env_before = read_project_regular(
@@ -450,7 +450,9 @@ fn prepare_environment_copy_review(
     validate_env_name(from).map_err(|error| anyhow::anyhow!("{error}"))?;
     validate_env_name(to).map_err(|error| anyhow::anyhow!("{error}"))?;
     if from == to {
-        anyhow::bail!("--from and --to must be different environments.");
+        anyhow::bail!(
+            "--from and --to are both '{from}', so there is nothing to copy. Pick two different environments, e.g. `phantom env copy --from {from} --to <other>`."
+        );
     }
 
     let project_dir = project_dir
@@ -461,7 +463,7 @@ fn prepare_environment_copy_review(
     let config_path = project_dir.join(".phantom.toml");
     let config_before =
         read_project_regular(&project_anchor, Path::new(".phantom.toml"), ".phantom.toml")?
-            .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run phantom init first."))?;
+            .ok_or_else(crate::util::no_project_config)?;
     let config = PhantomConfig::load_from_bytes(&config_path, config_before.bytes())
         .context("Failed to load the exact .phantom.toml snapshot")?;
     let selector_path = project_dir.join(".phantom").join("env");
