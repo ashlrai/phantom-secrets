@@ -66,8 +66,13 @@ pub(super) fn run_show_at(
         }
     };
 
-    let present = phantom_core::audit::log_present(path)
-        .map_err(|error| anyhow::anyhow!("Failed to read audit log {}: {error}", path.display()))?;
+    let present = phantom_core::audit::log_present(path).map_err(|error| {
+        audit_log_error(
+            &format!("read audit log {}", path.display()),
+            error,
+            "phantom audit show",
+        )
+    })?;
     if !present {
         hint_to(
             json,
@@ -91,8 +96,13 @@ pub(super) fn run_show_at(
 
     // An unreadable log is not an empty one: fail instead of reporting
     // "No matching audit events" (or empty --json output) with exit 0.
-    let matched = read_matching_lines(path, effective_op, name)
-        .map_err(|error| anyhow::anyhow!("Failed to read audit log {}: {error}", path.display()))?;
+    let matched = read_matching_lines(path, effective_op, name).map_err(|error| {
+        audit_log_error(
+            &format!("read audit log {}", path.display()),
+            error,
+            "phantom audit show",
+        )
+    })?;
     if matched.unparsable > 0 {
         eprintln!(
             "{} Skipped {} line(s) that are not valid audit JSON; run {} to check the chain.",

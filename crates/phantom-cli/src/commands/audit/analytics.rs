@@ -13,7 +13,7 @@ pub fn run_stats(
     }
 
     let stats = phantom_core::audit::audit_stats()
-        .map_err(|e| anyhow::anyhow!("Failed to read audit log: {e}"))?;
+        .map_err(|e| audit_log_error("read audit log", e, "phantom audit stats"))?;
 
     let secrets = if top > 0 && top < stats.secrets.len() {
         &stats.secrets[..top]

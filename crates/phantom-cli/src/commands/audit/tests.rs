@@ -747,3 +747,19 @@ fn malformed_event_is_reported_on_stderr_and_not_printed_to_stdout() {
     assert!(out.is_empty());
     assert!(err.contains("Skipping malformed line"));
 }
+
+#[test]
+fn audit_log_failures_name_a_next_step() {
+    let read = audit_log_error("read audit log", "denied", "phantom audit stats").to_string();
+    assert!(
+        read.starts_with("Failed to read audit log: denied."),
+        "{read}"
+    );
+    assert!(read.contains("not a symlink"), "{read}");
+    assert!(read.ends_with("run `phantom audit stats` again."), "{read}");
+
+    let home = home_dir_error(None).to_string();
+    assert!(home.contains("Set HOME"), "{home}");
+    let detailed = home_dir_error(Some(&"no HOME")).to_string();
+    assert!(detailed.contains("(no HOME)"), "{detailed}");
+}

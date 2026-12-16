@@ -431,16 +431,38 @@ fn human_age(secs: u64) -> String {
 /// wait for the first event; a symlinked or non-regular log, or a symlinked
 /// `~/.phantom`, is refused rather than followed.
 fn open_log_for_follow(path: &std::path::Path) -> Result<BufReader<std::fs::File>> {
-    let file = phantom_core::audit::open_log_for_follow(path)
-        .map_err(|error| anyhow::anyhow!("Cannot open audit log {}: {error}", path.display()))?;
+    let file = phantom_core::audit::open_log_for_follow(path).map_err(|error| {
+        audit_log_error(
+            &format!("open audit log {}", path.display()),
+            error,
+            "phantom audit tail",
+        )
+    })?;
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::End(0))?;
     Ok(reader)
 }
 
 fn resolve_path() -> Result<PathBuf> {
-    phantom_core::audit::log_path()
-        .map_err(|e| anyhow::anyhow!("Could not resolve home directory to locate audit log: {e}"))
+    phantom_core::audit::log_path().map_err(|e| home_dir_error(Some(&e)))
+}
+
+/// The audit log could not be read or opened. The path is checked without
+/// following symlinks, so the likely fixes are local: a real `~/.phantom`
+/// directory and a log this user can read. `error` is the I/O failure, never
+/// log content; `retry` is the exact command to run once it is fixed.
+fn audit_log_error(action: &str, error: impl std::fmt::Display, retry: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Failed to {action}: {error}. Check that ~/.phantom is a real directory (not a symlink) and that the audit log is readable by this user, then run `{retry}` again."
+    )
+}
+
+/// The home directory could not be resolved, so `~/.phantom` cannot be located.
+fn home_dir_error(detail: Option<&dyn std::fmt::Display>) -> anyhow::Error {
+    let detail = detail.map(|d| format!(" ({d})")).unwrap_or_default();
+    anyhow::anyhow!(
+        "Cannot resolve your home directory{detail}, so ~/.phantom cannot be located. Set HOME (USERPROFILE on Windows) to your user directory, then run the command again."
+    )
 }
 
 /// Audit lines that passed the filters, from a bounded window of the log.

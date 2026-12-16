@@ -324,8 +324,7 @@ pub fn run_alerts(last: usize, backfill: bool, json: bool) -> Result<()> {
     };
 
     // Resolve home dir for the alerts file.
-    let home = phantom_core::home::home_dir()
-        .map_err(|_| anyhow::anyhow!("Cannot resolve home directory"))?;
+    let home = phantom_core::home::home_dir().map_err(|_| home_dir_error(None))?;
     let alerts_path = home.join(".phantom").join("leak-alerts.jsonl");
 
     if backfill {
