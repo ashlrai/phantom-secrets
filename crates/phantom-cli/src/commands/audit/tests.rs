@@ -681,3 +681,69 @@ fn show_text_writes_events_into_out() {
     assert_eq!(stdout.lines().count(), 2);
     assert!(stderr.is_empty());
 }
+
+#[test]
+fn human_age_picks_the_largest_whole_unit() {
+    for (secs, want) in [
+        (0, "0s ago"),
+        (59, "59s ago"),
+        (60, "1m ago"),
+        (3599, "59m ago"),
+        (3600, "1h ago"),
+        (86_399, "23h ago"),
+        (86_400, "1d ago"),
+        (86_400 * 400, "400d ago"),
+    ] {
+        assert_eq!(human_age(secs), want);
+    }
+}
+
+#[test]
+fn calendar_conversion_handles_epoch_leap_days_and_year_ends() {
+    assert_eq!(format_unix_ts(0), "1970-01-01 00:00:00");
+    assert_eq!(format_unix_ts(86_399), "1970-01-01 23:59:59");
+    // 2000-02-29 (divisible by 400) and 2100-03-01 (2100 is not a leap year).
+    assert_eq!(days_to_ymd(11_016), (2000, 2, 29));
+    assert_eq!(days_to_ymd(11_017), (2000, 3, 1));
+    assert_eq!(days_to_ymd(47_541), (2100, 3, 1));
+    assert_eq!(format_unix_ts(1_709_164_800), "2024-02-29 00:00:00");
+    assert_eq!(format_unix_ts(1_735_689_599), "2024-12-31 23:59:59");
+    assert_eq!(format_unix_ts(1_735_689_600), "2025-01-01 00:00:00");
+}
+
+fn rendered(line: &str) -> (String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    write_event(line, &mut out, &mut err).unwrap();
+    (
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+#[test]
+fn event_line_shows_time_op_name_and_origin() {
+    colored::control::set_override(false);
+    let (out, err) = rendered(LINE_STORE);
+    assert_eq!(
+        out,
+        "2023-11-14 22:13:20  vault.store  OPENAI_API_KEY  (phantom 1)\n"
+    );
+    assert!(err.is_empty());
+}
+
+#[test]
+fn event_line_without_a_name_or_with_missing_fields_still_renders() {
+    colored::control::set_override(false);
+    let (out, _) = rendered(LINE_PUSH);
+    assert_eq!(out, "2023-11-14 22:15:20  cloud.push  (phantom 3)\n");
+    let (out, _) = rendered("{}");
+    assert_eq!(out, "?  ?  (? ?)\n");
+}
+
+#[test]
+fn malformed_event_is_reported_on_stderr_and_not_printed_to_stdout() {
+    colored::control::set_override(false);
+    let (out, err) = rendered(LINE_MALFORMED);
+    assert!(out.is_empty());
+    assert!(err.contains("Skipping malformed line"));
+}

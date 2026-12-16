@@ -3,25 +3,13 @@
 use anyhow::Result;
 use colored::Colorize;
 
-use super::status::{grant_state, GrantRow};
+use super::status::grant_rows;
 
 pub fn run_list(json_output: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?;
     let config = crate::util::load_project_config(&project_dir)?;
 
-    let rows: Vec<GrantRow> = config
-        .phantom
-        .secrets
-        .iter()
-        .filter_map(|(name, ov)| {
-            ov.rotation_provider.as_ref().map(|rp| GrantRow {
-                secret: name.clone(),
-                provider: rp.provider.clone(),
-                state: grant_state(rp, ov.expires_at),
-                expires_at: ov.expires_at,
-            })
-        })
-        .collect();
+    let rows = grant_rows(&config, None);
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&rows)?);

@@ -922,3 +922,86 @@ pub struct RotateProviderParams {
     #[serde(default)]
     pub approval_token: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    //! Wire contract of the tool inputs: what an agent can omit, what it can
+    //! not smuggle in, and that a mutating call never defaults to approved.
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mutating_tools_default_to_unconfirmed_and_unapproved() {
+        let add: AddSecretParams = serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!add.confirm && !add.generate && add.approval_token.is_none());
+        let rm: RemoveSecretParams = serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!rm.confirm && rm.approval_token.is_none());
+        let rot: RotateParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!rot.confirm && rot.approval_token.is_none());
+        let push: CloudPushParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!push.confirm && push.approval_token.is_none());
+        let init: InitParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!init.confirm && init.approval_token.is_none());
+        let ok: ApprovalParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!ok.confirm && ok.approval_token.is_none());
+        let validate: ValidateAllParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!validate.confirm && validate.approval_token.is_none());
+    }
+
+    #[test]
+    fn required_fields_cannot_be_omitted() {
+        assert!(serde_json::from_value::<AddSecretParams>(json!({})).is_err());
+        assert!(serde_json::from_value::<RemoveSecretParams>(json!({})).is_err());
+        assert!(
+            serde_json::from_value::<RotateWithExpiryParams>(json!({"confirm": true})).is_err()
+        );
+        assert!(serde_json::from_value::<ValidateSecretParams>(json!({})).is_err());
+    }
+
+    #[test]
+    fn strict_params_reject_unknown_fields_such_as_a_value() {
+        // An agent must never be able to pass a secret value through a field
+        // the schema does not declare.
+        for bad in [
+            json!({"name": "K", "value": "x"}),
+            json!({"name": "K", "secret": "x"}),
+        ] {
+            assert!(serde_json::from_value::<AddSecretParams>(bad).is_err());
+        }
+        assert!(
+            serde_json::from_value::<ApprovalParams>(json!({"confirm": true, "x": 1})).is_err()
+        );
+        assert!(serde_json::from_value::<ValidateAllParams>(json!({"extra": 1})).is_err());
+        assert!(serde_json::from_value::<SetupWorkspaceParams>(json!({"bogus": 1})).is_err());
+        assert!(serde_json::from_value::<EngineeringDoParams>(json!({"bogus": 1})).is_err());
+    }
+
+    #[test]
+    fn defaults_are_the_documented_ones() {
+        let init: InitParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(init.env_path, ".env");
+        let env: EnvParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(env.output, ".env.example");
+        let v: ValidateAllParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(v.jobs, 4);
+        let list: ListWithExpiryParams = serde_json::from_value(json!({})).unwrap();
+        assert!(list.show_expiry);
+        let stats: AuditStatsParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(stats.period, "all");
+        assert_eq!(stats.min_anomaly_score, None);
+        let a: AuditAnalyticsParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            (a.window_days, a.format.as_str(), a.max_records),
+            (30, "json", 1_000)
+        );
+    }
+
+    #[test]
+    fn phase_enums_default_to_the_non_executing_phase() {
+        assert_eq!(EngineeringDoPhase::default(), EngineeringDoPhase::Propose);
+        let s: SetupWorkspaceParams = serde_json::from_value(json!({})).unwrap();
+        assert!(matches!(s.phase, SetupWorkspacePhase::Propose));
+        assert!(!s.confirm);
+        assert!(serde_json::from_value::<SetupWorkspaceParams>(json!({"phase": "apply"})).is_err());
+    }
+}
