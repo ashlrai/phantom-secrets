@@ -4,9 +4,9 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
-## [0.8.17] - 2026-12-15
+## [0.8.18] - 2026-12-15
 
-Versions 0.8.14, 0.8.15 and 0.8.16 were tagged but never published: 0.8.14 failed release qualification, 0.8.15 built and passed attestation but main moved before the release was created, and 0.8.16 failed the release web dependency audit on a newly disclosed moderate semver advisory. Their changes ship in 0.8.17.
+Versions 0.8.14 through 0.8.17 were tagged but never published: 0.8.14 and 0.8.16 failed release checks, and 0.8.15 and 0.8.17 built and passed attestation but main moved before the release was created. Their changes ship in 0.8.18.
 
 ### Breaking changes and migration
 
@@ -5057,9 +5057,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.17...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.18...HEAD
 <!-- fresh:end -->
-[0.8.17]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.17
+[0.8.18]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.18
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
 [0.8.10]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.9...v0.8.10
