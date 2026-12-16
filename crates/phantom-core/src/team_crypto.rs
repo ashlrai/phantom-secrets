@@ -178,14 +178,16 @@ pub fn open_sym_key(share: &KeyShare, me: &MemberKeypair) -> Result<Zeroizing<[u
     if let Some(alg) = share.alg.as_deref() {
         if alg != CLASSIC_SHARE_ALG {
             return Err(PhantomError::AuthError(format!(
-                "Unsupported key share algorithm {alg:?}; upgrade phantom"
+                "Unsupported key share algorithm {alg:?}: {}",
+                crate::error::NEWER_FORMAT_STEP
             )));
         }
     }
     if let Some(v) = share.v {
         if v == 0 || v > SHARE_VERSION_MAX {
             return Err(PhantomError::AuthError(format!(
-                "Unsupported key share version {v}; upgrade phantom"
+                "Unsupported key share version {v}: {}",
+                crate::error::NEWER_FORMAT_STEP
             )));
         }
     }

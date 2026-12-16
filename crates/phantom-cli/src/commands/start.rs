@@ -119,6 +119,10 @@ fn header_auth_only() -> bool {
     )
 }
 
+/// `phantom start` found no `phm_` token in the managed dotenv that maps to a
+/// stored secret, so the proxy would have nothing to inject.
+const NO_TOKENS_TO_PROXY: &str = "No phantom tokens to proxy: the project's .env has no phm_ token backed by a stored secret, so the proxy would inject nothing. Run `phantom init` to protect the secrets in .env, or `phantom list` to see what is stored, then run `phantom start` again.";
+
 pub fn run(daemon: bool) -> Result<()> {
     if daemon {
         anyhow::bail!(
@@ -206,10 +210,7 @@ async fn run_async() -> Result<()> {
     )?;
 
     if token_to_secret.is_empty() {
-        anyhow::bail!(
-            "No phantom tokens found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
+        anyhow::bail!(NO_TOKENS_TO_PROXY);
     }
 
     let registry = ServiceRegistry::from_config(&config.services);
@@ -434,6 +435,13 @@ mod shell_tests {
 
         fn backend_name(&self) -> &str {
             "missing"
+        }
+    }
+
+    #[test]
+    fn no_tokens_refusal_names_the_commands_that_fix_it() {
+        for needle in ["`phantom init`", "`phantom list`", "`phantom start`"] {
+            assert!(NO_TOKENS_TO_PROXY.contains(needle), "missing {needle}");
         }
     }
 

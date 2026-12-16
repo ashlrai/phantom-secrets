@@ -226,18 +226,39 @@ impl FileVault {
         // `self.decrypt` returns the JSON in a Zeroizing buffer, so the heap
         // buffer is overwritten with zeros when it drops — whether that's on
         // success or on an early return from the serde_json error path below.
-        let plaintext = self.decrypt(before.bytes())?;
+        let plaintext = self
+            .decrypt(before.bytes())
+            .map_err(|error| self.unlock_error(error))?;
 
         let data = serde_json::from_slice::<VaultData>(&plaintext).map_err(|e| {
             PhantomError::VaultError(format!(
-                "Corrupt vault data: {}",
-                phantom_core::error::value_blind_json_error(&e)
+                "Corrupt vault data: {}. The vault at {} decrypted but its contents are damaged; {RESTORE_STEP}",
+                phantom_core::error::value_blind_json_error(&e),
+                self.vault_path.display()
             ))
         })?;
         Ok(LoadedVault {
             data,
             before: Some(before),
         })
+    }
+
+    /// Add the next step to a failure to open this vault file. Decryption
+    /// failures keep their `Decryption failed` prefix: the MCP server matches
+    /// it to return a user-fixable state error.
+    fn unlock_error(&self, error: PhantomError) -> PhantomError {
+        match error {
+            PhantomError::VaultError(reason)
+                if reason.starts_with("Decryption failed")
+                    || reason.starts_with("Encrypted data too small") =>
+            {
+                PhantomError::VaultError(format!(
+                    "{reason}. The encrypted-file vault at {} did not open with this process's passphrase. If PHANTOM_VAULT_PASSPHRASE is set, set it to the passphrase the secrets were stored with and retry; if that passphrase is right, the file is damaged: {RESTORE_STEP}",
+                    self.vault_path.display()
+                ))
+            }
+            other => other,
+        }
     }
 
     fn decrypt(&self, encrypted: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>> {
@@ -254,16 +275,14 @@ impl FileVault {
         let stable_lock = self
             .base_anchor
             .acquire_lock(&self.names.stable_lock)
-            .map_err(|e| {
-                PhantomError::VaultError(format!("Cannot acquire stable vault lock: {e}"))
-            })?;
+            .map_err(|e| lock_error("stable vault lock", &self.vault_path, &e))?;
         let vaults = self.base_anchor.private_subdirectory("vaults")?;
         // One-release compatibility bridge: remove this second lock only after
         // every supported Phantom client emits the stable base lock and a full
         // release cycle shows no legacy-only lock contention in migration QA.
-        let legacy_lock = vaults.acquire_lock(&self.names.legacy_lock).map_err(|e| {
-            PhantomError::VaultError(format!("Cannot acquire legacy vault lock: {e}"))
-        })?;
+        let legacy_lock = vaults
+            .acquire_lock(&self.names.legacy_lock)
+            .map_err(|e| lock_error("legacy vault lock", &self.vault_path, &e))?;
         let encrypted = vaults.target(&self.names.encrypted)?;
         let legacy_json = vaults.target(&self.names.legacy_json)?;
         Ok(LockedVault {
@@ -332,6 +351,19 @@ fn open_trusted_base(base_dir: &Path) -> Result<(TrustedAnchor, PathBuf)> {
 /// contain `-` or `_`; path separators, dot segments, whitespace, and Unicode
 /// are deliberately rejected so the file backend cannot escape `vaults/` on
 /// any supported platform.
+/// How to recover a vault file that cannot be decrypted or parsed. Moving it
+/// aside (not deleting it) keeps the damaged copy for later recovery.
+const RESTORE_STEP: &str = "move it aside (do not delete it), then restore the secrets from an encrypted backup (`phantom import FILE`) or the cloud copy (`phantom cloud pull`)";
+
+/// A vault lock that could not be taken. The lock wait blocks on another
+/// Phantom process, so a failure here is a file-system problem, not contention.
+fn lock_error(lock: &str, vault_path: &Path, error: &std::io::Error) -> PhantomError {
+    let vaults = vault_path.parent().unwrap_or(vault_path).display();
+    PhantomError::VaultError(format!(
+        "Cannot acquire {lock}: {error}. The lock lives beside the vault in {vaults}; make sure that directory and its parent are real directories owned by you and writable (`ls -ld {vaults}`), then retry"
+    ))
+}
+
 pub(crate) fn validate_project_id(project_id: &str) -> Result<()> {
     let valid = !project_id.is_empty()
         && project_id.len() <= 128
@@ -1129,8 +1161,34 @@ mod tests {
 
         // Try to read with wrong passphrase
         let vault2 = FileVault::new(&root, "test-project", "wrong-passphrase".to_string()).unwrap();
-        let result = vault2.retrieve("KEY");
-        assert!(result.is_err());
+        let message = vault2.retrieve("KEY").unwrap_err().to_string();
+        // The MCP server matches this prefix to report a fixable state.
+        assert!(message.contains("Decryption failed"), "{message}");
+        assert!(message.contains("PHANTOM_VAULT_PASSPHRASE"), "{message}");
+        assert!(message.contains("test-project.vault"), "{message}");
+        assert!(message.contains("`phantom cloud pull`"), "{message}");
+        assert!(!message.contains("correct-passphrase") && !message.contains("wrong-passphrase"));
+    }
+
+    #[test]
+    fn damaged_vault_and_lock_failures_name_the_next_step() {
+        let dir = TempDir::new().unwrap();
+        let root = canonical_temp_root(&dir);
+        let vault = FileVault::new(&root, "test-project", "pass".to_string()).unwrap();
+        vault.store("KEY", "secret").unwrap();
+        std::fs::write(root.join("vaults/test-project.vault"), b"short").unwrap();
+        let message = vault.list().unwrap_err().to_string();
+        assert!(message.contains("too small"), "{message}");
+        assert!(message.contains("move it aside"), "{message}");
+
+        let lock = lock_error(
+            "stable vault lock",
+            &root.join("vaults/test-project.vault"),
+            &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        )
+        .to_string();
+        assert!(lock.contains("ls -ld"), "{lock}");
+        assert!(lock.contains("vaults"), "{lock}");
     }
 
     #[test]

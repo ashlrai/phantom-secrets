@@ -50,6 +50,11 @@ pub enum PhantomError {
     Other(String),
 }
 
+/// The next step when encrypted data or a key share uses a format this build
+/// cannot read: it came from a newer Phantom.
+pub const NEWER_FORMAT_STEP: &str =
+    "it was written by a newer Phantom; run `phantom upgrade --check-only` to see the update for this install, then retry";
+
 /// The next step for a Phantom Cloud HTTP status. Never includes response text.
 fn cloud_status_hint(status: &u16) -> &'static str {
     match *status {
