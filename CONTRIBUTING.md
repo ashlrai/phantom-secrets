@@ -310,7 +310,8 @@ workflow jobs. The full matrix (tests on macOS, Linux, and Windows, the
 Windows ARM64 source check, the web app, crate publication, the Temporal codec
 example tests, and the docs command check) runs daily on `main` through
 [`nightly-full.yml`](.github/workflows/nightly-full.yml) and on manual
-dispatch; a red daily run is fixed forward.
+dispatch. On full runs, `Lint` runs the Linux offline installer suite in
+parallel with the Rust test matrix. A red daily run is fixed forward.
 
 ### Reproduce the pull request jobs locally
 

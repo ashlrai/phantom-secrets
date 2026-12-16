@@ -26,7 +26,7 @@ export const REQUIRED_JOBS = [
 ];
 // Jobs that CI schedules only for pull requests and merge queues. A full manual
 // run must report each of them as skipped, never success and never missing.
-export const SKIPPED_JOBS = ['Docs command check', 'Affected tests (${{ matrix.os }})'];
+export const SKIPPED_JOBS = ['Affected tests (${{ matrix.os }})'];
 const INSTALL_SMOKE = ['This commit', 'Latest published release'];
 const OS_GATE = ['Pass on success or skip'];
 const COMMON_TEST = ['Build', 'Verify examples', 'Verify installed CLI and MCP onboarding',
@@ -38,16 +38,17 @@ export const CRITICAL_STEPS = {
     'Exercise the Windows installer with the existing debug binaries'],
   'Test (ubuntu-latest)': [...COMMON_TEST, 'Install coverage tools', 'Install cargo-llvm-cov',
     'Run tests with coverage', 'Upload coverage report', 'Run pq-hybrid feature tests',
-    'Verify MCP registry catalog matches runtime tools/list', 'Check installer shell syntax',
+    'Verify MCP registry catalog matches runtime tools/list'],
+  'Lint': ['Check formatting', 'Clippy', 'Check installer shell syntax', 'Set up Node 22 for the offline installer suite',
     'Install zsh for installer startup tests', 'Run direct installer offline tests',
     'Run isolated alias fallback shell test', 'Run isolated LC_ALL preservation shell test',
     'Run isolated LC_CTYPE preservation shell test', 'Run isolated LANG preservation shell test',
     'Run isolated TZ preservation shell test', 'Run isolated COLUMNS preservation shell test',
-    'Run isolated spaced-parent staging shell test', 'Run isolated staging-failure shell test'],
+    'Run isolated spaced-parent staging shell test', 'Run isolated staging-failure shell test',
+    'Run isolated unwritable staging-parent shell test'],
   'Ignored Tests (macos-latest)': ['Run ignored tests (real OS keychain)'],
   'Ignored Tests (ubuntu-latest)': ['Run ignored tests (real OS keychain)'],
   'Ignored Tests (windows-latest)': ['Run ignored tests (real OS keychain)'],
-  'Lint': ['Check formatting', 'Clippy', 'Check installer shell syntax'],
   'Rust dependency policy': ['Reject tracked dependency installations', 'Install verified cargo-deny',
     'Check advisories, licenses, bans, duplicates, and sources'],
   'Windows ARM64 source check': ['Verify native host and check the workspace'],
