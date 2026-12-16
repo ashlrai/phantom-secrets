@@ -468,6 +468,19 @@ impl VaultBackend for FileVault {
         Ok(data.secrets.keys().cloned().collect())
     }
 
+    /// One lock, one read and one decrypt for the whole inventory. The trait
+    /// default would lock, re-read and re-authenticate the vault file once per
+    /// secret, and could mix two states if another process wrote in between.
+    fn list_with_metadata(&self) -> Result<Vec<(String, Option<SecretMetadata>)>> {
+        let locked = self.lock_view()?;
+        let data = self.load(&locked)?.data;
+        Ok(data
+            .secrets
+            .keys()
+            .map(|name| (name.clone(), data.metadata.get(name).cloned()))
+            .collect())
+    }
+
     fn backend_name(&self) -> &str {
         "encrypted-file"
     }
@@ -1270,6 +1283,24 @@ mod tests {
         assert!(a_entry.1.is_some(), "A should have metadata");
         let a_meta = a_entry.1.as_ref().unwrap();
         assert!(a_meta.expires_at.is_some());
+    }
+
+    #[test]
+    fn list_with_metadata_matches_per_secret_reads() {
+        let (vault, _dir) = test_vault();
+        vault.store_with_expiry("A", "v1", 7).unwrap();
+        vault.store("B", "v2").unwrap();
+        vault.store("C", "v3").unwrap();
+        let expected: Vec<_> = vault
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|name| {
+                let meta = vault.get_metadata(&name).unwrap();
+                (name, meta)
+            })
+            .collect();
+        assert_eq!(vault.list_with_metadata().unwrap(), expected);
     }
 
     #[test]
