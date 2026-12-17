@@ -74,12 +74,8 @@ fn covers_root_file(pattern: &str, name: &str) -> bool {
 /// Read a `.gitignore` body and report what it does to the root file `name`.
 ///
 /// Git applies the last matching rule, so the file is read in order and the
-/// final verdict wins. Like Git, one leading UTF-8 byte-order mark is skipped:
-/// editors on Windows write one, and without this a BOM-prefixed first rule
-/// (often `.env` itself) reads as uncovered, so doctor warns about a safe
-/// project and `--fix` appends a duplicate line.
+/// final verdict wins.
 pub fn dotenv_ignore_state(content: &str, name: &str) -> DotenvIgnore {
-    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut state = DotenvIgnore::NotCovered;
     // Git skips a leading UTF-8 byte order mark (as Windows editors write), so
     // a first-line rule still applies.
