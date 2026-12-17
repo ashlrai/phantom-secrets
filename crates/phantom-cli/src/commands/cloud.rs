@@ -361,7 +361,7 @@ fn confirm_cloud_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match");
+        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom cloud` command and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -383,32 +383,11 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
     Ok((path, before, config))
 }
 
-#[derive(serde::Deserialize)]
-struct ParsedCloudSecret(String);
-
-impl ParsedCloudSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedCloudSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 struct SensitiveCloudSecrets(BTreeMap<String, Zeroizing<String>>);
 
 impl SensitiveCloudSecrets {
     fn parse_json(bytes: &[u8]) -> serde_json::Result<Self> {
-        let parsed: BTreeMap<String, ParsedCloudSecret> = serde_json::from_slice(bytes)?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes).map(Self)
     }
 }
 

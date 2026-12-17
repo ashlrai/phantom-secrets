@@ -185,15 +185,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use crate::test_support::with_temp_home;
+    use phantom_core::digest::random_hex;
     use phantom_core::mcp_approval;
-    use rand::RngCore;
     use tempfile::TempDir;
-
-    fn random_hex<const N: usize>() -> String {
-        let mut bytes = [0_u8; N];
-        rand::rngs::OsRng.fill_bytes(&mut bytes);
-        hex::encode(bytes)
-    }
 
     fn reviewed_record() -> mcp_approval::ApprovalRecord {
         let now = phantom_core::clock::now_unix();

@@ -57,12 +57,17 @@ impl FormatSpec {
     /// input is supported without lossy decoding.
     pub fn match_ranges(self, input: &[u8]) -> Vec<std::ops::Range<usize>> {
         let mut ranges = Vec::new();
-        let first = self.prefix[0];
+        // A shorter input cannot hold the prefix; skip building a searcher
+        // for it (most response header values end here).
+        if input.len() < self.prefix.len() {
+            return ranges;
+        }
+        // A match must begin with the public prefix, so jump straight to its
+        // next occurrence instead of grammar-checking every position. The
+        // prefix is rare in a clean body, where its first byte alone is not.
+        let prefix = memchr::memmem::Finder::new(self.prefix);
         let mut cursor = 0;
-        // A match must begin with the public prefix, so jump straight to the
-        // next byte equal to its first byte instead of grammar-checking every
-        // position (the common clean body has few such bytes).
-        while let Some(offset) = input[cursor..].iter().position(|byte| *byte == first) {
+        while let Some(offset) = prefix.find(&input[cursor..]) {
             cursor += offset;
             if let Some(len) = self.complete_prefix_len(&input[cursor..]) {
                 ranges.push(cursor..cursor + len);

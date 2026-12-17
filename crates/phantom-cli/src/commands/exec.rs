@@ -47,7 +47,7 @@ pub fn run(
     refs_only: bool,
 ) -> Result<()> {
     if cmd.is_empty() {
-        anyhow::bail!("No command specified. Usage: phantom exec -- <command>");
+        anyhow::bail!("No command specified. Put the command after `--`, for example `phantom exec -- npm start`.");
     }
 
     let rt = crate::util::oneshot_runtime()?;
@@ -1092,6 +1092,14 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect()
+    }
+
+    #[test]
+    fn empty_exec_command_shows_a_runnable_example() {
+        let error = super::run(&[], None, None, true, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`phantom exec -- npm start`"), "{error}");
     }
 
     #[test]

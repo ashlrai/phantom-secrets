@@ -300,7 +300,17 @@ impl FileVault {
         // identical to `serde_json::to_string_pretty`.
         let plaintext = crypto::to_json_pretty_zeroizing(data)?;
 
-        crypto::encrypt(&plaintext, &self.passphrase)
+        // Remember the key the write derives: the next operation on this
+        // handle re-opens the file just written, and would otherwise pay a
+        // second Argon2id derivation for it.
+        self.decryption_cache
+            .lock()
+            .map_err(|_| PhantomError::VaultError("Vault unlock cache lock poisoned".into()))?
+            .encrypt(
+                &plaintext,
+                &self.passphrase,
+                phantom_core::blob_format::WriteFormat::from_env(),
+            )
     }
 
     fn save(
@@ -375,7 +385,7 @@ pub(crate) fn validate_project_id(project_id: &str) -> Result<()> {
         Ok(())
     } else {
         Err(PhantomError::VaultError(
-            "Invalid project ID for encrypted file vault".to_string(),
+            "Invalid project ID for the encrypted-file vault: it must be 1-128 ASCII letters, digits, '-' or '_' (and not a Windows reserved name like CON). Fix `project_id` in .phantom.toml, or re-run `phantom init` to regenerate it".to_string(),
         ))
     }
 }
@@ -698,6 +708,22 @@ mod tests {
         )
         .unwrap();
         (vault, dir)
+    }
+
+    /// A rejected project id must say what shape is accepted and where the
+    /// id lives so the user can fix it without reading the vault code.
+    #[test]
+    fn invalid_project_id_names_the_rule_and_the_fix() {
+        let message = validate_project_id("../escape").unwrap_err().to_string();
+        assert!(message.contains("1-128 ASCII letters, digits"), "{message}");
+        assert!(
+            message.contains("project_id` in .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("`phantom init`"), "{message}");
+        assert!(validate_project_id("").is_err());
+        assert!(validate_project_id("CON").is_err());
+        assert!(validate_project_id("valid-id_1").is_ok());
     }
 
     #[test]

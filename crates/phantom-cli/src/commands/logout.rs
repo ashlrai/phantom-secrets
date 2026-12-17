@@ -70,7 +70,7 @@ fn prompt_logout(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Logout cancelled: the fresh exact challenge did not match");
+        anyhow::bail!("Logout cancelled: the fresh exact challenge did not match, so you are still signed in. Run `phantom logout` again and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -133,6 +133,21 @@ mod tests {
         let shown = String::from_utf8(diagnostic).unwrap();
         assert!(shown.contains("delete-persistent-phantom-cloud-auth"));
         assert!(shown.contains(&challenge(&plan, &nonce)));
+    }
+
+    #[test]
+    fn wrong_logout_challenge_says_the_session_is_kept_and_how_to_retry() {
+        let error = prompt_logout(
+            &plan(),
+            "nonce",
+            &mut std::io::Cursor::new("nope\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("still signed in"), "{error}");
+        assert!(error.contains("`phantom logout`"), "{error}");
     }
 
     #[test]
