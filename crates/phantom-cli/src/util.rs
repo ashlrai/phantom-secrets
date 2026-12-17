@@ -28,6 +28,24 @@ pub fn fresh_confirmation_nonce() -> String {
     phantom_core::digest::random_hex::<16>()
 }
 
+/// The leak-incident engine for the current HOME. It only fails when HOME
+/// cannot be resolved, so the refusal says how to fix that.
+pub fn leak_engine() -> anyhow::Result<phantom_core::leak_correlation::LeakCorrelationEngine> {
+    phantom_core::leak_correlation::LeakCorrelationEngine::new().map_err(|error| {
+        anyhow::anyhow!(
+            "Cannot locate leak incidents: {error}. Phantom keeps them under ~/.phantom, so HOME must name your user directory: set it (for example `export HOME=/Users/you`), then retry."
+        )
+    })
+}
+
+/// A failure reading or updating the leak-incident store. The OS error names
+/// the cause; neither file holds secret values.
+pub fn leak_incidents_error(error: std::io::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Cannot read leak incidents from ~/.phantom/audit.log and ~/.phantom/leak-incidents.jsonl: {error}. Check both are regular files you own (`ls -l ~/.phantom`) and that `phantom audit verify` passes, then retry."
+    )
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
@@ -672,6 +690,16 @@ pub(crate) mod test_seam {
 mod tests {
     use super::test_seam::{empty_keychain, keychain_with_one, LockedProject};
     use super::*;
+
+    #[test]
+    fn leak_incidents_error_names_the_files_and_the_check() {
+        let error =
+            leak_incidents_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .to_string();
+        assert!(error.contains("~/.phantom/leak-incidents.jsonl"), "{error}");
+        assert!(error.contains("`ls -l ~/.phantom`"), "{error}");
+        assert!(error.contains("`phantom audit verify`"), "{error}");
+    }
 
     #[test]
     fn confirmation_nonce_is_fresh_128_bit_lowercase_hex() {

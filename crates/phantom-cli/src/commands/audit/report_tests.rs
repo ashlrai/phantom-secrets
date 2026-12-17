@@ -343,7 +343,9 @@ fn report_summarises_the_requested_period() {
         assert_eq!(empty["period_to"], "2020-01-01T23:59:59Z");
 
         let bad = report("soc2", "", false, false).refused();
-        assert!(bad.contains("Supported: compliance"), "{bad}");
+        assert!(bad.contains("Unknown report type 'soc2'"), "{bad}");
+        assert!(bad.contains("only supported type is compliance"), "{bad}");
+        assert!(bad.contains("`phantom audit report`"), "{bad}");
     });
 }
 
