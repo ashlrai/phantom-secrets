@@ -9,6 +9,11 @@
 .DS_Store
 .claude/
 
+# Python virtual environments and bytecode (for example examples/temporal-codec-python/)
+.venv/
+__pycache__/
+*.py[cod]
+
 # SEO observation inputs may be operator-provided aggregates. Keep all local
 # inputs and generated reports out of source control; CI publishes only the
 # sanitized report from its temporary directory.

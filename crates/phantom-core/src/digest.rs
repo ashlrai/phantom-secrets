@@ -1,6 +1,9 @@
 //! Shared SHA-256 rendering and constant-time comparison helpers.
 
+use hmac::{Hmac, Mac};
+use rand::RngCore;
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// Lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -32,18 +35,25 @@ pub fn names_digest(domain: &[u8], names: &[String]) -> String {
     hex::encode(digest.finalize())
 }
 
+/// Lowercase hex HMAC-SHA-256 of `data` under `key` (any key length).
+pub fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key size");
+    mac.update(data);
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// `N` fresh CSPRNG bytes rendered as lowercase hex (`2 * N` characters).
+pub fn random_hex<const N: usize>() -> String {
+    let mut bytes = [0_u8; N];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
 /// Compare two byte slices without an early exit on the first differing byte,
 /// so the time taken does not reveal how much of a secret-derived value
 /// matched. Lengths are not secret: unequal lengths return `false` at once.
 pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0_u8;
-    for (left, right) in left.iter().zip(right) {
-        difference |= left ^ right;
-    }
-    difference == 0
+    bool::from(left.ct_eq(right))
 }
 
 #[cfg(test)]
@@ -113,5 +123,23 @@ mod tests {
         assert!(!constant_time_eq(b"Phantom", b"phantom"));
         assert!(!constant_time_eq(b"phantom", b"phantom\0"));
         assert!(!constant_time_eq(b"", b"\0"));
+    }
+
+    #[test]
+    fn hmac_sha256_hex_matches_rfc4231_case_2() {
+        assert_eq!(
+            hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn random_hex_is_lowercase_hex_of_double_length_and_fresh() {
+        let first = random_hex::<16>();
+        assert_eq!(first.len(), 32);
+        assert!(first
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert_ne!(first, random_hex::<16>());
     }
 }

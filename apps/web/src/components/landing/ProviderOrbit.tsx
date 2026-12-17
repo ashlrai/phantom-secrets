@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ComponentType, SVGProps } from "react";
 import { createOrbitRenderer, orbitPoint, rings } from "./provider-orbit";
+import {
+  AwsLogo, CloudflareLogo, CursorLogo, DockerLogo, FigmaLogo, GitHubLogo, HuggingFaceLogo, LinearLogo,
+  MistralLogo, NotionLogo, PerplexityLogo, PostgresLogo, PostHogLogo, SentryLogo, SlackLogo, StripeLogo,
+  SupabaseLogo, VercelLogo, WindsurfLogo, XaiLogo,
+} from "./BrandLogos";
 
 const providers = [
   { id: "openai", name: "Codex", ring: 0, angle: 3.9 },
@@ -13,6 +19,21 @@ const providers = [
   { id: "glm", name: "GLM", ring: 1, angle: 2.09 },
   { id: "qwen", name: "Qwen", ring: 1, angle: 3.14 },
 ].map((provider) => ({ ...provider, origin: orbitPoint(provider.ring, provider.angle) }));
+
+// The same provider marks as the Phantom Secrets section: MCP servers, CLIs, clouds and APIs.
+const toolLogos: { name: string; Logo: ComponentType<SVGProps<SVGSVGElement>> }[] = [
+  { name: "GitHub", Logo: GitHubLogo }, { name: "Vercel", Logo: VercelLogo }, { name: "Supabase", Logo: SupabaseLogo },
+  { name: "Stripe", Logo: StripeLogo }, { name: "Cloudflare", Logo: CloudflareLogo }, { name: "AWS", Logo: AwsLogo },
+  { name: "Slack", Logo: SlackLogo }, { name: "Linear", Logo: LinearLogo }, { name: "Notion", Logo: NotionLogo },
+  { name: "Sentry", Logo: SentryLogo }, { name: "PostHog", Logo: PostHogLogo }, { name: "Figma", Logo: FigmaLogo },
+  { name: "Docker", Logo: DockerLogo }, { name: "Postgres", Logo: PostgresLogo }, { name: "Cursor", Logo: CursorLogo },
+  { name: "Windsurf", Logo: WindsurfLogo }, { name: "xAI", Logo: XaiLogo }, { name: "Mistral", Logo: MistralLogo },
+  { name: "Perplexity", Logo: PerplexityLogo }, { name: "Hugging Face", Logo: HuggingFaceLogo },
+];
+const tools = toolLogos.map((tool, index) => {
+  const angle = 0.16 + index * (2 * Math.PI) / toolLogos.length;
+  return { ...tool, ring: 2, angle, origin: orbitPoint(2, angle) };
+});
 
 export function ProviderOrbit() {
   const scene = useRef<HTMLDivElement>(null);
@@ -27,6 +48,7 @@ export function ProviderOrbit() {
     if (!root || !surface) return;
 
     const nodes = [...root.querySelectorAll<HTMLElement>(".provider-orbit__provider")];
+    const toolNodes = [...root.querySelectorAll<HTMLElement>(".provider-orbit__tool")];
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let renderer: ReturnType<typeof createOrbitRenderer> = null;
     let visible = false;
@@ -46,6 +68,10 @@ export function ProviderOrbit() {
         const { x, y } = orbitPoint(ring, phase);
         nodes[index].style.transform = `translate3d(${(x - origin.x) * width}px, ${(y - origin.y) * height}px, 0)`;
         nodes[index].style.zIndex = Math.sin(phase) > 0 ? "3" : "1";
+      }
+      for (const [index, { ring, angle, origin }] of tools.entries()) {
+        const { x, y } = orbitPoint(ring, angle + elapsed * rings[ring].speed);
+        toolNodes[index].style.transform = "translate3d(" + (x - origin.x) * width + "px, " + (y - origin.y) * height + "px, 0)";
       }
     }
 
@@ -73,7 +99,7 @@ export function ProviderOrbit() {
     function reset() {
       stop();
       elapsed = 0;
-      for (const node of nodes) {
+      for (const node of [...nodes, ...toolNodes]) {
         node.style.removeProperty("transform");
         node.style.removeProperty("z-index");
       }
@@ -149,6 +175,7 @@ export function ProviderOrbit() {
   return (
     <figure className="provider-orbit" aria-labelledby="provider-orbit-caption">
       <div className="provider-orbit__scene" ref={scene}>
+        <div className="provider-orbit__ring provider-orbit__ring--tools" aria-hidden="true" />
         <div className="provider-orbit__ring provider-orbit__ring--outer" aria-hidden="true" />
         <div className="provider-orbit__ring provider-orbit__ring--inner" aria-hidden="true" />
         <canvas className="provider-orbit__canvas" ref={canvas} aria-hidden="true" />
@@ -161,9 +188,19 @@ export function ProviderOrbit() {
             </li>
           ))}
         </ul>
+        <ul className="provider-orbit__tools" aria-label="MCP servers, CLIs and providers Phantom connects to">
+          {tools.map(({ name, Logo, origin }) => (
+            <li key={name} className="provider-orbit__tool" title={name}
+              style={{ left: origin.x * 100 + "%", top: origin.y * 100 + "%" }}>
+              <span className="provider-orbit__chip"><Logo aria-hidden="true" /></span>
+              <span className="provider-orbit__name provider-orbit__tool-name">{name}</span>
+            </li>
+          ))}
+        </ul>
       </div>
       <figcaption>
         <span id="provider-orbit-caption">Bring your own accounts and local models.</span>
+        <span className="provider-orbit__legend"><i data-ring="labs" />Frontier labs and coding agents <i data-ring="tools" />MCP servers, CLIs and providers</span>
         {available && <button type="button" onClick={() => {
           const next = !paused;
           synchronize.current?.(next);

@@ -53,7 +53,6 @@ jobs:
       rust: ${{ steps.classify.outputs.rust }}
       web: ${{ steps.classify.outputs.web }}
       temporal_example: ${{ steps.classify.outputs.temporal_example }}
-      docs_commands: ${{ steps.classify.outputs.docs_commands }}
       platform: ${{ steps.platform.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,8 +82,7 @@ jobs:
           if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "merge_group" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"; echo "web=true" >> "$GITHUB_OUTPUT"
             echo "temporal_example=true" >> "$GITHUB_OUTPUT"
-            # The full Test job already runs the docs command check here.
-            echo "docs_commands=false" >> "$GITHUB_OUTPUT"; exit 0
+            exit 0
           fi
           files="$(git diff --name-only "$BASE...$HEAD")"
           printf '%s\n' "$files"
@@ -99,12 +97,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq '^(examples/temporal-codec-python/|\.github/workflows/)'; then temporal=true; fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"; echo "web=$webc" >> "$GITHUB_OUTPUT"
           echo "temporal_example=$temporal" >> "$GITHUB_OUTPUT"
-          # Files docs_command_flags_test reads. Docs-only and web-only PRs skip
-          # the Test job, so run that one test on its own for them.
-          docs_commands=false
-          if printf '%s\n' "$files" | grep -Eq '^(README\.md$|docs/[^/]+\.md$|apps/web/src/|apps/web/public/llms[^/]*\.txt$|\.github/workflows/)'; then docs_commands=true; fi
-          echo "docs_commands=$docs_commands" >> "$GITHUB_OUTPUT"
-          echo "rust=$rust web=$webc temporal_example=$temporal docs_commands=$docs_commands"
+          echo "rust=$rust web=$webc temporal_example=$temporal"
       # macOS/Windows legs (Test macOS/Windows, Windows ARM64 source check):
       # every non-PR event. PRs run Ubuntu only (runner capacity P0, Oct 26:
       # Free plan 20 jobs, 5 macOS); the Test job's `if` already skips PRs,
@@ -260,182 +253,10 @@ jobs:
       - name: Verify MCP registry catalog matches runtime tools/list
         if: runner.os == 'Linux'
         run: node scripts/release/mcp-stdio-smoke.mjs target/debug/phantom-mcp 54
-      # bash -n parses without executing. The macOS leg still ships bash 3.2,
-      # so it also catches syntax only newer bash accepts. Windows legs have
-      # no reliable bash.
+      # Lint checks syntax on Linux; the macOS leg checks its older Bash.
       - name: Check installer shell syntax
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: node --test scripts/installer-syntax.test.mjs
-      - name: Install zsh for installer startup tests
-        if: runner.os == 'Linux'
-        timeout-minutes: 3
-        run: sudo apt-get update && sudo apt-get install -y zsh
-      - name: Run direct installer offline tests
-        if: runner.os == 'Linux'
-        run: >-
-          node --test
-          scripts/installer-copy-byte-consistency.test.mjs
-          scripts/installer-copy-checker.test.mjs
-          scripts/installer-copy-comparison.test.mjs
-          scripts/installer-copy-consistency.test.mjs
-          scripts/installer-copy-maintenance.test.mjs
-          scripts/installer-copy-parity.test.mjs
-          scripts/installer-copy-source-map.test.mjs
-          scripts/installer-copy-sync.test.mjs
-          scripts/installer-custom-tmpdir.test.mjs
-          scripts/installer-default-staging-root.test.mjs
-          scripts/installer-download-failure.test.mjs
-          scripts/installer-download-interrupt.test.mjs
-          scripts/installer-executable-permissions.test.mjs
-          scripts/installer-extraction-cleanup.test.mjs
-          scripts/installer-failure-cleanup.test.mjs
-          scripts/installer-installed-contents.test.mjs
-          scripts/installer-missing-executable.test.mjs
-          scripts/installer-missing-parent.test.mjs
-          scripts/installer-missing-tool.test.mjs
-          scripts/installer-mktemp-failure.test.mjs
-          scripts/installer-offline-suite.test.mjs
-          scripts/installer-path-alias-bytes.test.mjs
-          scripts/installer-path-alias-fallback.test.mjs
-          scripts/installer-path-alias-integration.test.mjs
-          scripts/installer-path-alias-lookalike.test.mjs
-          scripts/installer-path-blank-lines.test.mjs
-          scripts/installer-path-candidate-distinct.test.mjs
-          scripts/installer-path-candidate-spaces.test.mjs
-          scripts/installer-path-candidate-unicode-parent.test.mjs
-          scripts/installer-path-cd-command.test.mjs
-          scripts/installer-path-columns-export.test.mjs
-          scripts/installer-path-candidate-create-failure.test.mjs
-          scripts/installer-path-comment-punctuation.test.mjs
-          scripts/installer-path-comment-with-spaces.test.mjs
-          scripts/installer-path-comments-integration.test.mjs
-          scripts/installer-path-conditional-bytes.test.mjs
-          scripts/installer-path-editor-export.test.mjs
-          scripts/installer-path-empty-config.test.mjs
-          scripts/installer-path-empty-file.test.mjs
-          scripts/installer-path-existing-entry.test.mjs
-          scripts/installer-path-final-newline.test.mjs
-          scripts/installer-path-function-bytes.test.mjs
-          scripts/installer-path-idempotence.test.mjs
-          scripts/installer-path-indented-lines.test.mjs
-          scripts/installer-path-lang-export.test.mjs
-          scripts/installer-path-lc-all-export.test.mjs
-          scripts/installer-path-lc-ctype-export.test.mjs
-          scripts/installer-path-leading-comment.test.mjs
-          scripts/installer-path-less-preservation.test.mjs
-          scripts/installer-path-lines-export.test.mjs
-          scripts/installer-path-literal-dollar.test.mjs
-          scripts/installer-path-post-move-recovery.test.mjs
-          scripts/installer-path-repeat-untouched.test.mjs
-          scripts/installer-path-repeated-update.test.mjs
-          scripts/installer-path-shell-export.test.mjs
-          scripts/installer-path-shell-export-endings.test.mjs
-          scripts/installer-path-snapshot-cleanup.test.mjs
-          scripts/installer-path-snapshot-distinct.test.mjs
-          scripts/installer-path-snapshot-failure.test.mjs
-          scripts/installer-path-snapshot-spaces.test.mjs
-          scripts/installer-path-spaced-config-dir.test.mjs
-          scripts/installer-path-spaced-install-dir.test.mjs
-          scripts/installer-path-spaced-lines.test.mjs
-          scripts/installer-path-spaced-parent-full-install.test.mjs
-          scripts/installer-path-spaced-parent-staging.test.mjs
-          scripts/installer-path-spaced-parent-target.test.mjs
-          scripts/installer-path-spaced-symlink-parent.test.mjs
-          scripts/installer-path-success-cleanup.test.mjs
-          scripts/installer-path-success-integration.test.mjs
-          scripts/installer-path-temp-failure.test.mjs
-          scripts/installer-path-temp-placement.test.mjs
-          scripts/installer-path-template-names.test.mjs
-          scripts/installer-path-templates.test.mjs
-          scripts/installer-path-term-integration.test.mjs
-          scripts/installer-path-trailing-newline.test.mjs
-          scripts/installer-path-tz-export.test.mjs
-          scripts/installer-path-unicode-comment.test.mjs
-          scripts/installer-path-unicode-comments.test.mjs
-          scripts/installer-path-unrelated-export.test.mjs
-          scripts/installer-path-unrelated-final-line.test.mjs
-          scripts/installer-path-unrelated-lines.test.mjs
-          scripts/installer-path-unrelated-order.test.mjs
-          scripts/installer-path-update-failure-cleanup.test.mjs
-          scripts/installer-path-update-steps.test.mjs
-          scripts/installer-path-visual-export.test.mjs
-          scripts/installer-path-working-directory.test.mjs
-          scripts/installer-success-cleanup.test.mjs
-          scripts/public-installer-path-idempotence.test.mjs
-          scripts/installer-promotion-failure-cleanup.test.mjs
-          scripts/installer-stage-parent.test.mjs
-          scripts/installer-staging-apostrophe-parent.test.mjs
-          scripts/installer-staging-cleanup.test.mjs
-          scripts/installer-staging-contract.test.mjs
-          scripts/installer-staging-creation-failure.test.mjs
-          scripts/installer-staging-directory-reference.test.mjs
-          scripts/installer-staging-explicit-parent.test.mjs
-          scripts/installer-staging-expression-match.test.mjs
-          scripts/installer-staging-failure.test.mjs
-          scripts/installer-staging-mktemp-failure.test.mjs
-          scripts/installer-staging-prefix.test.mjs
-          scripts/installer-staging-prefixes.test.mjs
-          scripts/installer-staging-setup-failure.test.mjs
-          scripts/installer-staging-spaced-home.test.mjs
-          scripts/installer-staging-spaced-install-parent.test.mjs
-          scripts/installer-staging-spaced-parent-offline.test.mjs
-          scripts/installer-staging-spaced-parent.test.mjs
-          scripts/installer-staging-spaces.test.mjs
-          scripts/installer-staging-success.test.mjs
-          scripts/installer-staging-tmpdir-spaces.test.mjs
-          scripts/installer-staging-unicode-parent.test.mjs
-          scripts/installer-temp-parent-spaces-offline.test.mjs
-          scripts/installer-staging-uniqueness.test.mjs
-          scripts/installer-temp-environment.test.mjs
-          scripts/installer-temporary-paths.test.mjs
-          scripts/installer-tmpdir-fallback.test.mjs
-          scripts/installer-unsupported-arch.test.mjs
-          scripts/installer-unsupported-platform.test.mjs
-          scripts/installer-unusable-parent.test.mjs
-          scripts/installer-unwritable-tempdir.test.mjs
-          scripts/installers.test.js
-          scripts/public-installer-extraction-failure.test.mjs
-          scripts/public-installer-failure-cleanup.test.mjs
-          scripts/public-installer-staging-creation-failure.test.mjs
-          scripts/public-installer-staging-unicode-parent.test.mjs
-          scripts/public-installer-staging.test.mjs
-          scripts/public-installer-tmpdir-spaces.test.mjs
-          scripts/release/native-installer-acceptance.test.mjs
-          scripts/installer-path-leading-indent.test.mjs
-          scripts/installer-path-shell-fallback.test.mjs
-          scripts/installer-path-trailing-comment.test.mjs
-          scripts/installer-path-source-line.test.mjs
-          scripts/installer-path-unrelated-comment.test.mjs
-          scripts/installer-path-unrelated-comments.test.mjs
-          scripts/installer-path-unrelated-order-integration.test.mjs
-          scripts/installer-path-unrelated-source.test.mjs
-      - name: Run isolated alias fallback shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-path-alias-fallback.test.sh
-      - name: Run isolated LC_ALL preservation shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-path-lc-all.test.sh
-      - name: Run isolated LC_CTYPE preservation shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-path-lc-ctype.test.sh
-      - name: Run isolated LANG preservation shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-path-lang.test.sh
-      - name: Run isolated TZ preservation shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-path-tz.test.sh
-      - name: Run isolated COLUMNS preservation shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-path-columns.test.sh
-      - name: Run isolated spaced-parent staging shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-staging-spaced-parent.test.sh
-      - name: Run isolated staging-failure shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/installer-staging-failure.test.sh && bash scripts/installers.test.sh
-      - name: Run isolated unwritable staging-parent shell test
-        if: runner.os == 'Linux'
-        run: bash scripts/install-temp.test.sh
       - name: Parse candidate and public-reference PowerShell installers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -598,10 +419,22 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: bash scripts/ci/rust-scope.sh | tee -a "$GITHUB_OUTPUT"
-      # Exercise the same real permission failures before expensive Rust work.
+      - name: Set up Node 22 for the offline installer suite
+        id: installer_node
+        if: steps.scope.outputs.rust == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       - name: Check installer shell syntax
         if: steps.scope.outputs.rust == 'true'
-        run: node --test scripts/installer-syntax.test.mjs scripts/installer-unwritable-tempdir.test.mjs scripts/installer-path-success-cleanup.test.mjs
+        run: |
+          tests=(scripts/installer-syntax.test.mjs)
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|merge_group)
+              tests+=(scripts/installer-unwritable-tempdir.test.mjs scripts/installer-path-success-cleanup.test.mjs)
+              ;;
+          esac
+          node --test "${tests[@]}"
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (2026-04-24)
         if: steps.scope.outputs.rust == 'true'
         with:
@@ -620,6 +453,178 @@ jobs:
       - name: Clippy
         if: steps.scope.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # These Linux checks need no Rust binaries. Lint runs in parallel with
+      # the full Test matrix, so they do not sit behind the coverage build.
+      - name: Install zsh for installer startup tests
+        if: steps.installer_node.outcome == 'success'
+        timeout-minutes: 3
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Run direct installer offline tests
+        if: steps.installer_node.outcome == 'success'
+        run: >-
+          node --test
+          scripts/installer-copy-byte-consistency.test.mjs
+          scripts/installer-copy-checker.test.mjs
+          scripts/installer-copy-comparison.test.mjs
+          scripts/installer-copy-consistency.test.mjs
+          scripts/installer-copy-maintenance.test.mjs
+          scripts/installer-copy-parity.test.mjs
+          scripts/installer-copy-source-map.test.mjs
+          scripts/installer-copy-sync.test.mjs
+          scripts/installer-custom-tmpdir.test.mjs
+          scripts/installer-default-staging-root.test.mjs
+          scripts/installer-download-failure.test.mjs
+          scripts/installer-download-interrupt.test.mjs
+          scripts/installer-executable-permissions.test.mjs
+          scripts/installer-extraction-cleanup.test.mjs
+          scripts/installer-failure-cleanup.test.mjs
+          scripts/installer-installed-contents.test.mjs
+          scripts/installer-missing-executable.test.mjs
+          scripts/installer-missing-parent.test.mjs
+          scripts/installer-missing-tool.test.mjs
+          scripts/installer-mktemp-failure.test.mjs
+          scripts/installer-offline-suite.test.mjs
+          scripts/installer-path-alias-bytes.test.mjs
+          scripts/installer-path-alias-fallback.test.mjs
+          scripts/installer-path-alias-integration.test.mjs
+          scripts/installer-path-alias-lookalike.test.mjs
+          scripts/installer-path-blank-lines.test.mjs
+          scripts/installer-path-candidate-distinct.test.mjs
+          scripts/installer-path-candidate-spaces.test.mjs
+          scripts/installer-path-candidate-unicode-parent.test.mjs
+          scripts/installer-path-cd-command.test.mjs
+          scripts/installer-path-columns-export.test.mjs
+          scripts/installer-path-candidate-create-failure.test.mjs
+          scripts/installer-path-comment-punctuation.test.mjs
+          scripts/installer-path-comment-with-spaces.test.mjs
+          scripts/installer-path-comments-integration.test.mjs
+          scripts/installer-path-conditional-bytes.test.mjs
+          scripts/installer-path-editor-export.test.mjs
+          scripts/installer-path-empty-config.test.mjs
+          scripts/installer-path-empty-file.test.mjs
+          scripts/installer-path-existing-entry.test.mjs
+          scripts/installer-path-final-newline.test.mjs
+          scripts/installer-path-function-bytes.test.mjs
+          scripts/installer-path-idempotence.test.mjs
+          scripts/installer-path-indented-lines.test.mjs
+          scripts/installer-path-lang-export.test.mjs
+          scripts/installer-path-lc-all-export.test.mjs
+          scripts/installer-path-lc-ctype-export.test.mjs
+          scripts/installer-path-leading-comment.test.mjs
+          scripts/installer-path-less-preservation.test.mjs
+          scripts/installer-path-lines-export.test.mjs
+          scripts/installer-path-literal-dollar.test.mjs
+          scripts/installer-path-post-move-recovery.test.mjs
+          scripts/installer-path-repeat-untouched.test.mjs
+          scripts/installer-path-repeated-update.test.mjs
+          scripts/installer-path-shell-export.test.mjs
+          scripts/installer-path-shell-export-endings.test.mjs
+          scripts/installer-path-snapshot-cleanup.test.mjs
+          scripts/installer-path-snapshot-distinct.test.mjs
+          scripts/installer-path-snapshot-failure.test.mjs
+          scripts/installer-path-snapshot-spaces.test.mjs
+          scripts/installer-path-spaced-config-dir.test.mjs
+          scripts/installer-path-spaced-install-dir.test.mjs
+          scripts/installer-path-spaced-lines.test.mjs
+          scripts/installer-path-spaced-parent-full-install.test.mjs
+          scripts/installer-path-spaced-parent-staging.test.mjs
+          scripts/installer-path-spaced-parent-target.test.mjs
+          scripts/installer-path-spaced-symlink-parent.test.mjs
+          scripts/installer-path-success-cleanup.test.mjs
+          scripts/installer-path-success-integration.test.mjs
+          scripts/installer-path-temp-failure.test.mjs
+          scripts/installer-path-temp-placement.test.mjs
+          scripts/installer-path-template-names.test.mjs
+          scripts/installer-path-templates.test.mjs
+          scripts/installer-path-term-integration.test.mjs
+          scripts/installer-path-trailing-newline.test.mjs
+          scripts/installer-path-tz-export.test.mjs
+          scripts/installer-path-unicode-comment.test.mjs
+          scripts/installer-path-unicode-comments.test.mjs
+          scripts/installer-path-unrelated-export.test.mjs
+          scripts/installer-path-unrelated-final-line.test.mjs
+          scripts/installer-path-unrelated-lines.test.mjs
+          scripts/installer-path-unrelated-order.test.mjs
+          scripts/installer-path-update-failure-cleanup.test.mjs
+          scripts/installer-path-update-steps.test.mjs
+          scripts/installer-path-visual-export.test.mjs
+          scripts/installer-path-working-directory.test.mjs
+          scripts/installer-success-cleanup.test.mjs
+          scripts/public-installer-path-idempotence.test.mjs
+          scripts/installer-promotion-failure-cleanup.test.mjs
+          scripts/installer-stage-parent.test.mjs
+          scripts/installer-staging-apostrophe-parent.test.mjs
+          scripts/installer-staging-cleanup.test.mjs
+          scripts/installer-staging-contract.test.mjs
+          scripts/installer-staging-creation-failure.test.mjs
+          scripts/installer-staging-directory-reference.test.mjs
+          scripts/installer-staging-explicit-parent.test.mjs
+          scripts/installer-staging-expression-match.test.mjs
+          scripts/installer-staging-failure.test.mjs
+          scripts/installer-staging-mktemp-failure.test.mjs
+          scripts/installer-staging-prefix.test.mjs
+          scripts/installer-staging-prefixes.test.mjs
+          scripts/installer-staging-setup-failure.test.mjs
+          scripts/installer-staging-spaced-home.test.mjs
+          scripts/installer-staging-spaced-install-parent.test.mjs
+          scripts/installer-staging-spaced-parent-offline.test.mjs
+          scripts/installer-staging-spaced-parent.test.mjs
+          scripts/installer-staging-spaces.test.mjs
+          scripts/installer-staging-success.test.mjs
+          scripts/installer-staging-tmpdir-spaces.test.mjs
+          scripts/installer-staging-unicode-parent.test.mjs
+          scripts/installer-temp-parent-spaces-offline.test.mjs
+          scripts/installer-staging-uniqueness.test.mjs
+          scripts/installer-temp-environment.test.mjs
+          scripts/installer-temporary-paths.test.mjs
+          scripts/installer-tmpdir-fallback.test.mjs
+          scripts/installer-unsupported-arch.test.mjs
+          scripts/installer-unsupported-platform.test.mjs
+          scripts/installer-unusable-parent.test.mjs
+          scripts/installer-unwritable-tempdir.test.mjs
+          scripts/installers.test.js
+          scripts/public-installer-extraction-failure.test.mjs
+          scripts/public-installer-failure-cleanup.test.mjs
+          scripts/public-installer-staging-creation-failure.test.mjs
+          scripts/public-installer-staging-unicode-parent.test.mjs
+          scripts/public-installer-staging.test.mjs
+          scripts/public-installer-tmpdir-spaces.test.mjs
+          scripts/release/native-installer-acceptance.test.mjs
+          scripts/installer-path-leading-indent.test.mjs
+          scripts/installer-path-shell-fallback.test.mjs
+          scripts/installer-path-trailing-comment.test.mjs
+          scripts/installer-path-source-line.test.mjs
+          scripts/installer-path-unrelated-comment.test.mjs
+          scripts/installer-path-unrelated-comments.test.mjs
+          scripts/installer-path-unrelated-order-integration.test.mjs
+          scripts/installer-path-unrelated-source.test.mjs
+      - name: Run isolated alias fallback shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-path-alias-fallback.test.sh
+      - name: Run isolated LC_ALL preservation shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-path-lc-all.test.sh
+      - name: Run isolated LC_CTYPE preservation shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-path-lc-ctype.test.sh
+      - name: Run isolated LANG preservation shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-path-lang.test.sh
+      - name: Run isolated TZ preservation shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-path-tz.test.sh
+      - name: Run isolated COLUMNS preservation shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-path-columns.test.sh
+      - name: Run isolated spaced-parent staging shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-staging-spaced-parent.test.sh
+      - name: Run isolated staging-failure shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/installer-staging-failure.test.sh && bash scripts/installers.test.sh
+      - name: Run isolated unwritable staging-parent shell test
+        if: steps.installer_node.outcome == 'success'
+        run: bash scripts/install-temp.test.sh
 
   dependency-policy:
     if: inputs.validation_scope != 'windows-native-diagnostics'
@@ -961,27 +966,6 @@ jobs:
             echo "::error::a Temporal codec example test was skipped"; exit 1
           fi
 
-  docs-commands:
-    name: Docs command check
-    needs: changes
-    if: ${{ inputs.validation_scope != 'windows-native-diagnostics' && (github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.changes.outputs.docs_commands == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (2026-04-24)
-        with:
-          toolchain: 1.95.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # Checks every documented `phantom ...` command and flag in README.md,
-      # docs/*.md, apps/web sources and llms*.txt against the CLI's --help.
-      - name: Documented phantom commands match the CLI
-        run: cargo test --locked -p phantom-secrets --test docs_command_flags_test
-
   secret-shape:
     if: inputs.validation_scope != 'windows-native-diagnostics'
     # Security floor: pinned scrub.pl (sha256 5aa902ab) over the added lines of
@@ -1020,7 +1004,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [changes, test, affected-tests, test-ignored, lint, dependency-policy, windows-arm-source-check, npm-wrappers, web, secret-scan, secret-shape, crate-publication-contract, temporal-codec-example, docs-commands]
+    needs: [changes, test, affected-tests, test-ignored, lint, dependency-policy, windows-arm-source-check, npm-wrappers, web, secret-scan, secret-shape, crate-publication-contract, temporal-codec-example]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
@@ -1039,7 +1023,7 @@ jobs:
           if (scope === 'windows-native-diagnostics') {
             if (process.env.EVENT !== 'workflow_dispatch') throw new Error('diagnostics require manual invocation');
             const names = ['changes', 'test', 'affected-tests', 'test-ignored', 'lint', 'dependency-policy', 'windows-arm-source-check',
-              'npm-wrappers', 'web', 'secret-scan', 'secret-shape', 'crate-publication-contract', 'temporal-codec-example', 'docs-commands'];
+              'npm-wrappers', 'web', 'secret-scan', 'secret-shape', 'crate-publication-contract', 'temporal-codec-example'];
             if (JSON.stringify(Object.keys(needs).sort()) !== JSON.stringify(names.sort())) throw new Error('diagnostic gate inventory drift');
             for (const name of names) {
               const expected = ['changes', 'test'].includes(name) ? 'success' : 'skipped';
@@ -1050,7 +1034,6 @@ jobs:
           }
           const rust = ch.outputs.rust === 'true', web = ch.outputs.web === 'true';
           const temporalExample = ch.outputs.temporal_example === 'true';
-          const docsCommands = ch.outputs.docs_commands === 'true';
           // Lint has no needs and applies the Rust scope inside the job, so a
           // docs-only pull request still reports success after skipping its
           // Rust steps.
@@ -1071,7 +1054,6 @@ jobs:
             'windows-arm-source-check': full && rust && platform,
             web: full && web,
             'temporal-codec-example': full && temporalExample,
-            'docs-commands': full && docsCommands,
             'test-ignored': process.env.EVENT === 'workflow_dispatch',
           };
           const bad = [];
@@ -1082,7 +1064,7 @@ jobs:
           const keys = ['changes', ...Object.keys(expect)].sort();
           if (JSON.stringify(Object.keys(needs).sort()) !== JSON.stringify(keys)) bad.push('gate inventory drift');
           if (bad.length) throw new Error(bad.join(', '));
-          console.log(`CI Gate passed (rust=${rust}, web=${web}, temporal_example=${temporalExample}, docs_commands=${docsCommands}, platform=${platform})`);
+          console.log(`CI Gate passed (rust=${rust}, web=${web}, temporal_example=${temporalExample}, platform=${platform})`);
           NODE
 
   fixup-queue:
@@ -1090,7 +1072,7 @@ jobs:
     # ci-efficiency). One line per failed job from the needs context only: no
     # logs or env, read-only token, passed through the pinned scrub.pl.
     name: Daily fixup queue
-    needs: [changes, test, test-ignored, lint, dependency-policy, windows-arm-source-check, npm-wrappers, web, secret-scan, secret-shape, crate-publication-contract, temporal-codec-example, docs-commands, gate]
+    needs: [changes, test, test-ignored, lint, dependency-policy, windows-arm-source-check, npm-wrappers, web, secret-scan, secret-shape, crate-publication-contract, temporal-codec-example, gate]
     if: ${{ inputs.validation_scope != 'windows-native-diagnostics' && (always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

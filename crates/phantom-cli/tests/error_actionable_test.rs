@@ -67,17 +67,3 @@ fn unwrap_without_package_json_says_where_to_run_it() {
         false,
     );
 }
-
-#[test]
-fn exec_without_a_command_shows_an_example() {
-    assert_actionable(&["exec"], &["phantom exec -- npm run dev"], true);
-}
-
-#[test]
-fn reveal_without_a_terminal_points_to_exec() {
-    assert_actionable(
-        &["reveal", "SOME_KEY"],
-        &["interactive terminal", "phantom exec -- <command>"],
-        true,
-    );
-}

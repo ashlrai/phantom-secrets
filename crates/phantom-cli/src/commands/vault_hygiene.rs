@@ -29,13 +29,21 @@ fn report_for_items(scope: &Scope, items: Vec<ItemMeta>) -> Result<Report> {
     };
     let mut paths = sprawl::scan_project_dirs(&roots, scope.max_depth);
     if let Some(file) = &scope.paths_file {
-        let text = std::fs::read_to_string(file)
-            .with_context(|| format!("cannot read {}", file.display()))?;
+        let text = std::fs::read_to_string(file).with_context(|| {
+            format!(
+                "cannot read {}; check the --paths-file path exists and is readable",
+                file.display()
+            )
+        })?;
         for path in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
             let path = PathBuf::from(path);
             // An inaccessible linked checkout can hide the identity of its owner.
-            path.try_exists()
-                .with_context(|| format!("Cannot verify checkout {}", path.display()))?;
+            path.try_exists().with_context(|| {
+                format!(
+                    "Cannot verify checkout {}; check access to the path, then retry",
+                    path.display()
+                )
+            })?;
             paths.push(path);
         }
     }
@@ -53,9 +61,9 @@ fn report_for_items(scope: &Scope, items: Vec<ItemMeta>) -> Result<Report> {
 }
 
 fn dirs_home() -> Result<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .context("HOME is not set")
+    std::env::var_os("HOME").map(PathBuf::from).context(
+        "HOME is not set; set it to your user directory, or pass --roots to scan explicit paths",
+    )
 }
 
 fn summary_json(report: &Report) -> serde_json::Value {
@@ -173,9 +181,17 @@ pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
         println!("Deleted {deleted} item(s), {failed} failed; kept {live_kept} item(s) of live checkouts.");
     }
     if failed > 0 {
-        bail!("{failed} item(s) could not be deleted");
+        return Err(gc_failures_error(failed));
     }
     Ok(())
+}
+
+/// Items the keychain refused to delete: the printed run summary already
+/// named them, so the error points back at it and at the manual alternative.
+fn gc_failures_error(failed: usize) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{failed} item(s) could not be deleted; see the errors above, then rerun `phantom vault gc --apply` or remove them in the OS keychain"
+    )
 }
 
 fn open_manifest(path: &Path) -> Result<std::fs::File> {
@@ -183,7 +199,12 @@ fn open_manifest(path: &Path) -> Result<std::fs::File> {
         .create(true)
         .append(true)
         .open(path)
-        .with_context(|| format!("cannot open manifest {}", path.display()))
+        .with_context(|| {
+            format!(
+                "cannot open manifest {}; check the --manifest directory exists and is writable",
+                path.display()
+            )
+        })
 }
 
 #[cfg(test)]
@@ -275,6 +296,25 @@ mod tests {
         // The supplied path cannot be resolved to its owner's namespace.
         let err = report_for_items(&scope, vec![item("phantom-secrets:unknown", "K")]).unwrap_err();
         assert!(err.to_string().contains("Cannot verify checkout"));
+        assert!(err.to_string().contains("check access to the path"));
+    }
+
+    /// An unreadable --paths-file names the flag and what to check, and a
+    /// HOME-less environment is told how to proceed without HOME.
+    #[test]
+    fn gc_input_failures_name_the_flag_to_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        let scope = Scope {
+            roots: vec![dir.path().into()],
+            paths_file: Some(dir.path().join("missing.txt")),
+            max_depth: 0,
+        };
+        let error = report_for_items(&scope, Vec::new()).unwrap_err();
+        assert!(error.to_string().contains("--paths-file"), "{error:#}");
+
+        let error = gc_failures_error(2).to_string();
+        assert!(error.contains("2 item(s)"), "{error}");
+        assert!(error.contains("`phantom vault gc --apply`"), "{error}");
     }
 
     #[test]
@@ -285,6 +325,7 @@ mod tests {
             writeln!(open_manifest(&path).unwrap(), "{line}").unwrap();
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
-        assert!(open_manifest(&dir.path().join("missing/dir/gc.tsv")).is_err());
+        let error = open_manifest(&dir.path().join("missing/dir/gc.tsv")).unwrap_err();
+        assert!(error.to_string().contains("--manifest"), "{error:#}");
     }
 }

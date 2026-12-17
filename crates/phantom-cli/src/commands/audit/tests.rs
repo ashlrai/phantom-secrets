@@ -517,31 +517,9 @@ fn audit_effect_requires_exact_plan_bound_challenge() {
 
 // ── run_analytics integration tests ───────────────────────────────
 
-use crate::test_support::ENV_LOCK;
+use crate::test_support::with_audit_home;
 
 // Serialise tests that mutate HOME / PHANTOM_AUDIT env vars.
-
-fn with_analytics_home<F: FnOnce(&std::path::Path)>(f: F) {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = tempfile::tempdir().unwrap();
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-    unsafe {
-        std::env::set_var("HOME", tmp.path());
-        std::env::set_var("PHANTOM_AUDIT", "1");
-    }
-    f(tmp.path());
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
-    }
-}
 
 fn write_analytics_log(path: &std::path::Path, entries: &[(u64, &str, Option<&str>)]) {
     use std::io::Write;
@@ -567,7 +545,7 @@ fn write_analytics_log(path: &std::path::Path, entries: &[(u64, &str, Option<&st
 
 #[test]
 fn analytics_spike_anomaly_above_threshold() {
-    with_analytics_home(|tmp| {
+    with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
         let base_day = 1_700_000_000_u64 / 86400 * 86400;
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -600,7 +578,7 @@ fn analytics_spike_anomaly_above_threshold() {
 
 #[test]
 fn analytics_csv_export_format_validation() {
-    with_analytics_home(|tmp| {
+    with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
         let now = 1_700_000_000_u64;
         write_analytics_log(
@@ -643,7 +621,7 @@ fn analytics_csv_export_format_validation() {
 
 #[test]
 fn analytics_min_anomaly_score_filters_records() {
-    with_analytics_home(|tmp| {
+    with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
         let now = 1_700_000_000_u64;
         // NORMAL_KEY: 3 accesses spread over 3 consecutive seconds (no anomaly).

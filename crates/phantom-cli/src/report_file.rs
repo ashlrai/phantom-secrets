@@ -18,13 +18,18 @@ pub fn write_new(path: &Path, contents: &[u8]) -> Result<()> {
     }
     let mut file = options.open(path).with_context(|| {
         format!(
-            "could not create {} (it must not already exist)",
+            "could not create {}: it must not already exist — pick a different --output path or move the existing file aside",
             path.display()
         )
     })?;
     file.write_all(contents)
         .and_then(|_| file.sync_all())
-        .with_context(|| format!("could not write {}", path.display()))
+        .with_context(|| {
+            format!(
+                "could not write {}; check free disk space and directory permissions, then retry",
+                path.display()
+            )
+        })
 }
 
 #[cfg(test)]
@@ -37,7 +42,8 @@ mod tests {
         let p = dir.path().join("r.txt");
         write_new(&p, b"one").unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"one");
-        assert!(write_new(&p, b"two").is_err());
+        let error = write_new(&p, b"two").unwrap_err();
+        assert!(error.to_string().contains("--output"), "{error:#}");
         assert_eq!(std::fs::read(&p).unwrap(), b"one");
         #[cfg(unix)]
         {

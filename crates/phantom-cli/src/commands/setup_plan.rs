@@ -43,27 +43,23 @@ fn render(command: &str, args: &[String]) -> String {
     parts.join(" ")
 }
 
-fn relative_path(client: Client) -> Option<&'static str> {
-    match client {
-        Client::Cursor => Some(".cursor/mcp.json"),
-        Client::Windsurf => Some(".codeium/windsurf/mcp_config.json"),
-        Client::Gemini => Some(".gemini/settings.json"),
-        Client::Codex => Some(".codex/config.toml"),
-        Client::ClaudeCode => None,
-    }
-}
-
 fn read_regular(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("cannot stat: {e}")),
-        Ok(m) if !m.is_file() => Err("not a regular file (symlinks are refused)".to_string()),
-        Ok(_) => match std::fs::read(path) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|_| "not valid UTF-8".to_string()),
-            Err(e) => Err(format!("cannot read: {e}")),
-        },
+    match phantom_core::fs::read_regular_file(path) {
+        Ok(Some(bytes)) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| "not valid UTF-8".to_string()),
+        Ok(None) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            let detail = error.to_string();
+            if detail.contains("refusing non-regular or symlink file target")
+                || detail.contains("refusing Windows reparse-point file target")
+            {
+                Err("not a regular file (symlinks are refused)".to_string())
+            } else {
+                Err(format!("cannot read: {error}"))
+            }
+        }
     }
 }
 
@@ -88,7 +84,7 @@ pub(crate) fn judge(
 
 /// Plan for one non-Claude client under `home`. Read-only.
 pub(crate) fn plan_client(home: &Path, client: Client, mcp: &McpCommand) -> Result<Plan> {
-    let Some(rel) = relative_path(client) else {
+    let Some(rel) = client.global_config_relative_path() else {
         bail!("--dry-run is not available for Claude Code yet; use `phantom setup --client claude --print`");
     };
     let path = home.join(rel);

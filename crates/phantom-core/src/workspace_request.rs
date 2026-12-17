@@ -341,7 +341,7 @@ fn create_request_at(
     {
         return Err(WorkspaceRequestError::PendingLimit);
     }
-    let request_id = random_hex_32();
+    let request_id = crate::digest::random_hex::<32>();
     let mut record = AuthenticatedRecord {
         request_id: request_id.clone(),
         workspace_scope_hash,
@@ -768,15 +768,10 @@ fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<Ve
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-fn random_hex_32() -> String {
-    let mut bytes = [0_u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_temp_home;
     use std::sync::{Arc, Barrier};
     use tempfile::{Builder, TempDir};
 
@@ -865,24 +860,6 @@ mod tests {
             WorkspaceActionKind::ProtectEnvironment,
             WorkspaceActionKind::ProtectEnvironment,
         ])
-    }
-
-    fn with_temp_home<F, T>(test: F) -> T
-    where
-        F: FnOnce(&TempDir) -> T,
-    {
-        let home = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os("HOME");
-        std::env::set_var("HOME", home.path());
-        let result = test(&home);
-        match previous {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-        result
     }
 
     #[test]
@@ -1346,7 +1323,7 @@ mod tests {
                 let contents = if entry == REQUEST_LOCK_FILE {
                     Vec::new()
                 } else {
-                    random_hex_32().into_bytes()
+                    crate::digest::random_hex::<32>().into_bytes()
                 };
                 std::fs::write(&shared, &contents).unwrap();
                 std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();

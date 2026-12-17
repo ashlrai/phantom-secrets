@@ -175,11 +175,10 @@ pub fn run_plan(min_confidence: f64, json: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let engine = LeakCorrelationEngine::new()
-        .map_err(|e| anyhow::anyhow!("Cannot initialise leak correlation engine: {e}. The audit log may be unreadable: run `phantom audit verify`, and check that PHANTOM_AUDIT=1 has been set so events are recorded"))?;
+    let engine = crate::util::leak_engine()?;
     let view = engine
         .incident_view(min_confidence)
-        .map_err(|e| anyhow::anyhow!("Failed to read leak incidents: {e}. Run `phantom audit verify` to check the log, then retry `phantom leaks plan`"))?;
+        .map_err(crate::util::leak_incidents_error)?;
     let plan = build_plan(&view.persisted, provider_name_for);
     // The plan covers persisted incidents only. Say so when the audit log
     // holds leak events no backfill has persisted (stderr keeps --json clean).

@@ -410,10 +410,7 @@ fn run_watch_loop(
             // demoted mid-watch ends the watch instead of being sent.
             gate_validation(config, vault.as_ref(), &due_names).require_all()?;
             let due_secrets = retrieve_validation_values(vault.as_ref(), &due_names)?;
-            let now_ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+            let now_ts = phantom_core::clock::now_unix();
 
             let timeout = Duration::from_secs(watch_timeout_secs);
             let validators = default_validators();
@@ -661,10 +658,7 @@ fn print_report_human(report: &ValidationReport) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn format_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let secs = phantom_core::clock::now_unix();
     // Simple relative formatting — good enough for a watch-mode status line.
     format!("t={secs}")
 }

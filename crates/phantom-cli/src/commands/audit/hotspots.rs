@@ -28,10 +28,7 @@ fn render_hotspots(
     }
 
     if json {
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::clock::now_unix();
         let envelope = serde_json::json!({
             "generated_at": phantom_core::analytics::unix_to_iso8601(now_ts),
             "total_alerts": alerts.len(),

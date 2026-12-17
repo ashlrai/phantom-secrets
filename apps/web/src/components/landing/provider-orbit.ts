@@ -5,7 +5,11 @@ export const rings = [
   // Nested, untilted ellipses never cross, so two resources cannot collide.
   { width: 0.27, height: 0.2, tilt: 0, speed: 0.3 },
   { width: 0.42, height: 0.4, tilt: 0, speed: -0.2 },
+  // Outer ring: the MCP servers, CLIs and providers Phantom connects to.
+  { width: 0.475, height: 0.465, tilt: 0, speed: 0.06 },
 ];
+
+const ringColors: [number, number, number][] = [[0.56, 0.62, 1], [0.27, 0.83, 0.8], [0.66, 0.55, 0.98]];
 
 export function orbitPoint(ringIndex: number, angle: number) {
   const { width, height, tilt } = rings[ringIndex];
@@ -94,10 +98,11 @@ export function createOrbitRenderer(canvas: HTMLCanvasElement) {
     draw(elapsed: number) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(time, elapsed % (turn / 0.7));
-      gl.uniform3f(color, 0.56, 0.62, 1);
-      gl.drawArrays(gl.LINE_STRIP, 0, segments + 1);
-      gl.uniform3f(color, 0.27, 0.83, 0.8);
-      gl.drawArrays(gl.LINE_STRIP, segments + 1, segments + 1);
+      for (const ring of rings.keys()) {
+        const [r, g, b] = ringColors[ring];
+        gl.uniform3f(color, r, g, b);
+        gl.drawArrays(gl.LINE_STRIP, ring * (segments + 1), segments + 1);
+      }
     },
   };
 }

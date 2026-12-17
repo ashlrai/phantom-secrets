@@ -262,10 +262,7 @@ fn print_schedule_status(state: &SchedulerState, json: bool) -> Result<()> {
 
 fn format_timestamp(ts: u64) -> String {
     // Minimal formatting: show relative time.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = phantom_core::clock::now_unix();
     let age = now.saturating_sub(ts);
 
     if age < 60 {

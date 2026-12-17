@@ -24,7 +24,7 @@
 
 use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::provider_http;
 
@@ -60,11 +60,7 @@ impl ValidationMetadata {
         if self.never_checked() {
             return true;
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        now.saturating_sub(self.last_check_ts) > stale_secs
+        now_unix().saturating_sub(self.last_check_ts) > stale_secs
     }
 
     /// Stamp the metadata as a successful validation right now.
@@ -744,30 +740,6 @@ impl ValidationReport {
             .filter(|e| e.status == ValidationStatus::Refused)
             .collect()
     }
-
-    /// Returns all entries with `status == Invalid`.
-    pub fn invalid_entries(&self) -> Vec<&ValidationEntry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status == ValidationStatus::Invalid)
-            .collect()
-    }
-
-    /// Returns all entries with `status == Unreachable`.
-    pub fn unreachable_entries(&self) -> Vec<&ValidationEntry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status == ValidationStatus::Unreachable)
-            .collect()
-    }
-
-    /// Returns all entries with status `NotChecked` (no validator matched).
-    pub fn not_checked_entries(&self) -> Vec<&ValidationEntry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status == ValidationStatus::NotChecked)
-            .collect()
-    }
 }
 
 /// Build the default set of validators (OpenAI, Stripe, GitHub, Anthropic, AWS, Google).
@@ -886,169 +858,6 @@ pub fn run_validation_pipeline(
     }
 }
 
-/// Parallel validation pipeline using std threads.
-///
-/// Unlike [`run_validation_pipeline`], this version spawns up to `jobs` threads
-/// for I/O overlap. Validators must implement `Send + Sync` (all built-in ones do).
-pub fn run_validation_pipeline_parallel(
-    secrets: Vec<(String, zeroize::Zeroizing<String>)>,
-    validators: &[Box<dyn SecretValidator>],
-    jobs: usize,
-    timeout: Duration,
-) -> ValidationReport {
-    use std::sync::{Arc, Mutex};
-
-    let _jobs = jobs.max(1).min(secrets.len().max(1));
-    let now = now_unix();
-
-    // Build a shared work queue.
-    type SecretWorkQueue = Arc<Mutex<Vec<(String, zeroize::Zeroizing<String>)>>>;
-    let work: SecretWorkQueue = Arc::new(Mutex::new(secrets));
-
-    // Snapshot validator name/match decisions (avoids Arc<dyn Trait> complexity).
-    // We serialise validator selection on the calling thread, then dispatch
-    // the actual HTTP call to worker threads.
-    struct WorkItem {
-        name: String,
-        value: zeroize::Zeroizing<String>,
-        validator_idx: Option<usize>, // index into validators slice
-    }
-
-    let mut work_items: Vec<WorkItem> = {
-        let mut queue = work.lock().unwrap();
-        let items: Vec<_> = std::mem::take(&mut *queue);
-        items
-            .into_iter()
-            .map(|(name, value)| {
-                let validator_idx = validators.iter().enumerate().find_map(|(i, v)| {
-                    if v.matches(&name) {
-                        Some(i)
-                    } else {
-                        None
-                    }
-                });
-                WorkItem {
-                    name,
-                    value,
-                    validator_idx,
-                }
-            })
-            .collect()
-    };
-
-    // For items with no validator, emit NotChecked immediately.
-    let mut entries: Vec<ValidationEntry> = Vec::new();
-    work_items.retain(|item| {
-        if item.validator_idx.is_none() {
-            entries.push(ValidationEntry {
-                name: item.name.clone(),
-                validator: "none".to_string(),
-                status: ValidationStatus::NotChecked,
-                reason: None,
-                checked_at: now,
-            });
-            false
-        } else {
-            true
-        }
-    });
-
-    // Dispatch checkable items across threads.
-    // Since SecretValidator is not easily Arc-able without a wrapper, we split
-    // work_items into per-validator buckets and process each bucket in a thread.
-    let mut buckets: std::collections::HashMap<usize, Vec<WorkItem>> =
-        std::collections::HashMap::new();
-    for item in work_items {
-        if let Some(idx) = item.validator_idx {
-            buckets.entry(idx).or_default().push(item);
-        }
-    }
-
-    // Process each validator's bucket, up to `jobs` concurrent threads.
-    let (tx, rx) = std::sync::mpsc::channel::<ValidationEntry>();
-    for (validator_idx, items) in buckets {
-        let validator_name = validators[validator_idx].name().to_string();
-        let tx = tx.clone();
-
-        // Build a snapshot of what the validator needs for each item.
-        struct CheckTask {
-            name: String,
-            value: zeroize::Zeroizing<String>,
-            result: ValidationResult,
-        }
-
-        // Run the validation on the calling thread (validator may not be Send).
-        // This is safe because we process buckets sequentially.
-        let mut check_results: Vec<CheckTask> = items
-            .into_iter()
-            .map(|item| {
-                let result = validators[validator_idx].validate(&item.name, &item.value, timeout);
-                CheckTask {
-                    name: item.name,
-                    value: item.value,
-                    result,
-                }
-            })
-            .collect();
-
-        for task in check_results.drain(..) {
-            let (status, reason) = match &task.result {
-                ValidationResult::Valid => (ValidationStatus::Valid, None),
-                ValidationResult::Invalid { reason } => {
-                    (ValidationStatus::Invalid, Some(reason.clone()))
-                }
-                ValidationResult::Unreachable { reason } => {
-                    (ValidationStatus::Unreachable, Some(reason.clone()))
-                }
-                ValidationResult::NotApplicable => (ValidationStatus::NotChecked, None),
-            };
-            crate::audit::log("vault.validate", Some(&task.name));
-            drop(task.value); // zeroize immediately after use
-            let _ = tx.send(ValidationEntry {
-                name: task.name,
-                validator: validator_name.clone(),
-                status,
-                reason,
-                checked_at: now,
-            });
-        }
-    }
-    drop(tx); // close sender so rx terminates
-
-    for entry in rx {
-        entries.push(entry);
-    }
-
-    let total = entries.len();
-    let valid = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::Valid)
-        .count();
-    let invalid = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::Invalid)
-        .count();
-    let unreachable = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::Unreachable)
-        .count();
-    let not_checked = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::NotChecked)
-        .count();
-
-    ValidationReport {
-        generated_at: now,
-        total,
-        valid,
-        invalid,
-        unreachable,
-        not_checked,
-        refused: 0,
-        entries,
-    }
-}
-
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -1056,30 +865,25 @@ pub fn run_validation_pipeline_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_audit_disabled;
+
+    fn entries_with_status(
+        report: &ValidationReport,
+        status: ValidationStatus,
+    ) -> Vec<&ValidationEntry> {
+        report
+            .entries
+            .iter()
+            .filter(|e| e.status == status)
+            .collect()
+    }
     use std::time::Duration;
 
-    /// Run `f` with `PHANTOM_AUDIT` cleared, holding the crate-wide `ENV_LOCK`.
-    ///
-    /// The validator pipeline calls `audit::log()` internally. Without this
-    /// wrapper, those calls race with audit module tests that set `HOME` to a
-    /// temp directory under `ENV_LOCK` — the validator writes stray events into
-    /// the audit test's temp log and corrupts the HMAC-chain count assertions.
-    fn with_audit_disabled<R, F: FnOnce() -> R>(f: F) -> R {
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("PHANTOM_AUDIT").ok();
-        // SAFETY: serialized via ENV_LOCK.
-        unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-        let result = f();
-        unsafe {
-            match prev {
-                Some(v) => std::env::set_var("PHANTOM_AUDIT", v),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
-        result
-    }
+    // `with_audit_disabled` runs `f` with `PHANTOM_AUDIT` cleared under the
+    // crate-wide `ENV_LOCK`: the validator pipeline calls `audit::log()`
+    // internally, and without the lock those calls race with audit module
+    // tests that set `HOME` to a temp directory, corrupting the HMAC-chain
+    // count assertions in the audit test's temp log.
 
     // ── ValidationMetadata ───────────────────────────────────────────────
 
@@ -1293,7 +1097,7 @@ mod tests {
             let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
             assert_eq!(report.total, 1);
             assert_eq!(report.invalid, 1);
-            let inv = report.invalid_entries();
+            let inv = entries_with_status(&report, ValidationStatus::Invalid);
             assert_eq!(inv[0].name, "GOOGLE_API_KEY");
             assert!(
                 inv[0].reason.as_deref().unwrap_or("").contains("403"),
@@ -1374,7 +1178,7 @@ mod tests {
             assert_eq!(report.total, 4);
             assert_eq!(report.valid, 3);
             assert_eq!(report.not_checked, 1);
-            let nc = report.not_checked_entries();
+            let nc = entries_with_status(&report, ValidationStatus::NotChecked);
             assert_eq!(nc[0].name, "UNKNOWN_SECRET");
         });
     }
@@ -1465,7 +1269,7 @@ mod tests {
             assert_eq!(report.invalid, 0);
             assert_eq!(report.unreachable, 0);
             assert_eq!(report.not_checked, 0);
-            assert!(report.invalid_entries().is_empty());
+            assert!(entries_with_status(&report, ValidationStatus::Invalid).is_empty());
         });
     }
 
@@ -1485,7 +1289,7 @@ mod tests {
             assert_eq!(report.valid, 1);
             assert_eq!(report.invalid, 1);
             assert_eq!(report.not_checked, 0);
-            let inv = report.invalid_entries();
+            let inv = entries_with_status(&report, ValidationStatus::Invalid);
             assert_eq!(inv.len(), 1);
             assert_eq!(inv[0].name, "OPENAI_API_KEY");
             assert!(inv[0].reason.as_deref().unwrap().contains("401"));
@@ -1503,7 +1307,7 @@ mod tests {
             assert_eq!(report.unreachable, 1);
             assert_eq!(report.valid, 0);
             assert_eq!(report.invalid, 0);
-            let un = report.unreachable_entries();
+            let un = entries_with_status(&report, ValidationStatus::Unreachable);
             assert_eq!(un[0].name, "GITHUB_TOKEN");
             assert!(un[0]
                 .reason
@@ -1522,7 +1326,7 @@ mod tests {
             assert_eq!(report.total, 1);
             assert_eq!(report.not_checked, 1);
             assert_eq!(report.valid, 0);
-            let nc = report.not_checked_entries();
+            let nc = entries_with_status(&report, ValidationStatus::NotChecked);
             assert_eq!(nc[0].name, "TOTALLY_UNKNOWN_API_KEY");
         });
     }
@@ -1570,39 +1374,6 @@ mod tests {
             assert_eq!(report.invalid, 1);
             assert_eq!(report.unreachable, 1);
             assert_eq!(report.not_checked, 1);
-        });
-    }
-
-    #[test]
-    fn pipeline_parallel_matches_sequential() {
-        with_audit_disabled(|| {
-            let secrets_seq = vec![
-                ("OPENAI_API_KEY".to_string(), zs("sk-valid")),
-                ("STRIPE_SECRET_KEY".to_string(), zs("sk_revoked")),
-            ];
-            let secrets_par = vec![
-                ("OPENAI_API_KEY".to_string(), zs("sk-valid")),
-                ("STRIPE_SECRET_KEY".to_string(), zs("sk_revoked")),
-            ];
-            let validators_seq: Vec<Box<dyn SecretValidator>> = vec![
-                mock_valid("openai", "OPENAI"),
-                mock_invalid("stripe", "STRIPE", "revoked"),
-            ];
-            let validators_par: Vec<Box<dyn SecretValidator>> = vec![
-                mock_valid("openai", "OPENAI"),
-                mock_invalid("stripe", "STRIPE", "revoked"),
-            ];
-            let seq =
-                run_validation_pipeline(secrets_seq, &validators_seq, 1, Duration::from_secs(5));
-            let par = run_validation_pipeline_parallel(
-                secrets_par,
-                &validators_par,
-                4,
-                Duration::from_secs(5),
-            );
-            assert_eq!(seq.valid, par.valid);
-            assert_eq!(seq.invalid, par.invalid);
-            assert_eq!(seq.total, par.total);
         });
     }
 

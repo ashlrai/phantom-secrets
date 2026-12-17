@@ -548,13 +548,10 @@ fn resolve_managed_dotenv_path(
     let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
     if let Some(configured) = config.phantom.dotenv_path.as_deref() {
         let configured = phantom_core::managed_dotenv::validate_dotenv_basename(configured)?;
-        let path = project_dir.join(configured);
+        let path = project_dir.join(&configured);
         let target = transaction_lock.target(&path)?;
         let current = target.read_regular()?.with_context(|| {
-            format!(
-                "Configured protected dotenv does not exist: {}",
-                path.display()
-            )
+            phantom_core::managed_dotenv::missing_configured_dotenv_message(&configured)
         })?;
         let dotenv = DotenvFile::parse_str(
             std::str::from_utf8(current.bytes())
@@ -562,8 +559,11 @@ fn resolve_managed_dotenv_path(
         );
         if protected_state && !dotenv.entries().iter().any(|entry| entry.is_phantom) {
             anyhow::bail!(
-                "Protected vault/config state exists, but {} contains no phantom tokens; refusing rotation",
-                path.display()
+                "{}",
+                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
+                    &configured,
+                    "rotation"
+                )
             );
         }
         return Ok(path);
@@ -589,13 +589,15 @@ fn resolve_managed_dotenv_path(
     match token_bearing.len() {
         1 => return Ok(token_bearing.pop().expect("length checked")),
         count if count > 1 => anyhow::bail!(
-            "Legacy config has {count} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename"
+            "{}",
+            phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(count)
         ),
         _ => {}
     }
     if protected_state {
         anyhow::bail!(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing rotation"
+            "{}",
+            phantom_core::managed_dotenv::unresolved_protected_dotenv_message("rotation")
         );
     }
     Ok(existing

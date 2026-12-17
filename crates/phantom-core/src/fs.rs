@@ -268,13 +268,18 @@ fn ensure_path_still_names_open_file(path: &Path, _opened: &std::fs::File) -> io
     }
 }
 
+/// `GetFileInformationByHandle` for an open handle: the volume serial number,
+/// file index, link count and attributes of the object the handle names, with
+/// no second path lookup. The one copy every Windows identity, link-count and
+/// reparse-point check reads.
 #[cfg(windows)]
-fn windows_file_information(
-    file: &std::fs::File,
+pub fn windows_file_information(
+    file: &impl std::os::windows::io::AsRawHandle,
 ) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-
+    // SAFETY: BY_HANDLE_FILE_INFORMATION is plain integers, valid when zeroed.
     let mut information = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is owned by `file` and valid for the call, and
+    // `information` is a live out-pointer of the type the call fills.
     let result = unsafe {
         windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
             file.as_raw_handle(),
@@ -285,6 +290,78 @@ fn windows_file_information(
         return Err(io::Error::last_os_error());
     }
     Ok(information)
+}
+
+/// Open `path` read-only without following a link at its final component:
+/// `O_NOFOLLOW` on Unix, where a symlink fails with `ELOOP`, and
+/// `FILE_FLAG_OPEN_REPARSE_POINT` on Windows, where the link itself is opened
+/// for [`handle_is_plain_file`] to refuse.
+///
+/// This is the strict open for a file the user named on the command line (an
+/// import source, an encrypted backup). Unlike [`read_regular_file`] it does
+/// not accept a Windows cloud-placeholder file. Elsewhere it is a plain open.
+pub fn open_nofollow(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
+/// Whether the opened handle is a regular file and, on Windows, not a reparse
+/// point of any kind. Asked of the handle, so it judges the object that will
+/// be read rather than whatever the path names now.
+pub fn handle_is_plain_file(file: &std::fs::File) -> io::Result<bool> {
+    #[cfg(windows)]
+    if windows_file_information(file)?.dwFileAttributes
+        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+        != 0
+    {
+        return Ok(false);
+    }
+    Ok(file.metadata()?.is_file())
+}
+
+/// Whether `reopened`, a second [`open_nofollow`] of the same path, is the
+/// file object `original` was read from: the same device and inode on Unix;
+/// the same volume serial number and file index, and not a reparse point, on
+/// Windows. Other platforms have no stable identity to compare and report
+/// `true`.
+pub fn reopened_is_same_file(
+    original: &std::fs::File,
+    reopened: &std::fs::File,
+) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let original = original.metadata()?;
+        let reopened = reopened.metadata()?;
+        Ok(original.dev() == reopened.dev() && original.ino() == reopened.ino())
+    }
+    #[cfg(windows)]
+    {
+        let original = windows_file_information(original)?;
+        let reopened = windows_file_information(reopened)?;
+        Ok(reopened.dwFileAttributes
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            == 0
+            && original.dwVolumeSerialNumber == reopened.dwVolumeSerialNumber
+            && original.nFileIndexHigh == reopened.nFileIndexHigh
+            && original.nFileIndexLow == reopened.nFileIndexLow)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (original, reopened);
+        Ok(true)
+    }
 }
 
 /// Whether `path` still names exactly `expected_before` bytes, read as
@@ -734,8 +811,53 @@ pub fn sync_parent_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether `path` resolves (following symlinks) to a regular file a process
+/// could be launched from: any execute bit on Unix, any regular file
+/// elsewhere. Used to pick a `phantom-mcp` binary and to judge a configured
+/// MCP command; a missing or unreadable path is simply not runnable.
+pub fn is_runnable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn is_runnable_file_requires_a_regular_launchable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool");
+        std::fs::write(&file, b"#!/bin/sh\n").unwrap();
+
+        assert!(!is_runnable_file(&dir.path().join("missing")));
+        assert!(!is_runnable_file(dir.path()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!is_runnable_file(&file));
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(is_runnable_file(&file));
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(is_runnable_file(&link));
+        }
+        #[cfg(not(unix))]
+        assert!(is_runnable_file(&file));
+    }
+
     use super::*;
     use tempfile::TempDir;
 
@@ -1343,6 +1465,44 @@ mod tests {
             .unwrap();
         let error = open_owned_file_at(&own, Path::new("foreign.lock"), true).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn nofollow_helpers_accept_the_same_regular_file_and_tell_another_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        let other = dir.path().join("other");
+        std::fs::write(&path, b"one").unwrap();
+        std::fs::write(&other, b"one").unwrap();
+
+        let opened = super::open_nofollow(&path).unwrap();
+        assert!(super::handle_is_plain_file(&opened).unwrap());
+        let again = super::open_nofollow(&path).unwrap();
+        assert!(super::reopened_is_same_file(&opened, &again).unwrap());
+
+        // Same bytes, different file object: a swap is told apart by
+        // identity, not by content.
+        let swapped = super::open_nofollow(&other).unwrap();
+        assert!(!super::reopened_is_same_file(&opened, &swapped).unwrap());
+        std::fs::rename(&other, &path).unwrap();
+        let renamed_over = super::open_nofollow(&path).unwrap();
+        assert!(!super::reopened_is_same_file(&opened, &renamed_over).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nofollow_helpers_refuse_a_symlink_and_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let link = dir.path().join("link");
+        std::fs::write(&real, b"one").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let error = super::open_nofollow(&link).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+
+        let directory = super::open_nofollow(dir.path()).unwrap();
+        assert!(!super::handle_is_plain_file(&directory).unwrap());
     }
 
     #[test]

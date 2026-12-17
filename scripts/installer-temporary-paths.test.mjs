@@ -26,7 +26,7 @@ test('temporary-path reference tracks both Unix installers', () => {
     '$HOME/.phantom-secrets/.bin.install.XXXXXX/',
     '.phantom-path.before.XXXXXX', '.phantom-path.candidate.XXXXXX',
     'PHANTOM_INSTALL_DIR', 'TMPDIR', 'pwd -P', 'exit trap',
-    'installer-staging-directory-reference.md', 'installer-path-update-reference.md',
+    'installer-staging-directory-reference.md', 'installer-path-update-steps.md',
   ]) assert.ok(doc.includes(fragment), `reference must cover ${fragment}`);
   assert.match(read('docs/README.md'), /\]\(installer-temporary-paths\.md\)/);
 });

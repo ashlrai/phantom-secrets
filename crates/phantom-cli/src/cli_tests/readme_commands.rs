@@ -31,7 +31,7 @@ fn check_example(root: &Command, example: &str) -> Result<(), String> {
         } else if let Some(sub) = command.find_subcommand(word) {
             command = sub;
         } else if command.get_subcommands().next().is_some()
-            && !word.starts_with(['<', '['])
+            && word.starts_with(|c: char| c.is_ascii_alphabetic())
             && command.get_positionals().next().is_none()
         {
             return Err(format!("unknown subcommand {word} in {example}"));
@@ -132,6 +132,78 @@ fn readme_commands_and_flags_exist() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
+/// User-facing markdown outside the README: root guides, top-level `docs/`
+/// pages, agent-facing llms files, and every README under examples/,
+/// integrations/ and the published npm packages. Design and internal notes
+/// (docs/design, docs/internal) describe proposed or removed commands on
+/// purpose, and CHANGELOG.md records history, so they are not scanned.
+fn user_facing_markdown() -> Vec<std::path::PathBuf> {
+    fn readmes(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() && path.file_name().is_none_or(|n| n != "node_modules") {
+                readmes(&path, out);
+            } else if path.extension().is_some_and(|x| x == "md") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .chain(std::fs::read_dir(root.join("docs")).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.is_file()
+                && path.extension().is_some_and(|x| x == "md")
+                && path
+                    .file_name()
+                    .is_some_and(|n| n != "CHANGELOG.md" && n != "README.md")
+        })
+        .collect();
+    for name in [
+        "llms.txt",
+        "docs/llms.txt",
+        "docs/llms-full.txt",
+        "docs/README.md",
+    ] {
+        files.push(root.join(name));
+    }
+    for dir in ["examples", "integrations", "npm", "npm-mcp", "mcp-registry"] {
+        readmes(&root.join(dir), &mut files);
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn markdown_commands_and_flags_exist() {
+    let mut root = Cli::command();
+    root.build();
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let files = user_facing_markdown();
+    let mut checked = 0;
+    let mut errors = Vec::new();
+    for file in &files {
+        let markdown = std::fs::read_to_string(file).unwrap();
+        for example in examples(&markdown) {
+            checked += 1;
+            if let Err(error) = check_example(&root, &example) {
+                if !flag_accepted_on_row(&root, &markdown, &example) {
+                    let shown = file.strip_prefix(&base).unwrap_or(file);
+                    errors.push(format!("{}: {error}", shown.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        files.len() > 80 && checked > 1000,
+        "markdown extraction unexpectedly lost coverage ({} files, {checked} examples)",
+        files.len()
+    );
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
 #[test]
 fn readme_checker_rejects_unknown_commands_and_flags() {
     let mut root = Cli::command();
@@ -149,6 +221,8 @@ fn readme_checker_rejects_unknown_commands_and_flags() {
         "phantom exec -- child --nonexistent",
         "phantom workspace status --request <ID> [--json]",
         "phantom init --from example.env --dry-run",
+        "phantom 0.8.24",   // `phantom --version` output
+        "phantom team ...", // an elided subcommand
     ] {
         assert!(check_example(&root, example).is_ok(), "{example}");
     }

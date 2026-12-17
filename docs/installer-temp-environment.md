@@ -46,4 +46,4 @@ stage, backup, or lock. PATH-file cleanup is separate; interruption can leave
 those files too. Inspect leftovers and the live installation before recovery,
 and do not remove an active installer's lock. See [cleanup](installer-copy-source-map.md),
 [PATH replacement](installer-copy-source-map.md), and the detailed
-[staging](installer-staging.md) and [PATH](installer-path-review.md) reviews.
+[staging](installer-staging.md) and [PATH](installer-path-update-steps.md) reviews.
