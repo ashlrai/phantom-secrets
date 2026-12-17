@@ -161,14 +161,17 @@ mod tests {
         let input = format!("{}\n", challenge(&reviewed, &nonce));
         let mut reader = std::io::Cursor::new(input);
 
-        assert!(prompt_logout(
+        let error = prompt_logout(
             &changed,
             &nonce,
             &mut reader,
             &mut Vec::new(),
-            &mut Vec::new()
+            &mut Vec::new(),
         )
-        .is_err());
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom logout`"), "{error}");
     }
 
     #[test]

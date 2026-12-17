@@ -46,6 +46,13 @@ pub fn leak_incidents_error(error: std::io::Error) -> anyhow::Error {
     )
 }
 
+/// The trailing sentence on a trusted-terminal challenge mismatch: the exact
+/// command that recreates the prompt. `command` is the invocation to retry
+/// (for example "phantom sync"), so the user is never left searching for it.
+pub fn challenge_retry(command: &str) -> String {
+    format!("Re-run `{command}` and type the challenge exactly.")
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
@@ -1302,5 +1309,22 @@ mod proxy_start_error_tests {
         );
         assert!(message.contains("allows local TCP listeners"), "{message}");
         assert!(message.contains("`phantom doctor`"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod challenge_retry_tests {
+    use super::*;
+
+    #[test]
+    fn challenge_retry_names_the_exact_command() {
+        assert_eq!(
+            challenge_retry("phantom sync"),
+            "Re-run `phantom sync` and type the challenge exactly."
+        );
+        assert_eq!(
+            challenge_retry("phantom open <TARGET>"),
+            "Re-run `phantom open <TARGET>` and type the challenge exactly."
+        );
     }
 }

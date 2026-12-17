@@ -1114,6 +1114,17 @@ mod tests {
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
     }
+
+    #[test]
+    fn team_challenge_mismatch_names_the_retry() {
+        let plan = team_consent_plan("vault-push", &["team-id", "project-id"], "effect").unwrap();
+        let mut reader = std::io::Cursor::new(b"TEAM SOMETHING ELSE\n");
+        let mut output = Vec::new();
+
+        let error = confirm_team_effect(&plan, true, &mut reader, &mut output).unwrap_err();
+        assert!(error.to_string().contains("did not match"), "{error}");
+        assert!(error.to_string().contains("phantom team"), "{error}");
+    }
 }
 
 #[cfg(all(test, unix))]

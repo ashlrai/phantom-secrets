@@ -579,7 +579,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
     {
         anyhow::bail!(
-            "Backup output must be a relative path inside the current project without '..'"
+            "Backup output must be a relative path inside the current project without '..'. Pass a file path inside this project, e.g. `phantom export --output backups/phantom-backup.enc`"
         );
     }
     let file_name = relative
@@ -600,7 +600,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             })?;
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 anyhow::bail!(
-                    "Backup parent components must be real directories, not symlinks: {}",
+                    "Backup parent components must be real directories, not symlinks: {}. Choose a different --output path inside the project",
                     current.display()
                 );
             }
@@ -794,6 +794,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match"));
+        assert!(error.to_string().contains("Re-run the command"), "{error}");
         let output = String::from_utf8(writer).unwrap();
         assert!(output.contains("same-user shell"));
         assert!(!output.contains("different challenge"));
@@ -862,7 +863,13 @@ mod tests {
     fn export_destination_must_be_new_and_inside_project() {
         let dir = tempdir().unwrap();
         let project = dir.path().canonicalize().unwrap();
-        assert!(resolve_export_destination(&project, "../escape.enc").is_err());
+        let escape = resolve_export_destination(&project, "../escape.enc").unwrap_err();
+        assert!(
+            escape
+                .to_string()
+                .contains("--output backups/phantom-backup.enc"),
+            "{escape}"
+        );
         assert!(resolve_export_destination(&project, "/tmp/escape.enc").is_err());
 
         let nested = project.join("backups");
@@ -870,7 +877,17 @@ mod tests {
         let resolved = resolve_export_destination(&project, "backups/safe.enc").unwrap();
         assert_eq!(resolved, nested.canonicalize().unwrap().join("safe.enc"));
         std::fs::write(&resolved, b"existing").unwrap();
-        assert!(resolve_export_destination(&project, "backups/safe.enc").is_err());
+        let existing = resolve_export_destination(&project, "backups/safe.enc").unwrap_err();
+        assert!(
+            existing.to_string().contains("already exists"),
+            "{existing}"
+        );
+        assert!(
+            existing
+                .to_string()
+                .contains("move the old backup away first"),
+            "{existing}"
+        );
     }
 
     #[cfg(unix)]
@@ -884,6 +901,7 @@ mod tests {
         let project = dir.path().canonicalize().unwrap();
         let error = resolve_export_destination(&project, "linked/escape.enc").unwrap_err();
         assert!(error.to_string().contains("not symlinks"));
+        assert!(error.to_string().contains("--output"), "{error}");
         assert!(!outside.path().join("escape.enc").exists());
     }
 

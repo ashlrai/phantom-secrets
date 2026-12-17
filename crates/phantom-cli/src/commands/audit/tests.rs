@@ -515,6 +515,18 @@ fn audit_effect_requires_exact_plan_bound_challenge() {
     assert!(prompt.contains("config_sha256"));
 }
 
+#[test]
+fn audit_challenge_mismatch_names_the_retry() {
+    let plan = serde_json::json!({"action": "audit-report-save"});
+    let mut reader = std::io::Cursor::new(b"phantom audit authorize wrong\n");
+    let mut writer = Vec::new();
+
+    let error = confirm_audit_effect(&plan, true, &mut reader, &mut writer).unwrap_err();
+
+    assert!(error.to_string().contains("did not match"), "{error}");
+    assert!(error.to_string().contains("phantom audit"), "{error}");
+}
+
 // ── run_analytics integration tests ───────────────────────────────
 
 use crate::test_support::with_audit_home;

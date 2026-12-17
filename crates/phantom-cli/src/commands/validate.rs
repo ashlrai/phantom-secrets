@@ -551,7 +551,8 @@ fn require_trusted_terminal_validation(
     std::io::stdin().read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "validation confirmation did not match exactly; no credential was retrieved and no provider request was made"
+            "validation confirmation did not match exactly; no credential was retrieved and no provider request was made. {}",
+            crate::util::challenge_retry("phantom validate --check-all")
         );
     }
     Ok(())
@@ -1119,5 +1120,14 @@ mod lifecycle_gate_tests {
         assert!(watch.find("gate_validation(").unwrap() < consent);
         let round = &watch[watch.find("loop {").unwrap()..read];
         assert!(round.contains("gate_validation("));
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("validate.rs");
+        assert!(source.contains(
+            "validation confirmation did not match exactly; no credential was retrieved and no provider request was made. {}"
+        ));
+        assert!(source.contains("challenge_retry(\"phantom validate --check-all\")"));
     }
 }

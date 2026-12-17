@@ -95,6 +95,18 @@ fn filesystem_plan() -> (tempfile::TempDir, LocalTokenRemapPlan, PhantomConfig) 
 }
 
 #[test]
+fn token_remap_challenge_mismatch_names_the_retry() {
+    let plan = sample_plan();
+    let mut input = std::io::Cursor::new(b"ROTATE SOMETHING ELSE\n");
+    let mut output = Vec::new();
+    let error = require_trusted_terminal_rotate_with(&plan, &mut input, &mut output)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("did not match exactly"), "{error}");
+    assert!(error.contains("`phantom rotate`"), "{error}");
+}
+
+#[test]
 fn trusted_terminal_challenge_is_exact_and_snapshot_bound() {
     let plan = sample_plan();
     let challenge = plan.challenge().unwrap();

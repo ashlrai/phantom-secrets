@@ -299,7 +299,10 @@ fn require_trusted_terminal_expiry_set(
     let mut response = String::new();
     std::io::stdin().read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Expiry confirmation did not match exactly; no policy was written");
+        anyhow::bail!(
+            "Expiry confirmation did not match exactly; no policy was written. {}",
+            crate::util::challenge_retry("phantom expiry set <KEY> <DAYS>")
+        );
     }
     Ok(())
 }
@@ -514,6 +517,15 @@ mod tests {
             .to_string();
             assert!(error.contains("no expiry policy was written"));
         }
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("expiry.rs");
+        assert!(
+            source.contains("Expiry confirmation did not match exactly; no policy was written. {}")
+        );
+        assert!(source.contains("challenge_retry(\"phantom expiry set <KEY> <DAYS>\")"));
     }
 
     #[test]

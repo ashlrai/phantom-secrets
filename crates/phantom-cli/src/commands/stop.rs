@@ -16,7 +16,7 @@ pub fn run() -> Result<()> {
             super::legacy_proxy::unsafe_state_message("it was left untouched", &error)
         ),
         super::legacy_proxy::LegacyState::Unverified(proxy) => anyhow::bail!(
-            "Refusing to stop PID {} because it did not authenticate as the recorded legacy proxy. The record was left untouched.",
+            "Refusing to stop PID {} because it did not authenticate as the recorded legacy proxy. The record was left untouched. Verify the process is not the recorded proxy, then remove .phantom.pid manually.",
             proxy.pid
         ),
         super::legacy_proxy::LegacyState::Authenticated(proxy) => {
@@ -25,5 +25,16 @@ pub fn run() -> Result<()> {
                 proxy.pid
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unsafe_or_unverified_state_names_the_manual_repair() {
+        let source = include_str!("stop.rs");
+        assert!(source.contains("Inspect it (`cat .phantom.pid`)"));
+        assert!(source.contains("remove the file manually"));
+        assert!(source.contains("then remove .phantom.pid manually"));
     }
 }

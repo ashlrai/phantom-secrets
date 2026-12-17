@@ -473,7 +473,10 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                     installed.bytes
                 );
             }
-            _ => anyhow::bail!("self-update returned an unsupported status"),
+            _ => anyhow::bail!(
+                "self-update returned an unsupported status; the install target was not replaced. Retry `phantom upgrade`, or install manually from a checksum-verified release: {}",
+                reviewed_release_url(&latest_version)
+            ),
         },
         Err(self_update::errors::Error::Io(e))
             if e.kind() == std::io::ErrorKind::PermissionDenied =>
@@ -500,7 +503,8 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         Err(error) => {
             let state = failed_upgrade_state(&reviewed_plan);
             return Err(anyhow::anyhow!(
-                "Upgrade failed: {error}. Replacement state: {state}"
+                "Upgrade failed: {error}. Replacement state: {state}. Retry `phantom upgrade`, or install manually from a checksum-verified release: {}",
+                reviewed_release_url(&latest_version)
             ));
         }
     }
@@ -553,7 +557,7 @@ fn validate_install_target(path: &Path) -> anyhow::Result<PathBuf> {
     })?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         anyhow::bail!(
-            "Refusing to self-replace symlink or non-regular install target {}",
+            "Refusing to self-replace symlink or non-regular install target {}. Self-replacement needs a regular installed binary; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases",
             path.display()
         );
     }
@@ -561,7 +565,7 @@ fn validate_install_target(path: &Path) -> anyhow::Result<PathBuf> {
     let canonical_metadata = std::fs::symlink_metadata(&canonical)?;
     if canonical_metadata.file_type().is_symlink() || !canonical_metadata.is_file() {
         anyhow::bail!(
-            "Refusing unsafe canonical install target {}",
+            "Refusing unsafe canonical install target {}. Reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases",
             canonical.display()
         );
     }
@@ -607,12 +611,16 @@ fn inspect_install_identity(path: &Path) -> anyhow::Result<InstallIdentity> {
         }
         bytes = bytes.saturating_add(read as u64);
         if bytes > MAX_INSTALL_BINARY_BYTES {
-            anyhow::bail!("Installed Phantom binary grew beyond the hashing limit");
+            anyhow::bail!(
+                "Installed Phantom binary grew beyond the hashing limit; retry `phantom upgrade`, and reinstall from a checksum-verified release if it recurs"
+            );
         }
         hasher.update(&buffer[..read]);
     }
     if bytes != metadata.len() {
-        anyhow::bail!("Installed Phantom binary changed while its identity was inspected");
+        anyhow::bail!(
+            "Installed Phantom binary changed while its identity was inspected; retry `phantom upgrade`, and reinstall from a checksum-verified release if it recurs"
+        );
     }
     Ok(InstallIdentity {
         canonical_path: canonical.display().to_string(),
@@ -1339,6 +1347,66 @@ mod tests {
                         .find("update.get_latest_release()?")
                         .unwrap()
         );
+    }
+
+    #[test]
+    fn upgrade_challenge_mismatch_names_the_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("phantom");
+        std::fs::write(&binary, b"reviewed binary").unwrap();
+        let plan = build_upgrade_plan(
+            &binary,
+            "0.7.4",
+            "0.7.5",
+            "x86_64-unknown-linux-gnu",
+            InstallSource::Unknown,
+        )
+        .unwrap();
+        let mut reader = std::io::Cursor::new(b"upgrade wrong\n");
+
+        let error = prompt_upgrade(
+            &plan,
+            "verified-replacement",
+            "nonce",
+            &mut reader,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom upgrade`"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_install_target_names_the_reinstall_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("phantom");
+        std::fs::write(&binary, b"binary").unwrap();
+        let link = directory.path().join("linked");
+        std::os::unix::fs::symlink(&binary, &link).unwrap();
+
+        let error = validate_install_target(&link).unwrap_err().to_string();
+        assert!(error.contains("Refusing to self-replace"), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
+    }
+
+    #[test]
+    fn release_lookup_failures_carry_recovery_guidance() {
+        let source = include_str!("upgrade.rs");
+        assert!(source.contains(
+            "Could not fetch the latest Phantom release from GitHub. Check your network connection and proxy settings"
+        ));
+        assert!(source.contains(
+            "GitHub returned no Phantom releases. Check https://github.com/ashlrai/phantom-secrets/releases"
+        ));
+        assert!(source.contains(
+            "self-update returned an unsupported status; the install target was not replaced. Retry `phantom upgrade`"
+        ));
+        assert!(source.contains(
+            "Replacement state: {state}. Retry `phantom upgrade`, or install manually from a checksum-verified release"
+        ));
     }
 
     #[test]

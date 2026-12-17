@@ -198,7 +198,9 @@ pub enum HookError {
     },
     #[error("external pre-commit hook authorization requires attached stdin, stdout, and stderr terminals")]
     TrustedTerminalRequired,
-    #[error("external pre-commit hook authorization did not match exactly; no hook was changed")]
+    #[error(
+        "external pre-commit hook authorization did not match exactly; no hook was changed. Re-run the same command and type the challenge exactly."
+    )]
     AuthorizationRejected,
     #[error("external pre-commit hook parent changed after authorization; no hook was changed")]
     AuthorizationDrift,
@@ -1435,6 +1437,13 @@ mod tests {
             HookError::CreateDirectory { .. }
         ));
         assert!(!outside.path().join("hooks/pre-commit").exists());
+    }
+
+    #[test]
+    fn authorization_rejection_names_the_retry() {
+        let message = HookError::AuthorizationRejected.to_string();
+        assert!(message.contains("did not match exactly"), "{message}");
+        assert!(message.contains("Re-run the same command"), "{message}");
     }
 
     #[test]

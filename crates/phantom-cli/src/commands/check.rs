@@ -1319,6 +1319,16 @@ mod tests {
     }
 
     #[test]
+    fn staged_additions_failure_names_the_git_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = staged_added_lines(dir.path(), "a.ts")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("indeterminate"), "{error}");
+        assert!(error.contains("`git diff --cached`"), "{error}");
+    }
+
+    #[test]
     fn staged_code_scan_reads_plain_diff_under_color_ui_always() {
         let dir = repo_with_staged_credential(&[("color.ui", "always")], "src/app.ts");
         assert_eq!(staged_code_labels(dir.path()), ["GitHub personal token"]);

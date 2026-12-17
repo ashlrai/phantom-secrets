@@ -117,7 +117,8 @@ fn confirm_exact<R: std::io::BufRead>(expected: &str, reader: &mut R) -> Result<
         .context("Failed to read Linux vault migration confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
-            "Linux vault migration confirmation did not match exactly. No vault value was read and no backend state changed"
+            "Linux vault migration confirmation did not match exactly. No vault value was read and no backend state changed. {}",
+            crate::util::challenge_retry("phantom vault migrate-linux")
         );
     }
     Ok(())
@@ -163,6 +164,10 @@ mod tests {
         let mut wrong = std::io::Cursor::new(b"MIGRATE STATE def\n");
         let error = confirm_exact("MIGRATE STATE abc", &mut wrong).unwrap_err();
         assert!(error.to_string().contains("did not match exactly"));
+        assert!(
+            error.to_string().contains("`phantom vault migrate-linux`"),
+            "{error}"
+        );
     }
 
     #[test]

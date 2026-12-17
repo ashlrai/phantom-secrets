@@ -388,7 +388,8 @@ fn require_trusted_terminal_rotate_with(
         .context("Failed to read trusted-terminal token-remap confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "Token-remap confirmation did not match exactly. No vault value was read and no project file was changed."
+            "Token-remap confirmation did not match exactly. No vault value was read and no project file was changed. {}",
+            crate::util::challenge_retry("phantom rotate")
         );
     }
     Ok(())

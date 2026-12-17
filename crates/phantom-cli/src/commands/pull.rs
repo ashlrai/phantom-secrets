@@ -345,7 +345,8 @@ fn run_pull_confirmation(
         .context("Failed to read trusted-terminal pull confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
-            "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed."
+            "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed. {}",
+            crate::util::challenge_retry("phantom pull")
         );
     }
     Ok(())
@@ -638,6 +639,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match exactly"));
+        assert!(error.to_string().contains("`phantom pull`"), "{error}");
     }
 
     #[test]

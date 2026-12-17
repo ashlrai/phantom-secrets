@@ -297,6 +297,19 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_config_names_the_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".phantom.toml"), "[phantom\nversion = ").unwrap();
+        let _project = crate::util::test_seam::TestProject::install(
+            dir.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        let error = load_policy().unwrap_err().to_string();
+        assert!(error.contains("Cannot read .phantom.toml"), "{error}");
+        assert!(error.contains("`phantom doctor`"), "{error}");
+    }
+
+    #[test]
     fn every_default_provider_has_a_specific_location() {
         let generic = manual_rotation_location("zzz-unknown");
         for p in default_rotation_providers() {

@@ -137,7 +137,7 @@ fn prepare_pending_apply_before_effects<T>(
 pub fn run_apply(request_id: &str) -> Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         bail!(
-            "workspace apply requires both stdin and stderr to be attached to a trusted terminal"
+            "workspace apply requires both stdin and stderr to be attached to a trusted terminal. Run `phantom workspace apply {request_id}` in an interactive terminal outside the requesting agent's authority"
         );
     }
 
@@ -145,7 +145,9 @@ pub fn run_apply(request_id: &str) -> Result<()> {
     let status = workspace_request::get_status(request_id)
         .context("Could not read the workspace request")?;
     if status.workspace_scope_hash != workspace_request::workspace_scope_hash(&workspace)? {
-        bail!("workspace request belongs to a different workspace");
+        bail!(
+            "workspace request belongs to a different workspace. cd into the workspace directory the request was planned in, then run `phantom workspace apply {request_id}` again"
+        );
     }
     if status.state == WorkspaceRequestState::Applied {
         println!(
@@ -160,7 +162,7 @@ pub fn run_apply(request_id: &str) -> Result<()> {
         WorkspaceRequestState::Pending | WorkspaceRequestState::Claimed
     ) {
         bail!(
-            "workspace request is already terminal in state {:?}",
+            "workspace request is already terminal in state {:?}; it cannot be applied again. Create a fresh request with `phantom workspace plan`",
             status.state
         );
     }
@@ -260,7 +262,10 @@ pub fn run_apply(request_id: &str) -> Result<()> {
         .read_line(&mut confirmation)
         .context("Could not read typed workspace confirmation")?;
     if confirmation.trim() != expected_confirmation {
-        bail!("workspace apply cancelled: typed confirmation did not match");
+        bail!(
+            "workspace apply cancelled: typed confirmation did not match. {}",
+            crate::util::challenge_retry("phantom workspace apply <REQUEST>")
+        );
     }
 
     if status.state == WorkspaceRequestState::Pending {
@@ -1931,6 +1936,28 @@ mod tests {
             std::fs::read_to_string(workspace.path().join(".env")).unwrap(),
             original_env
         );
+    }
+
+    #[test]
+    fn headless_apply_names_the_interactive_command() {
+        let error = run_apply("0123456789abcdef").unwrap_err().to_string();
+        assert!(error.contains("trusted terminal"), "{error}");
+        assert!(
+            error.contains("`phantom workspace apply 0123456789abcdef`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn apply_refusals_name_the_recovery_step() {
+        let source = include_str!("workspace.rs");
+        assert!(source.contains(
+            "cd into the workspace directory the request was planned in, then run `phantom workspace apply"
+        ));
+        assert!(source.contains(
+            "it cannot be applied again. Create a fresh request with `phantom workspace plan`"
+        ));
+        assert!(source.contains("workspace apply cancelled: typed confirmation did not match. {}"));
     }
 
     /// `phantom workspace apply` beside an encrypted-file vault this process

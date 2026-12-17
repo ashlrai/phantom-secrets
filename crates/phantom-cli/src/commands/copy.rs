@@ -289,7 +289,10 @@ fn require_trusted_terminal_copy(
         .read_line(&mut response)
         .context("Failed to read trusted-terminal copy confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Copy confirmation did not match exactly. No source secret was read and no target state changed.");
+        anyhow::bail!(
+            "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}",
+            crate::util::challenge_retry("phantom copy <KEY> --to <DIR>")
+        );
     }
     Ok(())
 }
@@ -798,5 +801,14 @@ mod tests {
             vault.retrieve("COPIED_KEY"),
             Err(PhantomError::SecretNotFound(_))
         ));
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("copy.rs");
+        assert!(source.contains(
+            "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}"
+        ));
+        assert!(source.contains("challenge_retry(\"phantom copy <KEY> --to <DIR>\")"));
     }
 }

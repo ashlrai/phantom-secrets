@@ -183,6 +183,14 @@ mod source_tests {
         assert!(!dry_fn.contains("get_or_create_passphrase"));
         assert!(!dry_fn.contains("prepare_remove"));
     }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("remove.rs");
+        assert!(source.contains(
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command"
+        ));
+    }
 }
 
 #[cfg(all(test, unix))]

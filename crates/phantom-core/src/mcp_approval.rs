@@ -714,7 +714,7 @@ pub fn approve_nonce(nonce_hex: &str) -> std::io::Result<ApprovalOutcome> {
     let idx = idx.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!("Nonce '{nonce_hex}' not found. It may have expired or already been used."),
+            format!("Nonce '{nonce_hex}' not found. It may have expired or already been used. Call the MCP tool again to generate a fresh nonce."),
         )
     })?;
 
@@ -733,7 +733,9 @@ pub fn approve_nonce(nonce_hex: &str) -> std::io::Result<ApprovalOutcome> {
         if rec.approved {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
-                format!("Nonce '{nonce_hex}' has already been approved."),
+                format!(
+                    "Nonce '{nonce_hex}' has already been approved. Each nonce is single-use; call the MCP tool again for a fresh one."
+                ),
             ));
         }
         if !rec.has_informed_summary() {

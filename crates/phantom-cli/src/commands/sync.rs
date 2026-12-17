@@ -582,7 +582,8 @@ fn run_sync_confirmation(
         .context("Failed to read trusted-terminal sync confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
-            "Live sync confirmation did not match exactly. No vault plaintext was read and no provider request was sent."
+            "Live sync confirmation did not match exactly. No vault plaintext was read and no provider request was sent. {}",
+            crate::util::challenge_retry("phantom sync")
         );
     }
     Ok(())
@@ -1230,6 +1231,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match exactly"));
+        assert!(error.to_string().contains("`phantom sync`"), "{error}");
     }
 
     #[test]

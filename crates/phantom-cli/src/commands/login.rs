@@ -355,6 +355,27 @@ mod tests {
     }
 
     #[test]
+    fn login_challenge_mismatch_names_the_retry() {
+        let plan = serde_json::json!({"phase": "browser", "nonce": "abc"});
+        let mut reader = std::io::Cursor::new(b"login wrong\n");
+        let mut prompt = Vec::new();
+        let mut diagnostic = Vec::new();
+
+        let error = prompt_login(
+            &plan,
+            "browser",
+            "nonce-value",
+            &mut reader,
+            &mut prompt,
+            &mut diagnostic,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom login`"), "{error}");
+    }
+
+    #[test]
     fn keychain_persistence_precedes_success_claim() {
         let source = include_str!("login.rs");
         assert!(

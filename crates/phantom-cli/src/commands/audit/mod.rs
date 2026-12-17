@@ -376,7 +376,10 @@ fn confirm_audit_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Audit effect cancelled: typed confirmation did not match");
+        anyhow::bail!(
+            "Audit effect cancelled: typed confirmation did not match. {}",
+            crate::util::challenge_retry("the same `phantom audit` command")
+        );
     }
     Ok(())
 }

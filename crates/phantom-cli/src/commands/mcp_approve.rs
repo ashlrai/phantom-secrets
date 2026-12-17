@@ -405,6 +405,7 @@ mod tests {
         .to_string();
 
         assert!(error.contains("cancelled"));
+        assert!(error.contains("`phantom mcp-approve`"), "{error}");
         assert!(!diagnostic.is_empty());
         assert!(output.is_empty());
         let state = state.into_inner();

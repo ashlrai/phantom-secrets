@@ -108,7 +108,8 @@ fn require_trusted_terminal_schedule(
     std::io::stdin().read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "Schedule confirmation did not match exactly; scheduler state was not written"
+            "Schedule confirmation did not match exactly; scheduler state was not written. {}",
+            crate::util::challenge_retry("phantom validate schedule <INTERVAL>")
         );
     }
     Ok(())
@@ -304,5 +305,14 @@ mod tests {
             .to_string();
             assert!(error.contains("scheduler state was not written"));
         }
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("validation_scheduler.rs");
+        assert!(source.contains(
+            "Schedule confirmation did not match exactly; scheduler state was not written. {}"
+        ));
+        assert!(source.contains("challenge_retry(\"phantom validate schedule <INTERVAL>\")"));
     }
 }
