@@ -36,6 +36,7 @@ thiserror = "2"
 anyhow = "1.0.103"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+memchr = "2"
 
 # Crypto & security
 rand = "0.8"
