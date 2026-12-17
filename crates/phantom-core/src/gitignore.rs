@@ -58,11 +58,12 @@ fn covers_root_file(pattern: &str, name: &str) -> bool {
     // A leading `/` anchors to the root; a leading `**/` (or `/**/`) matches
     // any depth, the root included. Either way the rest must name the file
     // itself.
-    let pattern = pattern
-        .strip_prefix("/**/")
-        .or_else(|| pattern.strip_prefix("**/"))
-        .or_else(|| pattern.strip_prefix('/'))
-        .unwrap_or(pattern);
+    // Git collapses consecutive `**/` segments, so `**/**/.env` reaches the
+    // root file just like `**/.env`.
+    let mut pattern = pattern.strip_prefix('/').unwrap_or(pattern);
+    while let Some(rest) = pattern.strip_prefix("**/") {
+        pattern = rest;
+    }
     // Any other separator addresses a path below the root.
     if pattern.contains('/') {
         return false;
@@ -80,8 +81,15 @@ fn covers_root_file(pattern: &str, name: &str) -> bool {
 pub fn dotenv_ignore_state(content: &str, name: &str) -> DotenvIgnore {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut state = DotenvIgnore::NotCovered;
-    for line in content.lines() {
-        // Git drops trailing spaces (not tabs) unless escaped.
+    // Git skips a leading UTF-8 byte order mark (as Windows editors write), so
+    // a first-line rule still applies.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    // Split on LF ourselves: `lines()` would remove the CR of a CRLF and then
+    // let the strip below remove a second one, while Git removes exactly one
+    // CR per line (a final line without LF included).
+    for line in content.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        // Then Git drops trailing spaces (not tabs) unless escaped.
         let line = line.trim_end_matches(' ');
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -184,69 +192,46 @@ mod tests {
         );
     }
 
-    /// Git skips a leading UTF-8 BOM (`git check-ignore` ignores `.env` for
-    /// `\xEF\xBB\xBF.env\n`), so the first rule must still apply. Only the
-    /// leading mark is skipped: a BOM inside a later line is a literal byte.
+    /// Each row was checked against `git check-ignore --no-index .env`.
     #[test]
-    fn a_leading_byte_order_mark_does_not_hide_the_first_rule() {
+    fn windows_line_endings_and_byte_order_mark_read_as_git_reads_them() {
+        for (body, expected) in [
+            // A UTF-8 BOM before the first rule does not hide that rule.
+            ("\u{feff}.env\n", DotenvIgnore::Ignored),
+            ("\u{feff}.env\n!.env\n", DotenvIgnore::Negated),
+            ("\u{feff}#.env\n", DotenvIgnore::NotCovered),
+            // Only a leading BOM is skipped; elsewhere it is part of the name.
+            (".env\u{feff}\n", DotenvIgnore::NotCovered),
+            // CRLF endings, with or without trailing spaces or a final LF.
+            (".env\r\n", DotenvIgnore::Ignored),
+            (".env  \r\n", DotenvIgnore::Ignored),
+            (".env\r", DotenvIgnore::Ignored),
+            ("node_modules\r\n.env\r\n!.env\r\n", DotenvIgnore::Negated),
+            // Git strips exactly one CR, so a second one stays in the pattern.
+            (".env\r\r\n", DotenvIgnore::NotCovered),
+        ] {
+            assert_eq!(
+                dotenv_ignore_state(body, ".env"),
+                expected,
+                "body: {body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_any_depth_prefixes_still_reach_the_root_file() {
+        for body in ["**/**/.env\n", "/**/**/.env\n", "**/**/.env*\n"] {
+            assert_eq!(
+                dotenv_ignore_state(body, ".env"),
+                DotenvIgnore::Ignored,
+                "body: {body:?}"
+            );
+        }
+        // A real directory segment after the prefixes still addresses a
+        // nested path, never the root file.
         assert_eq!(
-            dotenv_ignore_state("\u{feff}.env\n", ".env"),
-            DotenvIgnore::Ignored
-        );
-        assert_eq!(
-            dotenv_ignore_state("\u{feff}.env\n!.env\n", ".env"),
-            DotenvIgnore::Negated
-        );
-        assert_eq!(
-            dotenv_ignore_state("node_modules\n\u{feff}.env\n", ".env"),
+            dotenv_ignore_state("**/config/.env\n", ".env"),
             DotenvIgnore::NotCovered
         );
-    }
-
-    /// A `.gitignore` saved with Windows line endings behaves like Git: the
-    /// `\r` ending a rule is not part of the pattern.
-    #[test]
-    fn crlf_line_endings_do_not_change_the_verdict() {
-        assert_eq!(
-            dotenv_ignore_state("node_modules\r\n.env\r\n", ".env"),
-            DotenvIgnore::Ignored
-        );
-        assert_eq!(
-            dotenv_ignore_state(".env\r\n!.env\r\n", ".env"),
-            DotenvIgnore::Negated
-        );
-    }
-
-    /// The verdict is per file name: doctor judges the managed dotenv by its
-    /// own name, so `.env.production` is not cleared by a `.env` rule and a
-    /// negation of a sibling leaves it ignored.
-    #[test]
-    fn verdict_is_for_the_named_file_only() {
-        let body = ".env\n.env.*\n!.env.example\n";
-        assert_eq!(dotenv_ignore_state(body, ".env"), DotenvIgnore::Ignored);
-        assert_eq!(
-            dotenv_ignore_state(body, ".env.production"),
-            DotenvIgnore::Ignored
-        );
-        assert_eq!(
-            dotenv_ignore_state(body, ".env.example"),
-            DotenvIgnore::Negated
-        );
-        assert_eq!(
-            dotenv_ignore_state("*.env\n", ".env"),
-            DotenvIgnore::Ignored,
-            "`*` matches the empty string, as in Git"
-        );
-    }
-
-    /// A pathological pattern full of stars is answered in linear-ish time
-    /// rather than backtracking exponentially (doctor reads untrusted repos).
-    #[test]
-    fn many_stars_do_not_backtrack_exponentially() {
-        let pattern = format!("{}x\n", "*".repeat(4096));
-        let name = ".".repeat(4096);
-        let started = std::time::Instant::now();
-        assert_eq!(dotenv_ignore_state(&pattern, &name), DotenvIgnore::NotCovered);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

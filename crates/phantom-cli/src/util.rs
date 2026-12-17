@@ -25,10 +25,7 @@ pub fn terminals_attached() -> bool {
 /// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
 /// one prompt, so a challenge captured from an earlier run cannot be replayed.
 pub fn fresh_confirmation_nonce() -> String {
-    use rand::RngCore;
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    phantom_core::digest::random_hex::<16>()
 }
 
 /// The async runtime for a one-shot command that `block_on`s one future.
@@ -107,9 +104,9 @@ pub use phantom_core::config::{config_presence, ConfigPresence, CONFIG_NOT_REGUL
 pub fn load_config_if_present(
     path: &std::path::Path,
 ) -> phantom_core::error::Result<Option<phantom_core::config::PhantomConfig>> {
-    read_config_if_present(path)?
-        .map(|bytes| phantom_core::config::PhantomConfig::load_from_bytes(path, &bytes))
-        .transpose()
+    phantom_core::config::PhantomConfig::read_regular(path)
+        .map(|found| found.map(|(config, _)| config))
+        .map_err(Into::into)
 }
 
 /// The exact bytes of the project's `.phantom.toml` at `path`, or `None`
@@ -123,6 +120,15 @@ pub fn read_config_if_present(
     })
 }
 
+/// The exact bytes of a file a transaction will compare or replace later,
+/// read only as a regular, non-symlink file. `Ok(None)` when absent; a
+/// symlink, directory or other non-regular object is refused.
+pub fn snapshot_regular_file(path: &std::path::Path) -> anyhow::Result<Option<Vec<u8>>> {
+    use anyhow::Context;
+    phantom_core::fs::read_regular_file(path)
+        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
+}
+
 /// The `.phantom.toml` in `project_dir` for a command that needs one.
 ///
 /// Absent is [`missing_config_error`]. A config that is not a readable
@@ -133,9 +139,15 @@ pub fn load_project_config(
 ) -> anyhow::Result<phantom_core::config::PhantomConfig> {
     use anyhow::Context;
     load_config_if_present(&project_dir.join(".phantom.toml"))
-        .context("Failed to load .phantom.toml")?
+        .context(LOAD_CONFIG_FIX)?
         .ok_or_else(|| missing_config_error(project_dir))
 }
+
+/// The `load_project_config` failure headline. The cause under it says what
+/// was found (a non-regular file, a TOML parse error with its line/column);
+/// this adds the fix: make it a regular file again, or repair the syntax.
+pub const LOAD_CONFIG_FIX: &str = "Failed to load .phantom.toml; check it is a readable \
+     regular file (never a symlink) and fix the reported problem, then retry";
 
 /// Open the vault for `project_id`. Tests install a stub backend with
 /// [`test_seam::TestProject`].
@@ -764,6 +776,31 @@ mod tests {
         assert!(message.contains(".phantom.toml"), "unexpected refusal text");
     }
 
+    /// `load_project_config` wraps every read failure with the fix: a
+    /// non-regular `.phantom.toml` and a malformed one both name the check to
+    /// run and the retry, instead of a bare "Failed to load".
+    #[test]
+    fn load_project_config_failure_names_the_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".phantom.toml")).unwrap();
+        let message = format!("{:#}", load_project_config(dir.path()).unwrap_err());
+        assert!(
+            message.starts_with("Failed to load .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("never a symlink"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+
+        std::fs::remove_dir(dir.path().join(".phantom.toml")).unwrap();
+        std::fs::write(dir.path().join(".phantom.toml"), "[phantom\n").unwrap();
+        let message = format!("{:#}", load_project_config(dir.path()).unwrap_err());
+        assert!(
+            message.starts_with("Failed to load .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("TOML parse error"), "{message}");
+    }
+
     #[test]
     fn an_empty_keychain_beside_a_locked_file_vault_is_refused() {
         let project = LockedProject::new(empty_keychain);
@@ -979,8 +1016,6 @@ mod config_gate_tests {
             ("expiry enforce", || expiry::run_enforce(false, false)),
             ("expiry rotate", || expiry::run_rotate("FIXTURE_NAME")),
             ("rotate --all", || rotate::run_batch(30, false, false)),
-            ("env list", env_scope::run_list),
-            ("env new", || env_scope::run_new("staging")),
             ("validate", || validate::run(false, None, false)),
             ("validate schedule --status", || {
                 validation_scheduler::run_schedule(None, true, false, false)

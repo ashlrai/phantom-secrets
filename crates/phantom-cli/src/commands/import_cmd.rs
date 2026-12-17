@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
+use phantom_core::fs;
 use phantom_core::importers::Importer;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use super::export_cmd::{self, PassphrasePurpose, MAX_ENCRYPTED_BACKUP_BYTES};
 
@@ -111,35 +112,13 @@ pub fn run(
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
-struct ParsedImportedSecret(String);
-
-impl ParsedImportedSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedImportedSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 struct ImportedSecrets(BTreeMap<String, Zeroizing<String>>);
 
 impl ImportedSecrets {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        let parsed: BTreeMap<String, ParsedImportedSecret> = serde_json::from_slice(bytes)
-            .map_err(|error| {
-                anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error))
-            })?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes)
+            .map(Self)
+            .map_err(|error| anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error)))
     }
 }
 
@@ -160,7 +139,7 @@ struct ImportSource {
 fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     // Open the authoritative handle first with no-follow semantics. Metadata
     // obtained before open cannot identify which bytes are ultimately read.
-    let mut file = match open_encrypted_backup(path) {
+    let mut file = match fs::open_nofollow(path) {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
@@ -171,7 +150,17 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
                 .with_context(|| format!("Failed to open {label}: {}", path.display()))
         }
     };
-    ensure_opened_backup_is_safe(path, &file)?;
+    // The refusal says "Encrypted backup" for either kind of source.
+    if !fs::handle_is_plain_file(&file)? {
+        let refusal = if cfg!(unix) {
+            "must be a regular non-symlink file"
+        } else if cfg!(windows) {
+            "is a reparse point or is not a regular file"
+        } else {
+            "changed while it was being opened"
+        };
+        anyhow::bail!("Encrypted backup {refusal}: {}", path.display());
+    }
     let opened_metadata = file.metadata()?;
     if opened_metadata.len() > MAX_ENCRYPTED_BACKUP_BYTES {
         anyhow::bail!(
@@ -192,7 +181,23 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
             MAX_ENCRYPTED_BACKUP_BYTES
         );
     }
-    ensure_backup_path_still_names_open_file(path, &file)?;
+    let reopened = fs::open_nofollow(path).with_context(|| {
+        let purpose = if cfg!(windows) {
+            " for identity verification"
+        } else {
+            ""
+        };
+        format!(
+            "Failed to re-open encrypted backup{purpose}: {}",
+            path.display()
+        )
+    })?;
+    if !fs::reopened_is_same_file(&file, &reopened)? {
+        anyhow::bail!(
+            "Encrypted backup path changed while it was being read: {}",
+            path.display()
+        );
+    }
     let canonical_path = path
         .canonicalize()
         .with_context(|| format!("Failed to canonicalize {label}: {}", path.display()))?;
@@ -229,7 +234,7 @@ fn opened_source_identity(opened: &File) -> Result<String> {
 
 #[cfg(windows)]
 fn opened_source_identity(opened: &File) -> Result<String> {
-    let information = windows_file_information(opened)?;
+    let information = fs::windows_file_information(opened)?;
     Ok(format!(
         "windows:{}:{}:{}",
         information.dwVolumeSerialNumber, information.nFileIndexHigh, information.nFileIndexLow
@@ -240,135 +245,6 @@ fn opened_source_identity(opened: &File) -> Result<String> {
 fn opened_source_identity(opened: &File) -> Result<String> {
     let metadata = opened.metadata()?;
     Ok(format!("portable:{}", metadata.len()))
-}
-
-#[cfg(unix)]
-fn open_encrypted_backup(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).custom_flags(libc::O_NOFOLLOW);
-    options.open(path)
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn open_encrypted_backup(path: &Path) -> std::io::Result<File> {
-    File::open(path)
-}
-
-#[cfg(windows)]
-fn open_encrypted_backup(path: &Path) -> std::io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    let mut options = std::fs::OpenOptions::new();
-    options
-        .read(true)
-        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    options.open(path)
-}
-
-#[cfg(unix)]
-fn ensure_opened_backup_is_safe(path: &Path, opened: &File) -> Result<()> {
-    let opened = opened.metadata()?;
-    if !opened.is_file() {
-        anyhow::bail!(
-            "Encrypted backup must be a regular non-symlink file: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn ensure_opened_backup_is_safe(path: &Path, opened: &File) -> Result<()> {
-    let info = windows_file_information(opened)?;
-    if info.dwFileAttributes & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-        || !opened.metadata()?.is_file()
-    {
-        anyhow::bail!(
-            "Encrypted backup is a reparse point or is not a regular file: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn ensure_opened_backup_is_safe(path: &Path, opened: &File) -> Result<()> {
-    if !opened.metadata()?.is_file() {
-        anyhow::bail!(
-            "Encrypted backup changed while it was being opened: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn ensure_backup_path_still_names_open_file(path: &Path, opened: &File) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    let original = opened.metadata()?;
-    let current = open_encrypted_backup(path)
-        .with_context(|| format!("Failed to re-open encrypted backup: {}", path.display()))?;
-    let current = current.metadata()?;
-    if original.dev() != current.dev() || original.ino() != current.ino() {
-        anyhow::bail!(
-            "Encrypted backup path changed while it was being read: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn ensure_backup_path_still_names_open_file(_path: &Path, _opened: &File) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(windows)]
-fn ensure_backup_path_still_names_open_file(path: &Path, opened: &File) -> Result<()> {
-    let original = windows_file_information(opened)?;
-    let current = open_encrypted_backup(path).with_context(|| {
-        format!(
-            "Failed to re-open encrypted backup for identity verification: {}",
-            path.display()
-        )
-    })?;
-    let current = windows_file_information(&current)?;
-    if current.dwFileAttributes
-        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-        || original.dwVolumeSerialNumber != current.dwVolumeSerialNumber
-        || original.nFileIndexHigh != current.nFileIndexHigh
-        || original.nFileIndexLow != current.nFileIndexLow
-    {
-        anyhow::bail!(
-            "Encrypted backup path changed while it was being read: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn windows_file_information(
-    file: &File,
-) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-
-    let mut information = unsafe { std::mem::zeroed() };
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-            file.as_raw_handle(),
-            &mut information,
-        )
-    };
-    if result == 0 {
-        return Err(std::io::Error::last_os_error())
-            .context("GetFileInformationByHandle failed for encrypted backup");
-    }
-    Ok(information)
 }
 
 /// Competitor-format import: `phantom import --from <source> --file <path>`.
@@ -671,10 +547,10 @@ fn import_consent_plan(
     ] {
         export_cmd::validate_consent_names(names)?;
     }
-    let incoming_digest = export_cmd::digest_names(incoming_names);
-    let destination_digest = export_cmd::digest_names(destination_names);
-    let overwrite_digest = export_cmd::digest_names(overwrite_names);
-    let skipped_digest = export_cmd::digest_names(skipped_names);
+    let incoming_digest = phantom_core::digest::names_digest(b"", incoming_names);
+    let destination_digest = phantom_core::digest::names_digest(b"", destination_names);
+    let overwrite_digest = phantom_core::digest::names_digest(b"", overwrite_names);
+    let skipped_digest = phantom_core::digest::names_digest(b"", skipped_names);
     let rendered_incoming = export_cmd::render_names(incoming_names)?;
     let rendered_destinations = export_cmd::render_names(destination_names)?;
     let rendered_overwrites = export_cmd::render_names(overwrite_names)?;
@@ -808,7 +684,7 @@ mod fail_closed_tests {
     fn backup_restore_gates_rotation_before_the_challenge() {
         let source = include_str!("import_cmd.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        let run = &run[..run.find("struct ParsedImportedSecret").unwrap()];
+        let run = &run[..run.find("struct ImportedSecrets").unwrap()];
         let gate = run
             .find("RESTORE_ACTION")
             .expect("backup restore must gate rotation");
@@ -979,15 +855,19 @@ mod fail_closed_tests {
         assert!(!debug.contains("plaintext-never-print"));
     }
 
+    /// The Windows handle-bound open, reparse refusal and identity re-check
+    /// live in `phantom_core::fs`, which pins that contract; the source reader
+    /// must go through those helpers rather than open the path itself.
     #[test]
-    fn windows_backup_open_contract_is_handle_bound_and_reparse_safe() {
+    fn source_reader_opens_and_rechecks_through_the_shared_nofollow_helpers() {
         let source = include_str!("import_cmd.rs");
-        assert!(source.contains("FILE_FLAG_OPEN_REPARSE_POINT"));
-        assert!(source.contains("GetFileInformationByHandle"));
-        assert!(source.contains("dwVolumeSerialNumber"));
-        assert!(source.contains("nFileIndexHigh"));
-        assert!(source.contains("nFileIndexLow"));
-        assert!(source.contains("FILE_ATTRIBUTE_REPARSE_POINT"));
+        let reader = &source[source.find("fn read_import_source(").unwrap()..];
+        let reader = &reader[..reader.find("fn verify_import_source(").unwrap()];
+        assert_eq!(reader.matches("fs::open_nofollow(path)").count(), 2);
+        assert!(reader.contains("fs::handle_is_plain_file(&file)"));
+        assert!(reader.contains("fs::reopened_is_same_file(&file, &reopened)"));
+        assert!(!reader.contains("File::open"));
+        assert!(!reader.contains("OpenOptions"));
     }
 
     #[test]

@@ -24,7 +24,7 @@ resolves the parent with `pwd -P`. Thus the default template is
 symlinks, home `/home/alex` yields `/home/alex/.phantom-secrets/.bin.install.XXXXXX`.
 A symlink in the parent path can change the displayed parent. The stage is a sibling of the
 destination, not a child of it, and the explicit template does not select
-`TMPDIR` as its parent. See [destination selection and staging](../scripts/install.sh#L408-L443).
+`TMPDIR` as its parent. See [destination selection and staging](installer-copy-source-map.md).
 
 The stage and its `download` and `candidate` directories are private (mode
 700). The installer uses the stage for the download and candidate, and its exit

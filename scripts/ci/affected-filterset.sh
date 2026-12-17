@@ -4,8 +4,9 @@
 # that depends on it). Prints "all()" when anything workspace-wide changed
 # (manifests, lockfile, toolchain, CI config, build scripts outside a crate)
 # so nothing is missed. Prints "none()" when no Rust-relevant file changed.
-# CI Gate does not call this. The Test job does not run on pull_request or
-# merge_group, and the nightly run executes the full suite.
+# Called by the `affected-tests` job in `.github/workflows/ci.yml` on
+# pull_request and merge_group (required by CI Gate when Rust paths change).
+# The full multi-OS `Test` job runs on the nightly schedule and workflow_dispatch.
 set -euo pipefail
 base="${1:?base sha}"; head="${2:?head sha}"
 input_dir="$(mktemp -d)"

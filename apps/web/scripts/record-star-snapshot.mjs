@@ -21,7 +21,7 @@ const {
   mergeHistories,
   parseHistory,
   upsertSnapshot,
-} = require("../src/lib/stars-core.js");
+} = require("../src/lib/stars.js");
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

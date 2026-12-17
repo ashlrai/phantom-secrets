@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::sync::{self, Platform, SyncStatus};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use zeroize::{Zeroize, Zeroizing};
@@ -522,10 +521,10 @@ fn build_live_plans(
 
 fn sync_plan_digest(plans: &[LiveTargetPlan]) -> Result<String> {
     let canonical = serde_json::to_vec(plans).context("Could not serialize live sync plan")?;
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.live-sync.v1\0");
-    digest.update(canonical);
-    Ok(hex::encode(digest.finalize()))
+    Ok(phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.live-sync.v1\0",
+        &canonical,
+    ]))
 }
 
 fn require_trusted_terminal_sync(plans: &[LiveTargetPlan]) -> Result<()> {

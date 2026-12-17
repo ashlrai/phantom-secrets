@@ -56,7 +56,7 @@ impl Importer for InfisicalImporter {
 fn parse_json_array(input: &[u8]) -> Result<SecretMap> {
     let entries: Vec<InfisicalEntry> = serde_json::from_slice(input).map_err(|e| {
         anyhow::anyhow!(
-            "Infisical JSON parse error: {}",
+            "Infisical JSON parse error: {}. Nothing was imported. Export again with `infisical export --format json > infisical.json` (or `--format dotenv`), then run `phantom import --from infisical --file infisical.json`",
             crate::error::value_blind_json_error(&e)
         )
     })?;
@@ -76,6 +76,19 @@ fn parse_json_array(input: &[u8]) -> Result<SecretMap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_json_says_nothing_was_imported_and_how_to_re_export() {
+        let error = InfisicalImporter::parse(b"[{\"key\": ")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("JSON parse error"), "{error}");
+        assert!(error.contains("Nothing was imported"), "{error}");
+        assert!(
+            error.contains("`phantom import --from infisical --file infisical.json`"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn parse_json_array_format() {

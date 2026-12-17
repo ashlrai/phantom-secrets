@@ -135,22 +135,6 @@ fn command_failures_never_print_plaintext_from_malformed_project() {
     }
 }
 
-#[test]
-fn shadow_metadata_type_errors_do_not_retain_plaintext() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = phantom_vault::shadowing::ShadowStore::new(dir.path()).unwrap();
-    let value = canary();
-    std::fs::write(
-        dir.path().join("KEY.shadow.json"),
-        format!("{{\"name\":\"KEY\",\"status\":\"{value}\"}}"),
-    )
-    .unwrap();
-    let error = store
-        .load_meta("KEY")
-        .expect_err("invalid status must fail");
-    assert_value_blind(&error, &value);
-}
-
 #[tokio::test]
 async fn proxy_route_errors_do_not_echo_request_plaintext() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

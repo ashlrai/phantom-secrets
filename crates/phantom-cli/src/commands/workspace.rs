@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use colored::Colorize;
+use phantom_core::clock::now_unix;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_core::error::PhantomError;
@@ -19,7 +20,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize)]
@@ -350,10 +350,7 @@ fn persist_applied_request(
     status: &workspace_request::WorkspaceRequestStatus,
     receipt: &phantom_workspace::SetupTransactionReceipt,
 ) -> Result<()> {
-    let recorded_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let recorded_at = now_unix();
     workspace_request::complete_request_with_receipt(
         request_id,
         workspace,

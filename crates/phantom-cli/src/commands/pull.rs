@@ -8,7 +8,6 @@ use phantom_core::sync::{self, Platform};
 use phantom_core::token::TokenMap;
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -73,13 +72,13 @@ async fn run_async(
 
     let platform: Platform = from
         .parse()
-        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway"))?;
+        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway; for example `phantom pull --from vercel`"))?;
     let token_env = match platform {
         Platform::Vercel => "VERCEL_TOKEN",
         Platform::Railway => "RAILWAY_TOKEN",
     };
 
-    let config_before = snapshot_regular_file(&config_path)?.ok_or_else(|| {
+    let config_before = crate::util::snapshot_regular_file(&config_path)?.ok_or_else(|| {
         anyhow::anyhow!(
             "No safe .phantom.toml found. Run `phantom init --empty` before provider pull."
         )
@@ -89,7 +88,7 @@ async fn run_async(
     let env_path = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv for platform-pull preflight")?
         .path;
-    let env_before = snapshot_regular_file(&env_path)?;
+    let env_before = crate::util::snapshot_regular_file(&env_path)?;
     parse_pull_dotenv(env_before.as_deref()).context(
         "Managed dotenv is malformed; pull stopped before vault, approval, credential, or provider access",
     )?;
@@ -127,7 +126,7 @@ async fn run_async(
             "Managed dotenv resolution changed after approval; no provider credential or network endpoint was accessed"
         );
     }
-    let provider_env_before = snapshot_regular_file(&provider_edge.path)?;
+    let provider_env_before = crate::util::snapshot_regular_file(&provider_edge.path)?;
     parse_pull_dotenv(provider_env_before.as_deref()).context(
         "Managed dotenv became malformed; no provider credential or network endpoint was accessed",
     )?;
@@ -169,7 +168,9 @@ async fn run_async(
                 fully_succeeded: false,
             };
             eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-            anyhow::bail!("Provider pull failed without local mutation: {error}");
+            anyhow::bail!(
+                "Provider pull failed without local mutation: {error}. Check the API token, the --project value, and your network, then retry `phantom pull`."
+            );
         }
     };
 
@@ -186,7 +187,9 @@ async fn run_async(
             fully_succeeded: false,
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-        anyhow::bail!("Provider pull returned no secrets; no local mutation occurred.");
+        anyhow::bail!(
+            "Provider pull returned no secrets; no local mutation occurred. Check that --project (and --environment for Railway) name the project that holds them and that the token can read it, then retry `phantom pull`."
+        );
     }
 
     println!(
@@ -294,10 +297,10 @@ fn local_pull_names(vault: &dyn VaultBackend, project_id: &str) -> Result<Vec<St
 
 fn pull_plan_digest(plan: &PullPlan) -> Result<String> {
     let canonical = serde_json::to_vec(plan).context("Could not serialize pull plan")?;
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.live-pull.v1\0");
-    digest.update(canonical);
-    Ok(hex::encode(digest.finalize()))
+    Ok(phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.live-pull.v1\0",
+        &canonical,
+    ]))
 }
 
 fn require_trusted_terminal_pull(plan: &PullPlan) -> Result<()> {
@@ -470,11 +473,6 @@ fn snapshot_secret(vault: &dyn VaultBackend, name: &str) -> Result<Option<Zeroiz
     }
 }
 
-fn snapshot_regular_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    phantom_core::fs::read_regular_file(path)
-        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
-}
-
 // VarError::NotUnicode owns the rejected environment bytes. Never retain it
 // as an anyhow source, even under a fixed context string.
 fn provider_token(
@@ -483,13 +481,37 @@ fn provider_token(
     platform: &Platform,
 ) -> Result<Zeroizing<String>> {
     value.map(Zeroizing::new).map_err(|_| {
-        anyhow::anyhow!("{token_env} missing or not valid UTF-8. Export your {platform} API token.")
+        anyhow::anyhow!(
+            "{token_env} missing or not valid UTF-8. Export your {platform} API token in this shell (`export {token_env}=<token>`; keep it out of .env), then retry `phantom pull`."
+        )
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_provider_token_names_the_export_command() {
+        let error = provider_token(
+            Err(std::env::VarError::NotPresent),
+            "VERCEL_TOKEN",
+            &Platform::Vercel,
+        )
+        .expect_err("a missing token must fail")
+        .to_string();
+        assert!(error.contains("`export VERCEL_TOKEN=<token>`"), "{error}");
+        assert!(error.contains("`phantom pull`"), "{error}");
+    }
+
+    #[test]
+    fn unknown_provider_names_the_supported_ones_with_an_example() {
+        let error = run("heroku", "proj", None, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Unknown --from 'heroku'"), "{error}");
+        assert!(error.contains("`phantom pull --from vercel`"), "{error}");
+    }
 
     /// Beside an encrypted-file vault this process cannot open, the local
     /// listing came from the OS keychain alone, so names already in the

@@ -142,8 +142,9 @@ pub fn run_with_scope(
                 }
             })
             .collect();
-        let out = serde_json::to_string_pretty(&entries)
-            .context("Failed to serialize secret list to JSON")?;
+        let out = serde_json::to_string_pretty(&entries).context(
+            "Failed to serialize secret list to JSON; the listing itself is intact — retry the command",
+        )?;
         println!("{}", out);
         return Ok(());
     }
@@ -245,9 +246,9 @@ type Inventory = (
 );
 
 fn read_inventory(vault: &dyn phantom_vault::VaultBackend, project_id: &str) -> Result<Inventory> {
-    let entries = vault
-        .list_with_metadata()
-        .context("Failed to list secrets")?;
+    let entries = vault.list_with_metadata().context(
+        "Failed to list secrets; check the vault backend with `phantom doctor`, then retry",
+    )?;
     let note = crate::util::inventory_guard(vault, project_id, entries.len())?;
     Ok((entries, note))
 }
@@ -323,6 +324,41 @@ mod locked_vault_tests {
         }
         // Without the filter the audit log is never consulted.
         super::run_with_expiry(true, false, None).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    /// A backend whose inventory read fails: the error must name the check
+    /// (`phantom doctor`) that tells the user what is wrong with the vault.
+    #[test]
+    fn a_failing_inventory_read_names_the_check_to_run() {
+        struct FailingVault;
+        impl phantom_vault::VaultBackend for FailingVault {
+            fn store(&self, _: &str, _: &str) -> phantom_core::error::Result<()> {
+                unreachable!()
+            }
+            fn retrieve(&self, _: &str) -> phantom_core::error::Result<zeroize::Zeroizing<String>> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> phantom_core::error::Result<()> {
+                unreachable!()
+            }
+            fn list(&self) -> phantom_core::error::Result<Vec<String>> {
+                Err(phantom_core::error::PhantomError::VaultError(
+                    "backend offline".into(),
+                ))
+            }
+            fn backend_name(&self) -> &str {
+                "keychain"
+            }
+        }
+
+        let error = super::read_inventory(&FailingVault, "unused").unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.starts_with("Failed to list secrets"), "{message}");
+        assert!(message.contains("`phantom doctor`"), "{message}");
+        assert!(message.contains("retry"), "{message}");
     }
 }
 

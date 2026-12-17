@@ -123,34 +123,33 @@ fn connection_strings_and_short_values_are_matched_exactly_only() {
 }
 
 #[test]
-fn legacy_carry_api_loses_no_bytes() {
+fn streaming_api_loses_no_bytes() {
     let s = scrubber(&[("OPAQUE_KEY", OPAQUE)]);
     let body = format!("data: plain text then {} tail\n\n", &OPAQUE[5..25]);
-    let mut carry = Vec::new();
+    let mut state = StreamingScrubState::new();
     let mut out = Vec::new();
     for piece in body.as_bytes().chunks(4) {
         out.extend(
-            s.scrub_chunk(Some("text/event-stream"), &mut carry, piece)
+            s.scrub_stream_chunk(Some("text/event-stream"), &mut state, piece)
                 .0,
         );
     }
-    out.extend(s.flush_carry(Some("text/event-stream"), carry).0);
+    out.extend(s.finish_stream(Some("text/event-stream"), state).0);
     let out = String::from_utf8(out).unwrap();
     assert!(out.starts_with("data: plain text then "), "{out}");
     assert!(out.ends_with(" tail\n\n"), "{out}");
-    // Per-call flushing cannot see runs split across legacy calls; the typed
-    // API (used by the server) can. The legacy path must still never drop or
-    // reorder bytes.
+    // Clean bytes must pass through the bounded streaming state without being
+    // dropped or reordered.
     let clean = "data: nothing secret here at all\n\n".repeat(20);
-    let mut carry = Vec::new();
+    let mut state = StreamingScrubState::new();
     let mut out = Vec::new();
     for piece in clean.as_bytes().chunks(5) {
         out.extend(
-            s.scrub_chunk(Some("text/event-stream"), &mut carry, piece)
+            s.scrub_stream_chunk(Some("text/event-stream"), &mut state, piece)
                 .0,
         );
     }
-    out.extend(s.flush_carry(Some("text/event-stream"), carry).0);
+    out.extend(s.finish_stream(Some("text/event-stream"), state).0);
     assert_eq!(out, clean.as_bytes());
 }
 

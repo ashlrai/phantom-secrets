@@ -11,12 +11,13 @@ pub mod infisical;
 pub mod onepassword;
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use zeroize::Zeroizing;
+
+use crate::fs;
 
 /// Competitor exports are parsed in memory, so cap the authoritative file
 /// handle before allocating. This matches the encrypted-backup safety bound.
@@ -69,7 +70,7 @@ fn read_competitor_export_with_hook(
     path: &Path,
     after_open: impl FnOnce() -> Result<()>,
 ) -> Result<Zeroizing<Vec<u8>>> {
-    let mut opened = match open_import_file(path) {
+    let mut opened = match fs::open_nofollow(path) {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
@@ -80,7 +81,16 @@ fn read_competitor_export_with_hook(
                 .with_context(|| format!("Cannot open import file {}", path.display()))
         }
     };
-    ensure_import_handle_is_regular(path, &opened)?;
+    if !fs::handle_is_plain_file(&opened)? {
+        let refusal = if cfg!(unix) {
+            "must be a regular non-symlink file"
+        } else if cfg!(windows) {
+            "is a reparse point or is not a regular file"
+        } else {
+            "is not a regular file"
+        };
+        anyhow::bail!("Import source {refusal}: {}", path.display());
+    }
     let metadata = opened.metadata()?;
     if metadata.len() > MAX_COMPETITOR_IMPORT_BYTES {
         anyhow::bail!(
@@ -102,131 +112,15 @@ fn read_competitor_export_with_hook(
             MAX_COMPETITOR_IMPORT_BYTES
         );
     }
-    ensure_path_still_names_import(path, &opened)?;
+    let reopened = fs::open_nofollow(path)
+        .with_context(|| format!("Cannot re-open import file {}", path.display()))?;
+    if !fs::reopened_is_same_file(&opened, &reopened)? {
+        anyhow::bail!(
+            "Import source changed while it was being read: {}",
+            path.display()
+        );
+    }
     Ok(bytes)
-}
-
-#[cfg(unix)]
-fn open_import_file(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).custom_flags(libc::O_NOFOLLOW);
-    options.open(path)
-}
-
-#[cfg(windows)]
-fn open_import_file(path: &Path) -> std::io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    let mut options = std::fs::OpenOptions::new();
-    options
-        .read(true)
-        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    options.open(path)
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn open_import_file(path: &Path) -> std::io::Result<File> {
-    File::open(path)
-}
-
-#[cfg(unix)]
-fn ensure_import_handle_is_regular(path: &Path, opened: &File) -> Result<()> {
-    if !opened.metadata()?.is_file() {
-        anyhow::bail!(
-            "Import source must be a regular non-symlink file: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn ensure_import_handle_is_regular(path: &Path, opened: &File) -> Result<()> {
-    let information = windows_file_information(opened)?;
-    if information.dwFileAttributes
-        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-        || !opened.metadata()?.is_file()
-    {
-        anyhow::bail!(
-            "Import source is a reparse point or is not a regular file: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn ensure_import_handle_is_regular(path: &Path, opened: &File) -> Result<()> {
-    if !opened.metadata()?.is_file() {
-        anyhow::bail!("Import source is not a regular file: {}", path.display());
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn ensure_path_still_names_import(path: &Path, opened: &File) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    let original = opened.metadata()?;
-    let current = open_import_file(path)
-        .with_context(|| format!("Cannot re-open import file {}", path.display()))?;
-    let current = current.metadata()?;
-    if original.dev() != current.dev() || original.ino() != current.ino() {
-        anyhow::bail!(
-            "Import source changed while it was being read: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn ensure_path_still_names_import(path: &Path, opened: &File) -> Result<()> {
-    let original = windows_file_information(opened)?;
-    let current = open_import_file(path)
-        .with_context(|| format!("Cannot re-open import file {}", path.display()))?;
-    let current = windows_file_information(&current)?;
-    if current.dwFileAttributes
-        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-        || original.dwVolumeSerialNumber != current.dwVolumeSerialNumber
-        || original.nFileIndexHigh != current.nFileIndexHigh
-        || original.nFileIndexLow != current.nFileIndexLow
-    {
-        anyhow::bail!(
-            "Import source changed while it was being read: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn ensure_path_still_names_import(_path: &Path, _opened: &File) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(windows)]
-fn windows_file_information(
-    file: &File,
-) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-
-    let mut information = unsafe { std::mem::zeroed() };
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-            file.as_raw_handle(),
-            &mut information,
-        )
-    };
-    if result == 0 {
-        return Err(std::io::Error::last_os_error())
-            .context("GetFileInformationByHandle failed for competitor import");
-    }
-    Ok(information)
 }
 
 /// Convert one JSON export value into an importable string.
@@ -429,20 +323,6 @@ pub(crate) fn unsupported_entry(source: &str, name: &str, kind: &str) -> anyhow:
     )
 }
 
-/// Prefix dotenvx 1.x writes in front of every value it encrypts in place.
-const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
-
-/// Key (or key prefix, for `DOTENV_PUBLIC_KEY_<ENV>`) of the header dotenvx
-/// 1.x writes into every `.env` it encrypts in place.
-const DOTENVX_PUBLIC_KEY_NAME: &str = "DOTENV_PUBLIC_KEY";
-
-fn is_dotenvx_public_key_name(key: &str) -> bool {
-    key == DOTENVX_PUBLIC_KEY_NAME
-        || key
-            .strip_prefix(DOTENVX_PUBLIC_KEY_NAME)
-            .is_some_and(|rest| rest.starts_with('_'))
-}
-
 /// Refuse a dotenv source that dotenvx 1.x encrypted in place.
 ///
 /// Such a file carries a `DOTENV_PUBLIC_KEY` header and `KEY="encrypted:..."`
@@ -451,28 +331,17 @@ fn is_dotenvx_public_key_name(key: &str) -> bool {
 /// with noise that `phantom exec` and the proxy then inject. The check only
 /// fires when the header is present, so an ordinary value that happens to
 /// start with `encrypted:` keeps importing. The error names the entry, never
-/// a value.
+/// a value. Detection is [`crate::dotenv::DotenvFile::dotenvx_encrypted_entry`],
+/// shared with `phantom init` and MCP; only the import wording differs.
 pub fn refuse_dotenvx_ciphertext(dotenv: &crate::dotenv::DotenvFile) -> Result<()> {
-    let entries = dotenv.entries();
-    if !entries
-        .iter()
-        .any(|entry| is_dotenvx_public_key_name(&entry.key))
-    {
-        return Ok(());
-    }
-    if let Some(entry) = entries.iter().find(|entry| {
-        entry
-            .value
-            .trim_start()
-            .starts_with(DOTENVX_ENCRYPTED_PREFIX)
-    }) {
+    if let Some(entry) = dotenv.dotenvx_encrypted_entry() {
         anyhow::bail!(
             "Entry '{}' is still dotenvx-encrypted (the file has a {} header); \
              nothing was imported.\n\
              Run `dotenvx decrypt --stdout > .env.decrypted` first, then import \
              .env.decrypted instead.",
-            entry.key,
-            DOTENVX_PUBLIC_KEY_NAME
+            entry,
+            crate::dotenv::DOTENVX_PUBLIC_KEY_NAME
         );
     }
     Ok(())
@@ -590,7 +459,7 @@ mod secure_read_tests {
     fn oversized_import_is_rejected_before_allocation() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("huge.json");
-        let file = File::create(&path).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
         file.set_len(MAX_COMPETITOR_IMPORT_BYTES + 1).unwrap();
         let error = read_competitor_export(&path).unwrap_err();
         assert!(error.to_string().contains("safety limit"));
@@ -629,15 +498,19 @@ mod secure_read_tests {
             .contains("changed while it was being read"));
     }
 
+    /// The Windows handle-bound open, reparse refusal and identity re-check
+    /// live in `fs.rs`, which pins that contract; this reader must go through
+    /// those helpers rather than open the path itself.
     #[test]
-    fn windows_reader_contract_is_handle_bound_and_reparse_safe() {
+    fn reader_opens_and_rechecks_through_the_shared_nofollow_helpers() {
         let source = include_str!("mod.rs");
-        assert!(source.contains("FILE_FLAG_OPEN_REPARSE_POINT"));
-        assert!(source.contains("GetFileInformationByHandle"));
-        assert!(source.contains("dwVolumeSerialNumber"));
-        assert!(source.contains("nFileIndexHigh"));
-        assert!(source.contains("nFileIndexLow"));
-        assert!(source.contains("FILE_ATTRIBUTE_REPARSE_POINT"));
+        let reader = &source[source.find("fn read_competitor_export_with_hook(").unwrap()..];
+        let reader = &reader[..reader.find("/// Convert one JSON export value").unwrap()];
+        assert_eq!(reader.matches("fs::open_nofollow(path)").count(), 2);
+        assert!(reader.contains("fs::handle_is_plain_file(&opened)"));
+        assert!(reader.contains("fs::reopened_is_same_file(&opened, &reopened)"));
+        assert!(!reader.contains("File::open"));
+        assert!(!reader.contains("OpenOptions"));
     }
 
     #[test]

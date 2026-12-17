@@ -6,9 +6,8 @@ use phantom_vault::{InitFile, InitSecret, SecretMetadata};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::add::{
-    load_config_exact, rewrite_dotenv, snapshot_regular_file, snapshot_secret, validate_secret_name,
-};
+use super::add::{load_config_exact, rewrite_dotenv, snapshot_secret, validate_secret_name};
+use crate::util::snapshot_regular_file;
 
 struct CopyTargetPlan {
     mutation: InitSecret,

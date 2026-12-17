@@ -73,9 +73,9 @@ test('every repository/workflow/manual tag/source/current-attempt binding is man
     assert.throws(() => validateRun({ ...run(), ...patch }, C, TAG, RUN, ATTEMPT, true));
   }
 });
-test('every exact role is complete; only the known pull-request-only roles may be skipped', () => {
+test('every exact role is complete and only affected tests may be skipped', () => {
   const total = REQUIRED_JOBS.length + SKIPPED_JOBS.length;
-  assert.equal(total, 27);
+  assert.equal(total, 26);
   assert.equal(validateJobs(jobs(), RUN, ATTEMPT).length, total);
   for (let index = 0; index < total; index++) {
     for (const change of [doc => { doc.jobs.splice(index, 1); doc.total_count--; },
@@ -105,8 +105,8 @@ test('success cannot hide missing, skipped, duplicated or failed critical full s
   }
 });
 test('the actual failed 084 installer step is ineligible even behind a forged green job/run', () => {
-  const doc = jobs(); const linux = doc.jobs.find(job => job.name === 'Test (ubuntu-latest)');
-  linux.steps.find(step => step.name === 'Run direct installer offline tests').conclusion = 'failure';
+  const doc = jobs(); const lint = doc.jobs.find(job => job.name === 'Lint');
+  lint.steps.find(step => step.name === 'Run direct installer offline tests').conclusion = 'failure';
   assert.throws(() => validateJobs(doc, RUN, ATTEMPT));
   for (const name of ['Run tests with coverage', 'Run ignored tests (real OS keychain)']) {
     const doc = jobs(); for (const job of doc.jobs) job.steps = job.steps.filter(step => step.name !== name);
@@ -318,7 +318,7 @@ test('critical evidence steps are bound to the actual owning CI jobs and manual-
   }
   assert.match(jobBlock(ci, 'test-ignored'), /inputs\.validation_scope != 'windows-native-diagnostics' && \(github\.event_name == 'workflow_dispatch'\)/);
   assert.match(jobBlock(ci, 'test'), /cargo nextest run --workspace --all-targets --locked --no-fail-fast/);
-  assert.match(jobBlock(ci, 'test'), /node --test\n\s+scripts\/installer-copy-byte-consistency\.test\.mjs/);
+  assert.match(jobBlock(ci, 'lint'), /node --test\n\s+scripts\/installer-copy-byte-consistency\.test\.mjs/);
   assert.match(jobBlock(ci, 'coverage'), /github\.event_name == 'workflow_dispatch'/);
 });
 

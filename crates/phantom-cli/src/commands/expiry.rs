@@ -9,7 +9,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::Write;
 
 /// One entry in the expiry report.
@@ -286,17 +285,19 @@ fn require_trusted_terminal_expiry_set(
     if !crate::util::terminals_attached() {
         anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written");
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-expiry-set-v1\0");
-    digest.update(config_before);
-    digest.update(serde_json::to_vec(&metadata_before)?);
+    let metadata_bytes = serde_json::to_vec(&metadata_before)?;
+    let digest = phantom_core::digest::sha256_hex_parts(&[
+        b"phantom-expiry-set-v1\0",
+        config_before,
+        &metadata_bytes,
+    ]);
     let challenge = format!(
         "SET EXPIRY {} DAYS {} IN {} ID {} DIGEST {}",
         key,
         days,
         project_dir.display(),
         project_id,
-        hex::encode(digest.finalize())
+        digest
     );
     eprintln!("This changes persistent local credential lifecycle policy.\nType this exact challenge to continue:\n{challenge}");
     eprint!("> ");

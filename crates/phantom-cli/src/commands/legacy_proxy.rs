@@ -110,6 +110,14 @@ pub(crate) fn inspect(project_dir: &Path) -> LegacyState {
     }
 }
 
+/// `.phantom.pid` is a symlink, unreadable, or not a v0.7.3 record. Shared by
+/// `phantom start`/`exec` and `phantom stop`; `outcome` says what was done.
+pub(crate) fn unsafe_state_message(outcome: &str, error: &str) -> String {
+    format!(
+        "Unsafe or malformed legacy .phantom.pid state; {outcome}: {error}. The file is not a readable v0.7.3 proxy record, so Phantom will neither trust nor delete it. If no legacy v0.7.3 `phantom start` is still running for this project, remove it with `rm .phantom.pid` and rerun the command"
+    )
+}
+
 pub(crate) fn refuse_start_with_legacy_state(project_dir: &Path) -> Result<()> {
     match inspect(project_dir) {
         LegacyState::Missing => Ok(()),
@@ -118,12 +126,10 @@ pub(crate) fn refuse_start_with_legacy_state(project_dir: &Path) -> Result<()> {
             proxy.pid
         ),
         LegacyState::Unverified(proxy) => anyhow::bail!(
-            "Unverified legacy .phantom.pid state exists for PID {}; refusing to start because the PID may be stale or reused. Inspect it manually and remove only after proving no legacy proxy owns it.",
-            proxy.pid
+            "Unverified legacy .phantom.pid state exists for PID {pid}; refusing to start because the PID may be stale or reused. Check it with `ps -p {pid}`; once no legacy v0.7.3 `phantom start` owns that PID, remove the record with `rm .phantom.pid` and rerun the command.",
+            pid = proxy.pid
         ),
-        LegacyState::Unsafe(error) => anyhow::bail!(
-            "Unsafe or malformed legacy .phantom.pid state; refusing to start and leaving it untouched: {error}"
-        ),
+        LegacyState::Unsafe(error) => anyhow::bail!("{}", unsafe_state_message("refusing to start and leaving it untouched", &error)),
     }
 }
 
@@ -192,7 +198,36 @@ mod tests {
         std::fs::write(&target, format!("1:1:{}", "a".repeat(64))).unwrap();
         symlink(&target, dir.path().join(".phantom.pid")).unwrap();
         assert!(matches!(inspect(dir.path()), LegacyState::Unsafe(_)));
+        let error = refuse_start_with_legacy_state(dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("refusing to start and leaving it untouched"));
+        assert!(error.contains("will neither trust nor delete it"));
+        assert!(error.contains("`rm .phantom.pid`"));
         assert!(target.exists());
+    }
+
+    #[test]
+    fn unverified_legacy_record_names_the_pid_check_and_the_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        // A well-formed record whose port has no listener cannot authenticate.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        std::fs::write(
+            dir.path().join(".phantom.pid"),
+            format!("424242:{port}:{}", "a".repeat(64)),
+        )
+        .unwrap();
+        let error = refuse_start_with_legacy_state(dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("PID 424242"));
+        assert!(error.contains("`ps -p 424242`"));
+        assert!(error.contains("`rm .phantom.pid`"));
+        assert!(dir.path().join(".phantom.pid").exists());
     }
 
     #[test]

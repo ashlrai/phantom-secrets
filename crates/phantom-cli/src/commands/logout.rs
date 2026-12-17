@@ -70,7 +70,7 @@ fn prompt_logout(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Logout cancelled: the fresh exact challenge did not match");
+        anyhow::bail!("Logout cancelled: the fresh exact challenge did not match, so you are still signed in. Run `phantom logout` again and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -136,6 +136,21 @@ mod tests {
     }
 
     #[test]
+    fn wrong_logout_challenge_says_the_session_is_kept_and_how_to_retry() {
+        let error = prompt_logout(
+            &plan(),
+            "nonce",
+            &mut std::io::Cursor::new("nope\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("still signed in"), "{error}");
+        assert!(error.contains("`phantom logout`"), "{error}");
+    }
+
+    #[test]
     fn changed_logout_plan_invalidates_challenge() {
         let reviewed = plan();
         let changed = LogoutPlan {
@@ -154,5 +169,46 @@ mod tests {
             &mut Vec::new()
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_challenge_for_another_nonce_or_no_answer_cancels_logout() {
+        let plan = plan();
+        let issued = crate::util::fresh_confirmation_nonce();
+        let stale = challenge(&plan, "stale-nonce");
+        for input in [format!("{stale}\n"), String::new(), "\n".to_string()] {
+            let mut reader = std::io::Cursor::new(input);
+            let error = prompt_logout(
+                &plan,
+                &issued,
+                &mut reader,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("Logout cancelled"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_windows_line_ending_after_the_exact_challenge_is_accepted() {
+        let plan = plan();
+        let nonce = crate::util::fresh_confirmation_nonce();
+        let mut reader = std::io::Cursor::new(format!("{}\r\n", challenge(&plan, &nonce)));
+        prompt_logout(&plan, &nonce, &mut reader, &mut Vec::new(), &mut Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn the_challenge_goes_to_the_diagnostic_stream_and_only_a_prompt_to_stdout() {
+        let plan = plan();
+        let nonce = crate::util::fresh_confirmation_nonce();
+        let mut reader = std::io::Cursor::new(format!("{}\n", challenge(&plan, &nonce)));
+        let (mut prompt, mut diagnostic) = (Vec::new(), Vec::new());
+        prompt_logout(&plan, &nonce, &mut reader, &mut prompt, &mut diagnostic).unwrap();
+        assert_eq!(String::from_utf8(prompt).unwrap(), "> ");
+        assert!(String::from_utf8(diagnostic)
+            .unwrap()
+            .contains("Type this exact challenge"));
     }
 }

@@ -27,7 +27,7 @@ use phantom_authority::{
 use phantom_core::fs::PrivateStateDir;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -1097,10 +1097,7 @@ fn verify_mac(
 }
 
 fn sha256_domain_digest(domain: &[u8], bytes: &[u8]) -> Sha256Digest {
-    let mut hasher = Sha256::new();
-    hasher.update(domain);
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
+    phantom_core::digest::sha256_hex_parts(&[domain, bytes])
         .parse()
         .expect("SHA-256 output always has a valid digest shape")
 }

@@ -2,7 +2,7 @@
 //! and the `phantom_leak_incidents_realtime` MCP tool.
 //!
 //! These tests exercise the public API surface that both the CLI subcommand
-//! and the MCP tool share: `LeakCorrelationEngine::active_incidents` with the
+//! and the MCP tool share: `LeakCorrelationEngine::incident_view` with the
 //! `min_confidence=0.5` default, the structured incident summaries, and the
 //! read-only incident contract. Rotation is a separate approved operation.
 
@@ -84,7 +84,7 @@ fn realtime_default_confidence_returns_single_event_incident() {
     let _ = engine.run().unwrap();
 
     // min_confidence=0.5 — the default for the realtime dashboard.
-    let active = engine.active_incidents(0.5).unwrap();
+    let active = engine.incident_view(0.5).unwrap().persisted;
     assert_eq!(
         active.len(),
         1,
@@ -163,7 +163,7 @@ fn realtime_incidents_ordered_by_confidence_descending() {
     );
 
     engine.run().unwrap();
-    let mut active = engine.active_incidents(0.5).unwrap();
+    let mut active = engine.incident_view(0.5).unwrap().persisted;
 
     // Sort the same way the MCP tool / CLI table does: confidence descending.
     active.sort_by(|a, b| {
@@ -217,7 +217,7 @@ fn realtime_excludes_incidents_older_than_24h() {
     };
     append_incident(&incidents_path, &recent_inc);
 
-    let active = engine.active_incidents(0.5).unwrap();
+    let active = engine.incident_view(0.5).unwrap().persisted;
     assert_eq!(active.len(), 1, "only the recent incident should appear");
     assert_eq!(active[0].secret_name, "RECENT_SECRET");
 }
@@ -251,7 +251,7 @@ fn realtime_rotation_clears_incident() {
         &[(now - 60, "vault.store", Some("ROTATABLE_KEY"))],
     );
 
-    let active = engine.active_incidents(0.5).unwrap();
+    let active = engine.incident_view(0.5).unwrap().persisted;
     assert!(
         active.is_empty(),
         "rotated incident should not appear in realtime dashboard"
@@ -281,7 +281,7 @@ fn realtime_exactly_0_5_confidence_is_included() {
     append_incident(&incidents_path, &inc);
 
     // min_confidence=0.5 should include confidence=0.5 (>= not >).
-    let active = engine.active_incidents(0.5).unwrap();
+    let active = engine.incident_view(0.5).unwrap().persisted;
     assert_eq!(
         active.len(),
         1,
@@ -314,7 +314,7 @@ fn realtime_persisted_rotation_event_clears_incident() {
     append_incident(&incidents_path, &inc);
 
     // Without rotation, incident is active.
-    let before = engine.active_incidents(0.5).unwrap();
+    let before = engine.incident_view(0.5).unwrap().persisted;
     assert_eq!(before.len(), 1);
 
     // Simulate a separately completed rotation writing vault.store.
@@ -324,7 +324,7 @@ fn realtime_persisted_rotation_event_clears_incident() {
     );
 
     // After rotation, the incident should be cleared.
-    let after = engine.active_incidents(0.5).unwrap();
+    let after = engine.incident_view(0.5).unwrap().persisted;
     assert!(
         after.is_empty(),
         "a later persisted rotation clears the high-confidence incident"
@@ -366,7 +366,7 @@ fn realtime_high_confidence_does_not_imply_rotation() {
     };
     append_incident(&incidents_path, &high_inc);
 
-    let active = engine.active_incidents(0.5).unwrap();
+    let active = engine.incident_view(0.5).unwrap().persisted;
     assert_eq!(active.len(), 2);
     assert!(active.iter().any(|i| i.secret_name == "AT_THRESHOLD_KEY"));
     assert!(active.iter().any(|i| i.secret_name == "JUST_BELOW_KEY"));
@@ -426,7 +426,7 @@ fn realtime_multiple_incidents_all_summarised() {
         append_incident(&incidents_path, &inc);
     }
 
-    let active = engine.active_incidents(0.5).unwrap();
+    let active = engine.incident_view(0.5).unwrap().persisted;
     assert_eq!(active.len(), 3, "all three incidents should appear");
 
     // Every incident must have the six required summary fields.

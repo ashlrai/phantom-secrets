@@ -31,8 +31,8 @@ fn resolve_home_dir(platform_fallback: Option<PathBuf>) -> io::Result<PathBuf> {
     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "cannot resolve home directory"))
 }
 
-/// `~/.phantom`, the machine-local state directory holding vaults, shadow
-/// stores, scheduler state and reports. Falls back to `./.phantom` when the
+/// `~/.phantom`, the machine-local state directory holding vaults, scheduler
+/// state and reports. Falls back to `./.phantom` when the
 /// platform home cannot be resolved so state paths still build.
 pub fn phantom_dir() -> PathBuf {
     dirs::home_dir()
@@ -105,12 +105,11 @@ mod tests {
         );
     }
 
-    /// An empty or relative override is skipped, not resolved against the
-    /// current directory, so state never lands in `./relative/.phantom`. The
-    /// platform resolver is the last resort and obeys the same rule; with no
-    /// absolute candidate at all, resolution fails instead of guessing.
+    /// An empty or relative override never wins: Phantom would otherwise put
+    /// the vault and audit log under whatever directory it was started in.
+    /// With nothing absolute left, resolution fails instead of guessing.
     #[test]
-    fn selection_skips_empty_and_relative_candidates_and_fails_closed() {
+    fn unusable_overrides_fall_through_and_nothing_usable_is_none() {
         let user_profile = tempdir().unwrap();
         let platform = tempdir().unwrap();
 
@@ -118,42 +117,32 @@ mod tests {
             select_home_dir(
                 Some(OsString::new()),
                 Some(user_profile.path().as_os_str().to_owned()),
-                None,
+                Some(platform.path().to_path_buf()),
             )
             .unwrap(),
             user_profile.path()
         );
+        for (home, profile) in [
+            (Some(OsString::new()), Some(OsString::new())),
+            (Some(OsString::from(".")), Some(OsString::from("profile"))),
+            (None, None),
+        ] {
+            assert_eq!(
+                select_home_dir(home.clone(), profile.clone(), Some(platform.path().into()))
+                    .unwrap(),
+                platform.path(),
+                "{home:?} {profile:?}"
+            );
+            assert_eq!(
+                select_home_dir(home.clone(), profile.clone(), None),
+                None,
+                "{home:?} {profile:?}"
+            );
+        }
+        // A relative platform answer is refused too.
         assert_eq!(
-            select_home_dir(
-                Some(OsString::from("relative-home")),
-                Some(OsString::new()),
-                Some(platform.path().to_path_buf()),
-            )
-            .unwrap(),
-            platform.path()
-        );
-        assert_eq!(
-            select_home_dir(
-                Some(OsString::from("relative-home")),
-                Some(OsString::from("./profile")),
-                Some(PathBuf::from("relative-platform")),
-            ),
+            select_home_dir(None, None, Some(PathBuf::from("relative"))),
             None
-        );
-        assert_eq!(select_home_dir(None, None, None), None);
-    }
-
-    /// A sibling directory that merely shares the home path as a string
-    /// prefix (`/home/al` vs `/home/alice`) is not under home.
-    #[test]
-    fn tilde_path_matches_whole_components_only() {
-        let parent = tempdir().unwrap();
-        let home = parent.path().join("al");
-        let sibling = parent.path().join("alice").join(".phantom");
-        assert_eq!(tilde_path(&sibling, &home), None);
-        assert_eq!(
-            tilde_path(&home.join(".phantom"), &home).as_deref(),
-            Some("~/.phantom")
         );
     }
 
@@ -177,6 +166,14 @@ mod tests {
         let outside = tempdir().unwrap();
         assert_eq!(
             tilde_path(&outside.path().join("x.json"), home.path()),
+            None
+        );
+        // Prefix matching is by whole components: a sibling whose name
+        // merely starts with the home directory's name is not under it.
+        let mut sibling = home.path().as_os_str().to_owned();
+        sibling.push("-other");
+        assert_eq!(
+            tilde_path(&PathBuf::from(sibling).join("x.json"), home.path()),
             None
         );
     }
