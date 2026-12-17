@@ -230,7 +230,9 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
-        anyhow::bail!("Empty value — aborting.");
+        anyhow::bail!(
+            "Empty value; nothing was stored. Re-run `phantom add {name}` and type or paste the value at the hidden prompt."
+        );
     }
     Ok(Zeroizing::new(secret))
 }
@@ -257,7 +259,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         .context("Failed to read value from stdin")?;
     if bytes.len() > MAX_STDIN_VALUE_BYTES {
         anyhow::bail!(
-            "Value on stdin exceeds {} KiB; nothing was stored.",
+            "Value on stdin exceeds {} KiB, the limit for one secret; nothing was stored. Pipe only the value itself, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`, not a whole file or a command's full output.",
             MAX_STDIN_VALUE_BYTES / 1024
         );
     }
@@ -283,10 +285,16 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         }
     }
     if bytes.is_empty() {
-        anyhow::bail!("Received empty value on stdin — aborting.");
+        anyhow::bail!(
+            "Received empty value on stdin; nothing was stored. The variable or command piped in produced nothing: check it is set, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`."
+        );
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Value on stdin is not valid UTF-8; nothing was stored. Secrets are stored as text: re-save the source as UTF-8, or pipe a text encoding of binary data (for example `base64 < key.bin | phantom add NAME --stdin`)."
+            )
+        })?;
     Ok(Zeroizing::new(text.to_owned()))
 }
 
@@ -663,6 +671,8 @@ mod tests {
             .unwrap_err()
             .to_string();
             assert!(error.contains("empty value"), "{error}");
+            assert!(error.contains("nothing was stored"), "{error}");
+            assert!(error.contains("check it is set"), "{error}");
         }
     }
 
@@ -676,6 +686,8 @@ mod tests {
             .to_string();
 
         assert!(error.contains("exceeds 64 KiB"), "{error}");
+        assert!(error.contains("nothing was stored"), "{error}");
+        assert!(error.contains("| phantom add NAME --stdin`"), "{error}");
         assert!(!error.contains("qqqq"), "refusal must not echo input");
 
         let at_cap = vec![marker; MAX_STDIN_VALUE_BYTES];
@@ -693,6 +705,11 @@ mod tests {
             .to_string();
 
         assert!(error.contains("not valid UTF-8"), "{error}");
+        assert!(error.contains("re-save the source as UTF-8"), "{error}");
+        assert!(
+            error.contains("`base64 < key.bin | phantom add NAME --stdin`"),
+            "{error}"
+        );
         assert!(!error.contains("prefix-"), "refusal must not echo input");
     }
 

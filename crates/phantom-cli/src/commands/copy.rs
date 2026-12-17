@@ -77,14 +77,20 @@ pub fn run(
     let target_vault_names =
         list_copy_target_names(target_vault.as_ref(), target_config.local_project_id())?;
     if snapshot_secret(target_vault.as_ref(), target_name)?.is_some() {
-        anyhow::bail!(
-            "Target secret '{target_name}' already exists. Copy refuses ambiguous overwrite; remove it explicitly or choose --rename."
-        );
+        return Err(target_conflict(
+            "The target vault",
+            name,
+            target_name,
+            &target_dir,
+        ));
     }
     if target_config.phantom.secrets.contains_key(target_name) {
-        anyhow::bail!(
-            "Target config already owns metadata for '{target_name}'. Copy refuses to create a value with ambiguous lifecycle policy; choose --rename or reconcile the target first."
-        );
+        return Err(target_conflict(
+            "The target .phantom.toml (lifecycle metadata)",
+            name,
+            target_name,
+            &target_dir,
+        ));
     }
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(
         &target_dir,
@@ -94,9 +100,12 @@ pub fn run(
     let target_env_path = resolved.path;
     let env_before = snapshot_regular_file(&target_env_path)?;
     if dotenv_has_key(env_before.as_deref(), target_name)? {
-        anyhow::bail!(
-            "Target managed dotenv already contains '{target_name}'. Copy refuses to overwrite an existing mapping; remove it explicitly or choose --rename."
-        );
+        return Err(target_conflict(
+            "The target managed dotenv",
+            name,
+            target_name,
+            &target_dir,
+        ));
     }
 
     // An overdue enforced source secret is known from names and metadata
@@ -285,6 +294,16 @@ fn require_trusted_terminal_copy(
     Ok(())
 }
 
+/// The refusal when the target already owns `target_name` in one place.
+/// Copy has no overwrite mode, so the fix is a new name or an explicit
+/// removal in the target project first.
+fn target_conflict(owner: &str, name: &str, target_name: &str, target_dir: &Path) -> anyhow::Error {
+    let dir = target_dir.display();
+    anyhow::anyhow!(
+        "{owner} in {dir} already has '{target_name}'; nothing was copied, because copy never overwrites. Copy it under a new name with `phantom copy {name} --to {dir} --rename NEW_NAME`, or remove the existing one first (`cd {dir} && phantom remove {target_name}`), then re-run the copy."
+    )
+}
+
 fn resolve_target(source_dir: &Path, target: &Path) -> Result<PathBuf> {
     let candidate = if target.is_relative() {
         source_dir.join(target)
@@ -356,6 +375,30 @@ fn dotenv_has_key(before: Option<&[u8]>, name: &str) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_conflict_names_both_fixes_and_changes_nothing() {
+        let error = target_conflict(
+            "The target vault",
+            "API_KEY",
+            "API_KEY",
+            Path::new("/work/other"),
+        )
+        .to_string();
+        assert!(
+            error.contains("/work/other already has 'API_KEY'"),
+            "{error}"
+        );
+        assert!(error.contains("nothing was copied"), "{error}");
+        assert!(
+            error.contains("`phantom copy API_KEY --to /work/other --rename NEW_NAME`"),
+            "{error}"
+        );
+        assert!(
+            error.contains("`cd /work/other && phantom remove API_KEY`"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn owner_boundary_rules() {
         use super::check_owner_boundary as c;

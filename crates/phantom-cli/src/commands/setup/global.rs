@@ -232,14 +232,14 @@ fn upsert_global_mcp_servers_json(
 
         let obj = value
             .as_object_mut()
-            .ok_or_else(|| anyhow::anyhow!("{} is not a JSON object", path.display()))?;
+            .ok_or_else(|| super::not_json_object_error(&path))?;
 
         let servers = obj
             .entry("mcpServers")
             .or_insert_with(|| serde_json::json!({}));
         let servers_obj = servers
             .as_object_mut()
-            .ok_or_else(|| anyhow::anyhow!("mcpServers is not an object in {}", path.display()))?;
+            .ok_or_else(|| super::mcp_servers_not_object_error(&path))?;
 
         let judged = setup_plan::judge(
             servers_obj

@@ -164,6 +164,24 @@ pub fn run(
     }
 }
 
+/// A client config file that parsed as JSON but is not an object (`[]`,
+/// `null`, a string): Phantom cannot merge its entry without discarding it.
+pub(crate) fn not_json_object_error(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} holds JSON that is not an object, so Phantom cannot add its MCP server entry; nothing was changed. Make the file a JSON object (an empty one is `{{}}`), or merge the entry by hand from `phantom setup --print --client <client>`, then re-run the command.",
+        path.display()
+    )
+}
+
+/// A client config whose `mcpServers` key is not an object: Phantom will not
+/// overwrite servers the user registered by hand.
+pub(crate) fn mcp_servers_not_object_error(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "\"mcpServers\" in {} is not a JSON object, so Phantom cannot add its entry without overwriting it; nothing was changed. Make it an object of named servers (`\"mcpServers\": {{}}`), or merge the entry by hand from `phantom setup --print --client <client>`, then re-run the command.",
+        path.display()
+    )
+}
+
 // ──────────────────────────── --print ──────────────────────────
 
 fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
