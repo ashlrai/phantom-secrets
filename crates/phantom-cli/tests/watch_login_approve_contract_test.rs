@@ -73,7 +73,10 @@ fn watch_in_an_uninitialized_project_points_at_init() {
     let dir = common::canonical_tempdir();
     fs::write(dir.path().join(".env"), format!("API_KEY={SEED_VALUE}\n")).unwrap();
     let (_, stderr) = fails(&dir, &["watch"]);
-    assert!(stderr.contains("No .phantom.toml found"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("No .phantom.toml found"),
+        "stderr: {stderr}"
+    );
     assert!(stderr.contains("phantom init"), "stderr: {stderr}");
 }
 
