@@ -872,14 +872,14 @@ mod provider_stage_tests {
     }
 
     impl VaultBackend for CasVault {
-        fn store(&self, name: &str, value: &str) -> phantom_vault::Result<()> {
+        fn store(&self, name: &str, value: &str) -> phantom_core::error::Result<()> {
             self.values
                 .lock()
                 .unwrap()
                 .insert(name.to_string(), value.to_string());
             Ok(())
         }
-        fn retrieve(&self, name: &str) -> phantom_vault::Result<Zeroizing<String>> {
+        fn retrieve(&self, name: &str) -> phantom_core::error::Result<Zeroizing<String>> {
             if self.fail_retrieve.load(Ordering::SeqCst) {
                 return Err(phantom_core::error::PhantomError::VaultError(
                     "backend read failure".to_string(),
@@ -890,15 +890,13 @@ mod provider_stage_tests {
                 .unwrap()
                 .get(name)
                 .map(|v| Zeroizing::new(v.clone()))
-                .ok_or_else(|| {
-                    phantom_core::error::PhantomError::SecretNotFound(name.to_string())
-                })
+                .ok_or_else(|| phantom_core::error::PhantomError::SecretNotFound(name.to_string()))
         }
-        fn delete(&self, name: &str) -> phantom_vault::Result<()> {
+        fn delete(&self, name: &str) -> phantom_core::error::Result<()> {
             self.values.lock().unwrap().remove(name);
             Ok(())
         }
-        fn list(&self) -> phantom_vault::Result<Vec<String>> {
+        fn list(&self) -> phantom_core::error::Result<Vec<String>> {
             Ok(self.values.lock().unwrap().keys().cloned().collect())
         }
         fn backend_name(&self) -> &str {
@@ -909,7 +907,7 @@ mod provider_stage_tests {
             name: &str,
             expected: Option<&str>,
             replacement: Option<&str>,
-        ) -> phantom_vault::Result<bool> {
+        ) -> phantom_core::error::Result<bool> {
             if self.fail_cas {
                 return Err(phantom_core::error::PhantomError::VaultError(
                     "backend CAS failure".to_string(),
@@ -932,13 +930,13 @@ mod provider_stage_tests {
             }
             Ok(true)
         }
-        fn get_metadata(&self, name: &str) -> phantom_vault::Result<Option<SecretMetadata>> {
+        fn get_metadata(&self, name: &str) -> phantom_core::error::Result<Option<SecretMetadata>> {
             Ok(self.metadata.lock().unwrap().get(name).cloned())
         }
         fn compare_and_swap_metadata_batch(
             &self,
             changes: &[MetadataCas],
-        ) -> phantom_vault::Result<bool> {
+        ) -> phantom_core::error::Result<bool> {
             if self.lose_metadata_race {
                 return Ok(false);
             }
@@ -964,8 +962,10 @@ mod provider_stage_tests {
 
     #[test]
     fn stage_receipt_serializes_vault_committed_as_a_string() {
-        let mut stages = CliProviderStages::default();
-        stages.provider_issued = true;
+        let stages = CliProviderStages {
+            provider_issued: true,
+            ..Default::default()
+        };
         let json = serde_json::to_value(&stages).unwrap();
         // `vault_committed` is a tri-state string, not a bool: "false" while
         // uncommitted, "true" after a verified commit, "unknown" when the
@@ -1072,8 +1072,7 @@ mod provider_stage_tests {
     fn persist_metadata_honours_the_github_expires_override() {
         let vault = CasVault::default();
         let override_ts = phantom_core::clock::now_unix() + 3_600;
-        let expires =
-            persist_provider_rotation_metadata(&vault, "K", Some(override_ts)).unwrap();
+        let expires = persist_provider_rotation_metadata(&vault, "K", Some(override_ts)).unwrap();
         assert_eq!(expires, Some(override_ts));
         let stored = vault.get_metadata("K").unwrap().unwrap();
         assert_eq!(stored.expires_at, Some(override_ts));
@@ -1086,9 +1085,13 @@ mod provider_stage_tests {
             lose_metadata_race: true,
             ..CasVault::default()
         };
-        let error =
-            persist_provider_rotation_metadata(&vault, "K", None).unwrap_err().to_string();
-        assert!(error.contains("rotation metadata could not be persisted"), "{error}");
+        let error = persist_provider_rotation_metadata(&vault, "K", None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("rotation metadata could not be persisted"),
+            "{error}"
+        );
         assert!(error.contains("were not attempted"), "{error}");
     }
 }
