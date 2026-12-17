@@ -300,7 +300,17 @@ impl FileVault {
         // identical to `serde_json::to_string_pretty`.
         let plaintext = crypto::to_json_pretty_zeroizing(data)?;
 
-        crypto::encrypt(&plaintext, &self.passphrase)
+        // Remember the key the write derives: the next operation on this
+        // handle re-opens the file just written, and would otherwise pay a
+        // second Argon2id derivation for it.
+        self.decryption_cache
+            .lock()
+            .map_err(|_| PhantomError::VaultError("Vault unlock cache lock poisoned".into()))?
+            .encrypt(
+                &plaintext,
+                &self.passphrase,
+                phantom_core::blob_format::WriteFormat::from_env(),
+            )
     }
 
     fn save(
