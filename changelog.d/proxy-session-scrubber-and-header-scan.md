@@ -1,5 +1,0 @@
-### Changed (proxy response scrubbing costs less per request)
-
-- The proxy builds its response scrubber once per `phantom exec` or `phantom start` session and shares it across requests, instead of copying every session secret and rebuilding the match filters on each request. A Basic-auth route still gets its own scrubber for the encoded value it sent.
-- Checking a response header against the session's secrets no longer builds a substring searcher per header and secret, and a secret longer than the header is skipped outright. With 20 session secrets, scrubbing 14 clean response headers dropped from about 72 µs to about 8 µs, and a proxied loopback request from about 490 µs to about 220 µs (macOS, release build). The cost used to grow with the number of secrets: at 100 secrets the same request dropped from about 1.7 ms to about 0.3 ms.
-- Provider key formats are located by their full prefix instead of its first byte, and bodies that are not UTF-8 use the same substring search as text. Scrubbing a clean 1 MB JSON body dropped from about 8.6 ms to about 3.6 ms. What is redacted, and how it is reported, is unchanged.

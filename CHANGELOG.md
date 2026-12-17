@@ -4,6 +4,471 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.25] - 2026-12-17
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.24 for the `phantom` CLI or MCP server. Existing installations require no migration. Rust library consumers of the `phantom-secrets-*` crates should check the Removed sections below: public helpers that nothing in the workspace called were removed.
+
+### Changed (refused confirmations and upgrade/export failures name the retry)
+
+- Every trusted-terminal challenge mismatch (`phantom remove`, `reveal`, `copy`, `rotate`, `sync`, `pull`, `expiry set`, `validate --check-all`, `validate schedule`, `env use`, `env copy`, `vault migrate-linux`, `cloud`, `team`, `audit` effects, `export`/`import` transfers, `login`, `logout`, `open`, `mcp-approve`, `upgrade`, `workspace apply`, and the external pre-commit hook authorization) now names the exact command to re-run instead of ending at "did not match". A single shared `challenge_retry` helper renders the retry sentence.
+- `phantom upgrade` GitHub-release lookup failures say the network/proxy check to run and list the releases page; unsupported updater status, an unsafe or replaced install target, and mid-inspection binary drift name the checksum-verified reinstall path.
+- `phantom export` refusal messages — a passphrase mismatch, an absolute or `..` output path, a missing parent directory, a symlink component, and an existing backup target — each name the fix (`mkdir -p`, a different `--output` path, or moving the existing file aside).
+- `phantom workspace apply` headless, wrong-workspace, and already-terminal refusals name the exact recovery command; `phantom grant revoke <unknown>` points at `phantom grant list`; `phantom leaks` config failures point at `phantom doctor`; `phantom check --staged` git-inspection failures point at `git status`; `phantom stop` legacy-state refusals describe the manual `.phantom.pid` repair; `phantom mcp-approve` unknown/used nonces point at generating a fresh nonce.
+
+### Changed (common errors name the cause and the exact command to fix it)
+
+- Missing project config, unparseable `.phantom.toml` or `.env`, a missing or already-existing secret, an expired Phantom Cloud login, a sync version conflict, a plan-gated command, and Phantom Cloud HTTP failures (rate limit, server fault, client failure) now say what happened and the next command to run (`phantom init`, `phantom list`, `phantom add NAME --stdin`, `phantom login`, `phantom cloud pull`, `phantom doctor`). Messages never echo response bodies or values.
+- Removed the unused `PhantomError::ProxyError` variant.
+
+### Changed (workspace, vault, and keychain errors name the fix; stack traces move behind `--debug`)
+
+- Every `phantom workspace plan|apply|status` failure (bad root, unreadable path, plan drift after approval, unsafe target, participant failure, incomplete or drifted rollback, invalid or mismatched recovery journal, unsupported platform) now says what happened, why nothing or only part was applied, and the exact command to run next (`phantom workspace plan`, `phantom workspace apply`, `phantom doctor`).
+- OS credential-store refusals (keychain probe, index read/write, secret store/retrieve/delete/restore, project locks, app-data directory) now end with the fix: unlock the OS credential store and retry — a non-interactive agent cannot answer a keychain prompt — or set `PHANTOM_VAULT_PASSPHRASE` on headless Linux/CI to use the encrypted-file vault.
+- An invalid `project_id` for the encrypted-file vault or proxy locking now states the accepted shape and where to fix it (`.phantom.toml` or `phantom init`).
+- Added a global `--debug` flag: the default `Error:`/`Caused by:` output stays unchanged, while `--debug` enables verbose logging and prints anyhow's numbered causes plus a stack backtrace. `--debug` after `--` still belongs to the wrapped command.
+
+### Fixed
+
+- `phantom agent doctor` (human view) now prints the documented readiness labels (`unsafe`, `team-ready`, `compliance-ready`) and lowercase risk levels, matching `--json` and the README, instead of Rust variant names such as `ComplianceReady`.
+
+### Fixed (`phantom audit export-range` and `phantom audit report` refuse a symlinked audit log)
+
+- `phantom audit export-range`, `phantom audit report` and the MCP audit export and compliance report tools no longer read through a symlinked `~/.phantom/audit.log` or report a dangling one as an empty history. They fail with a next step, as `audit show`, `stats` and `analytics` already did.
+
+### Changed (`phantom check --staged` scans one patch)
+
+- `phantom check --staged` now reads the added lines of every staged path from a single `git diff` instead of spawning one per file, so large commits scan faster. If the patch sections do not line up with the staged listing, it falls back to scanning each file on its own, so coverage never depends on the pairing and a finding is always reported under the right path.
+
+### CI
+
+- Pull requests and merge-queue runs reuse compiled Rust dependencies from the main branch’s nightly Linux build.
+
+### CI (CLI contract tests)
+
+- Added end-to-end tests that pin the user-facing contracts of `phantom expiry enforce` / `phantom secrets-expiring-soon` (exit status, urgency order, `--days` window, `--fail-closed`, headless `expiry set` refusal), `phantom wrap` / `phantom unwrap` (byte-exact round trip, `--only` / `--skip`, shell command lines, user-owned `:raw` scripts, refusal without writes), and `phantom upgrade` (`--force` refusal and owner routing for unknown, Cargo, and Homebrew installs without network access).
+
+### Changed (one copy of the SHA-256 hex, constant-time compare and home lookup helpers)
+
+- `phantom_core::digest::sha256_hex` replaces four private helpers
+  (`setup_backup::sha256_hex`, `pull::sha256_bytes`, `export_cmd::digest_bytes`
+  and the workspace `digest_hex`) and the inline `hex::encode(Sha256::digest(..))`
+  call sites in the CLI, MCP server, vault and workspace crates. Every digest
+  is byte-for-byte the same.
+- `phantom_core::digest::constant_time_eq` replaces three private copies in the
+  MCP approval store, the MCP server and the workspace setup transaction.
+- `phantom audit alerts`, `phantom audit report --save` and the
+  `phantom_audit_alerts` MCP tool resolve the home directory through
+  `phantom_core::home::home_dir`, the same resolver that writes
+  `~/.phantom/leak-alerts.jsonl`, instead of reading `HOME`/`USERPROFILE`
+  themselves. A relative or empty `HOME` is now skipped rather than used as a
+  path relative to the current directory.
+
+### Changed (internal: one dotenvx detector and one runnable-file check)
+
+- `phantom import` now refuses a dotenvx-encrypted `.env` through the same
+  header-gated detector `phantom init` and MCP already use, instead of a
+  second copy of it. The refusal message and behavior are unchanged.
+- The `phantom-mcp` binary lookup in `phantom setup` and the agent MCP
+  command check share one `phantom_core::fs::is_runnable_file` helper.
+
+### Changed (one copy of the env-name, config-presence, constant-time and state-dir helpers)
+
+- `phantom_core::dotenv::is_canonical_env_name` is now the only
+  `[A-Za-z_][A-Za-z0-9_]*` check; it replaces inline copies in the importer
+  name refusal, `phantom add`/`copy`/`remove`/`validate`, the managed-remove
+  plan, and the MCP name and approval-digest validators. Refusals and bounds
+  are unchanged.
+- `phantom_core::config::{ConfigPresence, config_presence, CONFIG_NOT_REGULAR}`
+  is now the only `.phantom.toml` shape classifier and refusal text, shared by
+  the CLI readers, the MCP server, and workspace discovery (re-exported through
+  `cli::util`). The same text refuses a symlinked or non-regular config
+  everywhere.
+- `phantom_core::digest::constant_time_eq` now also serves the proxy session
+  token check, so the `subtle` crate is no longer a proxy dependency. The byte
+  compare stays constant-time with the same length-first result.
+- `phantom_core::home::phantom_dir` is the one `~/.phantom` base for the
+  validation report and scheduler state paths.
+
+### Changed (one UTC timestamp formatter)
+
+- Four hand-rolled copies of the Unix-seconds to `YYYY-MM-DDTHH:MM:SSZ` conversion (MCP server, leak alerts, posture history, `phantom audit` display) now call `phantom_core::analytics::unix_to_iso8601`. Output is unchanged. Removed the public `phantom_core::posture::rfc3339_utc`.
+
+### Changed (one shared no-follow file open and identity check)
+
+- `phantom import` (encrypted backup and `--from` sources) and the core importer reader each carried their own Unix, Windows and fallback copies of "open without following a link, refuse a non-regular file, confirm the path still names the same file after the read". Both now call `phantom_core::fs::open_nofollow`, `handle_is_plain_file` and `reopened_is_same_file`. Refusal messages are unchanged.
+- The five private copies of the Windows `GetFileInformationByHandle` wrapper (core `fs`, anchored files, importers, CLI import, proxy lock) are one `phantom_core::fs::windows_file_information`. On Windows a failure of that call now reports the OS error without the extra "failed for encrypted backup" / "failed for competitor import" line.
+
+### Changed (one copy of the query-URL, terminal-check and nonce helpers)
+
+- The consent engines for PKCE, Supabase, Stripe, Vercel and Sentry build
+  their browser URLs through one `issuance::build_query_url` instead of four
+  private copies of the same percent-encoder and query builder.
+- CLI commands that require an attached terminal share
+  `util::terminals_attached`, and the typed-challenge commands share
+  `util::fresh_confirmation_nonce`. Refusal messages, challenges and prompts
+  are unchanged.
+
+### Changed (one shared Unix clock)
+
+- The 20 private copies of "current Unix seconds" across the core, vault, proxy and CLI crates now call a single `phantom_core::clock::now_unix`. No behavior change.
+
+### Changed (contributor hygiene and local dev loop)
+
+- Removed stale committed `.bridge-evidence/` fleet triage notes, added `/.bridge-evidence/` to `.gitignore`, and dropped it from the root-files table in `CONTRIBUTING.md`.
+- Updated `GEMINI.md` to match the pinned Rust `1.95.0` toolchain and the contributor pre-push/docs-drift checklist, guarded by `scripts/agent-entry-points-pre-push.test.mjs`.
+- Updated `.github/ISSUE_TEMPLATE/feature_request.yml` to list Gemini CLI among supported setup clients and place confirmation checkboxes at the end of the form, guarded by `scripts/issue-templates.test.mjs`.
+- Fixed `scripts/installer-download-interrupt.test.mjs` and `scripts/test-sleep-budget.test.mjs` so `scripts/fast-check.sh` passes on a clean checkout and the interrupt suite runs without multi-second fixed sleeps.
+- Added `scripts/repo-hygiene-and-license.test.mjs` to enforce MIT `LICENSE` consistency across workspace crates, npm packages, and `CITATION.cff`, and reject tracked scratch notes or build outputs.
+
+### Changed (contributor docs, root hygiene, and issue templates)
+
+- Updated `CONTRIBUTING.md` and `scripts/ci/affected-filterset.sh` to match `.github/workflows/ci.yml`: documented `Affected tests` (`affected-tests`) and `scripts/ci/fork-pr-cache.test.mjs` in the local pull-request job table, noted non-blocking `install smoke (linux)` and OS `Gate` checks, and added `GEMINI.md` to the root-files table.
+- Removed the inactive root `CODEOWNERS` duplicate of `.github/CODEOWNERS`, moved root `DESIGN-connector-packs.md` and `DESIGN-onboarding-wizard.md` proposals under `docs/design/`, and updated `.gitignore` to ignore `.venv/`, `__pycache__/`, and `*.py[cod]`.
+- Made `source_identity` optional in `.github/ISSUE_TEMPLATE/bug_report.yml` (matching its "if applicable" label), clarified `.github/PULL_REQUEST_TEMPLATE.md`, and expanded `scripts/repo-hygiene-and-license.test.mjs` and `scripts/issue-templates.test.mjs` to guard PR-job parity, root hygiene, license consistency, and templates.
+
+### Fixed (hermetic `phantom check --staged` git tests)
+
+- Isolated git test helpers in `crates/phantom-cli/src/commands/check.rs` and `crates/phantom-cli/tests/check_test.rs` with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=""` so `cargo test` passes even when a contributor's global gitignore ignores `.env*` files or global git config enables commit signing.
+
+### Removed (orphan files and tests that never ran)
+
+- Twenty test files that no CI job, Makefile target, glob, or npm script
+  ever invoked — eighteen `scripts/*.test.mjs` outside `scripts/ci/`
+  (including the 280-line `scripts/release/lint-changelog.test.mjs` and
+  the 254-line `scripts/resolve-merge-conflicts.test.mjs`) plus
+  `scripts/cli-fragments.test.py` and `scripts/deny-policy.test.py`.
+  They provided zero executable coverage; the globbed `scripts/ci/*.test.mjs`
+  suite and every CI-enumerated test path is untouched.
+- The leftover 1-line `crates/phantom-proxy/src/body_scope.rs` orphan —
+  its module was already unwired; this completes that removal.
+- `LeakCorrelationEngine::active_incidents` and
+  `LeakCorrelationEngine::uncorrelated_incidents`, convenience wrappers that
+  only tests invoked. Production and tests both use the single-scan
+  `incident_view`, which returns the same two lists. The test-exercised
+  internals (`active_incidents_in`, `uncorrelated_incidents_in`,
+  `scan_audit_log`, `AuditLeakScan`) are now private to the module.
+
+### Removed (unused exports exercised only by tests)
+
+- `precommit_hook::install` / `install_with_authorization`, the legacy
+  one-shot hook installer: every caller was a test; production uses the
+  two-phase `prepare_install_plan` + `commit_prepared_install` transaction.
+- `mcp_approval::compute_approval_token` and
+  `mcp_approval::load_or_create_approval_key`, public wrappers around the
+  locked internal paths that only tests invoked.
+- `dotenv::DotenvFile::public_key_entries`,
+  `crypto_registry::by_blob_alg_id`,
+  `fs::anchored::TrustedAnchor::ensure_private_directory`,
+  `issuance::IssuanceOutcome::vaulted_names`,
+  `issuance::sentry::unpack_seed`, `rotation_provider::BatchRotationItem::is_vendor`,
+  `rotation_strategy::RotationEnforcementStatus::is_blocked`, and the
+  `#[cfg(test)]` `init::hooks::install_precommit_hook` helper — none had a
+  non-test consumer. Tests now exercise the production call paths directly.
+
+### Removed (unwired modules and legacy APIs exercised only by tests)
+
+- `posture` history store (`phantom_core::posture`) and its four test files —
+  added as a foundation but never wired into any command, report, or MCP tool.
+- `AdaptiveResponseScrubber` / `AdaptiveScrubHit` and the
+  `ContextualLeakProfileStore` / `LeakPathObservation` / `RequestContext` /
+  JSON-path helpers in `phantom_core::leak_correlation` behind it — a dormant
+  adaptive-scrubbing feature whose only callers were its own tests. Response
+  scrubbing continues through the bounded streaming path
+  (`scrub_stream_chunk` / `finish_stream`) and `scrub_buffered`.
+- Legacy streaming-carry wrappers `ResponseScrubber::scrub_chunk`,
+  `flush_carry`, `from_legacy_carry`, `into_legacy_carry`, and `overlap_len`,
+  superseded by the typed `StreamingScrubState` API the server uses.
+- `body_scope` (`phantom_proxy::body_scope`), a deprecated no-op compat module
+  kept only for its own edge-case tests.
+- `cfg(test)`-only `env list/new/use/copy` machinery in the CLI's `env_scope`
+  command module plus the dead dispatch rows; `phantom env` output is
+  unchanged. Superseded `env_scope::write_active_env` /
+  `known_envs_from_keys` in phantom-core (production uses
+  `write_active_env_if_unchanged`).
+- `DotenvFile::parse_file` (production parses via `parse_str` after its own
+  regular-file check), `Interceptor::analyze_status_line`,
+  `run_validation_pipeline_parallel` (the sequential pipeline already runs
+  jobs in parallel), the test-only report accessors `invalid_entries` /
+  `unreachable_entries` / `not_checked_entries`, and
+  `rotation_strategy::compute_new_expires_at`.
+- The unused `tracing` dependency of phantom-core.
+
+### Removed (device authorization docs)
+
+- Folded 13 overlapping device-code docs into `docs/device-code-format.md` (format, copy, storage) and `docs/device-code-ui.md` (page states, failures, manual review). The tests that pinned the old pages now check the two remaining pages, and a new check fails if a third `docs/device-*` page is added.
+
+### Changed (docs: design notes in one place, every guide's commands checked)
+
+- The historical issuance contract (`ISSUANCE_CONTRACT.md`) and the two unimplemented design proposals moved into `docs/design/` with the other design notes.
+- The stale GitHub Actions example workflow (pinned to v0.7.5) was removed; `integrations/github-actions/README.md` now points to the maintained `examples/github-actions` leak gate.
+- An in-process test now checks every `phantom` command and flag in user-facing markdown (root guides, `docs/`, llms files, example, integration and npm READMEs), not only the README.
+
+### Fixed (installer docs cite current code)
+
+- Most `scripts/install.sh` line links in the installer docs pointed at the
+  wrong code; for example, "stage creation" pointed at OS detection. Those docs
+  now link to `docs/installer-copy-source-map.md`, the one test-checked line
+  map, and `scripts/installer-copy-source-map.test.mjs` fails if another doc
+  cites installer line numbers again.
+- The QuickStart citations in `docs/installer-temp-environment.md` are now
+  checked against each platform's command array, not just a non-empty range.
+- `scripts/internal-notes-fences.test.mjs` no longer crashes with `EISDIR` on
+  the `apps/web/src/app/changelog.md/` route directory.
+
+### Removed
+
+- `docs/public-installer-staging-flow.md` and
+  `docs/public-installer-staging-questions.md`, which repeated
+  `docs/installer-staging.md` (it covers both identical installer copies) and
+  the staging error map.
+
+### Fixed (installer PATH docs describe the real rollback)
+
+- Four installer docs said a failed post-move check leaves the startup file
+  replaced. In fact `add_to_user_path` restores an existing file from its
+  snapshot, deletes a file it created, and removes the snapshot only after the
+  check passes. `docs/installer-path-update-steps.md` now says so, adds the
+  line-continuation guard and the stale-marker limit, and
+  `scripts/installer-path-update-steps.test.mjs` ties the rollback wording to
+  the installer source.
+
+### Removed
+
+- `docs/installer-path-update-flow.md`, `installer-path-update-reference.md`,
+  `installer-path-update-questions.md`, `installer-path-review.md` and
+  `installer-temp-failure-reference.md`, which repeated (and contradicted)
+  `docs/installer-path-update-steps.md`. A test now fails if another
+  installer PATH page is added.
+
+### Fixed (distribution channel versions in docs)
+
+- README, `llms.txt`, `docs/llms.txt`, `docs/getting-started.md`, `docs/agent-quickstart.md`, `docs/mcp-secrets-manager.md`, `docs/protect-api-keys-from-ai-coding-agents.md`, `docs/troubleshooting.md`, `mcp-registry/README.md`, and `AGENTS.md` now record the Homebrew formula at `v0.8.13` (observed 2026-12-16) instead of presenting the older `v0.7.9` formula as current.
+- `docs/distribution-status.md` gained a dated 2026-12-16 observation: newest GitHub release `v0.8.24`, npm `latest` `0.8.24` for both packages; the `v0.8.11` entry remains the last fully verified receipt.
+- `docs/multi-project-keys.md` correctly says named environment scopes are exposed only through `phantom list --scope ENV` filtering in current releases.
+
+### Fixed (help and README quick start)
+
+- `phantom --help` quick start now lists `gemini` among the `setup --client` targets.
+- The README command reference documents `--dry-run` for single-project `phantom init` and for `phantom add`, and names `phantom-secrets-core` as the crate that carries the `pq-hybrid` feature.
+
+### Changed (faster `phantom doctor`)
+
+- `phantom doctor` now starts the OS-keychain login probe and the read-only pre-commit hook inspection on background threads while the file checks run, instead of running them one after another. The report text, order and exit codes are unchanged; `doctor --fix` keeps its strictly sequential repair order.
+
+### Changed (more errors say what to run next)
+
+- `phantom exec` refusals for `secret://` launcher references and `--refs-only`, vault read failures, `phantom check --staged` git failures, `phantom pull --from` with an unknown provider, and `phantom upgrade` refusals (cancelled challenge, plan changed, release assets missing, install target not writable, no releases found) now end with the exact command or form to use. Messages never include values.
+
+### Changed (actionable error messages)
+
+- Fifteen more refusals now say what happened and the exact next step: `phantom export` (passphrase mismatch, passphrase-file symlink/size/format, destination outside the project, missing or non-directory parent, existing or symlinked target), `phantom pull` (missing token, provider failure, empty result), `phantom login`/`logout`/`reveal`/`team`/`cloud` (mismatched typed confirmation) and `phantom exec` with no command.
+
+### Changed (more errors name the cause and the exact command to fix it)
+
+- File-system failures (`IO error`) now say what to do for a missing path, a permission problem, a full disk or a read-only file system; Phantom Cloud sign-in failures point to `phantom login`.
+- Init and copy transaction failures (preflight, concurrent change, commit, incomplete rollback) say whether anything changed and what to run next.
+- Every `phantom audit` read, open and verify failure shares one message with the retry command; an unresolvable home directory says to set `HOME`; a failed report save names `~/.phantom/reports`.
+
+### Changed (managed-dotenv, import and setup errors say how to fix them)
+
+- The four managed-dotenv refusals (configured file missing, no phantom tokens
+  in a protected file, several token-bearing files, none found) now come from
+  one place in `phantom-core` instead of four copies. `phantom exec`/`start`,
+  `phantom env`, `phantom rotate` and the MCP server give the same reason and
+  the exact `phantom init --from <file>` command, and name the file by its
+  basename instead of an absolute path.
+- MCP returns these refusals, and an invalid `dotenv_path`, as `-32600` (a
+  project state you fix) instead of `-32603` (a server fault).
+- A symlinked dotenv or `.gitignore` refusal includes a portable command that
+  replaces the link with a regular file. A non-UTF-8 `.gitignore`, an invalid
+  `dotenv_path`, a file edited during `phantom doctor --fix`, `phantom agent
+  setup --apply` or `phantom init`, and stale or malformed legacy
+  `.phantom.pid` records each name the command to rerun.
+- Malformed Doppler, Infisical and dotenvx JSON imports say nothing was
+  imported and give the export command and the `phantom import` command to
+  rerun. `phantom setup --client claude --replace` says to rerun without
+  `--replace`.
+
+### Changed (failure messages name the next command)
+
+- Sixteen more CLI failures now say what happened and the exact command to run next: `rotate --shadow`/`--provider` without `--name`, `import --from` with `--passphrase-file`, `unwrap` without a package.json, `exec` with no command, `reveal` without a terminal, a mismatched reveal or `mcp-approve` confirmation, a failed clipboard copy, `leaks` policy/audit-log read failures, `upgrade` with no releases or a read-only install target, and an over-long secret name for `remove`.
+
+### Changed (actionable errors)
+
+- A panic now prints a two-line report naming the failure and the next step; the stack backtrace appears only with `--verbose`, even when `RUST_BACKTRACE` is set.
+- Refusals from `phantom import --from`, `phantom sync --platform`, `phantom audit report --type`, `phantom setup`, `phantom add --stdin`, `phantom copy`, the `phantom init` pre-commit hook step, and `phantom leaks` / `phantom audit incidents` now say what was left unchanged and give the exact command to fix it.
+
+### Fixed (`phantom sync --platform`)
+
+- With `[[sync]]` targets configured, an unknown or capitalized `--platform` (for example `Vercel`) no longer silently matches no target. Phantom accepts the name case-insensitively and refuses an unknown one before it reads the vault.
+- `phantom import --from` with an unknown source fails before the terminal check and before reading the file.
+
+### Changed (one "not initialized" message, and wrap, sync, add and consent errors name the next step)
+
+- A missing or broken `.phantom.toml` now gets the same message from every command. `phantom sync`, `watch`, `exec`, `validate`, `validate schedule`, `validate history`, `expiry set`, `env`, `rotate`, `import`, `cloud` and `team` used to carry their own copies ("Not initialized.", a bare "Failed to load .phantom.toml"); they now share the loader `phantom list` uses, so a run from a project subdirectory is told to `cd` to the project root instead of running `phantom init` again, and a config that does not parse names the fix and the TOML position.
+- `phantom wrap` and `phantom unwrap` share one set of `package.json` refusals: a missing file, invalid JSON (with line and column, never content), a non-UTF-8 file, a `scripts` member that cannot be edited in place, and a file edited mid-command each say nothing was changed and name the command to rerun. A failed write is no longer reported under "no scripts were wrapped" when the file had been replaced.
+- `phantom sync` with an empty vault, an unknown `--platform`, no project ID, or a `--platform` that matches no `[[sync]]` target says nothing was synced and gives the command to run.
+- `phantom add` with an empty value or an invalid name, `phantom pull` without the platform token variable or with an empty provider result, `phantom import` of a backup that will not decrypt, `phantom login` when Phantom Cloud is unreachable, and a mistyped confirmation in `phantom cloud`, `team`, `sync`, `pull`, `remove` and `login` say what was left untouched and what to rerun. Messages never include values.
+
+### Changed (project-state, lock and writer-refusal errors name the fix)
+
+- `phantom doctor` and `phantom agent` refusals — an unreadable or non-UTF-8 `.env`, a file that changed mid-repair, an unsafe `.env.example` target, a busy project lock, and unreadable approval state — now say what happened and the exact command or file to fix (`phantom doctor`, `--dry-run`, the approval-state path).
+- MCP tools report user-fixable project state as INVALID_REQUEST instead of INTERNAL_ERROR: an unresolvable project directory, an unreadable `.phantom.toml` (naming `phantom doctor`), a busy project transaction lock (naming the other writer), and unreadable managed dotenv, `package.json`, `.gitignore` or `.env.example` files each name the path to check and say to retry.
+- `phantom vault gc`, `phantom init --all`, `phantom setup --undo`, `phantom mcp serve`, report-file writes and `phantom redact` input-limit refusals now name the flag to fix or the command to rerun; the vault transaction-lock path and target messages say whether to wait for the other writer or check directory permissions.
+
+### Changed (vault unlock, proxy start/stop and staged-check errors name the next step)
+
+- An encrypted-file vault that will not decrypt now names its path and says to set `PHANTOM_VAULT_PASSPHRASE` to the passphrase the secrets were stored with, or, if that passphrase is right, to move the damaged file aside and restore from `phantom import FILE` or `phantom cloud pull`. A missing, empty or unreadable stored fallback passphrase says the same, and the keychain-fallback failure no longer prints two `Vault error:` prefixes.
+- Vault lock failures name the directory to check; data from a newer Phantom (vault, team blob or key share) points to `phantom upgrade --check-only`.
+- `phantom start` with nothing to proxy, `phantom stop` outside a terminal or with no legacy state, and `phantom check --staged` git or non-UTF-8 failures now say what to run next and name the staged file.
+
+### Changed (`phantom exec` reads its protected keys in one vault round trip)
+
+- `phantom exec` now reads all of a project's protected keys with one vault lock and unlock instead of one per key. On the encrypted-file vault, reading 40 keys dropped from about 197 ms to about 3 ms in a debug build.
+
+### Changed (encrypted-file vault listing)
+
+- `phantom list` and other inventory reads on an encrypted-file vault now take one lock and decrypt the vault once, instead of once per secret, and always show one consistent snapshot.
+
+### CI (test isolation and deterministic fixtures)
+
+- Isolated test `git` fixture commands from host `GIT_CONFIG_GLOBAL`, system gitconfig, and inherited `GIT_DIR` / `GIT_WORK_TREE` / `GIT_COMMON_DIR` so global `core.excludesfile` or `core.hooksPath` settings cannot break staged-dotenv or hook-repair tests.
+- Gave the isolated `mcp_approve` lock-order child process its own temporary `HOME` and serialized its spawn under `PROCESS_ENV_LOCK` so it cannot inherit another parallel test's ephemeral `TempDir`.
+- Replaced file-local env mutexes, panic-unsafe env restores, a leaked `remove_var("HOME")`, an unguarded `GIT_DIR` mutation in `linked_checkout`, and coarse `temp_dir` paths with `PROCESS_ENV_LOCK`-backed `ScopedEnv` guards and `tempfile::tempdir()`.
+- Anchored leak-correlation, hotspot-baseline, and alert-deduplication tests away from wall-clock hour/day boundaries, added `.no_proxy()` to the TLS ClientHello loopback test, and widened the tight `descendant_drain_bounded` and npm-mcp heartbeat timing margins without adding retries.
+
+### Fixed (`.gitignore` saved by Windows editors is read the way Git reads it)
+
+- `phantom doctor`, `phantom agent` and the MCP status tools no longer report `.env` as unignored when `.gitignore` starts with a UTF-8 byte order mark, ends its last line with a bare CR, or uses repeated `**/` prefixes such as `**/**/.env`. Git ignores the file in all three cases, so doctor stopped offering to append a duplicate rule. A line with two CRs still counts as not covered, matching Git.
+
+### Changed (pre-commit hook lookup runs git once)
+
+- Finding the effective pre-commit hook now takes one `git rev-parse` call instead of three. That lookup runs in `phantom doctor`, `phantom agent status`, `phantom init`, the MCP status and doctor tools, and hook installs. In a git repository `phantom doctor` drops from about 32 ms to about 13 ms (macOS, release build). The rules are unchanged: a hook path that holds a line break, is not UTF-8, or contains `..` is still refused, and a lookup that fails inside a work tree is still reported as an error rather than as "not a git repository".
+
+### CI (offline installer coverage)
+
+- Verify that the Unix installer updates the existing fish config through a symlink into a directory with spaces and leaves split path fragments untouched.
+
+### CI (offline installer coverage)
+
+- Test that the default Unix installer preserves a staging path with spaces and removes it after a successful offline install.
+
+### Changed (macOS launch no longer loads AppKit)
+- `phantom reveal --copy` and its delayed clear now use the system `pbcopy`/`pbpaste` on macOS instead of the `arboard` crate, so the macOS binary no longer links AppKit, CoreGraphics and Foundation. Other platforms still use `arboard`.
+
+### Changed (MCP vault reuse and `phantom agent status` probe)
+
+- The MCP server keeps one vault backend handle per project for the length of a session, so the encrypted-file vault derives its key once instead of once per tool call. Every operation still re-locks and re-reads the current ciphertext, so writes from another process and a stale passphrase surface the same as on a fresh open.
+- `phantom agent status` and the MCP agent readiness report open the vault only after every dotenv file has parsed, and no longer run a throwaway first pass. A malformed dotenv reports its parse finding without spending a vault unlock.
+
+### CI
+
+- Run the Linux offline installer suite in parallel with Rust coverage during full CI and run each Linux installer check once per workflow.
+- Remove the unused standalone docs-command job. The full Rust matrix already runs the docs-command test.
+
+### Changed (proxy refusals say who refused and what to do next)
+
+- Every error the local proxy generates itself (missing session token, unknown route, oversized or slow request body, capacity limits, upstream connection failures, oversized or compressed upstream responses) now returns the same JSON shape: a stable `error`, `"source": "phantom-proxy"` so agents can tell a Phantom refusal from a provider error, and a `hint` with the next step. Existing `error` strings are unchanged.
+
+### Changed (proxy response scrubbing costs less per request)
+
+- The proxy builds its response scrubber once per `phantom exec` or `phantom start` session and shares it across requests, instead of copying every session secret and rebuilding the match filters on each request. A Basic-auth route still gets its own scrubber for the encoded value it sent.
+- Checking a response header against the session's secrets no longer builds a substring searcher per header and secret, and a secret longer than the header is skipped outright. With 20 session secrets, scrubbing 14 clean response headers dropped from about 72 µs to about 8 µs, and a proxied loopback request from about 490 µs to about 220 µs (macOS, release build). The cost used to grow with the number of secrets: at 100 secrets the same request dropped from about 1.7 ms to about 0.3 ms.
+- Provider key formats are located by their full prefix instead of its first byte, and bodies that are not UTF-8 use the same substring search as text. Scrubbing a clean 1 MB JSON body dropped from about 8.6 ms to about 3.6 ms. What is redacted, and how it is reported, is unchanged.
+
+### Changed (streamed responses scrub clean bytes about 8x faster)
+
+- The streaming response scrubber now forwards runs of bytes that cannot begin a managed value or a known credential prefix without running the per-byte matchers. Clean 8 MiB streamed bodies went from about 6 MiB/s to about 49 MiB/s. Redaction output is unchanged at every chunk size.
+
+### CI (npm republish for an existing release tag)
+
+- `release.yml` gained a `workflow_dispatch` recovery job, `npm-republish`, that runs from protected `main` for a tag whose GitHub Release is already published but whose npm publish was refused. It binds the tag's full CI evidence and publishes the missing packages in the `release` environment, using `main`'s qualifier while reading package bytes and policy from the tag. `qualify-full-ci.mjs` now judges npm qualification by the tag policy.
+
+### Removed (unused library surface)
+
+- `phantom_core::account_ops::{default_kill_path, default_ledger_path}` and
+  `AccountOps::with_default_paths`, which nothing called. Callers pass the KILL
+  and ledger paths to `AccountOps::new`.
+- `examples/q8-status-fixtures.json`, an unreferenced status fixture.
+
+### Removed (unused web helper)
+
+- Removed `findCommercialOffering` from the web app's commercial-offerings module. Nothing in the site called it; only its own test did.
+
+### Removed (dead `Interceptor` compatibility stubs)
+
+- `phantom_proxy::Interceptor` no longer carries the always-inert
+  `replace_in_str`, `replace_in_bytes`, `replace_in_str_for_secret`,
+  `replace_in_bytes_for_secret`, `format_header_value`, `resolve` and
+  `contains_phantom_token` methods, or the unused
+  `to_response_scrubber_with_injected`. Client-supplied `phm_` tokens were
+  never substituted; behavior is unchanged.
+
+### Removed (unused proxy interceptor state)
+
+- Removed `Interceptor::contains_phantom_token_for_secret` (always `false`) and the token-ownership map that only it read. Constructors keep their signatures.
+
+### Removed (dead script helper)
+
+- Remove the unused `scripts/lib/unmerged-paths.mjs` helper, which nothing imported.
+
+### Removed (broker protocol)
+
+- Removed the unused internal credential-bearing grant wire types.
+
+### Removed (unused library surface)
+
+- `phantom_vault::lease_key`, the lease store key provisioning library that
+  had no callers, along with its keychain helper and its `libc` dependency.
+  It is still in git history if lease issuance ever ships.
+- `phantom_core::teams_vault::revoke_member` and `RotateOutcome::revoked_user`.
+  `phantom team revoke` already refuses before it touches credentials or the
+  network, and does not call this function.
+- `phantom_core::workspace_request::complete_request` and `fail_request`.
+  Applied requests finish only through `complete_request_with_receipt`, which
+  records evidence, and nothing marked a request failed.
+- `phantom_core::crypto_registry::by_wire_label`, which only a test used.
+
+### Removed (vault shadow metadata)
+
+- Removed the unused `phantom_vault::shadowing` module. The `--shadow` and `--promote` rotation paths stay hard denials and never read or wrote it.
+
+### Fixed
+
+- `phantom check --staged` includes added content that resembles a Git patch header.
+- `phantom exec` reports the original batch vault failure and stops before launching the child. Only a missing entry in the default environment triggers a lookup under the legacy name.
+- Proxy session and approval checks use the shared `subtle` constant-time byte comparison.
+- Debug output redacts Phantom mappings, including mappings in token maps. Generation test failures report the failed condition without printing dotenv contents.
+- Vault lock errors display the directory separately from the Unix permissions command, so the command works with spaces in directory names.
+
+### Changed (strictly typed web stars module)
+
+- Consolidated `apps/web/src/lib/stars.ts` and `apps/web/src/lib/stars-core.js` into a single `// @ts-check` module (`apps/web/src/lib/stars.js`), replacing all 18 unchecked `as` casts with verified JSDoc types and runtime boundary guards, fixing `EcosystemConfig.repos` to allow `null` for `"all-public"`, and removing dead `chartPoints`.
+
+### Fixed (team vault push never sends a null version)
+
+- `phantom_core::teams::push_team_vault` with `expected_version: None` now sends `0`, the server's create-only version, instead of `null`, which Phantom Cloud rejects with HTTP 400. `phantom team vault-push` and the MCP tool already passed a version and are unchanged.
+
+### Changed (validation status reads)
+
+- `phantom fleet-status`, `phantom doctor`, `phantom validate --watch` and the MCP validation batch now read stored validation results once per run instead of once per secret. On an encrypted-file vault with 50 secrets that read dropped from about 22 ms to under 0.5 ms.
+
+### Fixed
+
+- Vault cleanup tracks shared namespaces by their owning checkout and retains older namespaces while their linked worktrees exist. An unreadable checkout or failed keychain inventory stops cleanup. Entries with incomplete identifiers or unrecognized index accounts are kept.
+- Failed-payment invoices use the subscription ID from the invoice parent when the legacy field lacks a usable ID.
+- Release verification reports both the tagged commit and the observed protected branch tip.
+
+### Changed (faster encrypted-file vault writes)
+
+- An encrypted-file vault write now keeps the key it derived, so the next read or write on the same handle no longer repeats the 64 MiB Argon2id derivation. `phantom init` on a 40-secret project drops from about 16 s to about 6 s. The on-disk format, salt-per-write and KDF parameters are unchanged.
+
+### CI
+
+- Take CLI refusal test snapshots after the harness prepares Windows AppData directories so fixture creation does not count as a CLI write.
+
 ## [0.8.24] - 2026-12-15
 
 Versions 0.8.14 through 0.8.23 were tagged or prepared but never published. Their changes ship in 0.8.24.
@@ -5100,8 +5565,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.24...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.25...HEAD
 <!-- fresh:end -->
+[0.8.25]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.24...v0.8.25
 [0.8.24]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.24
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
 [0.8.11]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.10...v0.8.11
