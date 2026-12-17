@@ -25,7 +25,6 @@ use phantom_authority::{
     WorkspaceId,
 };
 use phantom_core::fs::PrivateStateDir;
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::fs::File;
@@ -616,8 +615,7 @@ impl EvidenceStore {
         match read_private_file_bounded(&self.phantom_dir, KEY_FILE, MAX_KEY_BYTES) {
             Ok(bytes) => parse_key(bytes),
             Err(EvidenceError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                let mut raw = Zeroizing::new([0_u8; 32]);
-                rand::thread_rng().fill_bytes(raw.as_mut());
+                let raw = phantom_core::random::random_bytes_zeroizing::<32>();
                 let key = validated_integrity_key(*raw)?;
                 let encoded = Zeroizing::new(hex::encode(key.0.as_ref()));
                 let mut file = self
@@ -1238,18 +1236,7 @@ fn read_existing_private_file_bounded(
     name: &str,
     max_bytes: u64,
 ) -> Result<Vec<u8>, EvidenceError> {
-    let mut file = open_existing_private_readonly(directory, name)?;
-    if file.metadata()?.len() > max_bytes {
-        return Err(EvidenceError::LogTooLarge);
-    }
-    let mut bytes = Vec::new();
-    std::io::Read::by_ref(&mut file)
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).map_err(|_| EvidenceError::LogTooLarge)? > max_bytes {
-        return Err(EvidenceError::LogTooLarge);
-    }
-    Ok(bytes)
+    read_file_bounded(open_existing_private_readonly(directory, name)?, max_bytes)
 }
 
 fn read_private_file_bounded(
@@ -1257,7 +1244,13 @@ fn read_private_file_bounded(
     name: &str,
     max_bytes: u64,
 ) -> Result<Vec<u8>, EvidenceError> {
-    let mut file = directory.open_file(name, false).map_err(storage_error)?;
+    read_file_bounded(
+        directory.open_file(name, false).map_err(storage_error)?,
+        max_bytes,
+    )
+}
+
+fn read_file_bounded(mut file: File, max_bytes: u64) -> Result<Vec<u8>, EvidenceError> {
     if file.metadata()?.len() > max_bytes {
         return Err(EvidenceError::LogTooLarge);
     }
@@ -2088,7 +2081,7 @@ mod tests {
         fn sign(&self, digest: &Sha256Digest) -> Result<[u8; 64], SignerError> {
             self.sign_calls.fetch_add(1, Ordering::SeqCst);
             let mut signature = [0_u8; 64];
-            rand::thread_rng().fill_bytes(&mut signature[..32]);
+            signature[..32].copy_from_slice(&phantom_core::random::random_bytes::<32>());
             signature[32..].copy_from_slice(&hex::decode(digest.as_str()).unwrap());
             Ok(signature)
         }

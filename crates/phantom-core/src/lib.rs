@@ -30,6 +30,7 @@ pub mod package_scripts;
 pub mod posture;
 pub mod precommit_hook;
 mod provider_http;
+pub mod random;
 pub mod redact;
 pub mod report;
 pub mod rotation_provider;
@@ -40,6 +41,7 @@ pub mod sync;
 pub mod team_crypto;
 #[cfg(feature = "pq-hybrid")]
 pub mod team_crypto_pq;
+pub mod terminal;
 
 /// True when this build of `phantom-core` includes the experimental `pq-hybrid`
 /// feature (X-Wing team key share library). Read by `phantom doctor --pq`.

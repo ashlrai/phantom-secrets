@@ -740,10 +740,7 @@ mod tests {
     #[test]
     fn basic_auth_value_uses_vault_password_and_rejects_bad_usernames() {
         use base64::Engine as _;
-        use rand::RngCore;
-        let mut random = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut random);
-        let secret_value = hex::encode(random);
+        let secret_value = phantom_core::random::random_hex::<16>();
         let secret = secret_value.as_str();
         let interceptor = Interceptor::new_scoped(
             HashMap::new(),

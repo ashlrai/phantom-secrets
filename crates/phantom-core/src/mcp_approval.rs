@@ -360,11 +360,11 @@ fn load_or_create_approval_key_locked(lock: &ApprovalStorageLock) -> std::io::Re
     match lock.dir.open_file(APPROVAL_KEY_FILE, false) {
         Ok(file) => read_key(file),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let key = generate_32_bytes();
-            let hex_key = Zeroizing::new(hex::encode(&key));
+            let key = crate::random::random_bytes::<32>();
+            let hex_key = Zeroizing::new(hex::encode(key));
             lock.dir
                 .replace_file(APPROVAL_KEY_FILE, hex_key.as_bytes())?;
-            Ok(key)
+            Ok(key.to_vec())
         }
         Err(error) => Err(error),
     }
@@ -1009,12 +1009,6 @@ fn write_records(dir: &PrivateStateDir, records: &[StoredApprovalRecord]) -> std
 
 // ── Crypto helpers ─────────────────────────────────────────────────────────────
 
-fn generate_32_bytes() -> Vec<u8> {
-    let mut bytes = vec![0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    bytes
-}
-
 fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
     mac.update(data);
@@ -1392,7 +1386,7 @@ mod tests {
                 let contents = if entry == APPROVAL_LOCK_FILE {
                     Vec::new()
                 } else {
-                    hex::encode(generate_32_bytes()).into_bytes()
+                    crate::random::random_hex::<32>().into_bytes()
                 };
                 std::fs::write(&shared, &contents).unwrap();
                 std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -1675,7 +1669,7 @@ mod tests {
     #[test]
     fn test_arg_hash_deterministic() {
         with_temp_home(|_| {
-            let key = generate_32_bytes();
+            let key = crate::random::random_bytes::<32>();
             // Different key ordering should produce same hash (BTreeMap sorts).
             let h1 = compute_arg_hash(r#"{"b":2,"a":1}"#, &key);
             let h2 = compute_arg_hash(r#"{"a":1,"b":2}"#, &key);
@@ -1690,8 +1684,8 @@ mod tests {
     #[test]
     fn typed_nonce_preserves_approval_token_wire_compatibility() {
         let nonce = test_nonce();
-        let key = generate_32_bytes();
-        let arg_hash = hex::encode(generate_32_bytes());
+        let key = crate::random::random_bytes::<32>();
+        let arg_hash = crate::random::random_hex::<32>();
         let legacy_message = format!("{nonce}:{arg_hash}");
 
         assert_eq!(
@@ -1714,7 +1708,7 @@ mod tests {
         let public = ApprovalRecord {
             nonce: test_nonce().to_string(),
             tool_name: "phantom_rotate".to_string(),
-            arg_hash: hex::encode(generate_32_bytes()),
+            arg_hash: crate::random::random_hex::<32>(),
             project_id: "project".to_string(),
             effect_summary: "effect".to_string(),
             parameter_summary: "{}".to_string(),
@@ -1731,8 +1725,12 @@ mod tests {
         );
         assert_eq!(ApprovalRecord::from(stored).nonce, public.nonce);
         assert_eq!(
-            compute_typed_approval_token(&test_nonce(), &public.arg_hash, &generate_32_bytes())
-                .len(),
+            compute_typed_approval_token(
+                &test_nonce(),
+                &public.arg_hash,
+                &crate::random::random_bytes::<32>(),
+            )
+            .len(),
             64
         );
     }
@@ -1745,7 +1743,7 @@ mod tests {
             let record = serde_json::json!({
                 "nonce": "z".repeat(64),
                 "tool_name": "phantom_rotate",
-                "arg_hash": hex::encode(generate_32_bytes()),
+                "arg_hash": crate::random::random_hex::<32>(),
                 "project_id": "project",
                 "effect_summary": "effect",
                 "parameter_summary": "{}",
@@ -1764,7 +1762,7 @@ mod tests {
     #[test]
     fn test_arg_hash_ignores_approval_transport_fields() {
         with_temp_home(|_| {
-            let key = generate_32_bytes();
+            let key = crate::random::random_bytes::<32>();
             let base = compute_arg_hash(r#"{"name":"API_KEY","confirm":true}"#, &key);
             let with_null = compute_arg_hash(
                 r#"{"name":"API_KEY","confirm":true,"approval_token":null}"#,

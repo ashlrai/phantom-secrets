@@ -3,7 +3,6 @@ use crate::leak_correlation::AlertingConfig;
 use crate::rotation_strategy::{RotationSchedule, RotationStrategy};
 use crate::sync::SyncTarget;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::Path;
@@ -1101,32 +1100,35 @@ impl PhantomConfig {
     /// Hash an already resolved namespace owner. Inventory also uses the canonical
     /// worktree directory to recognize IDs created before linked worktrees shared an owner.
     pub fn project_id_from_checkout_root(root: &Path) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(b"phantom-local-project-v2\0");
-
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
-            hasher.update(b"unix\0");
-            hasher.update(root.as_os_str().as_bytes());
+            crate::digest::sha256_hex_parts(&[
+                b"phantom-local-project-v2\0",
+                b"unix\0",
+                root.as_os_str().as_bytes(),
+            ])
         }
 
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
-            hasher.update(b"windows\0");
-            for unit in root.as_os_str().encode_wide() {
-                hasher.update(unit.to_le_bytes());
-            }
+            let wide: Vec<u8> = root
+                .as_os_str()
+                .encode_wide()
+                .flat_map(|unit| unit.to_le_bytes())
+                .collect();
+            crate::digest::sha256_hex_parts(&[b"phantom-local-project-v2\0", b"windows\0", &wide])
         }
 
         #[cfg(not(any(unix, windows)))]
         {
-            hasher.update(b"other\0");
-            hasher.update(root.to_string_lossy().as_bytes());
+            crate::digest::sha256_hex_parts(&[
+                b"phantom-local-project-v2\0",
+                b"other\0",
+                root.to_string_lossy().as_bytes(),
+            ])
         }
-
-        hex::encode(hasher.finalize())
     }
 
     /// The pre-v0.7.1 machine-local namespace for `path`: a 16-hex-digit

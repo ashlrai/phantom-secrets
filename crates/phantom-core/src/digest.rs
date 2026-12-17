@@ -33,6 +33,15 @@ pub fn names_digest(domain: &[u8], names: &[String]) -> String {
     hex::encode(digest.finalize())
 }
 
+/// Whether `value` is exactly 64 lowercase hexadecimal characters: the shape
+/// of a rendered SHA-256 digest.
+pub fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// Compare two byte slices without an early exit on the first differing byte,
 /// so the time taken does not reveal how much of a secret-derived value
 /// matched. Lengths are not secret: unequal lengths return `false` at once.
@@ -97,6 +106,15 @@ mod tests {
             names_digest(b"", &names(&["KEY"])),
             sha256_hex_parts(&[&3_u64.to_be_bytes(), b"KEY"])
         );
+    }
+
+    #[test]
+    fn is_sha256_hex_accepts_only_exact_lowercase_digests() {
+        assert!(is_sha256_hex(&"ab".repeat(32)));
+        assert!(!is_sha256_hex(&"AB".repeat(32)));
+        assert!(!is_sha256_hex(&"ab".repeat(31)));
+        assert!(!is_sha256_hex(&format!("{}g", "ab".repeat(31))));
+        assert!(!is_sha256_hex(""));
     }
 
     #[test]

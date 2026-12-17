@@ -3,7 +3,7 @@ use colored::Colorize;
 use phantom_core::auth;
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 pub fn run() -> Result<()> {
     require_logout_terminals()?;
@@ -26,11 +26,8 @@ struct LogoutPlan {
 }
 
 fn require_logout_terminals() -> Result<()> {
-    validate_logout_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
+    let attached = crate::util::terminals_attached();
+    validate_logout_terminals(attached, attached, attached)
 }
 
 fn validate_logout_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()> {

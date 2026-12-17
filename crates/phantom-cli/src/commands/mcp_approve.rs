@@ -9,7 +9,6 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 
 use anyhow::{Context, Result};
 use phantom_core::mcp_approval;
-use rand::RngCore;
 
 /// Run `phantom mcp-approve <nonce>`.
 pub fn run(nonce: &str) -> Result<()> {
@@ -59,9 +58,7 @@ fn run_with_terminal_state(
         );
     }
 
-    let mut challenge_bytes = [0_u8; 4];
-    rand::thread_rng().fill_bytes(&mut challenge_bytes);
-    let challenge = hex::encode(challenge_bytes);
+    let challenge = phantom_core::random::random_hex::<4>();
     run_interactive(nonce, &challenge, input, diagnostic, output)
 }
 
@@ -186,14 +183,8 @@ mod tests {
 
     use crate::test_support::with_temp_home;
     use phantom_core::mcp_approval;
-    use rand::RngCore;
+    use phantom_core::random::random_hex;
     use tempfile::TempDir;
-
-    fn random_hex<const N: usize>() -> String {
-        let mut bytes = [0_u8; N];
-        rand::rngs::OsRng.fill_bytes(&mut bytes);
-        hex::encode(bytes)
-    }
 
     fn reviewed_record() -> mcp_approval::ApprovalRecord {
         let now = phantom_core::clock::now_unix();

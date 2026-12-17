@@ -4,7 +4,6 @@ use phantom_core::digest::sha256_hex;
 use phantom_core::error::{PhantomError, Result};
 use phantom_core::fs::{AnchoredEffect, AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::validator::ValidationMetadata;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -210,12 +209,8 @@ fn legacy_lock_path(project_id: &str) -> PathBuf {
 /// entries (audit F13). 64 bits is ample collision resistance for a
 /// per-project keyspace while keeping the metadata string short.
 fn hash_secret_name(project_id: &str, name: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(project_id.as_bytes());
-    h.update(b":");
-    h.update(name.as_bytes());
-    let out = h.finalize();
-    hex::encode(&out[..8])
+    phantom_core::digest::sha256_hex_parts(&[project_id.as_bytes(), b":", name.as_bytes()])[..16]
+        .to_string()
 }
 
 /// Vault backend that uses the platform credential store selected by `keyring`.
@@ -266,15 +261,7 @@ fn open_app_data_anchor() -> Result<TrustedAnchor> {
     let _environment = phantom_core::PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let project = directories::ProjectDirs::from("ai", "phantom", "phantom-secrets");
-    let target = project
-        .as_ref()
-        .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join(".phantom")
-        });
+    let target = phantom_core::home::app_data_dir();
 
     open_configured_app_data_anchor(&target)
 }
@@ -284,13 +271,7 @@ fn open_backend_config_anchor() -> Result<TrustedAnchor> {
     let _environment = phantom_core::PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let target = directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
-        .map(|dirs| dirs.config_dir().join("linux-backends"))
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join(".phantom/linux-backends")
-        });
+    let target = phantom_core::home::app_config_dir().join("linux-backends");
     open_configured_app_data_anchor(&target)
 }
 
@@ -2740,10 +2721,7 @@ mod error_redaction_tests {
 
     #[test]
     fn corrupt_sidecars_and_backend_marker_do_not_quote_rejected_values() {
-        use rand::RngCore;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::random::random_hex::<24>();
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let anchor = TrustedAnchor::open(&root).unwrap();

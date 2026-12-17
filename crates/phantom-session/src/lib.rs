@@ -222,8 +222,7 @@ impl Journal {
         action_intent_root_digest: Sha256Digest,
         key: [u8; 32],
     ) -> Result<Self, SessionError> {
-        let mut store_id_bytes = [0_u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut store_id_bytes);
+        let store_id_bytes = phantom_core::random::random_bytes::<32>();
         if store_id_bytes.iter().all(|byte| *byte == 0) {
             return Err(SessionError::InvalidStoreId);
         }

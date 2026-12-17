@@ -821,10 +821,7 @@ mod consolidation_tests {
     }
     #[test]
     fn partial_rotation_does_not_format_backend_payload() {
-        use rand::RngCore;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::random::random_hex::<24>();
         let error = cli_provider_partial_error(
             "KEY",
             "vault commit",

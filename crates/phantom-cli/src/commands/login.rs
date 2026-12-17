@@ -4,7 +4,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use phantom_core::auth;
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::time::Duration;
 
 pub fn run() -> Result<()> {
@@ -189,11 +189,8 @@ fn polling_failed_error() -> anyhow::Error {
 }
 
 fn require_login_terminals() -> Result<()> {
-    validate_login_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
+    let attached = crate::util::terminals_attached();
+    validate_login_terminals(attached, attached, attached)
 }
 
 fn validate_login_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()> {

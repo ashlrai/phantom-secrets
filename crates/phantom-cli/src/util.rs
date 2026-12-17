@@ -14,21 +14,14 @@ pub fn docs_url(slug: &str) -> String {
 
 /// Whether stdin, stdout, and stderr are all attached to a terminal: the
 /// precondition every trusted-terminal ceremony checks before it prompts.
-/// Each caller keeps its own refusal message.
-pub fn terminals_attached() -> bool {
-    use std::io::IsTerminal;
-    std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-}
+/// Canonical probe lives in `phantom_core::terminal`; each caller keeps its
+/// own refusal message.
+pub use phantom_core::terminal::terminals_attached;
 
 /// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
 /// one prompt, so a challenge captured from an earlier run cannot be replayed.
 pub fn fresh_confirmation_nonce() -> String {
-    use rand::RngCore;
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    phantom_core::random::random_hex::<16>()
 }
 
 /// The async runtime for a one-shot command that `block_on`s one future.

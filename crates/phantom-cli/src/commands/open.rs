@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 /// Resolve a friendly target through the closed, reviewed browser catalog.
 fn resolve_target(target: &str) -> Result<&'static str> {
@@ -58,11 +58,8 @@ struct OpenPlan<'a> {
 }
 
 fn require_open_terminals() -> Result<()> {
-    validate_open_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
+    let attached = crate::util::terminals_attached();
+    validate_open_terminals(attached, attached, attached)
 }
 
 fn validate_open_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()> {

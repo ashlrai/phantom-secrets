@@ -28,9 +28,6 @@ zeroize = { workspace = true }
 # unmaintained zvariant/zbus_names/zvariant_derive chain (zbus 4/5) stays out
 # of the tree; no keyring backend crate ships zbus 6 yet. See #242.
 keyring-core = "1"
-directories = "5"
-dirs = "5"
-rand = { workspace = true }
 hex = { workspace = true }
 
 # Encryption for file vault
@@ -40,9 +37,6 @@ argon2 = { version = "0.5", features = ["zeroize"] }
 
 # Advisory file locking (cross-platform)
 fs2 = "0.4"
-
-# Secret-name hashing so keychain metadata doesn't leak names (audit F13)
-sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

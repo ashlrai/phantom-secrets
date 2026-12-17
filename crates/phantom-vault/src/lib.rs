@@ -209,9 +209,7 @@ pub fn encrypted_file_vault_path(project_id: &str) -> Result<std::path::PathBuf>
 
 /// Directory holding encrypted file vaults.
 fn file_vault_dir() -> std::path::PathBuf {
-    directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
-        .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(dirs_fallback)
+    phantom_core::home::app_data_dir()
 }
 
 /// Move a passphrase out of its scrubbing wrapper into the `String` that
@@ -322,15 +320,7 @@ fn get_or_create_passphrase(project_id: &str, allow_generation: bool) -> Result<
 }
 
 fn generate_passphrase() -> Zeroizing<String> {
-    use rand::RngCore;
-    let mut bytes = Zeroizing::new([0u8; 32]);
-    rand::thread_rng().fill_bytes(bytes.as_mut());
-    Zeroizing::new(hex::encode(bytes.as_ref()))
-}
-
-fn dirs_fallback() -> std::path::PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
-    home.join(".phantom")
+    Zeroizing::new(phantom_core::random::random_hex::<32>())
 }
 
 #[cfg(test)]

@@ -40,6 +40,47 @@ pub fn phantom_dir() -> PathBuf {
         .join(".phantom")
 }
 
+/// The `directories::ProjectDirs` registered for this binary. `None` when the
+/// platform cannot resolve one (no home directory, no XDG root).
+fn project_dirs() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
+}
+
+/// Phantom's machine-local app-data root: the operating system's project data
+/// directory (for example `~/Library/Application Support/ai.phantom.phantom-secrets`
+/// or `~/.local/share/phantom-secrets`) when it resolves; `~/.phantom` under a
+/// resolved home otherwise; and the process temp dir's `.phantom` as the last
+/// portable answer, so callers that build state paths always get one.
+///
+/// `ProjectDirs`, `home_dir` and `temp_dir` all consult process-global
+/// environment, so callers that mutate it should resolve this under
+/// [`crate::PROCESS_ENV_LOCK`].
+pub fn app_data_dir() -> PathBuf {
+    try_app_data_dir().unwrap_or_else(|| std::env::temp_dir().join(".phantom"))
+}
+
+/// [`app_data_dir`] without the temp-dir answer: `None` when neither the
+/// platform project dirs nor a home directory resolves. Callers that must
+/// not write state outside user-owned directories use this and fail closed.
+pub fn try_app_data_dir() -> Option<PathBuf> {
+    project_dirs()
+        .map(|dirs| dirs.data_dir().to_path_buf())
+        .or_else(|| dirs::home_dir().map(|home| home.join(".phantom")))
+}
+
+/// The configuration-directory counterpart of [`app_data_dir`]: the operating
+/// system's project config directory when it resolves, with the same
+/// `~/.phantom`-or-temp fallback.
+pub fn app_config_dir() -> PathBuf {
+    project_dirs()
+        .map(|dirs| dirs.config_dir().to_path_buf())
+        .unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join(".phantom")
+        })
+}
+
 /// Render `path` as `~/...` when it lies under `home`, joining the
 /// home-relative components with `/` on every platform so user-facing and
 /// JSON output names the same location identically on Windows and Unix.

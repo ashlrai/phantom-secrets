@@ -1084,10 +1084,7 @@ mod locked_vault_tests {
 mod error_redaction_tests {
     #[test]
     fn encrypted_restore_type_error_does_not_retain_decrypted_value() {
-        use rand::RngCore;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::random::random_hex::<24>();
         let plaintext = format!("\"{canary}\"");
         let error = super::ImportedSecrets::parse(plaintext.as_bytes())
             .err()

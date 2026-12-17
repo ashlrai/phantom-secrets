@@ -677,7 +677,7 @@ fn load_or_create_hmac_key(log_path: &Path) -> std::io::Result<Vec<u8>> {
     }
 
     // Generate a new 32-byte key.
-    let key = generate_key();
+    let key = crate::random::random_bytes::<32>().to_vec();
     match write_hmac_key(&key_path, &key) {
         Ok(()) => {}
         // Another writer published a key first; use it and its marker.
@@ -701,13 +701,6 @@ fn load_or_skip_hmac_key(log_path: &Path) -> std::io::Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     read_hmac_key(&key_path).map(Some)
-}
-
-fn generate_key() -> Vec<u8> {
-    use rand::RngCore;
-    let mut key = vec![0u8; 32];
-    rand::thread_rng().fill_bytes(&mut key);
-    key
 }
 
 /// Publish a new chain key without ever exposing a partial file or replacing
@@ -1289,9 +1282,7 @@ fn encrypt_context(hmac_key: &[u8], _mode: AuditEventEncryption) -> std::io::Res
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
 
     // Random 96-bit nonce.
-    let mut nonce_bytes = [0u8; 12];
-    use rand::RngCore;
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let nonce_bytes = crate::random::random_bytes::<12>();
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let ciphertext = cipher
@@ -2293,8 +2284,11 @@ mod tests {
     #[test]
     fn audit_keys_are_256_bits() {
         // Grover margin: generated HMAC key and derived AES key are 32 bytes.
-        assert_eq!(generate_key().len() * 8, 256);
-        assert_eq!(derive_encryption_key(&generate_key()).len() * 8, 256);
+        assert_eq!(crate::random::random_bytes::<32>().len() * 8, 256);
+        assert_eq!(
+            derive_encryption_key(&crate::random::random_bytes::<32>()).len() * 8,
+            256
+        );
     }
 
     // ── existing tests (must still pass) ────────────────────────────────────
@@ -3589,8 +3583,8 @@ mod tests {
     fn write_hmac_key_does_not_replace_an_existing_key() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("audit-hmac-key");
-        let first = generate_key();
-        let second = generate_key();
+        let first = crate::random::random_bytes::<32>().to_vec();
+        let second = crate::random::random_bytes::<32>().to_vec();
         write_hmac_key(&path, &first).unwrap();
 
         let err = write_hmac_key(&path, &second).expect_err("second write must not replace");
@@ -3605,7 +3599,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempdir().unwrap();
         let path = dir.path().join("audit-hmac-key");
-        let chain = generate_key();
+        let chain = crate::random::random_bytes::<32>().to_vec();
         write_hmac_key(&path, &chain).unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;

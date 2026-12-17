@@ -1619,10 +1619,7 @@ pub fn execute_batch_rotation(
 
 /// Generate a short random batch ID (16 hex chars).
 fn generate_batch_id() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
+    crate::random::random_hex::<8>()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@
 
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -833,9 +833,7 @@ pub fn authorize_external_install_from_terminal(
     authorize_external_install_with(
         project_dir,
         OsStr::new("git"),
-        std::io::stdin().is_terminal()
-            && std::io::stdout().is_terminal()
-            && std::io::stderr().is_terminal(),
+        crate::terminal::terminals_attached(),
         &mut std::io::stdin().lock(),
         &mut std::io::stderr().lock(),
     )

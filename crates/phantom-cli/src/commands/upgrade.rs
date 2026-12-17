@@ -2,7 +2,7 @@ use colored::Colorize;
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, IsTerminal, Read, Seek, Write};
+use std::io::{BufRead, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 const INSTALL_SOURCE_RECEIPT: &str = ".phantom-install-source.json";
@@ -206,7 +206,7 @@ pub(crate) fn detect_install_source() -> InstallSource {
         Ok(path) => path,
         Err(_) => return InstallSource::Unknown,
     };
-    let home = dirs::home_dir();
+    let home = phantom_core::home::home_dir_with_platform_fallback().ok();
     detect_install_source_from(&exe, home.as_deref())
 }
 
@@ -656,11 +656,8 @@ fn build_upgrade_plan(
 }
 
 fn require_upgrade_terminals() -> anyhow::Result<()> {
-    validate_upgrade_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
+    let attached = crate::util::terminals_attached();
+    validate_upgrade_terminals(attached, attached, attached)
 }
 
 fn validate_upgrade_terminals(stdin: bool, stdout: bool, stderr: bool) -> anyhow::Result<()> {

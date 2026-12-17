@@ -1074,11 +1074,8 @@ mod tests {
 mod error_redaction_tests {
     #[test]
     fn non_unicode_provider_token_does_not_survive_in_error_chain() {
-        use rand::RngCore;
         use std::os::unix::ffi::OsStringExt;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::random::random_hex::<24>();
         let mut rejected = canary.as_bytes().to_vec();
         rejected.push(0xff);
         let error = super::provider_token(

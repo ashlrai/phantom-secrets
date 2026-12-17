@@ -241,10 +241,7 @@ impl ProxyServer {
 
     /// Generate the proxy authentication token for this session.
     pub fn generate_proxy_token() -> String {
-        use rand::RngCore;
-        let mut bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        hex::encode(bytes)
+        phantom_core::random::random_hex::<32>()
     }
 
     /// Shut down the proxy server gracefully.
@@ -1915,6 +1912,7 @@ mod tests {
     use super::*;
     use crate::interceptor::Interceptor;
     use crate::services::{ServiceRegistry, ServiceRoute};
+    use phantom_core::random::random_hex;
     use std::collections::HashMap;
 
     async fn refusal_json(response: Response<BoxBody>) -> (StatusCode, serde_json::Value) {
@@ -5219,15 +5217,6 @@ mod tests {
         .await
     }
 
-    /// Random lowercase hex from the OS CSPRNG, so no credential literal
-    /// flows into a test request.
-    fn random_hex(bytes: usize) -> String {
-        use rand::RngCore;
-        let mut buf = vec![0u8; bytes];
-        rand::thread_rng().fill_bytes(&mut buf);
-        hex::encode(buf)
-    }
-
     fn basic(user: &str, password: &str) -> String {
         use base64::Engine as _;
         format!(
@@ -5243,10 +5232,10 @@ mod tests {
     #[tokio::test]
     async fn basic_route_keeps_client_username_and_injects_vault_password() {
         let mock = crate::test_server::MockServer::start().await;
-        let secret_value = random_hex(16);
+        let secret_value = random_hex::<16>();
         let secret = secret_value.as_str();
         let proxy = basic_route_proxy(mock.port, secret).await;
-        let path_owner = format!("AC{}", random_hex(16));
+        let path_owner = format!("AC{}", random_hex::<16>());
         let token = session_token();
 
         let resp = reqwest::Client::new()
@@ -5272,12 +5261,12 @@ mod tests {
     #[tokio::test]
     async fn basic_route_uses_first_authorization_and_forwards_neither() {
         let mock = crate::test_server::MockServer::start().await;
-        let secret_value = random_hex(16);
+        let secret_value = random_hex::<16>();
         let secret = secret_value.as_str();
         let proxy = basic_route_proxy(mock.port, secret).await;
         let token = session_token();
-        let first_user = format!("first_{}", random_hex(4));
-        let second_user = format!("second_{}", random_hex(4));
+        let first_user = format!("first_{}", random_hex::<4>());
+        let second_user = format!("second_{}", random_hex::<4>());
 
         let resp = reqwest::Client::new()
             .get(format!("http://127.0.0.1:{}/svc/ping", proxy.port()))
@@ -5346,9 +5335,9 @@ mod tests {
         for content_type in ["application/json", "text/event-stream"] {
             let mock =
                 crate::test_server::MockServer::start_echoing("authorization", content_type).await;
-            let secret_value = random_hex(16);
+            let secret_value = random_hex::<16>();
             let proxy = basic_route_session_proxy(mock.port, &secret_value).await;
-            let path_owner = format!("AC{}", random_hex(16));
+            let path_owner = format!("AC{}", random_hex::<16>());
 
             let resp = reqwest::Client::new()
                 .get(format!(
@@ -5402,7 +5391,7 @@ mod tests {
     #[tokio::test]
     async fn basic_route_rejects_unusable_client_usernames_locally() {
         let mock = crate::test_server::MockServer::start().await;
-        let secret_value = random_hex(16);
+        let secret_value = random_hex::<16>();
         let secret = secret_value.as_str();
         let proxy = basic_route_proxy(mock.port, secret).await;
         let token = session_token();
@@ -5412,8 +5401,8 @@ mod tests {
         // A phantom token as username, a username with a non-identifier
         // character, a non-Basic scheme, and no header at all are rejected
         // by the proxy; nothing reaches the upstream.
-        let client_password = random_hex(8);
-        let bad_shape_user = format!("acct/../{}", random_hex(2));
+        let client_password = random_hex::<8>();
+        let bad_shape_user = format!("acct/../{}", random_hex::<2>());
         for header in [
             Some(basic(&token, &client_password)),
             Some(basic(&bad_shape_user, &client_password)),
@@ -5442,7 +5431,7 @@ mod tests {
     #[tokio::test]
     async fn google_api_key_route_owns_query_key_and_phantom_authorization() {
         let mock = crate::test_server::MockServer::start().await;
-        let secret_value = random_hex(16);
+        let secret_value = random_hex::<16>();
         let secret = secret_value.as_str();
         let proxy = google_route_proxy(mock.port, secret).await;
         let token = session_token();
@@ -5478,8 +5467,8 @@ mod tests {
     #[tokio::test]
     async fn google_api_key_route_forwards_clients_own_oauth_bearer() {
         let mock = crate::test_server::MockServer::start().await;
-        let proxy = google_route_proxy(mock.port, &random_hex(16)).await;
-        let oauth = format!("Bearer {}", random_hex(16));
+        let proxy = google_route_proxy(mock.port, &random_hex::<16>()).await;
+        let oauth = format!("Bearer {}", random_hex::<16>());
 
         let resp = reqwest::Client::new()
             .get(format!(
@@ -5504,7 +5493,7 @@ mod tests {
         let mock = crate::test_server::MockServer::start().await;
         // Same header shape as the Twilio route, but no trusted profile: the
         // plain template applies and `key=` is forwarded.
-        let secret_value = random_hex(16);
+        let secret_value = random_hex::<16>();
         let secret = secret_value.as_str();
         let proxy = single_route_proxy(
             mock.port,
@@ -5551,12 +5540,12 @@ mod tests {
         let mut registry = ServiceRegistry::new();
         registry.add_route(route);
 
-        let secret_value = random_hex(20);
+        let secret_value = random_hex::<20>();
         let interceptor = Interceptor::new_scoped(
             HashMap::new(),
             HashMap::from([("CLOUDFLARE_API_TOKEN".to_string(), secret_value.clone())]),
         );
-        let token = random_hex(16);
+        let token = random_hex::<16>();
         let proxy = ProxyServer::start(
             ProxyConfig {
                 port: 0,
@@ -5638,15 +5627,15 @@ mod tests {
     fn basic_auth_username_parsing() {
         use hyper::header::HeaderValue;
         let parse = |value: &str| basic_auth_username(&HeaderValue::from_str(value).unwrap());
-        let pw = random_hex(8);
-        let user = format!("acct_{}", random_hex(4));
+        let pw = random_hex::<8>();
+        let user = format!("acct_{}", random_hex::<4>());
         assert_eq!(parse(&basic(&user, &pw)).as_deref(), Some(user.as_str()));
         let empty_password = String::new();
         assert_eq!(
             parse(&basic(&user, &empty_password)).as_deref(),
             Some(user.as_str())
         );
-        let email_user = format!("{}@example.com", random_hex(4));
+        let email_user = format!("{}@example.com", random_hex::<4>());
         assert_eq!(
             parse(&basic(&email_user, &format!("{pw}:{pw}"))).as_deref(),
             Some(email_user.as_str())
@@ -5655,10 +5644,13 @@ mod tests {
         assert_eq!(parse(&basic(&"a".repeat(129), &pw)), None);
         assert_eq!(parse(&basic(&session_token(), &pw)), None);
         assert_eq!(
-            parse(&basic(&format!("x-PHM_{}", random_hex(2)), &pw)),
+            parse(&basic(&format!("x-PHM_{}", random_hex::<2>()), &pw)),
             None
         );
-        assert_eq!(parse(&basic(&format!("a {}", random_hex(2)), &pw)), None);
+        assert_eq!(
+            parse(&basic(&format!("a {}", random_hex::<2>()), &pw)),
+            None
+        );
         assert_eq!(parse("Basic not-base64!"), None);
         assert_eq!(parse("Bearer abc"), None);
         use base64::Engine as _;

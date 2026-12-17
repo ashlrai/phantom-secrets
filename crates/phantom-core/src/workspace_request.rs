@@ -9,7 +9,6 @@ use crate::clock::now_unix;
 use crate::fs::PrivateStateDir;
 use fs2::FileExt;
 use hmac::{Hmac, Mac};
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::fs::File;
@@ -341,7 +340,7 @@ fn create_request_at(
     {
         return Err(WorkspaceRequestError::PendingLimit);
     }
-    let request_id = random_hex_32();
+    let request_id = crate::random::random_hex::<32>();
     let mut record = AuthenticatedRecord {
         request_id: request_id.clone(),
         workspace_scope_hash,
@@ -562,11 +561,7 @@ pub fn workspace_scope_hash(workspace: &Path) -> Result<String> {
 }
 
 fn validate_digest(value: &str, field: &'static str) -> Result<()> {
-    if value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if crate::digest::is_sha256_hex(value) {
         Ok(())
     } else {
         Err(WorkspaceRequestError::InvalidDigest(field))
@@ -574,11 +569,7 @@ fn validate_digest(value: &str, field: &'static str) -> Result<()> {
 }
 
 fn validate_request_id(request_id: &str) -> Result<()> {
-    if request_id.len() == 64
-        && request_id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if crate::digest::is_sha256_hex(request_id) {
         Ok(())
     } else {
         Err(WorkspaceRequestError::InvalidRequestId)
@@ -682,8 +673,7 @@ fn load_or_create_fixed_key(
     if let Some(bytes) = read_if_present(home, name)? {
         return Ok((parse_fixed_key(&bytes)?, false));
     }
-    let mut root = Zeroizing::new([0_u8; 32]);
-    rand::thread_rng().fill_bytes(root.as_mut());
+    let root = crate::random::random_bytes_zeroizing::<32>();
     let encoded = Zeroizing::new(hex::encode(root.as_ref()));
     home.replace_file(name, encoded.as_bytes())?;
     Ok((root, true))
@@ -693,8 +683,7 @@ fn load_or_create_request_key_locked(lock: &RequestLock) -> Result<Zeroizing<Vec
     if let Some(bytes) = read_if_present(&lock.home, REQUEST_KEY_FILE)? {
         return parse_request_key(&bytes);
     }
-    let mut key = Zeroizing::new(vec![0_u8; 32]);
-    rand::thread_rng().fill_bytes(&mut key);
+    let key = Zeroizing::new(crate::random::random_bytes::<32>().to_vec());
     let encoded = Zeroizing::new(hex::encode(&*key));
     lock.home
         .replace_file(REQUEST_KEY_FILE, encoded.as_bytes())?;
@@ -766,12 +755,6 @@ fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<Ve
     mac.update(RECORD_DOMAIN);
     mac.update(&bytes);
     Ok(mac.finalize().into_bytes().to_vec())
-}
-
-fn random_hex_32() -> String {
-    let mut bytes = [0_u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
 }
 
 #[cfg(test)]
@@ -1329,7 +1312,7 @@ mod tests {
                 let contents = if entry == REQUEST_LOCK_FILE {
                     Vec::new()
                 } else {
-                    random_hex_32().into_bytes()
+                    crate::random::random_hex::<32>().into_bytes()
                 };
                 std::fs::write(&shared, &contents).unwrap();
                 std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();

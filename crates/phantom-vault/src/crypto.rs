@@ -171,8 +171,8 @@ pub fn encrypt_with_format(
     passphrase: &str,
     format: WriteFormat,
 ) -> Result<Vec<u8>> {
-    let salt: [u8; SALT_LEN] = rand::random();
-    let nonce_bytes: [u8; NONCE_LEN] = rand::random();
+    let salt = phantom_core::random::random_bytes::<SALT_LEN>();
+    let nonce_bytes = phantom_core::random::random_bytes::<NONCE_LEN>();
 
     // The cipher is `ZeroizeOnDrop`; the derived key buffer drops (and is
     // scrubbed) at the end of this block, before the plaintext is touched.
@@ -447,13 +447,12 @@ mod tests {
             "tagged blob decrypted through the legacy KDF"
         );
     }
-    use rand::RngCore;
 
     #[test]
     fn vault_key_is_256_bits() {
         // Grover margin: the Argon2id output used as the AEAD key is 32 bytes.
         assert_eq!(KEY_LEN * 8, 256);
-        let salt: [u8; SALT_LEN] = rand::random();
+        let salt = phantom_core::random::random_bytes::<SALT_LEN>();
         assert_eq!(derive_key("pw", &salt).unwrap().len() * 8, 256);
     }
 
@@ -501,10 +500,8 @@ mod tests {
         let plaintext = b"old-vault-data";
         let passphrase = "legacy-pass";
 
-        let mut salt = [0u8; SALT_LEN];
-        let mut nonce_bytes = [0u8; NONCE_LEN];
-        rand::thread_rng().fill_bytes(&mut salt);
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        let salt = phantom_core::random::random_bytes::<SALT_LEN>();
+        let nonce_bytes = phantom_core::random::random_bytes::<NONCE_LEN>();
 
         let key = derive_key_legacy(passphrase, &salt).unwrap();
         let cipher = ChaCha20Poly1305::new_from_slice(key.as_slice()).unwrap();
@@ -599,11 +596,11 @@ mod tests {
         alg: u8,
     ) -> Vec<u8> {
         // Random salt and nonce; only the salt's first 6 bytes are forced.
-        let mut salt: [u8; SALT_LEN] = rand::random();
+        let mut salt = phantom_core::random::random_bytes::<SALT_LEN>();
         salt[..4].copy_from_slice(&blob_format::MAGIC);
         salt[4] = version;
         salt[5] = alg;
-        let nonce_bytes: [u8; NONCE_LEN] = rand::random();
+        let nonce_bytes = phantom_core::random::random_bytes::<NONCE_LEN>();
         let key = derive(passphrase, &salt).unwrap();
         let cipher = ChaCha20Poly1305::new_from_slice(key.as_slice()).unwrap();
         let ct = cipher
@@ -667,8 +664,8 @@ mod tests {
         ]);
         header.extend_from_slice(&19456u32.to_le_bytes());
         header.extend_from_slice(&[2, 1]);
-        let salt: [u8; SALT_LEN] = rand::random();
-        let nonce_bytes: [u8; NONCE_LEN] = rand::random();
+        let salt = phantom_core::random::random_bytes::<SALT_LEN>();
+        let nonce_bytes = phantom_core::random::random_bytes::<NONCE_LEN>();
         let mut key: [u8; KEY_LEN] = Default::default();
         Argon2::new(
             Algorithm::Argon2id,
@@ -941,7 +938,7 @@ mod tests {
     /// both the hardened and the legacy parameters.
     #[test]
     fn zeroizing_argon2_memory_derives_the_same_key() {
-        let salt: [u8; SALT_LEN] = rand::random();
+        let salt = phantom_core::random::random_bytes::<SALT_LEN>();
         for (argon2, ours) in [
             (
                 hardened_argon2().unwrap(),

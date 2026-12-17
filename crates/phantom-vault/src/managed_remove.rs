@@ -4,7 +4,6 @@ use crate::{commit_init, InitFile, InitReceipt, InitSecret, InitTransactionError
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_core::error::{PhantomError, Result};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -95,16 +94,16 @@ impl ManagedRemovePlan {
 
     /// Value-free digest binding config and managed-dotenv exact before-images.
     pub fn before_digest(&self) -> String {
-        let mut digest = Sha256::new();
-        digest.update(b"phantom-managed-remove-v1\0");
-        digest.update(self.project_dir.as_os_str().as_encoded_bytes());
-        digest.update(b"\0");
-        digest.update(self.name.as_bytes());
-        digest.update(b"\0");
-        digest.update(&*self.config_before);
-        digest.update(b"\0");
-        digest.update(&*self.dotenv_before);
-        hex::encode(digest.finalize())
+        phantom_core::digest::sha256_hex_parts(&[
+            b"phantom-managed-remove-v1\0",
+            self.project_dir.as_os_str().as_encoded_bytes(),
+            b"\0",
+            self.name.as_bytes(),
+            b"\0",
+            &self.config_before,
+            b"\0",
+            &self.dotenv_before,
+        ])
     }
 
     /// Retrieve the value only after authority is established, then delete it
