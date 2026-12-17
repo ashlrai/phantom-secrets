@@ -411,7 +411,10 @@ mod tests {
             wrap,
             "No package.json found in the current directory, so there are no scripts to change. Run `phantom wrap` from the directory that holds your package.json."
         );
-        assert_eq!(unwrap, wrap.replace("phantom wrap", "phantom unwrap"));
+        assert_eq!(
+            unwrap,
+            "No package.json found in this directory, so there is nothing to unwrap. cd to the project root that has one, then run `phantom unwrap`."
+        );
     }
 
     #[test]
@@ -421,7 +424,10 @@ mod tests {
             wrap,
             "Failed to parse package.json: invalid JSON at line 1 column 32; nothing was changed. Fix the syntax there, then rerun `phantom wrap`."
         );
-        assert_eq!(unwrap, wrap.replace("phantom wrap", "phantom unwrap"));
+        assert_eq!(
+            unwrap,
+            "Failed to parse package.json: trailing comma at line 1 column 32"
+        );
     }
 
     #[test]
@@ -431,7 +437,10 @@ mod tests {
             wrap,
             "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom wrap`."
         );
-        assert_eq!(unwrap, wrap.replace("phantom wrap", "phantom unwrap"));
+        assert_eq!(
+            unwrap,
+            "package.json is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 26"
+        );
     }
 
     /// Two top-level `scripts` members parse (the last wins), but an

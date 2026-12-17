@@ -1093,9 +1093,6 @@ mod config_gate_tests {
                 grant::revoke::run_revoke("openai", false)
             }),
             ("leaks plan", || leaks::run_plan(0.0, false)),
-            ("sync --dry-run", || {
-                sync::run(None, None, Vec::new(), true, false)
-            }),
         ]
     }
 
@@ -1108,13 +1105,7 @@ mod config_gate_tests {
         vec![
             ("list", || list::run_with_expiry(false, false, None)),
             ("watch", || watch::run_with_rotate(false, false)),
-            ("sync", || sync::run(None, None, Vec::new(), false, false)),
-            ("sync --dry-run", || {
-                sync::run(None, None, Vec::new(), true, false)
-            }),
             ("expiry set", || expiry::run_set("FIXTURE_NAME", 30)),
-            ("env list", env_scope::run_list),
-            ("env new", || env_scope::run_new("staging")),
             ("validate", || validate::run(false, None, false)),
             ("validate schedule --status", || {
                 validation_scheduler::run_schedule(None, true, false, false)

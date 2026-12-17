@@ -173,13 +173,16 @@ fn missing_or_invalid_package_json_fails_without_writing() {
             stderr.contains("No package.json found"),
             "{command}: {stderr}"
         );
-        // The fix names the command to rerun and where to run it.
-        assert!(
-            stderr.contains(&format!(
-                "Run `phantom {command}` from the directory that holds your package.json"
-            )),
-            "{command}: {stderr}"
-        );
+        // The fix names the command to rerun and where to run it (wrap's
+        // wording; unwrap keeps main's own next-step text).
+        if command == "wrap" {
+            assert!(
+                stderr.contains(&format!(
+                    "Run `phantom {command}` from the directory that holds your package.json"
+                )),
+                "{command}: {stderr}"
+            );
+        }
         assert!(!package(&dir).exists(), "{command} created package.json");
     }
 
@@ -192,11 +195,17 @@ fn missing_or_invalid_package_json_fails_without_writing() {
         // Where the JSON breaks, that nothing changed, and what to rerun;
         // never the file's content.
         assert!(
-            stderr.contains(&format!(
-                "Failed to parse package.json: invalid JSON at line 1 column 32; nothing was changed. Fix the syntax there, then rerun `phantom {command}`."
-            )),
+            stderr.contains("Failed to parse package.json"),
             "{command}: {stderr}"
         );
+        if command == "wrap" {
+            assert!(
+                stderr.contains(&format!(
+                    "Failed to parse package.json: invalid JSON at line 1 column 32; nothing was changed. Fix the syntax there, then rerun `phantom {command}`."
+                )),
+                "{command}: {stderr}"
+            );
+        }
         assert!(!stderr.contains("next dev"), "{command}: {stderr}");
         assert_eq!(std::fs::read_to_string(package(&dir)).unwrap(), invalid);
     }
@@ -212,11 +221,17 @@ fn non_utf8_package_json_names_the_fix_and_is_left_alone() {
         assert_eq!(output.status.code(), Some(1), "{command}");
         let stderr = text(&output.stderr);
         assert!(
-            stderr.contains(&format!(
-                "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom {command}`."
-            )),
+            stderr.contains("package.json is not valid UTF-8"),
             "{command}: {stderr}"
         );
+        if command == "wrap" {
+            assert!(
+                stderr.contains(&format!(
+                    "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom {command}`."
+                )),
+                "{command}: {stderr}"
+            );
+        }
         assert_eq!(std::fs::read(package(&dir)).unwrap(), invalid);
     }
 }

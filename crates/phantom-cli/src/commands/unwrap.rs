@@ -10,7 +10,11 @@ pub fn run(quiet: bool) -> Result<()> {
     run_in(&project_dir, quiet, || {})
 }
 
-fn run_in(project_dir: &std::path::Path, quiet: bool, after_lock: impl FnOnce()) -> Result<()> {
+pub(crate) fn run_in(
+    project_dir: &std::path::Path,
+    quiet: bool,
+    after_lock: impl FnOnce(),
+) -> Result<()> {
     let pkg_path = project_dir.join("package.json");
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
         .context("Failed to acquire the project transaction lock")?;
