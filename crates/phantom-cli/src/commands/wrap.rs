@@ -486,19 +486,39 @@ mod tests {
         .unwrap();
 
         run_in(&project, &None, &None, false, || {
-            std::fs::rename(&project, &moved).unwrap();
-            std::fs::create_dir(&project).unwrap();
-            std::fs::write(project.join("package.json"), br#"{"decoy":true}"#).unwrap();
+            #[cfg(unix)]
+            {
+                std::fs::rename(&project, &moved).unwrap();
+                std::fs::create_dir(&project).unwrap();
+                std::fs::write(project.join("package.json"), br#"{"decoy":true}"#).unwrap();
+            }
+            // Windows refuses to rename a directory while the held lock has a
+            // handle open in it (os error 32), so the root cannot move at all.
+            #[cfg(windows)]
+            assert!(std::fs::rename(&project, &moved).is_err());
         })
         .unwrap();
 
-        let wrapped: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(moved.join("package.json")).unwrap()).unwrap();
-        assert_eq!(wrapped["scripts"]["build"], "phantom exec -- next build");
-        assert_eq!(wrapped["scripts"]["build:raw"], "next build");
-        assert_eq!(
-            std::fs::read(project.join("package.json")).unwrap(),
-            br#"{"decoy":true}"#
-        );
+        #[cfg(unix)]
+        {
+            let wrapped: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(moved.join("package.json")).unwrap())
+                    .unwrap();
+            assert_eq!(wrapped["scripts"]["build"], "phantom exec -- next build");
+            assert_eq!(wrapped["scripts"]["build:raw"], "next build");
+            assert_eq!(
+                std::fs::read(project.join("package.json")).unwrap(),
+                br#"{"decoy":true}"#
+            );
+        }
+        #[cfg(windows)]
+        {
+            let _ = &moved;
+            let wrapped: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(project.join("package.json")).unwrap())
+                    .unwrap();
+            assert_eq!(wrapped["scripts"]["build"], "phantom exec -- next build");
+            assert_eq!(wrapped["scripts"]["build:raw"], "next build");
+        }
     }
 }
