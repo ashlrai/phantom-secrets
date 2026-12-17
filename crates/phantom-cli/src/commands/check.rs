@@ -1325,7 +1325,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("indeterminate"), "{error}");
-        assert!(error.contains("`git status`"), "{error}");
+        assert!(error.contains("`git diff --cached`"), "{error}");
     }
 
     #[test]

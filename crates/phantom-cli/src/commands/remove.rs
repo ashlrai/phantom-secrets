@@ -188,9 +188,8 @@ mod source_tests {
     fn challenge_mismatch_names_the_retry_command() {
         let source = include_str!("remove.rs");
         assert!(source.contains(
-            "Removal confirmation did not match exactly. No secret value was read and no state changed. {}"
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command"
         ));
-        assert!(source.contains("challenge_retry(\"phantom remove <NAME>\")"));
     }
 }
 

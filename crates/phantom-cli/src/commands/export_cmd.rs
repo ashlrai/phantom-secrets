@@ -794,7 +794,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match"));
-        assert!(error.to_string().contains("the same command"), "{error}");
+        assert!(error.to_string().contains("Re-run the command"), "{error}");
         let output = String::from_utf8(writer).unwrap();
         assert!(output.contains("same-user shell"));
         assert!(!output.contains("different challenge"));
@@ -885,7 +885,7 @@ mod tests {
         assert!(
             existing
                 .to_string()
-                .contains("move the existing file aside"),
+                .contains("move the old backup away first"),
             "{existing}"
         );
     }

@@ -1,4 +1,3 @@
-use anyhow::Context;
 use colored::Colorize;
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
@@ -1345,7 +1344,7 @@ mod tests {
             live_gate
                 < live_gate
                     + source[live_gate..]
-                        .find("update.get_latest_release()")
+                        .find("update.get_latest_release()?")
                         .unwrap()
         );
     }
