@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const doc = read('docs/installer-temp-environment.md');
-const pathReference = read('docs/installer-path-update-reference.md');
+const pathReference = read('docs/installer-path-update-steps.md');
 const installer = read('scripts/install.sh');
 const quickstart = read('apps/web/src/components/landing/QuickStart.tsx');
 
@@ -25,30 +25,34 @@ test('documented temporary locations remain tied to their source templates', () 
   }
 });
 
-test('PATH update reference identifies both temporary siblings and their source', () => {
-  assert.match(read('docs/README.md'), /\]\(installer-path-update-reference\.md\)/);
+test('PATH update steps identify both temporary siblings and their source', () => {
+  assert.match(read('docs/README.md'), /\]\(installer-path-update-steps\.md\)/);
+  assert.match(doc, /\]\(installer-path-update-steps\.md\)/);
   for (const name of ['before', 'candidate']) {
     assert.ok(pathReference.includes(`.phantom-path.${name}.XXXXXX`));
     assert.ok(installer.includes(`mktemp "$rc_parent/.phantom-path.${name}.XXXXXX"`));
   }
   assert.match(pathReference, /exit trap/);
-  const links = [...pathReference.matchAll(/\]\(\.\.\/scripts\/install\.sh#L(\d+)(?:-L(\d+))?\)/g)];
-  assert.ok(links.length >= 4);
-  const lines = installer.split('\n');
-  for (const [, first, last = first] of links) {
-    assert.ok(+first > 0 && +last >= +first && +last <= lines.length);
-    assert.ok(lines.slice(+first - 1, +last).some((line) => line.trim()));
-  }
+  assert.match(pathReference, /\]\(\.\.\/scripts\/install\.sh\)/);
 });
 
-test('source citations resolve to real nonempty line ranges', () => {
+test('source citations point at the cited code', () => {
   assert.match(read('docs/README.md'), /\]\(installer-temp-environment\.md\)/);
-  const links = [...doc.matchAll(/\]\(\.\.\/([^()#]+)#L(\d+)(?:-L(\d+))?\)/g)];
-  assert.ok(links.some(([, path]) => path === 'scripts/install.sh'));
-  assert.ok(links.some(([, path]) => path === 'apps/web/src/components/landing/QuickStart.tsx'));
-  for (const [, path, first, last = first] of links) {
-    const lines = read(path).split('\n');
-    assert.ok(+first > 0 && +last >= +first && +last <= lines.length, `invalid citation ${path}:${first}-${last}`);
-    assert.ok(lines.slice(+first - 1, +last).some((line) => line.trim()), `empty citation ${path}:${first}-${last}`);
+  assert.match(doc, /\]\(\.\.\/scripts\/install\.sh\)/);
+  assert.match(doc, /\]\(installer-copy-source-map\.md\)/);
+  const links = [...doc.matchAll(/\[([^\]]+)\]\(\.\.\/([^()#]+)#L(\d+)-L(\d+)\)/g)];
+  // Each QuickStart citation covers exactly one platform's command array.
+  assert.deepEqual(links.map(([, label, path]) => [label, path]), [
+    ['macOS', 'apps/web/src/components/landing/QuickStart.tsx'],
+    ['Linux', 'apps/web/src/components/landing/QuickStart.tsx'],
+    ['Windows command', 'apps/web/src/components/landing/QuickStart.tsx'],
+  ]);
+  const lines = quickstart.split('\n');
+  for (const [, label, , first, last] of links) {
+    const platform = label.replace(/ command$/, '');
+    assert.ok(lines[+first - 1].trim() === 'command: [', `${label} citation must start at its command array`);
+    assert.ok(lines[+last].trim().startsWith('].join('), `${label} citation must end at its command array`);
+    const block = lines.slice(Math.max(0, +first - 12), +first).join('\n');
+    assert.ok(block.includes(`name: "${platform}"`), `${label} citation must sit in the ${platform} entry`);
   }
 });

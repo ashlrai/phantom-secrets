@@ -47,7 +47,7 @@ merely to make the files match.
    These are siblings of the shell startup file, separate from the binary
    stage. PATH setup runs after promotion and warns on failure; the stage exit
    trap does not clean up PATH temporary files. Cleanup is best effort. See
-   the [PATH review](installer-path-review.md) and
+   the [PATH update steps](installer-path-update-steps.md) and
    [staging review](installer-staging.md) for details and limits.
 4. Review and update the [source map](installer-copy-source-map.md),
    [comparison snapshot](installer-copy-comparison.md), and other affected

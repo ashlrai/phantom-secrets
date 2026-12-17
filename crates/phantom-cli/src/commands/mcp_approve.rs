@@ -152,7 +152,7 @@ fn review_and_confirm(
         .read_line(&mut response)
         .context("Could not read the bounded approval response")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Approval cancelled: the fresh confirmation challenge did not match.");
+        anyhow::bail!("Approval cancelled: the typed confirmation did not match the fresh challenge, so nothing was approved. Re-run the same `phantom mcp-approve` command and type the challenge exactly as shown.");
     }
 
     Ok(())
@@ -182,23 +182,15 @@ mod tests {
     use std::io::{BufRead, Cursor, Read};
     use std::process::Command;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant};
 
+    use crate::test_support::with_temp_home;
+    use phantom_core::digest::random_hex;
     use phantom_core::mcp_approval;
-    use rand::RngCore;
     use tempfile::TempDir;
 
-    fn random_hex<const N: usize>() -> String {
-        let mut bytes = [0_u8; N];
-        rand::rngs::OsRng.fill_bytes(&mut bytes);
-        hex::encode(bytes)
-    }
-
     fn reviewed_record() -> mcp_approval::ApprovalRecord {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         mcp_approval::ApprovalRecord {
             nonce: random_hex::<32>(),
             tool_name: "phantom_rotate".to_string(),
@@ -259,12 +251,6 @@ mod tests {
                 arg_hash: record.arg_hash,
             })
         }
-    }
-
-    fn with_temp_home<F: FnOnce() -> T, T>(f: F) -> T {
-        let dir = TempDir::new().unwrap();
-        let _env = crate::test_support::ScopedEnv::new(&[("HOME", Some(dir.path().as_os_str()))]);
-        f()
     }
 
     struct PanicOnRead;
@@ -337,7 +323,7 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         let project_path = project.path().to_path_buf();
-        let (acquired_rx, contender) = with_temp_home(|| {
+        let (acquired_rx, contender) = with_temp_home(|_| {
             let nonce = random_hex::<32>();
 
             // A transaction contender must wait while this test owns the

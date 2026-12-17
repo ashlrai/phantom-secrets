@@ -117,6 +117,26 @@ struct Signals {
 }
 
 pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, None)
+}
+
+/// [`build_report`] with the vault probe resolved lazily: `probe` runs only
+/// when every discovered dotenv parsed, so a malformed dotenv never spends
+/// the vault unlock — and the report needs no throwaway first pass to gate
+/// it. An explicit `options.vault` result still wins.
+pub fn build_report_with_vault_probe<'a>(
+    project_dir: &'a Path,
+    options: AgentReadinessOptions,
+    probe: impl FnOnce() -> Option<VaultProbe> + 'a,
+) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, Some(Box::new(probe)))
+}
+
+fn build_report_inner<'a>(
+    project_dir: &'a Path,
+    mut options: AgentReadinessOptions,
+    probe: Option<Box<dyn FnOnce() -> Option<VaultProbe> + 'a>>,
+) -> AgentReadinessReport {
     let mut files = Vec::new();
     let mut findings = Vec::new();
     let mut fixes = Vec::new();
@@ -220,6 +240,15 @@ pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> Agent
     let package_json = project_dir.join("package.json");
     if package_json.exists() {
         files.push(rel(project_dir, &package_json));
+    }
+
+    // A lazy probe resolves only after every dotenv parsed — a malformed
+    // file means env-parse-error findings already and no vault open at all,
+    // which is the same vault-None report a caller-built base report gives.
+    if options.vault.is_none() && malformed_dotenvs.is_empty() && unreadable_dotenvs.is_empty() {
+        if let Some(probe) = probe {
+            options.vault = probe();
+        }
     }
 
     let (has_precommit, precommit_error) = match crate::precommit_hook::inspect(project_dir) {
@@ -741,7 +770,7 @@ fn toml_mcp_command(entry: toml::Value) -> Option<(String, Vec<String>)> {
 
 fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
     let command_path = Path::new(command);
-    if !command_path.is_absolute() || !is_runnable_file(command_path) {
+    if !command_path.is_absolute() || !crate::fs::is_runnable_file(command_path) {
         return false;
     }
 
@@ -759,24 +788,6 @@ fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
         .and_then(|name| name.to_str())
         .is_some_and(|name| name == expected_name)
         && args.is_empty()
-}
-
-fn is_runnable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
 }
 
 /// Whether `phantom wrap`, with its default selection, would wrap at least

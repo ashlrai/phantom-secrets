@@ -14,18 +14,22 @@ use tempfile::TempDir;
 const VAULT_PASS: &str = "placeholder-watch-login-approve-passphrase";
 const SEED_VALUE: &str = "placeholder-seed-value-for-watch";
 
-fn phantom(dir: &TempDir) -> assert_cmd::Command {
+/// Run a failing invocation and check that it exits non-zero, leaves the
+/// project untouched, and never echoes the seeded value.
+fn fails(dir: &TempDir, args: &[&str]) -> (String, String) {
     let mut cmd = common::phantom(dir, VAULT_PASS);
+    // The harness prepares Windows AppData directories during construction.
+    // Measure filesystem changes across the child process only.
+    let before = snapshot(dir);
     cmd.env("NO_COLOR", "1")
         .env_remove("PHANTOM_AUDIT")
         .timeout(Duration::from_secs(20));
-    cmd
-}
 
-/// Run a failing invocation and return (stdout, stderr) after checking that
-/// it exited non-zero and never echoed the seeded value.
-fn fails(cmd: &mut assert_cmd::Command) -> (String, String) {
-    let out = cmd.output().expect("run phantom");
+    let out = cmd.args(args).output().expect("run phantom");
+    assert!(
+        snapshot(dir) == before,
+        "refused invocation changed the project: {args:?}"
+    );
     assert!(!out.status.success(), "expected a non-zero exit");
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -50,34 +54,30 @@ fn snapshot(dir: &TempDir) -> Vec<(String, Vec<u8>)> {
 fn watch_refuses_auto_modes_before_touching_the_project() {
     let dir = common::canonical_tempdir();
     fs::write(dir.path().join(".env"), format!("API_KEY={SEED_VALUE}\n")).unwrap();
-    let before = snapshot(&dir);
-
-    let (_, stderr) = fails(phantom(&dir).args(["watch", "--auto"]));
+    let (_, stderr) = fails(&dir, &["watch", "--auto"]);
     assert!(stderr.contains("--auto is disabled"), "stderr: {stderr}");
     assert!(
         stderr.contains("phantom init"),
         "names the next step: {stderr}"
     );
 
-    let (_, stderr) = fails(phantom(&dir).args(["watch", "--auto-rotate"]));
+    let (_, stderr) = fails(&dir, &["watch", "--auto-rotate"]);
     assert!(
         stderr.contains("--auto-rotate is deprecated"),
         "stderr: {stderr}"
     );
-
-    assert_eq!(snapshot(&dir), before, "a refused watch must not write");
 }
 
 #[test]
 fn watch_in_an_uninitialized_project_points_at_init() {
     let dir = common::canonical_tempdir();
     fs::write(dir.path().join(".env"), format!("API_KEY={SEED_VALUE}\n")).unwrap();
-    let before = snapshot(&dir);
-
-    let (_, stderr) = fails(phantom(&dir).arg("watch"));
-    assert!(stderr.contains("Not initialized"), "stderr: {stderr}");
+    let (_, stderr) = fails(&dir, &["watch"]);
+    assert!(
+        stderr.contains("No .phantom.toml found"),
+        "stderr: {stderr}"
+    );
     assert!(stderr.contains("phantom init"), "stderr: {stderr}");
-    assert_eq!(snapshot(&dir), before);
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn watch_without_any_dotenv_says_so_instead_of_idling() {
     // with nothing to watch.
     fs::remove_file(dir.path().join(".env")).unwrap();
 
-    let (_, stderr) = fails(phantom(&dir).arg("watch"));
+    let (_, stderr) = fails(&dir, &["watch"]);
     assert!(
         stderr.contains("No managed or conventional dotenv files"),
         "stderr: {stderr}"
@@ -107,7 +107,7 @@ fn watch_refuses_a_symlinked_dotenv_instead_of_following_it() {
     fs::write(&target, "NOT_A_SECRET=1\n").unwrap();
     std::os::unix::fs::symlink(&target, dir.path().join(".env")).unwrap();
 
-    let (_, stderr) = fails(phantom(&dir).arg("watch"));
+    let (_, stderr) = fails(&dir, &["watch"]);
     assert!(
         stderr.contains("not a regular, non-symlink file"),
         "stderr: {stderr}"
@@ -117,36 +117,32 @@ fn watch_refuses_a_symlinked_dotenv_instead_of_following_it() {
 #[test]
 fn login_and_logout_refuse_headless_without_side_effects() {
     let dir = common::canonical_tempdir();
-    let before = snapshot(&dir);
-
-    let (_, stderr) = fails(phantom(&dir).arg("login"));
+    let (_, stderr) = fails(&dir, &["login"]);
     assert!(stderr.contains("cannot run headlessly"), "stderr: {stderr}");
     assert!(
         stderr.contains("no network request was sent"),
         "stderr: {stderr}"
     );
 
-    let (_, stderr) = fails(phantom(&dir).arg("logout"));
+    let (_, stderr) = fails(&dir, &["logout"]);
     assert!(stderr.contains("cannot run headlessly"), "stderr: {stderr}");
     assert!(
         stderr.contains("keychain was not read or changed"),
         "stderr: {stderr}"
     );
-
-    assert_eq!(snapshot(&dir), before);
 }
 
 #[test]
 fn mcp_approve_needs_a_nonce_and_a_terminal() {
     let dir = common::canonical_tempdir();
 
-    let (_, stderr) = fails(phantom(&dir).args(["mcp-approve", "   "]));
+    let (_, stderr) = fails(&dir, &["mcp-approve", "   "]);
     assert!(
         stderr.contains("Usage: phantom mcp-approve"),
         "stderr: {stderr}"
     );
 
-    let (stdout, stderr) = fails(phantom(&dir).args(["mcp-approve", "nonce-from-agent"]));
+    let (stdout, stderr) = fails(&dir, &["mcp-approve", "nonce-from-agent"]);
     assert!(stderr.contains("Approval refused"), "stderr: {stderr}");
     assert!(stderr.contains("interactive terminal"), "stderr: {stderr}");
     assert!(

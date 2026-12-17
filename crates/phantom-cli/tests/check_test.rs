@@ -10,11 +10,16 @@ fn phantom(dir: &TempDir) -> Command {
     cmd
 }
 
-fn git(dir: &TempDir, args: &[&str]) {
-    let output = common::isolated_git(dir.path())
+fn git_in(dir: &TempDir, args: &[&str]) {
+    // Isolate test repositories from contributor global gitignore
+    // (`core.excludesfile`), commit signing, and system git config.
+    let output = StdCommand::new("git")
+        .current_dir(dir.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "")
         .args(args)
         .output()
-        .expect("git command");
+        .expect("run git");
     assert!(
         output.status.success(),
         "git {args:?} failed: {}",
@@ -25,10 +30,10 @@ fn git(dir: &TempDir, args: &[&str]) {
 #[test]
 fn check_staged_blocks_staged_env_plaintext_secret() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
+    git_in(&dir, &["init"]);
 
     fs::write(dir.path().join(".env"), "OPENAI_API_KEY=sk-staged-secret\n").expect("write .env");
-    git(&dir, &["add", ".env"]);
+    git_in(&dir, &["add", ".env"]);
 
     let output = phantom(&dir).args(["check", "--staged"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
@@ -60,13 +65,13 @@ fn check_never_reports_malformed_worktree_dotenv_clean() {
 #[test]
 fn check_never_reports_malformed_staged_dotenv_clean() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
+    git_in(&dir, &["init"]);
     fs::write(
         dir.path().join(".env"),
         "SAFE_NAME=ordinary\nBROKEN_RECORD\n",
     )
     .unwrap();
-    git(&dir, &["add", ".env"]);
+    git_in(&dir, &["add", ".env"]);
 
     let output = phantom(&dir).args(["check", "--staged"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
@@ -79,14 +84,19 @@ fn check_never_reports_malformed_staged_dotenv_clean() {
 #[test]
 fn check_never_reports_non_utf8_staged_dotenv_clean() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
+    git_in(&dir, &["init"]);
     fs::write(dir.path().join(".env"), b"API_KEY=ok\n\xff\xfe\n").unwrap();
-    git(&dir, &["add", ".env"]);
+    git_in(&dir, &["add", ".env"]);
 
     let output = phantom(&dir).args(["check", "--staged"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(
         stderr.contains("not valid UTF-8") && stderr.contains("indeterminate"),
+        "unexpected error: {stderr}"
+    );
+    // It names the file and the exact way out.
+    assert!(
+        stderr.contains("Staged file .env") && stderr.contains("`phantom check --staged`"),
         "unexpected error: {stderr}"
     );
     assert!(!String::from_utf8_lossy(&output.get_output().stdout)
@@ -96,13 +106,13 @@ fn check_never_reports_non_utf8_staged_dotenv_clean() {
 #[test]
 fn check_staged_allows_unrelated_binary_asset() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
+    git_in(&dir, &["init"]);
     fs::write(
         dir.path().join("asset.png"),
         b"\x89PNG\r\n\x1a\n\0\xff\xfe\0binary-payload",
     )
     .unwrap();
-    git(&dir, &["add", "asset.png"]);
+    git_in(&dir, &["add", "asset.png"]);
 
     phantom(&dir).args(["check", "--staged"]).assert().success();
 }
@@ -111,10 +121,10 @@ fn check_staged_allows_unrelated_binary_asset() {
 #[test]
 fn check_staged_handles_newline_in_filename_without_splitting_paths() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
+    git_in(&dir, &["init"]);
     let name = "safe\nnotes.txt";
     fs::write(dir.path().join(name), "ordinary staged text\n").unwrap();
-    git(&dir, &["add", name]);
+    git_in(&dir, &["add", name]);
 
     phantom(&dir).args(["check", "--staged"]).assert().success();
 }
@@ -150,7 +160,7 @@ fn staged_check_outside_git_says_why_it_is_indeterminate() {
 #[test]
 fn check_staged_warns_on_risky_phantom_config_without_blocking() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
+    git_in(&dir, &["init"]);
 
     fs::write(
         dir.path().join(".phantom.toml"),
@@ -168,7 +178,7 @@ secret_type = "api_key"
 "#,
     )
     .expect("write .phantom.toml");
-    git(&dir, &["add", ".phantom.toml"]);
+    git_in(&dir, &["add", ".phantom.toml"]);
 
     let output = phantom(&dir).args(["check", "--staged"]).assert().success();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
@@ -181,9 +191,9 @@ secret_type = "api_key"
 #[test]
 fn check_staged_scans_only_added_code_lines() {
     let dir = common::canonical_tempdir();
-    git(&dir, &["init"]);
-    git(&dir, &["config", "user.email", "test@example.com"]);
-    git(&dir, &["config", "user.name", "Test User"]);
+    git_in(&dir, &["init"]);
+    git_in(&dir, &["config", "user.email", "test@example.com"]);
+    git_in(&dir, &["config", "user.name", "Test User"]);
 
     let documented_placeholder = format!("{}{}", "sk", "-example");
     fs::write(
@@ -191,23 +201,23 @@ fn check_staged_scans_only_added_code_lines() {
         format!("Existing documented placeholder: {documented_placeholder}\n"),
     )
     .expect("write readme");
-    git(&dir, &["add", "README.md"]);
-    git(&dir, &["commit", "-m", "seed"]);
+    git_in(&dir, &["add", "README.md"]);
+    git_in(&dir, &["commit", "-m", "seed"]);
 
     fs::write(
         dir.path().join("README.md"),
         format!("Existing documented placeholder: {documented_placeholder}\n\nSafe new line\n"),
     )
     .expect("update readme");
-    git(&dir, &["add", "README.md"]);
+    git_in(&dir, &["add", "README.md"]);
 
     phantom(&dir).args(["check", "--staged"]).assert().success();
 }
 
 fn git_repo_with_staged(dir: &TempDir, name: &str, content: &str) {
-    git(dir, &["init"]);
+    git_in(dir, &["init"]);
     fs::write(dir.path().join(name), content).expect("write staged file");
-    git(dir, &["add", name]);
+    git_in(dir, &["add", name]);
 }
 
 #[test]

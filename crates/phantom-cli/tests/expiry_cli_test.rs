@@ -91,7 +91,7 @@ fn project(secrets: &[(&str, &str, Option<i64>)]) -> TempDir {
     let dir = common::canonical_tempdir();
     phantom(&dir).args(["init", "--empty"]).assert().success();
     let vault = open_vault(&dir);
-    let now = phantom_vault::metadata::now_secs();
+    let now = phantom_core::clock::now_unix();
     for (name, value, offset) in secrets {
         vault.store(name, value).unwrap();
         vault

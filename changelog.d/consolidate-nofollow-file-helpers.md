@@ -1,0 +1,4 @@
+### Changed (one shared no-follow file open and identity check)
+
+- `phantom import` (encrypted backup and `--from` sources) and the core importer reader each carried their own Unix, Windows and fallback copies of "open without following a link, refuse a non-regular file, confirm the path still names the same file after the read". Both now call `phantom_core::fs::open_nofollow`, `handle_is_plain_file` and `reopened_is_same_file`. Refusal messages are unchanged.
+- The five private copies of the Windows `GetFileInformationByHandle` wrapper (core `fs`, anchored files, importers, CLI import, proxy lock) are one `phantom_core::fs::windows_file_information`. On Windows a failure of that call now reports the OS error without the extra "failed for encrypted backup" / "failed for competitor import" line.

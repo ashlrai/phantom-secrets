@@ -9,7 +9,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::Write;
 
 /// One entry in the expiry report.
@@ -227,13 +226,7 @@ fn run_token_remap(expiring: &[ExpiryEntry], config: &PhantomConfig, json: bool)
 /// existing lifecycle metadata.
 pub fn run_set(key: &str, days: u64) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
         format!("Secret '{key}' not found in vault; no policy was written.")
@@ -254,8 +247,7 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
         days_ttl: days,
         auto_rotate: false,
     });
-    let expires_at =
-        phantom_vault::metadata::now_secs().saturating_add(days.saturating_mul(86_400));
+    let expires_at = phantom_core::clock::now_unix().saturating_add(days.saturating_mul(86_400));
     after.expires_at = Some(expires_at);
     if !vault
         .compare_and_swap_metadata(key, before.as_ref(), Some(after))
@@ -287,17 +279,19 @@ fn require_trusted_terminal_expiry_set(
     if !crate::util::terminals_attached() {
         anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written");
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-expiry-set-v1\0");
-    digest.update(config_before);
-    digest.update(serde_json::to_vec(&metadata_before)?);
+    let metadata_bytes = serde_json::to_vec(&metadata_before)?;
+    let digest = phantom_core::digest::sha256_hex_parts(&[
+        b"phantom-expiry-set-v1\0",
+        config_before,
+        &metadata_bytes,
+    ]);
     let challenge = format!(
         "SET EXPIRY {} DAYS {} IN {} ID {} DIGEST {}",
         key,
         days,
         project_dir.display(),
         project_id,
-        hex::encode(digest.finalize())
+        digest
     );
     eprintln!("This changes persistent local credential lifecycle policy.\nType this exact challenge to continue:\n{challenge}");
     eprint!("> ");
@@ -420,7 +414,7 @@ fn enforce_report(fail_closed: bool) -> Result<phantom_vault::metadata::ExpiryEn
     let project_dir = crate::util::project_dir()?;
     let config = crate::util::load_project_config(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
-    let now = phantom_vault::metadata::now_secs();
+    let now = phantom_core::clock::now_unix();
 
     let entries = vault
         .list_with_metadata()
@@ -524,7 +518,7 @@ mod tests {
 
     #[test]
     fn recently_expired_secret_reports_negative_days_and_expired() {
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let meta = |expires_at| {
             Some(phantom_vault::SecretMetadata {
                 expires_at: Some(expires_at),
@@ -554,7 +548,7 @@ mod tests {
     /// expires later today has 0 whole days left and was listed with them.
     #[test]
     fn zero_day_window_lists_only_expired_secrets() {
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let meta = |expires_at| {
             Some(phantom_vault::SecretMetadata {
                 expires_at: Some(expires_at),
@@ -603,7 +597,7 @@ mod enforce_report_tests {
             "encrypted-file"
         }
         fn get_metadata(&self, name: &str) -> phantom_core::error::Result<Option<SecretMetadata>> {
-            let now = phantom_vault::metadata::now_secs();
+            let now = phantom_core::clock::now_unix();
             let expires_at = match name {
                 "EXPIRED_ONE" => now - 90_000,
                 "FRESH_ONE" => now + 90_000,

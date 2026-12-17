@@ -47,7 +47,7 @@ pub fn run(
     refs_only: bool,
 ) -> Result<()> {
     if cmd.is_empty() {
-        anyhow::bail!("No command specified. Usage: phantom exec -- <command>");
+        anyhow::bail!("No command specified. Put the command after `--`, for example `phantom exec -- npm start`.");
     }
 
     let rt = crate::util::oneshot_runtime()?;
@@ -111,16 +111,7 @@ async fn run_async(
             bound
         }
     };
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        anyhow::bail!(
-            "No .phantom.toml found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     validate_routes_for_launch(&config)?;
 
     // Launcher-supplied `NAME=secret://NAME` references
@@ -132,7 +123,7 @@ async fn run_async(
     // loaded and their routes are not served.
     if refs_only && launcher_refs.is_empty() {
         anyhow::bail!(
-            "--refs-only needs at least one NAME=secret://NAME reference in the environment; nothing was launched"
+            "--refs-only needs at least one NAME=secret://NAME reference in the environment, and none was set; nothing was launched. Set one, for example `OPENAI_API_KEY=secret://OPENAI_API_KEY phantom exec --refs-only -- <command>`, or drop --refs-only to serve the secrets in .env"
         );
     }
 
@@ -218,7 +209,7 @@ async fn run_async(
             .iter()
             .map(String::as_str)
             .filter(|key| !refs_only || launcher_refs.contains(*key)),
-        crate::commands::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     // Session-scoped token rotation:
@@ -252,28 +243,26 @@ async fn run_async(
             .filter(|name| !from_dotenv.contains(name)),
     );
 
-    for key in session_keys {
+    // Per-use, names-only audit before any value read. With
+    // PHANTOM_AUDIT=required an unwritable log stops the launch.
+    for key in session_keys
+        .iter()
+        .filter(|key| launcher_refs.contains(**key))
+    {
+        phantom_core::audit::log_result("exec.secret_ref", Some(key)).context(
+            "Failed to write the audit event for a secret:// reference; child launch stopped",
+        )?;
+    }
+    let values = retrieve_exec_secrets(
+        vault.as_ref(),
+        config.local_project_id(),
+        &active_env,
+        &session_keys,
+    )?;
+    for (key, real_value) in session_keys.into_iter().zip(values) {
         if !never_reintroduce.contains(key) {
             session_names.push(key.to_string());
         }
-        if launcher_refs.contains(key) {
-            // Per-use, names-only audit before the value read. With
-            // PHANTOM_AUDIT=required an unwritable log stops the launch.
-            phantom_core::audit::log_result("exec.secret_ref", Some(key)).context(
-                "Failed to write the audit event for a secret:// reference; child launch stopped",
-            )?;
-        }
-        // Build the vault key for this env: try namespaced first, then bare (legacy).
-        // Backend errors are distinct from a missing key and must abort
-        // before a partially mapped proxy session can start.
-        let namespaced = phantom_core::env_scope::namespaced_key(&active_env, key);
-        let real_value = retrieve_required_secret(
-            vault.as_ref(),
-            config.local_project_id(),
-            &namespaced,
-            key,
-            &active_env,
-        )?;
 
         // Generate a fresh session token for this secret.
         let session_token = PhantomToken::generate();
@@ -553,7 +542,7 @@ fn launch_vault_names(
 ) -> Result<Vec<String>> {
     let names = vault
         .list()
-        .context("Failed to list protected vault entries before child launch")?;
+        .context("Failed to list protected vault entries before child launch; nothing was launched. Run `phantom doctor` for a value-free diagnosis, then retry")?;
     crate::util::inventory_guard(vault, project_id, names.len())?;
     Ok(names)
 }
@@ -574,29 +563,29 @@ fn launcher_secret_refs(
         }
         let Some(key) = key.to_str() else {
             anyhow::bail!(
-                "An environment variable with a non-UTF-8 name holds a secret:// reference; child launch stopped"
+                "An environment variable with a non-UTF-8 name holds a secret:// reference; child launch stopped. Rename or unset it (`env | grep secret://` lists the offenders), then retry"
             );
         };
         let Some(text) = value.to_str() else {
             anyhow::bail!(
-                "Environment variable {key} holds a non-UTF-8 secret:// reference; child launch stopped"
+                "Environment variable {key} holds a non-UTF-8 secret:// reference; child launch stopped. Reset it to the plain form `{key}=secret://{key}`, then retry"
             );
         };
         let reference = match SecretRef::parse(text) {
             Some(Ok(reference)) => reference,
             Some(Err(error)) => anyhow::bail!(
-                "Environment variable {key} holds a malformed secret:// reference ({error}); child launch stopped"
+                "Environment variable {key} holds a malformed secret:// reference ({error}); child launch stopped. Reset it to the form `{key}=secret://{key}`, then retry"
             ),
             None => continue,
         };
         if reference.name() != key {
             anyhow::bail!(
-                "Environment variable {key} references a different secret name; launcher references must have the form NAME=secret://NAME"
+                "Environment variable {key} references a different secret name; child launch stopped. Launcher references must have the form NAME=secret://NAME, so set `{key}=secret://{key}`, then retry"
             );
         }
         if key.to_ascii_uppercase().starts_with("PHANTOM_") {
             anyhow::bail!(
-                "Environment variable {key} is reserved for Phantom and cannot hold a secret:// reference"
+                "Environment variable {key} is reserved for Phantom and cannot hold a secret:// reference; child launch stopped. Unset it (`unset {key}`) or use another name, then retry"
             );
         }
         names.insert(key.to_string());
@@ -604,31 +593,52 @@ fn launcher_secret_refs(
     Ok(names)
 }
 
-fn retrieve_required_secret(
+/// Keep the batch in request order, including failures. Only a missing
+/// default-environment entry can trigger a lookup under its legacy name.
+fn retrieve_exec_secrets(
     vault: &dyn phantom_vault::VaultBackend,
     project_id: &str,
-    namespaced: &str,
-    bare: &str,
     active_env: &str,
-) -> Result<zeroize::Zeroizing<String>> {
-    retrieve_session_secret(
-        vault,
-        project_id,
-        namespaced,
-        bare,
-        active_env,
-        "refusing to launch the child",
-    )
+    keys: &[&str],
+) -> Result<Vec<zeroize::Zeroizing<String>>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let namespaced: Vec<_> = keys
+        .iter()
+        .map(|key| phantom_core::env_scope::namespaced_key(active_env, key))
+        .collect();
+    let names: Vec<_> = namespaced.iter().map(String::as_str).collect();
+    let results = vault
+        .retrieve_many_for_injection(&names)
+        .context("Failed to read session secrets from the vault; refusing to launch the child. Run `phantom doctor` for a value-free diagnosis, then retry")?;
+    anyhow::ensure!(
+        results.len() == keys.len(),
+        "Incomplete vault response; refusing to launch the child"
+    );
+    keys.iter()
+        .zip(results)
+        .map(|(key, result)| {
+            resolve_session_secret(
+                vault,
+                project_id,
+                result,
+                key,
+                active_env,
+                "refusing to launch the child",
+            )
+        })
+        .collect()
 }
 
-/// Read one protected key for a proxy session (`phantom exec` or `phantom
+/// Resolve one namespaced read for a proxy session (`phantom exec` or `phantom
 /// start`) from `active_env`: the namespaced entry, and the legacy bare entry
 /// only for the default environment. Another environment never falls back to
 /// default values. `refusal` completes the missing-entry message.
-pub(super) fn retrieve_session_secret(
+pub(super) fn resolve_session_secret(
     vault: &dyn phantom_vault::VaultBackend,
     project_id: &str,
-    namespaced: &str,
+    result: phantom_core::error::Result<zeroize::Zeroizing<String>>,
     bare: &str,
     active_env: &str,
     refusal: &str,
@@ -645,7 +655,7 @@ pub(super) fn retrieve_session_secret(
             active_env == DEFAULT_ENV,
         )
     };
-    match vault.retrieve_for_injection(namespaced) {
+    match result {
         Ok(value) => Ok(value),
         Err(phantom_core::error::PhantomError::SecretNotFound(_)) if active_env == DEFAULT_ENV => {
             vault
@@ -653,13 +663,13 @@ pub(super) fn retrieve_session_secret(
                 .map_err(|error| match error {
                     phantom_core::error::PhantomError::SecretNotFound(_) => missing(),
                     other => anyhow::anyhow!(
-                        "Failed to read legacy session secret '{bare}' from the vault: {other}"
+                        "Failed to read legacy session secret '{bare}' from the vault: {other}. Run `phantom doctor` for a value-free diagnosis, then retry"
                     ),
                 })
         }
         Err(phantom_core::error::PhantomError::SecretNotFound(_)) => Err(missing()),
         Err(error) => Err(anyhow::anyhow!(
-            "Failed to read namespaced session secret '{namespaced}' from the vault: {error}"
+            "Failed to read namespaced session secret '{active_env}/{bare}' from the vault: {error}. Run `phantom doctor` for a value-free diagnosis, then retry"
         )),
     }
 }
@@ -1076,6 +1086,14 @@ mod tests {
     }
 
     #[test]
+    fn empty_exec_command_shows_a_runnable_example() {
+        let error = super::run(&[], None, None, true, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`phantom exec -- npm start`"), "{error}");
+    }
+
+    #[test]
     fn launcher_refs_collect_names_and_ignore_ordinary_values() {
         let names = super::launcher_secret_refs(vars(&[
             ("B_KEY", "secret://B_KEY"),
@@ -1104,6 +1122,25 @@ mod tests {
             if !tail.is_empty() && tail != key {
                 assert!(!error.contains(tail), "refusal echoed the reference");
             }
+        }
+    }
+
+    #[test]
+    fn launcher_ref_refusals_say_what_to_set_instead() {
+        for (key, value, needle) in [
+            ("K", "secret://not valid", "`K=secret://K`"),
+            ("K", "secret://OTHER", "`K=secret://K`"),
+            (
+                "PHANTOM_PROXY_TOKEN",
+                "secret://PHANTOM_PROXY_TOKEN",
+                "`unset PHANTOM_PROXY_TOKEN`",
+            ),
+        ] {
+            let error = super::launcher_secret_refs(vars(&[(key, value)]))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(needle), "{error}");
+            assert!(error.contains("child launch stopped"), "{error}");
         }
     }
 
@@ -1354,18 +1391,44 @@ mod tests {
     use phantom_core::error::{PhantomError, Result as PhantomResult};
     use zeroize::Zeroizing;
 
-    struct ReadFailingVault;
+    enum BatchVault {
+        Batch,
+        Entry,
+        Incomplete,
+        LegacyEntry,
+    }
     struct MissingVault;
 
-    impl phantom_vault::VaultBackend for ReadFailingVault {
+    impl phantom_vault::VaultBackend for BatchVault {
         fn store(&self, _name: &str, _value: &str) -> PhantomResult<()> {
             Ok(())
         }
 
-        fn retrieve(&self, _name: &str) -> PhantomResult<Zeroizing<String>> {
-            Err(PhantomError::VaultError(
-                "injected session credential read failure".to_string(),
-            ))
+        fn retrieve(&self, name: &str) -> PhantomResult<Zeroizing<String>> {
+            assert!(
+                matches!(self, Self::LegacyEntry),
+                "unexpected individual read"
+            );
+            assert_eq!(name, "FIRST");
+            Ok(Zeroizing::new("legacy fixture".into()))
+        }
+
+        fn retrieve_many_for_injection(
+            &self,
+            names: &[&str],
+        ) -> PhantomResult<Vec<PhantomResult<Zeroizing<String>>>> {
+            assert_eq!(names, ["default/FIRST", "default/SECOND"]);
+            let failure =
+                PhantomError::VaultError("injected session credential read failure".into());
+            match self {
+                Self::Batch => Err(failure),
+                Self::Entry => Ok(vec![Ok(Zeroizing::default()), Err(failure)]),
+                Self::Incomplete => Ok(vec![Ok(Zeroizing::default())]),
+                Self::LegacyEntry => Ok(vec![
+                    Err(PhantomError::SecretNotFound(names[0].into())),
+                    Ok(Zeroizing::new("namespaced fixture".into())),
+                ]),
+            }
         }
 
         fn delete(&self, _name: &str) -> PhantomResult<()> {
@@ -1377,7 +1440,7 @@ mod tests {
         }
 
         fn backend_name(&self) -> &str {
-            "read-failing"
+            "batch-fixture"
         }
     }
 
@@ -1405,21 +1468,38 @@ mod tests {
 
     #[test]
     fn exec_propagates_vault_read_errors_before_starting_a_session() {
-        let error = retrieve_required_secret(
-            &ReadFailingVault,
-            "exec-fixture",
-            "production/API_KEY",
-            "API_KEY",
-            "production",
-        )
-        .expect_err("backend error must not be treated as an absent mapping");
+        for (vault, expected) in [
+            (BatchVault::Batch, "Failed to read session secrets"),
+            (
+                BatchVault::Entry,
+                "Failed to read namespaced session secret 'default/SECOND'",
+            ),
+            (BatchVault::Incomplete, "Incomplete vault response"),
+        ] {
+            let Err(error) =
+                retrieve_exec_secrets(&vault, "exec-fixture", DEFAULT_ENV, &["FIRST", "SECOND"])
+            else {
+                panic!("an incomplete or failed batch must stop child launch");
+            };
+            assert!(error.to_string().contains(expected));
+            if !matches!(vault, BatchVault::Incomplete) {
+                assert!(format!("{error:#}").contains("injected session credential read failure"));
+            }
+        }
+    }
 
-        assert!(error
-            .to_string()
-            .contains("Failed to read namespaced session secret"));
-        assert!(error
-            .to_string()
-            .contains("injected session credential read failure"));
+    #[test]
+    fn exec_keeps_batch_order_when_only_one_key_needs_legacy_lookup() {
+        let values = retrieve_exec_secrets(
+            &BatchVault::LegacyEntry,
+            "exec-fixture",
+            DEFAULT_ENV,
+            &["FIRST", "SECOND"],
+        )
+        .unwrap();
+        assert_eq!(values.len(), 2);
+        assert!(values[0].as_str() == "legacy fixture");
+        assert!(values[1].as_str() == "namespaced fixture");
     }
 
     #[test]
@@ -1492,15 +1572,9 @@ mod tests {
 
     #[test]
     fn exec_rejects_a_missing_protected_vault_entry() {
-        let error = retrieve_required_secret(
-            &MissingVault,
-            "exec-fixture",
-            "default/API_KEY",
-            "API_KEY",
-            DEFAULT_ENV,
-        )
-        .unwrap_err()
-        .to_string();
+        let error = retrieve_exec_secrets(&MissingVault, "exec-fixture", DEFAULT_ENV, &["API_KEY"])
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("has no vault entry"));
         assert!(error.contains("refusing to launch the child"));
@@ -1511,15 +1585,9 @@ mod tests {
     /// environment's refusal must not send the user there.
     #[test]
     fn exec_missing_entry_outside_the_default_env_has_no_add_hint() {
-        let error = retrieve_required_secret(
-            &MissingVault,
-            "exec-fixture",
-            "staging/API_KEY",
-            "API_KEY",
-            "staging",
-        )
-        .unwrap_err()
-        .to_string();
+        let error = retrieve_exec_secrets(&MissingVault, "exec-fixture", "staging", &["API_KEY"])
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("for environment 'staging'"), "{error}");
         assert!(!error.contains("phantom add"), "{error}");
@@ -1533,12 +1601,11 @@ mod tests {
     fn exec_names_a_locked_file_vault_instead_of_a_missing_entry() {
         let project =
             crate::util::test_seam::LockedProject::new(crate::util::test_seam::empty_keychain);
-        let error = retrieve_required_secret(
+        let error = retrieve_exec_secrets(
             &MissingVault,
             &project.project_id,
-            "default/API_KEY",
-            "API_KEY",
             DEFAULT_ENV,
+            &["API_KEY"],
         )
         .unwrap_err()
         .to_string();

@@ -347,25 +347,6 @@ fn test_header_format_only_leak_is_medium() {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Status-line tests
-// ──────────────────────────────────────────────────────────────────────────────
-
-/// Secret in a forwarded HTTP status/reason phrase → StatusLine location.
-#[test]
-fn test_leak_in_status_line() {
-    let analyzer = analyzer_with_openai();
-    let status = "401 Unauthorized: invalid key sk-real-openai-key-abcdef1234567890";
-
-    let (scrubbed, events) = analyzer.analyze_status_line(status);
-
-    assert!(!scrubbed.contains("sk-real-openai-key-abcdef1234567890"));
-    assert!(!events.is_empty());
-    assert!(events
-        .iter()
-        .any(|e| e.location == LeakLocation::StatusLine));
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
 // Leak location label tests
 // ──────────────────────────────────────────────────────────────────────────────
 

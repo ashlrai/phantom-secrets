@@ -200,7 +200,8 @@ pub fn open_team_blob(framed: &[u8], key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>
     }
     if let Tag::Unsupported { version, alg } = tag {
         return Err(PhantomError::Other(format!(
-            "Unsupported blob format (version {version}, algorithm {alg}); upgrade phantom"
+            "Unsupported blob format (version {version}, algorithm {alg}): {}",
+            crate::error::NEWER_FORMAT_STEP
         )));
     }
     Err(PhantomError::Other(
@@ -271,6 +272,7 @@ mod tests {
         blob[4] = 9;
         let err = open_team_blob(&blob, &KEY).unwrap_err().to_string();
         assert!(err.contains("Unsupported blob format"), "{err}");
+        assert!(err.contains("`phantom upgrade --check-only`"), "{err}");
     }
 
     #[test]

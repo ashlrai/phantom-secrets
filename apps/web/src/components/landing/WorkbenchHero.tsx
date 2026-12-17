@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { WORKBENCH_INSTALL, type WorkbenchRelease } from "@/lib/workbench-release";
 import { ProviderOrbit } from "./ProviderOrbit";
+import { DesktopDownloads } from "./DesktopDownloads";
+import type { DesktopDownloads as Downloads } from "@/lib/desktop-downloads";
 import { ProjectMark } from "@/components/brand/ProjectMark";
 import { ECOSYSTEM_PROJECTS } from "@/lib/ecosystem-projects";
 
@@ -14,7 +16,7 @@ const resourceTypes = [
 
 const projects = ECOSYSTEM_PROJECTS.filter((project) => !["phantom", "ashlr"].includes(project.id));
 
-export function WorkbenchHero({ release, children }: { release: WorkbenchRelease; children?: ReactNode }) {
+export function WorkbenchHero({ release, downloads = null, children }: { release: WorkbenchRelease; downloads?: Downloads | null; children?: ReactNode }) {
   return (
     <header className="phantom-workbench" aria-labelledby="workbench-title">
       <div className="phantom-workbench__intro">
@@ -24,6 +26,7 @@ export function WorkbenchHero({ release, children }: { release: WorkbenchRelease
           Work alongside your agents or give the fleet an outcome. Bring your coding tools,
           separately billed APIs and local models into one workbench for chats, projects and review.
         </p>
+        <DesktopDownloads downloads={downloads} />
         <div className="phantom-workbench__actions">
           <a className="phantom-workbench__primary" href="#connect-agent">Choose an agent to connect</a>
           <Link prefetch={false} className="phantom-workbench__secondary" href="/docs/workbench-setup">

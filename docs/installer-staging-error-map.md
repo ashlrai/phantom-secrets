@@ -7,8 +7,8 @@ during an upgrade, backup (`.<name>.backup.<suffix>`). The installer creates and
 canonicalizes the parent and acquires the lock before staging. A parent or lock
 failure happens before the stage exists; an unhandled parent filesystem error
 may have only the underlying command's diagnostic. See
-[destination setup](../scripts/install.sh#L425-L435) and
-[lock acquisition](../scripts/install.sh#L206-L303).
+[destination setup](installer-copy-source-map.md) and
+[lock acquisition](installer-copy-source-map.md).
 
 ## Creation failures
 
@@ -22,18 +22,18 @@ The command itself may also print a filesystem diagnostic.
 | `chmod 700` on the stage | `could not secure the staging directory` | The created stage is removed if cleanup succeeds. |
 | `mkdir -m 700` for `download` and `candidate` | `could not create staging directories` | A partially created tree is removed if cleanup succeeds. |
 
-See [stage creation](../scripts/install.sh#L437-L443),
-[initial state](../scripts/install.sh#L28-L35), and
-[download start](../scripts/install.sh#L450-L457). The cleanup trap removes the
+See [stage creation](installer-copy-source-map.md),
+[initial state](installer-copy-source-map.md), and
+[download start](installer-copy-source-map.md). The cleanup trap removes the
 lock only when its recorded owner still matches. Removal failures and abnormal
 termination qualify these outcomes, as described below.
 
 ## Cleanup and rollback failures
 
-The [EXIT trap](../scripts/install.sh#L119-L139) runs on normal exit and ordinary
+The [EXIT trap](installer-copy-source-map.md) runs on normal exit and ordinary
 errors; HUP, INT, and TERM exit through it with statuses 129, 130, and 143.
 For a nonzero exit, rollback is attempted only while the installer still owns
-the lock. The flags set around [promotion](../scripts/install.sh#L501-L526)
+the lock. The flags set around [promotion](installer-copy-source-map.md)
 determine which moves are attempted:
 
 | Condition or failing operation | Effect |
@@ -47,8 +47,8 @@ determine which moves are attempted:
 The rollback moves use `|| true`, so their failure does not itself change the
 original error status or produce an installer warning. If stage and lock removal
 succeed, cleanup exits with the status captured on entry. See
-[lock release](../scripts/install.sh#L90-L106) and
-[shell error settings](../scripts/install.sh#L11-L12).
+[lock release](installer-copy-source-map.md) and
+[shell error settings](../scripts/install.sh).
 
 Uncatchable termination, machine failure, and filesystem errors can leave a
 stage, lock, backup, or incomplete live install. A later installer may reclaim
@@ -57,8 +57,8 @@ inspect the live directory and sibling paths, preserve any needed backup, and
 make sure no installer owns the lock. Do not assume a leftover stage or backup
 is safe to delete. PATH setup occurs separately after promotion; its handled
 failure warns without rolling back the install. See
-[stale lock handling](../scripts/install.sh#L282-L303) and
-[PATH handling](../scripts/install.sh#L527-L533).
+[stale lock handling](installer-copy-source-map.md) and
+[PATH handling](installer-copy-source-map.md).
 
 The offline [installer tests](../scripts/installers.test.js) inject each stage
 creation failure and rollback move failures, and check the resulting live,

@@ -590,11 +590,19 @@ async fn handle_request(
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
 
-        let valid_header_token = constant_time_eq(provided_token, &state.proxy_token);
+        let valid_header_token = phantom_core::digest::constant_time_eq(
+            provided_token.as_bytes(),
+            state.proxy_token.as_bytes(),
+        );
         let valid_path_token = state.allow_query_token_auth
             && path_token
                 .as_deref()
-                .map(|token| constant_time_eq(token, &state.proxy_token))
+                .map(|token| {
+                    phantom_core::digest::constant_time_eq(
+                        token.as_bytes(),
+                        state.proxy_token.as_bytes(),
+                    )
+                })
                 .unwrap_or(false);
 
         if !valid_header_token && !valid_path_token {
@@ -606,7 +614,12 @@ async fn handle_request(
                 .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("phantom_token=")))
                 .unwrap_or("");
 
-            if !state.allow_query_token_auth || !constant_time_eq(query_token, &state.proxy_token) {
+            if !state.allow_query_token_auth
+                || !phantom_core::digest::constant_time_eq(
+                    query_token.as_bytes(),
+                    state.proxy_token.as_bytes(),
+                )
+            {
                 warn!("Rejected request without a valid proxy session token");
                 return Ok(proxy_error(
                     StatusCode::UNAUTHORIZED,
@@ -785,10 +798,7 @@ async fn handle_request(
                     AnomalyClass::Alert => phantom_core::audit::AnomalyClass::Alert,
                     AnomalyClass::Normal => phantom_core::audit::AnomalyClass::Normal,
                 },
-                ts: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0),
+                ts: phantom_core::clock::now_unix(),
             };
             event.emit();
         }
@@ -1900,15 +1910,6 @@ fn path_has_path_auth_segment(path: &str) -> bool {
     })
 }
 
-/// Constant-time string compare for the proxy-auth token. Length mismatch
-/// short-circuits (token length is not secret); the byte compare runs in
-/// constant time so an attacker colocated on the loopback interface cannot
-/// byte-discover the token via response-timing side-channels.
-fn constant_time_eq(a: &str, b: &str) -> bool {
-    use subtle::ConstantTimeEq;
-    a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1990,35 +1991,6 @@ mod tests {
                 "{failure:?} hint has no next step: {hint}"
             );
         }
-    }
-
-    #[test]
-    fn test_constant_time_eq_matches_on_equal() {
-        let t = "phm_".to_string() + &"a".repeat(64);
-        assert!(constant_time_eq(&t, &t));
-    }
-
-    #[test]
-    fn test_constant_time_eq_rejects_differing_byte() {
-        let a = "phm_".to_string() + &"a".repeat(64);
-        let mut b = a.clone();
-        b.pop();
-        b.push('b');
-        assert!(!constant_time_eq(&a, &b));
-    }
-
-    #[test]
-    fn test_constant_time_eq_rejects_length_mismatch() {
-        assert!(!constant_time_eq("abc", "abcd"));
-        assert!(!constant_time_eq("", "a"));
-        assert!(!constant_time_eq("a", ""));
-    }
-
-    #[test]
-    fn test_constant_time_eq_matches_empty() {
-        // Both empty is a match; the call site guards this separately by
-        // checking `!state.proxy_token.is_empty()` before invoking compare.
-        assert!(constant_time_eq("", ""));
     }
 
     #[test]

@@ -35,6 +35,7 @@
 //!
 //! The approval key is machine-local and is generated on first use.
 
+use crate::clock::now_unix;
 use crate::digest::constant_time_eq;
 use crate::fs::PrivateStateDir;
 use crate::home::home_dir;
@@ -50,7 +51,6 @@ use std::io::{BufRead, BufReader, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -400,7 +400,7 @@ pub fn compute_arg_hash(params_json: &str, key: &[u8]) -> String {
     sorted.remove("approval_token");
     sorted.remove("approval_nonce");
     let canonical = serde_json::to_string(&sorted).unwrap_or_else(|_| params_json.to_string());
-    hmac_sha256_hex(key, canonical.as_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 fn invalid_approval_input(message: impl Into<String>) -> std::io::Error {
@@ -1015,19 +1015,6 @@ fn generate_32_bytes() -> Vec<u8> {
     bytes
 }
 
-fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
-    mac.update(data);
-    hex::encode(mac.finalize().into_bytes())
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 // ── Public query helpers ───────────────────────────────────────────────────────
 
 /// Return all non-expired pending approval records (for status display).
@@ -1127,6 +1114,7 @@ fn approval_home_is_real_dir_if_present() -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_temp_home;
     use tempfile::TempDir;
 
     /// The approval home directory goes through the shared state-dir helper: a
@@ -1204,21 +1192,13 @@ mod tests {
         assert_eq!(mode, 0o755);
     }
 
-    fn with_temp_home<F: FnOnce()>(f: F) {
-        // Each test gets its own HOME so approval files don't bleed.
-        // ScopedEnv holds the shared ENV_LOCK and restores HOME even on panic.
-        let dir = TempDir::new().unwrap();
-        let _env = crate::test_support::ScopedEnv::new(&[("HOME", Some(dir.path().as_os_str()))]);
-        f();
-    }
-
     fn test_nonce() -> ApprovalNonce {
         ApprovalNonce::generate()
     }
 
     #[test]
     fn test_nonce_generation() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce = generate_pending_approval(
                 "phantom_add_secret",
                 r#"{"name":"API_KEY","confirm":true}"#,
@@ -1249,7 +1229,7 @@ mod tests {
 
     #[test]
     fn malformed_tool_and_project_identifiers_are_rejected_before_persistence() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let params = r#"{"name":"API_KEY","confirm":true}"#;
             for tool in ["Phantom_Add_Secret", "phantom-add-secret", "phantom add"] {
                 assert_rejected_before_persistence(
@@ -1285,7 +1265,7 @@ mod tests {
 
     #[test]
     fn oversized_or_deep_parameters_are_rejected_before_persistence() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let tool = "phantom_add_secret";
             let deep = serde_json::json!({"a": {"a": {"a": {"a": {"a": {"a": 1}}}}}});
             assert_rejected_before_persistence(
@@ -1328,7 +1308,7 @@ mod tests {
 
     #[test]
     fn inspect_refuses_expired_or_already_approved_nonces() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let params = r#"{"name":"API_KEY","confirm":true}"#;
             let approved =
                 generate_pending_approval("phantom_add_secret", params, "proj-1").unwrap();
@@ -1355,7 +1335,7 @@ mod tests {
 
     #[test]
     fn pending_list_excludes_approved_records() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let approved =
                 generate_pending_approval("phantom_add_secret", STORAGE_PARAMS, "proj-1").unwrap();
             approve_nonce(&approved).unwrap();
@@ -1373,7 +1353,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn locked_operations_resolve_through_the_retained_directory() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".phantom");
             let lock = acquire_storage_lock().unwrap();
             let moved = home.with_file_name("moved-phantom");
@@ -1397,7 +1377,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         for entry in [APPROVAL_LOCK_FILE, "mcp-approval-key"] {
-            with_temp_home(|| {
+            with_temp_home(|_| {
                 let home =
                     std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".phantom");
                 std::fs::create_dir(&home).unwrap();
@@ -1426,7 +1406,7 @@ mod tests {
     #[test]
     fn approval_storage_refuses_symlinks_and_tightens_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".phantom");
             let outside = TempDir::new().unwrap();
 
@@ -1480,7 +1460,7 @@ mod tests {
 
     #[test]
     fn empty_or_truncated_approval_tokens_are_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce =
                 generate_pending_approval("phantom_add_secret", STORAGE_PARAMS, "proj-1").unwrap();
             let token = approve_nonce(&nonce).unwrap().approval_token;
@@ -1515,7 +1495,7 @@ mod tests {
 
     #[test]
     fn plaintext_bearing_fields_are_rejected_before_persistence() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let error = generate_pending_approval(
                 "phantom_add_secret",
                 r#"{"name":"API_KEY","secret_value":"do-not-store","confirm":true}"#,
@@ -1532,7 +1512,7 @@ mod tests {
 
     #[test]
     fn credential_shaped_strings_and_unreviewed_tools_are_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let credential_error = generate_pending_approval(
                 "phantom_remove_secret",
                 r#"{"name":"sk-not-a-name","confirm":true}"#,
@@ -1558,7 +1538,7 @@ mod tests {
 
     #[test]
     fn legacy_pending_record_cannot_be_approved_without_informed_summary() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce = test_nonce();
             let record = ApprovalRecord {
                 nonce: nonce.to_string(),
@@ -1584,7 +1564,7 @@ mod tests {
 
     #[test]
     fn test_approval_roundtrip() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce =
                 generate_pending_approval("phantom_rotate", r#"{"confirm":true}"#, "proj-rotate")
                     .unwrap();
@@ -1608,7 +1588,7 @@ mod tests {
 
     #[test]
     fn approved_token_gets_fresh_bounded_use_window_and_expires() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let params = r#"{"confirm":true}"#;
             let nonce = generate_pending_approval("phantom_rotate", params, "proj-expiry").unwrap();
             let outcome = approve_nonce(&nonce).unwrap();
@@ -1688,7 +1668,7 @@ mod tests {
 
     #[test]
     fn test_arg_hash_deterministic() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let key = generate_32_bytes();
             // Different key ordering should produce same hash (BTreeMap sorts).
             let h1 = compute_arg_hash(r#"{"b":2,"a":1}"#, &key);
@@ -1710,7 +1690,7 @@ mod tests {
 
         assert_eq!(
             compute_typed_approval_token(&nonce, &arg_hash, &key),
-            hmac_sha256_hex(&key, legacy_message.as_bytes())
+            crate::digest::hmac_sha256_hex(&key, legacy_message.as_bytes())
         );
     }
 
@@ -1753,7 +1733,7 @@ mod tests {
 
     #[test]
     fn malformed_nonce_record_fails_the_store_closed() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let path = approvals_path().unwrap();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let record = serde_json::json!({
@@ -1777,7 +1757,7 @@ mod tests {
 
     #[test]
     fn test_arg_hash_ignores_approval_transport_fields() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let key = generate_32_bytes();
             let base = compute_arg_hash(r#"{"name":"API_KEY","confirm":true}"#, &key);
             let with_null = compute_arg_hash(
@@ -1802,7 +1782,7 @@ mod tests {
 
     #[test]
     fn test_approved_retry_can_include_approval_token_field() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce = generate_pending_approval(
                 "phantom_add_secret",
                 r#"{"name":"SAFE_KEY","confirm":true,"approval_token":null}"#,
@@ -1828,7 +1808,7 @@ mod tests {
 
     #[test]
     fn test_approve_expired_nonce_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             // Write an expired record directly.
             let path = approvals_path().unwrap();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1856,7 +1836,7 @@ mod tests {
 
     #[test]
     fn test_replay_attack_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce = generate_pending_approval(
                 "phantom_remove_secret",
                 r#"{"name":"KEY","confirm":true}"#,
@@ -1890,7 +1870,7 @@ mod tests {
 
     #[test]
     fn concurrent_identical_consumption_allows_exactly_one_success() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             use std::sync::{Arc, Barrier};
 
             const CALLERS: usize = 12;
@@ -1934,7 +1914,7 @@ mod tests {
 
     #[test]
     fn test_stale_token_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce = generate_pending_approval(
                 "phantom_add_secret",
                 r#"{"name":"MYKEY","confirm":true}"#,
@@ -1972,7 +1952,7 @@ mod tests {
 
     #[test]
     fn test_param_substitution_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             // Approve params for one secret name.
             let nonce = generate_pending_approval(
                 "phantom_add_secret",
@@ -2001,7 +1981,7 @@ mod tests {
 
     #[test]
     fn test_wrong_tool_rejected() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce =
                 generate_pending_approval("phantom_rotate", r#"{"confirm":true}"#, "proj-tool")
                     .unwrap();
@@ -2021,7 +2001,7 @@ mod tests {
 
     #[test]
     fn test_wrong_project_rejected_and_nonce_kept() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let params = r#"{"confirm":true}"#;
             let nonce = generate_pending_approval("phantom_rotate", params, "proj-a").unwrap();
             let outcome = approve_nonce(&nonce).unwrap();
@@ -2050,7 +2030,7 @@ mod tests {
 
     #[test]
     fn test_pending_unapproved_nonce_rejected_even_with_correct_token() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let params = r#"{"confirm":true}"#;
             let nonce =
                 generate_pending_approval("phantom_rotate", params, "proj-pending").unwrap();
@@ -2080,7 +2060,7 @@ mod tests {
 
     #[test]
     fn legacy_approved_record_without_summary_cannot_be_consumed() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let params = r#"{"confirm":true}"#;
             let nonce = generate_pending_approval("phantom_rotate", params, "proj-legacy").unwrap();
             let outcome = approve_nonce(&nonce).unwrap();
@@ -2108,7 +2088,7 @@ mod tests {
 
     #[test]
     fn approving_an_already_approved_nonce_is_refused() {
-        with_temp_home(|| {
+        with_temp_home(|_| {
             let nonce =
                 generate_pending_approval("phantom_rotate", r#"{"confirm":true}"#, "proj-twice")
                     .unwrap();

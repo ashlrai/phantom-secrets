@@ -26,6 +26,7 @@
 //! | `vault.delete` | medium |
 //! | everything else | low |
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -282,19 +283,20 @@ impl AuditExporter {
     ///
     /// Decrypts `encrypted_context` to populate `hostname` when the HMAC key
     /// is available. Falls back to `"unknown"` otherwise.
+    ///
+    /// A missing log is an empty export. Like the other audit readers, a
+    /// symlinked log (dangling or not), a non-regular file, or a symlinked
+    /// log directory is an error, never followed and never read as empty.
     pub fn export_rows(&self, filter: &ExportFilter) -> std::io::Result<Vec<AuditExportRow>> {
-        if !self.audit_log_path.exists() {
+        if !crate::audit::log_present(&self.audit_log_path)? {
             return Ok(vec![]);
         }
-
-        let file = std::fs::File::open(&self.audit_log_path)?;
-        let reader = std::io::BufReader::new(file);
+        let content = crate::fs::read_regular_file(&self.audit_log_path)?.unwrap_or_default();
         let mut rows: Vec<AuditExportRow> = Vec::new();
 
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
+        for line in content.split(|byte| *byte == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else {
+                continue;
             };
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -753,13 +755,6 @@ fn load_hmac_key(audit_log_path: &Path) -> std::io::Result<Vec<u8>> {
     let hex_str = std::fs::read_to_string(&key_path)?;
     hex::decode(hex_str.trim())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Parse an optional `from`/`to` pair of `YYYY-MM-DD` dates into

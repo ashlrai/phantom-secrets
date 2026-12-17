@@ -58,11 +58,12 @@ fn covers_root_file(pattern: &str, name: &str) -> bool {
     // A leading `/` anchors to the root; a leading `**/` (or `/**/`) matches
     // any depth, the root included. Either way the rest must name the file
     // itself.
-    let pattern = pattern
-        .strip_prefix("/**/")
-        .or_else(|| pattern.strip_prefix("**/"))
-        .or_else(|| pattern.strip_prefix('/'))
-        .unwrap_or(pattern);
+    // Git collapses consecutive `**/` segments, so `**/**/.env` reaches the
+    // root file just like `**/.env`.
+    let mut pattern = pattern.strip_prefix('/').unwrap_or(pattern);
+    while let Some(rest) = pattern.strip_prefix("**/") {
+        pattern = rest;
+    }
     // Any other separator addresses a path below the root.
     if pattern.contains('/') {
         return false;
@@ -76,8 +77,15 @@ fn covers_root_file(pattern: &str, name: &str) -> bool {
 /// final verdict wins.
 pub fn dotenv_ignore_state(content: &str, name: &str) -> DotenvIgnore {
     let mut state = DotenvIgnore::NotCovered;
-    for line in content.lines() {
-        // Git drops trailing spaces (not tabs) unless escaped.
+    // Git skips a leading UTF-8 byte order mark (as Windows editors write), so
+    // a first-line rule still applies.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    // Split on LF ourselves: `lines()` would remove the CR of a CRLF and then
+    // let the strip below remove a second one, while Git removes exactly one
+    // CR per line (a final line without LF included).
+    for line in content.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        // Then Git drops trailing spaces (not tabs) unless escaped.
         let line = line.trim_end_matches(' ');
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -176,6 +184,49 @@ mod tests {
         }
         assert_eq!(
             dotenv_ignore_state(".env\n", ".env.development"),
+            DotenvIgnore::NotCovered
+        );
+    }
+
+    /// Each row was checked against `git check-ignore --no-index .env`.
+    #[test]
+    fn windows_line_endings_and_byte_order_mark_read_as_git_reads_them() {
+        for (body, expected) in [
+            // A UTF-8 BOM before the first rule does not hide that rule.
+            ("\u{feff}.env\n", DotenvIgnore::Ignored),
+            ("\u{feff}.env\n!.env\n", DotenvIgnore::Negated),
+            ("\u{feff}#.env\n", DotenvIgnore::NotCovered),
+            // Only a leading BOM is skipped; elsewhere it is part of the name.
+            (".env\u{feff}\n", DotenvIgnore::NotCovered),
+            // CRLF endings, with or without trailing spaces or a final LF.
+            (".env\r\n", DotenvIgnore::Ignored),
+            (".env  \r\n", DotenvIgnore::Ignored),
+            (".env\r", DotenvIgnore::Ignored),
+            ("node_modules\r\n.env\r\n!.env\r\n", DotenvIgnore::Negated),
+            // Git strips exactly one CR, so a second one stays in the pattern.
+            (".env\r\r\n", DotenvIgnore::NotCovered),
+        ] {
+            assert_eq!(
+                dotenv_ignore_state(body, ".env"),
+                expected,
+                "body: {body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_any_depth_prefixes_still_reach_the_root_file() {
+        for body in ["**/**/.env\n", "/**/**/.env\n", "**/**/.env*\n"] {
+            assert_eq!(
+                dotenv_ignore_state(body, ".env"),
+                DotenvIgnore::Ignored,
+                "body: {body:?}"
+            );
+        }
+        // A real directory segment after the prefixes still addresses a
+        // nested path, never the root file.
+        assert_eq!(
+            dotenv_ignore_state("**/config/.env\n", ".env"),
             DotenvIgnore::NotCovered
         );
     }

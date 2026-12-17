@@ -7,11 +7,21 @@
 mod common;
 
 use phantom_core::validator::{
-    default_validators, run_validation_pipeline, run_validation_pipeline_parallel,
-    AnthropicValidator, GenericHttpValidator, GitHubValidator, OpenAiValidator, SecretValidator,
-    StripeValidator, ValidationMetadata, ValidationReport, ValidationResult, ValidationStatus,
-    DEFAULT_STALE_SECS,
+    default_validators, run_validation_pipeline, AnthropicValidator, GenericHttpValidator,
+    GitHubValidator, OpenAiValidator, SecretValidator, StripeValidator, ValidationEntry,
+    ValidationMetadata, ValidationReport, ValidationResult, ValidationStatus, DEFAULT_STALE_SECS,
 };
+
+fn entries_with_status(
+    report: &ValidationReport,
+    status: ValidationStatus,
+) -> Vec<&ValidationEntry> {
+    report
+        .entries
+        .iter()
+        .filter(|e| e.status == status)
+        .collect()
+}
 use phantom_vault::VaultBackend;
 use std::time::Duration;
 
@@ -310,9 +320,9 @@ fn pipeline_all_valid_report() {
     assert_eq!(report.invalid, 0);
     assert_eq!(report.unreachable, 0);
     assert_eq!(report.not_checked, 0);
-    assert!(report.invalid_entries().is_empty());
-    assert!(report.unreachable_entries().is_empty());
-    assert!(report.not_checked_entries().is_empty());
+    assert!(entries_with_status(&report, ValidationStatus::Invalid).is_empty());
+    assert!(entries_with_status(&report, ValidationStatus::Unreachable).is_empty());
+    assert!(entries_with_status(&report, ValidationStatus::NotChecked).is_empty());
 }
 
 #[test]
@@ -331,7 +341,7 @@ fn pipeline_one_invalid_others_continue() {
     assert_eq!(report.total, 3);
     assert_eq!(report.invalid, 1);
     assert_eq!(report.valid, 2);
-    let inv = report.invalid_entries();
+    let inv = entries_with_status(&report, ValidationStatus::Invalid);
     assert_eq!(inv.len(), 1);
     assert_eq!(inv[0].name, "OPENAI_API_KEY");
     assert!(inv[0].reason.as_deref().unwrap().contains("401"));
@@ -352,7 +362,7 @@ fn pipeline_unreachable_does_not_affect_others() {
     assert_eq!(report.unreachable, 1);
     assert_eq!(report.valid, 1);
     assert_eq!(report.invalid, 0);
-    let un = report.unreachable_entries();
+    let un = entries_with_status(&report, ValidationStatus::Unreachable);
     assert_eq!(un.len(), 1);
     assert_eq!(un[0].name, "GITHUB_TOKEN");
     assert!(un[0]
@@ -373,7 +383,7 @@ fn pipeline_no_validator_matches() {
     assert_eq!(report.total, 2);
     assert_eq!(report.not_checked, 2);
     assert_eq!(report.valid, 0);
-    let nc = report.not_checked_entries();
+    let nc = entries_with_status(&report, ValidationStatus::NotChecked);
     assert_eq!(nc.len(), 2);
 }
 
@@ -467,7 +477,7 @@ fn pipeline_jobs_parameter_respected() {
 }
 
 #[test]
-fn pipeline_parallel_variant_all_valid() {
+fn pipeline_multi_job_all_valid() {
     let secrets = vec![
         ("OPENAI_API_KEY".to_string(), zs("sk-valid")),
         ("STRIPE_SECRET_KEY".to_string(), zs("sk_live_valid")),
@@ -476,15 +486,14 @@ fn pipeline_parallel_variant_all_valid() {
         mock_valid("openai", "OPENAI"),
         mock_valid("stripe", "STRIPE"),
     ];
-    let report =
-        run_pipeline_parallel_audit_disabled(secrets, &validators, 4, Duration::from_secs(5));
+    let report = run_validation_pipeline(secrets, &validators, 4, Duration::from_secs(5));
     assert_eq!(report.total, 2);
     assert_eq!(report.valid, 2);
     assert_eq!(report.invalid, 0);
 }
 
 #[test]
-fn pipeline_parallel_variant_invalid_detected() {
+fn pipeline_multi_job_invalid_detected() {
     let secrets = vec![
         ("OPENAI_API_KEY".to_string(), zs("sk-revoked")),
         ("STRIPE_SECRET_KEY".to_string(), zs("sk_live_valid")),
@@ -493,8 +502,7 @@ fn pipeline_parallel_variant_invalid_detected() {
         mock_invalid("openai", "OPENAI", "401"),
         mock_valid("stripe", "STRIPE"),
     ];
-    let report =
-        run_pipeline_parallel_audit_disabled(secrets, &validators, 2, Duration::from_secs(5));
+    let report = run_validation_pipeline(secrets, &validators, 2, Duration::from_secs(5));
     assert_eq!(report.total, 2);
     assert_eq!(report.invalid, 1);
     assert_eq!(report.valid, 1);
@@ -713,7 +721,7 @@ fn pipeline_emits_audit_events_when_enabled() {
 // ── Report structure tests ────────────────────────────────────────────────────
 
 #[test]
-fn report_invalid_entries_helper() {
+fn report_entries_filter_by_status() {
     let report = ValidationReport {
         generated_at: 0,
         total: 3,
@@ -746,11 +754,26 @@ fn report_invalid_entries_helper() {
             },
         ],
     };
-    assert_eq!(report.invalid_entries().len(), 1);
-    assert_eq!(report.unreachable_entries().len(), 1);
-    assert_eq!(report.not_checked_entries().len(), 0);
-    assert_eq!(report.invalid_entries()[0].name, "B");
-    assert_eq!(report.unreachable_entries()[0].name, "C");
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Invalid).len(),
+        1
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Unreachable).len(),
+        1
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::NotChecked).len(),
+        0
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Invalid)[0].name,
+        "B"
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Unreachable)[0].name,
+        "C"
+    );
 }
 
 #[test]

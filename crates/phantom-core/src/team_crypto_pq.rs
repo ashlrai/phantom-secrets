@@ -129,8 +129,10 @@ pub fn open_sym_key_hybrid(
 ) -> Result<Zeroizing<[u8; 32]>> {
     if share.v != HYBRID_SHARE_VERSION || share.alg != ALG {
         return Err(PhantomError::AuthError(format!(
-            "Unsupported hybrid share (v{}, alg {}); upgrade phantom",
-            share.v, share.alg
+            "Unsupported hybrid share (v{}, alg {}): {}",
+            share.v,
+            share.alg,
+            crate::error::NEWER_FORMAT_STEP
         )));
     }
     let ct_bytes = B64

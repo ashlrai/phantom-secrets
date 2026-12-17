@@ -105,18 +105,6 @@ fn stdout_reader_gone() -> bool {
     false
 }
 
-/// Keep the default panic report for every panic except the stdout broken
-/// pipe one, which `main` turns into a quiet exit after the worker thread has
-/// unwound (so destructors, including zeroizing ones, still run).
-pub fn install_panic_hook() {
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        if !is_stdout_broken_pipe_panic(info.payload()) {
-            default_hook(info);
-        }
-    }));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -30,7 +30,9 @@ pub(crate) fn lock_path(local_project_id: &str) -> Result<PathBuf> {
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit())
     {
-        anyhow::bail!("Invalid machine-local project identifier for proxy locking");
+        anyhow::bail!(
+            "Invalid machine-local project identifier for proxy locking: `project_id` in .phantom.toml must be 64 hex characters. Fix it there, or re-run `phantom init` to regenerate it"
+        );
     }
     Ok(lock_root()?.join(format!("{local_project_id}.lock")))
 }
@@ -198,33 +200,13 @@ pub(crate) fn try_acquire(local_project_id: &str) -> Result<Option<ProxyLifetime
 }
 
 #[cfg(windows)]
-fn windows_file_information(
-    file: &File,
-) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-
-    let mut information =
-        windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION::default();
-    let status = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-            file.as_raw_handle(),
-            &mut information,
-        )
-    };
-    if status == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(information)
-}
-
-#[cfg(windows)]
 pub(crate) fn ensure_windows_file_identity(file: &File, path: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
     };
 
-    let original = windows_file_information(file)?;
+    let original = phantom_core::fs::windows_file_information(file)?;
     if original.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -235,7 +217,7 @@ pub(crate) fn ensure_windows_file_identity(file: &File, path: &Path) -> io::Resu
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    let current = windows_file_information(&current)?;
+    let current = phantom_core::fs::windows_file_information(&current)?;
     if current.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
         || original.dwVolumeSerialNumber != current.dwVolumeSerialNumber
         || original.nFileIndexHigh != current.nFileIndexHigh
@@ -290,6 +272,17 @@ impl Drop for ProxyLifetimeLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A malformed `project_id` must name the rule and the fix, not just
+    /// "invalid": the id comes from .phantom.toml and `phantom init`
+    /// regenerates it.
+    #[test]
+    fn invalid_project_id_error_names_the_fix() {
+        let message = lock_path("not-hex").unwrap_err().to_string();
+        assert!(message.contains("64 hex characters"), "{message}");
+        assert!(message.contains(".phantom.toml"), "{message}");
+        assert!(message.contains("`phantom init`"), "{message}");
+    }
 
     #[test]
     fn stable_lock_file_is_never_unlinked_between_owners() {

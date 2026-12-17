@@ -36,6 +36,22 @@ pub trait VaultBackend: Send + Sync {
         self.retrieve(name)
     }
 
+    /// [`retrieve_for_injection`](Self::retrieve_for_injection) for several
+    /// names at once: one result per name, in order. The outer error is a
+    /// backend failure that prevented every read (lock, unlock, corrupt
+    /// store). Backends that pay a fixed cost per read (lock, sidecar parse,
+    /// whole-vault decrypt) override this to pay it once; the default stays
+    /// correct for every custom backend by reading one name at a time.
+    fn retrieve_many_for_injection(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<Result<Zeroizing<String>>>> {
+        Ok(names
+            .iter()
+            .map(|name| self.retrieve_for_injection(name))
+            .collect())
+    }
+
     /// Delete a secret by name.
     fn delete(&self, name: &str) -> Result<()>;
 
@@ -139,7 +155,7 @@ pub trait VaultBackend: Send + Sync {
             auto_rotate: false,
         });
         // Starts a local enforcement deadline; this is not a provider TTL.
-        let now = crate::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         meta.expires_at = Some(now + days_ttl * 86_400);
         if self.compare_and_swap_metadata(name, before.as_ref(), Some(meta))? {
             Ok(())
@@ -178,7 +194,7 @@ pub trait VaultBackend: Send + Sync {
             meta.expires_at = Some(exp);
         } else if meta.rotation_policy.is_none() && had_expiry {
             meta.expires_at =
-                Some(crate::metadata::now_secs() + DEFAULT_ROTATION_TTL_DAYS * 86_400);
+                Some(phantom_core::clock::now_unix() + DEFAULT_ROTATION_TTL_DAYS * 86_400);
         }
         let expires_at = meta.expires_at;
         if self.compare_and_swap_metadata(name, before.as_ref(), Some(meta))? {
@@ -273,7 +289,8 @@ pub(crate) fn ensure_secret_injectable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::{now_secs, VaultMode};
+    use crate::metadata::VaultMode;
+    use phantom_core::clock::now_unix;
     use phantom_core::error::PhantomError;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -432,7 +449,7 @@ mod tests {
         v.store_with_expiry("A", "1", 10).unwrap();
         let m = v.get_metadata("A").unwrap().unwrap();
         assert_eq!(m.rotation_policy.unwrap().days_ttl, 10);
-        let left = m.expires_at.unwrap() - now_secs();
+        let left = m.expires_at.unwrap() - now_unix();
         assert!((10 * 86_400 - 5..=10 * 86_400).contains(&left));
     }
 
@@ -444,7 +461,7 @@ mod tests {
         let m = v.get_metadata("A").unwrap().unwrap();
         assert!(m.rotated_at.is_none(), "policy is not evidence of rotation");
         assert!(!m.rotation_policy.unwrap().auto_rotate);
-        assert!(m.expires_at.unwrap() > now_secs() + 6 * 86_400);
+        assert!(m.expires_at.unwrap() > now_unix() + 6 * 86_400);
     }
 
     #[test]
@@ -466,7 +483,7 @@ mod tests {
         }
         // 1. explicit override wins, even over a policy.
         v.set_rotation_policy("OVERRIDE", 90).unwrap();
-        let exp = now_secs() + 3600;
+        let exp = now_unix() + 3600;
         assert_eq!(
             v.record_provider_rotation("OVERRIDE", Some(exp)).unwrap(),
             Some(exp)
@@ -474,7 +491,7 @@ mod tests {
         // 2. an existing policy recomputes from its own TTL.
         v.set_rotation_policy("POLICY", 5).unwrap();
         let got = v.record_provider_rotation("POLICY", None).unwrap().unwrap();
-        assert!(got >= now_secs() + 5 * 86_400 - 5 && got <= now_secs() + 5 * 86_400 + 5);
+        assert!(got >= now_unix() + 5 * 86_400 - 5 && got <= now_unix() + 5 * 86_400 + 5);
         // 3. a bare expiry without a policy converges to the 30-day default.
         v.set_metadata(
             "LEGACY",
@@ -485,7 +502,7 @@ mod tests {
         )
         .unwrap();
         let got = v.record_provider_rotation("LEGACY", None).unwrap().unwrap();
-        assert!(got > now_secs() + 29 * 86_400 && got <= now_secs() + 30 * 86_400);
+        assert!(got > now_unix() + 29 * 86_400 && got <= now_unix() + 30 * 86_400);
         // 4. nothing to go on: no expiry invented.
         assert_eq!(v.record_provider_rotation("PLAIN", None).unwrap(), None);
         assert!(v

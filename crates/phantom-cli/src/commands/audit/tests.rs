@@ -502,8 +502,8 @@ fn audit_effect_requires_exact_plan_bound_challenge() {
     });
     let plan_json = serde_json::to_string_pretty(&plan).unwrap();
     let challenge = format!(
-        "phantom audit authorize {:x}",
-        Sha256::digest(plan_json.as_bytes())
+        "phantom audit authorize {}",
+        phantom_core::digest::sha256_hex(plan_json.as_bytes())
     );
     let mut reader = std::io::Cursor::new(format!("{challenge}\n").into_bytes());
     let mut writer = Vec::new();
@@ -517,14 +517,9 @@ fn audit_effect_requires_exact_plan_bound_challenge() {
 
 // ── run_analytics integration tests ───────────────────────────────
 
-fn with_analytics_home<F: FnOnce(&std::path::Path)>(f: F) {
-    let tmp = tempfile::tempdir().unwrap();
-    let _env = crate::test_support::ScopedEnv::new(&[
-        ("HOME", Some(tmp.path().as_os_str())),
-        ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
-    ]);
-    f(tmp.path());
-}
+use crate::test_support::with_audit_home;
+
+// Serialise tests that mutate HOME / PHANTOM_AUDIT env vars.
 
 fn write_analytics_log(path: &std::path::Path, entries: &[(u64, &str, Option<&str>)]) {
     use std::io::Write;
@@ -550,7 +545,7 @@ fn write_analytics_log(path: &std::path::Path, entries: &[(u64, &str, Option<&st
 
 #[test]
 fn analytics_spike_anomaly_above_threshold() {
-    with_analytics_home(|tmp| {
+    with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
         let base_day = 1_700_000_000_u64 / 86400 * 86400;
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -583,7 +578,7 @@ fn analytics_spike_anomaly_above_threshold() {
 
 #[test]
 fn analytics_csv_export_format_validation() {
-    with_analytics_home(|tmp| {
+    with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
         let now = 1_700_000_000_u64;
         write_analytics_log(
@@ -626,7 +621,7 @@ fn analytics_csv_export_format_validation() {
 
 #[test]
 fn analytics_min_anomaly_score_filters_records() {
-    with_analytics_home(|tmp| {
+    with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
         let now = 1_700_000_000_u64;
         // NORMAL_KEY: 3 accesses spread over 3 consecutive seconds (no anomaly).
@@ -686,9 +681,9 @@ fn calendar_conversion_handles_epoch_leap_days_and_year_ends() {
     assert_eq!(format_unix_ts(0), "1970-01-01 00:00:00");
     assert_eq!(format_unix_ts(86_399), "1970-01-01 23:59:59");
     // 2000-02-29 (divisible by 400) and 2100-03-01 (2100 is not a leap year).
-    assert_eq!(days_to_ymd(11_016), (2000, 2, 29));
-    assert_eq!(days_to_ymd(11_017), (2000, 3, 1));
-    assert_eq!(days_to_ymd(47_541), (2100, 3, 1));
+    assert_eq!(format_unix_ts(11_016 * 86_400), "2000-02-29 00:00:00");
+    assert_eq!(format_unix_ts(11_017 * 86_400), "2000-03-01 00:00:00");
+    assert_eq!(format_unix_ts(47_541 * 86_400), "2100-03-01 00:00:00");
     assert_eq!(format_unix_ts(1_709_164_800), "2024-02-29 00:00:00");
     assert_eq!(format_unix_ts(1_735_689_599), "2024-12-31 23:59:59");
     assert_eq!(format_unix_ts(1_735_689_600), "2025-01-01 00:00:00");

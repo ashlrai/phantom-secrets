@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::sync::{self, Platform, SyncStatus};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use zeroize::{Zeroize, Zeroizing};
@@ -108,6 +107,20 @@ pub fn run(
     rt.block_on(run_async(platform, project, only, dry_run, json))
 }
 
+/// `--platform` as a [`Platform`], case-insensitive, or a refusal that names
+/// the supported values and the command to re-run.
+fn parse_platform_filter(platform: Option<&str>) -> Result<Option<Platform>> {
+    platform
+        .map(|name| {
+            name.parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "Unknown --platform '{name}'; nothing was synced. Supported: vercel, railway. Re-run with one of them, for example `phantom sync --platform vercel`, or omit --platform to sync every [[sync]] target in .phantom.toml."
+                )
+            })
+        })
+        .transpose()
+}
+
 async fn run_async(
     platform_filter: Option<String>,
     project_override: Option<String>,
@@ -118,6 +131,9 @@ async fn run_async(
     if json && !dry_run {
         anyhow::bail!("`phantom sync --json` is currently supported with `--dry-run` only.");
     }
+    // Parsed before any config or vault access, and used for configured
+    // targets too, where an unparsed string used to filter every target out.
+    let platform_filter = parse_platform_filter(platform_filter.as_deref())?;
 
     let project_dir = crate::util::project_dir()?;
     let config_path = project_dir.join(".phantom.toml");
@@ -164,11 +180,7 @@ async fn run_async(
     // Determine sync targets
     let targets: Vec<_> = if config.sync.is_empty() {
         // No sync targets configured — try to infer from platform arg
-        if let Some(platform_str) = &platform_filter {
-            let platform: Platform = platform_str.parse().map_err(|_| {
-                anyhow::anyhow!("Unknown --platform '{platform_str}'. Supported: vercel, railway")
-            })?;
-
+        if let Some(platform) = platform_filter {
             let token_env = match platform {
                 Platform::Vercel => "VERCEL_TOKEN",
                 Platform::Railway => "RAILWAY_TOKEN",
@@ -216,11 +228,9 @@ async fn run_async(
             .sync
             .iter()
             .filter(|t| {
-                if let Some(filter) = &platform_filter {
-                    t.platform.to_string() == *filter
-                } else {
-                    true
-                }
+                platform_filter
+                    .as_ref()
+                    .is_none_or(|platform| t.platform == *platform)
             })
             .map(|t| {
                 let token = Zeroizing::new(std::env::var(&t.token_env).unwrap_or_default());
@@ -249,7 +259,7 @@ async fn run_async(
         return run_dry_run(
             &config,
             vault.as_ref(),
-            super::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
             &secret_names,
             &targets,
             &cli_only,
@@ -314,7 +324,7 @@ async fn run_async(
         &config,
         vault.as_ref(),
         &plans,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     require_trusted_terminal_sync(&plans)?;
 
@@ -522,10 +532,10 @@ fn build_live_plans(
 
 fn sync_plan_digest(plans: &[LiveTargetPlan]) -> Result<String> {
     let canonical = serde_json::to_vec(plans).context("Could not serialize live sync plan")?;
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.live-sync.v1\0");
-    digest.update(canonical);
-    Ok(hex::encode(digest.finalize()))
+    Ok(phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.live-sync.v1\0",
+        &canonical,
+    ]))
 }
 
 fn require_trusted_terminal_sync(plans: &[LiveTargetPlan]) -> Result<()> {
@@ -788,6 +798,29 @@ fn filter_key_names(secret_names: &[String], patterns: &[String]) -> (Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_filter_is_case_insensitive_and_refuses_unknown_names() {
+        assert_eq!(parse_platform_filter(None).unwrap(), None);
+        assert_eq!(
+            parse_platform_filter(Some("Vercel")).unwrap(),
+            Some(Platform::Vercel)
+        );
+        assert_eq!(
+            parse_platform_filter(Some("railway")).unwrap(),
+            Some(Platform::Railway)
+        );
+        let error = parse_platform_filter(Some("netlify"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Unknown --platform 'netlify'"), "{error}");
+        assert!(error.contains("nothing was synced"), "{error}");
+        assert!(error.contains("Supported: vercel, railway"), "{error}");
+        assert!(
+            error.contains("`phantom sync --platform vercel`"),
+            "{error}"
+        );
+    }
     use std::io::Cursor;
 
     fn plan_selecting(keys: &[&str]) -> LiveTargetPlan {

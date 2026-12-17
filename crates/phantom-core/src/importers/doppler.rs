@@ -37,7 +37,7 @@ impl Importer for DopplerImporter {
         let input = utf8_export_body("Doppler", input)?;
         let obj = parse_json_object_entries(input).map_err(|e| {
             anyhow::anyhow!(
-                "Doppler JSON parse error: {}",
+                "Doppler JSON parse error: {}. Nothing was imported. Export a fresh JSON file with `doppler secrets download --no-file --format json > doppler.json`, then run `phantom import --from doppler --file doppler.json`",
                 crate::error::value_blind_json_error(&e)
             )
         })?;
@@ -108,6 +108,19 @@ impl Importer for DopplerImporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_json_says_nothing_was_imported_and_how_to_re_export() {
+        let error = DopplerImporter::parse(b"{\"KEY\": ")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("JSON parse error"), "{error}");
+        assert!(error.contains("Nothing was imported"), "{error}");
+        assert!(
+            error.contains("`phantom import --from doppler --file doppler.json`"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn parse_object_format() {

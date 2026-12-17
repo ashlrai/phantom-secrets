@@ -183,7 +183,7 @@ pub fn run_vault_push(team_id: &str) -> Result<()> {
             &config,
             vault.as_ref(),
             &names,
-            super::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
     }
     require_trusted_terminal_team(&team_consent_plan(
@@ -275,7 +275,7 @@ fn vault_push_after_consent(
         config,
         vault.as_ref(),
         &secret_names,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     let outcome = rt
@@ -413,7 +413,7 @@ fn apply_team_vault_pull_transaction(
         vault,
         changed,
         TEAM_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let written = mutations.len();
     phantom_vault::commit_init(project_dir, vault, mutations, files).map_err(|error| {
@@ -585,7 +585,7 @@ fn confirm_team_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Team effect cancelled: typed confirmation did not match");
+        anyhow::bail!("Team effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom team` command and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -598,10 +598,8 @@ fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig
         .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
         .context("Failed to load .phantom.toml")?;
-    if phantom_core::fs::read_regular_file(&config_path)
+    if !phantom_core::fs::file_unchanged(&config_path, Some(config_before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
-        .as_deref()
-        != Some(config_before.as_slice())
     {
         anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted");
     }

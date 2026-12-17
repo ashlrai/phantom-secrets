@@ -9,6 +9,7 @@ mod doc_facts;
 mod exit_codes;
 mod fleet_status;
 mod handshake;
+mod panic_report;
 mod report_file;
 mod util;
 
@@ -22,62 +23,49 @@ pub(crate) mod test_support {
             .expect("temporary directory should canonicalize")
     }
 
-    /// Holds `ENV_LOCK` and restores every overridden variable on drop,
-    /// including when a test panics.
-    pub(crate) struct ScopedEnv {
-        _guard: phantom_core::ProcessEnvGuard,
-        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    }
-
-    impl ScopedEnv {
-        pub(crate) fn new(overrides: &[(&'static str, Option<&std::ffi::OsStr>)]) -> Self {
-            let guard = ENV_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut previous = Vec::with_capacity(overrides.len());
-            for &(key, value) in overrides {
-                previous.push((key, std::env::var_os(key)));
-                // SAFETY: serialized process-wide via `ENV_LOCK`.
-                unsafe {
-                    match value {
-                        Some(v) => std::env::set_var(key, v),
-                        None => std::env::remove_var(key),
-                    }
-                }
-            }
-            Self {
-                _guard: guard,
-                previous,
-            }
+    /// Run `test` with `HOME` pointed at a fresh temporary directory,
+    /// serialized under [`ENV_LOCK`]. The prior `HOME` (present or absent) is
+    /// restored before the guard is released, and the directory lives for the
+    /// call so `test` can build state paths inside it.
+    pub(crate) fn with_temp_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&tempfile::TempDir) -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = tempfile::TempDir::new().unwrap();
+        let previous = std::env::var_os("HOME");
+        std::env::set_var("HOME", home.path());
+        let result = test(&home);
+        match previous {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
         }
+        result
     }
 
-    impl Drop for ScopedEnv {
-        fn drop(&mut self) {
-            for (key, value) in self.previous.drain(..).rev() {
-                // SAFETY: `self._guard` is still held throughout `Drop::drop`.
-                unsafe {
-                    match value {
-                        Some(v) => std::env::set_var(key, v),
-                        None => std::env::remove_var(key),
-                    }
-                }
-            }
+    /// Run `test` with `HOME` pointed at a fresh temporary directory and
+    /// `PHANTOM_AUDIT=1`, serialized under [`ENV_LOCK`] and restoring both
+    /// variables afterwards. `test` receives the temporary home's path.
+    pub(crate) fn with_audit_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&std::path::Path) -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = tempfile::TempDir::new().unwrap();
+        let previous_home = std::env::var_os("HOME");
+        let previous_audit = std::env::var_os("PHANTOM_AUDIT");
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("PHANTOM_AUDIT", "1");
+        let result = test(home.path());
+        match previous_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
         }
-    }
-
-    /// Build a `git` command isolated from host global/system config (such as
-    /// `core.excludesfile` or `core.hooksPath`) and inherited `GIT_*` pointers.
-    pub(crate) fn isolated_git(dir: &std::path::Path) -> std::process::Command {
-        let mut command = std::process::Command::new("git");
-        command
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR");
-        command
+        match previous_audit {
+            Some(value) => std::env::set_var("PHANTOM_AUDIT", value),
+            None => std::env::remove_var("PHANTOM_AUDIT"),
+        }
+        result
     }
 }
 
@@ -118,6 +106,10 @@ struct Cli {
     /// Enable verbose/debug logging
     #[arg(short, long, global = true)]
     verbose: bool,
+
+    /// Enable verbose logging and print a stack backtrace with command failures
+    #[arg(long, global = true)]
+    debug: bool,
 
     /// Suppress progress output from exec, wrap, and unwrap (errors and warnings still print; other commands ignore it)
     #[arg(short, long, global = true)]
@@ -826,8 +818,17 @@ enum Commands {
 /// of relying on the OS default.
 const MAIN_STACK_SIZE: usize = 16 * 1024 * 1024;
 
+/// Whether `--debug` was passed. `dispatch::run` records it after parsing so
+/// `report_error`, which runs on the main thread after the worker has joined,
+/// can choose the backtrace rendering.
+static DEBUG_ERRORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_debug_errors(enabled: bool) {
+    DEBUG_ERRORS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn main() -> std::process::ExitCode {
-    broken_pipe::install_panic_hook();
+    panic_report::install_panic_hook();
     let handle = match std::thread::Builder::new()
         .name("phantom-main".into())
         .stack_size(MAIN_STACK_SIZE)
@@ -873,14 +874,34 @@ fn main() -> std::process::ExitCode {
 /// `RUST_LIB_BACKTRACE` is set. Agent and CI shells commonly export
 /// `RUST_BACKTRACE=1`, which buried actionable messages such as the non-TTY
 /// `phantom add` refusal under dozens of frames. Keep the same
-/// `Error:`/`Caused by:` layout without the backtrace.
+/// `Error:`/`Caused by:` layout without the backtrace by default; the
+/// global `--debug` flag opts back into the `{:?}` rendering (chain plus
+/// backtrace), and `dispatch::run` arms the backtrace env vars for it before
+/// any command work runs.
 fn report_error(error: &anyhow::Error) -> std::process::ExitCode {
     if let Some(json_error) = error.downcast_ref::<cli_json::JsonCommandError>() {
         eprintln!("{json_error}");
     } else {
-        eprintln!("{}", format_error(error));
+        eprintln!(
+            "{}",
+            render_error(
+                error,
+                DEBUG_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+            )
+        );
     }
     std::process::ExitCode::FAILURE
+}
+
+/// The error text for one failure. Default keeps the `Error:`/`Caused by:`
+/// layout without a backtrace; `--debug` switches to anyhow's `{:?}` (numbered
+/// causes plus the captured stack backtrace).
+fn render_error(error: &anyhow::Error, debug: bool) -> String {
+    if debug {
+        format!("Error: {error:?}")
+    } else {
+        format_error(error)
+    }
 }
 
 fn format_error(error: &anyhow::Error) -> String {
