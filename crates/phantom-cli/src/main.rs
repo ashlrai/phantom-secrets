@@ -9,6 +9,7 @@ mod doc_facts;
 mod exit_codes;
 mod fleet_status;
 mod handshake;
+mod panic_report;
 mod report_file;
 mod util;
 
@@ -814,7 +815,7 @@ enum Commands {
 const MAIN_STACK_SIZE: usize = 16 * 1024 * 1024;
 
 fn main() -> std::process::ExitCode {
-    broken_pipe::install_panic_hook();
+    panic_report::install_panic_hook();
     let handle = match std::thread::Builder::new()
         .name("phantom-main".into())
         .stack_size(MAIN_STACK_SIZE)

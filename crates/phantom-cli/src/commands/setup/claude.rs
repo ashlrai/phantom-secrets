@@ -156,15 +156,13 @@ fn build_claude_settings_plan(
 
     let obj = settings
         .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("{} is not a JSON object", settings_path.display()))?;
+        .ok_or_else(|| super::not_json_object_error(settings_path))?;
     // General settings are not a Claude MCP registration surface. Remove only
     // the entry owned by Phantom; preserve every unrelated setting and server.
     let removed_legacy_mcp = if let Some(servers) = obj.get_mut("mcpServers") {
         servers
             .as_object_mut()
-            .ok_or_else(|| {
-                anyhow::anyhow!("mcpServers is not an object in {}", settings_path.display())
-            })?
+            .ok_or_else(|| super::mcp_servers_not_object_error(settings_path))?
             .remove("phantom")
             .is_some()
     } else {
@@ -178,11 +176,11 @@ fn build_claude_settings_plan(
     };
     let servers = mcp_config
         .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("{} is not a JSON object", mcp_path.display()))?
+        .ok_or_else(|| super::not_json_object_error(&mcp_path))?
         .entry("mcpServers")
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("mcpServers is not an object in {}", mcp_path.display()))?;
+        .ok_or_else(|| super::mcp_servers_not_object_error(&mcp_path))?;
 
     let desired = serde_json::json!({
         "command": mcp.command,

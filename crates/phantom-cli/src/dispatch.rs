@@ -27,6 +27,8 @@ pub(crate) fn run() -> anyhow::Result<()> {
         }
     }
 
+    crate::panic_report::set_verbose(cli.verbose);
+
     // Initialize logging — only show tracing output in verbose mode
     let filter = if cli.verbose {
         EnvFilter::new("debug")
