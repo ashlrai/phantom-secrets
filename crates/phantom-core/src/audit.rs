@@ -2276,7 +2276,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::test_support::{with_audit_home, with_env_var, ENV_LOCK};
+    use crate::test_support::{with_audit_home, with_env_var, ScopedEnv};
     use serde_json::Value;
     use std::sync::{Arc, Barrier};
     use tempfile::tempdir;

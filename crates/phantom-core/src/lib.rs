@@ -155,6 +155,44 @@ pub(crate) mod test_support {
     use std::path::Path;
     use tempfile::TempDir;
 
+    /// Holds `ENV_LOCK` and restores every overridden variable on drop,
+    /// including when a test panics.
+    pub(crate) struct ScopedEnv {
+        _guard: crate::ProcessEnvGuard,
+        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl ScopedEnv {
+        pub(crate) fn new(overrides: &[(&'static str, Option<&std::ffi::OsStr>)]) -> Self {
+            let guard = ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut previous = Vec::with_capacity(overrides.len());
+            for &(key, value) in overrides {
+                previous.push((key, std::env::var_os(key)));
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+            Self {
+                _guard: guard,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for ScopedEnv {
+        fn drop(&mut self) {
+            for (key, value) in self.previous.drain(..).rev() {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
     /// Run `test` with `HOME` pointed at a fresh temporary directory,
     /// serialized under [`ENV_LOCK`]. The prior `HOME` (present or absent) is
     /// restored before the guard is released, and the directory lives for the

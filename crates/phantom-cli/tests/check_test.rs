@@ -2,6 +2,7 @@ mod common;
 
 use assert_cmd::Command;
 use std::fs;
+use std::process::Command as StdCommand;
 use tempfile::TempDir;
 
 fn phantom(dir: &TempDir) -> Command {

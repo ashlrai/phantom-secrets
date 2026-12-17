@@ -16758,6 +16758,7 @@ mod tests {
         let dir = home.join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
         let now = phantom_core::clock::now_unix();
+        let hour_start = (now / 3600 - 1) * 3600;
         let mut lines = String::new();
         for (offset, name) in names.iter().enumerate() {
             lines.push_str(&format!(

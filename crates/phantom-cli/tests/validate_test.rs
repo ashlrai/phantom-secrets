@@ -292,16 +292,6 @@ fn run_pipeline_audit_disabled(
     run_validation_pipeline(secrets, validators, jobs, timeout)
 }
 
-fn run_pipeline_parallel_audit_disabled(
-    secrets: Vec<(String, zeroize::Zeroizing<String>)>,
-    validators: &[Box<dyn SecretValidator>],
-    jobs: usize,
-    timeout: Duration,
-) -> ValidationReport {
-    let _env = common::ScopedEnv::new(&[("PHANTOM_AUDIT", None)]);
-    run_validation_pipeline_parallel(secrets, validators, jobs, timeout)
-}
-
 #[test]
 fn pipeline_all_valid_report() {
     let secrets = vec![
