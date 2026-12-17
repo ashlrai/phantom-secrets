@@ -181,7 +181,10 @@ fn global_json_routing_follows_the_flags_that_change_output() {
     assert_eq!(route(&["rotate", "--provider", "openai"]), Ok(()));
     let bare = Err("phantom rotate (without --batch or --name)");
     assert_eq!(route(&["rotate"]), bare);
-    assert_eq!(route(&["rotate", "--shadow", "--name", "OPENAI_API_KEY"]), bare);
+    assert_eq!(
+        route(&["rotate", "--shadow", "--name", "OPENAI_API_KEY"]),
+        bare
+    );
 
     // `validate --promote` has no JSON output; plain validate does.
     assert_eq!(route(&["validate"]), Ok(()));
