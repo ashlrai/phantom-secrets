@@ -136,6 +136,8 @@ function navigationFixture(pathname, menuOpen = false, release = null) {
     if (name === "@/lib/workbench-release") return { getWorkbenchRelease: async () => release, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };
     if (name === "./Icons") return { Github: () => React.createElement("svg") };
     if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+    if (name === "./DesktopDownloads") return { DesktopDownloads: () => null };
+    if (name === "@/lib/desktop-downloads") return { getDesktopDownloads: async () => null };
     if (name === "@/components/brand/ProjectMark") return { ProjectMark: () => null };
     if (name === "@/lib/ecosystem-projects") return { ECOSYSTEM_PROJECTS: [] };
     return require(name);
