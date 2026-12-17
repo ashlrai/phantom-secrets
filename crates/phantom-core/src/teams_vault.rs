@@ -20,31 +20,6 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use std::collections::{BTreeMap, HashMap};
 use zeroize::{Zeroize, Zeroizing};
 
-#[derive(serde::Deserialize)]
-struct ParsedSecretValue(String);
-
-impl ParsedSecretValue {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedSecretValue {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
-fn parse_secret_json(
-    bytes: &[u8],
-) -> std::result::Result<BTreeMap<String, Zeroizing<String>>, serde_json::Error> {
-    let parsed: BTreeMap<String, ParsedSecretValue> = serde_json::from_slice(bytes)?;
-    Ok(parsed
-        .into_iter()
-        .map(|(name, value)| (name, value.into_zeroizing()))
-        .collect())
-}
-
 /// 12-byte ChaCha20-Poly1305 nonce.
 const NONCE_LEN: usize = 12;
 /// Minimum framed-blob length: nonce + Poly1305 tag (16) + at least 0
@@ -310,7 +285,7 @@ pub async fn pull_for_project(
     }
     let plaintext = crate::blob_format::open_team_blob(&framed, &sym_key)?;
 
-    let secrets = parse_secret_json(&plaintext)
+    let secrets = crate::secret_json::parse_secret_map(&plaintext)
         .map_err(|e| PhantomError::Other(format!("Bad vault JSON: {e}")))?;
 
     Ok((secrets, pulled.version))
@@ -452,7 +427,7 @@ mod tests {
             ));
         }
         let plaintext = crate::blob_format::open_team_blob(&framed, sym_key)?;
-        let secrets = parse_secret_json(&plaintext)
+        let secrets = crate::secret_json::parse_secret_map(&plaintext)
             .map_err(|e| PhantomError::Other(format!("Bad vault JSON: {e}")))?;
         Ok(secrets)
     }

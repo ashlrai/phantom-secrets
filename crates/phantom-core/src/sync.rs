@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 use crate::provider_http;
+use crate::secret_json::SecretValue;
 
 /// Supported deployment platforms for secret syncing.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -338,7 +339,7 @@ struct VercelEnvVar {
     #[serde(default, rename = "gitBranch")]
     git_branch: Option<String>,
     #[serde(default)]
-    value: Option<PulledSecret>,
+    value: Option<SecretValue>,
 }
 
 #[derive(Deserialize)]
@@ -641,7 +642,7 @@ fn parse_vercel_pull_response(
         let environments = environments.to_vec();
         let value = env_var
             .value
-            .map(PulledSecret::into_zeroizing)
+            .map(SecretValue::into_zeroizing)
             .filter(|value| !value.is_empty());
         by_key
             .entry(env_var.key)
@@ -749,22 +750,6 @@ pub async fn pull_from_railway(
 }
 
 #[derive(Deserialize)]
-struct PulledSecret(String);
-
-impl PulledSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for PulledSecret {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.0.zeroize();
-    }
-}
-
-#[derive(Deserialize)]
 struct RailwayPullResponse {
     #[serde(default)]
     data: Option<RailwayPullData>,
@@ -774,7 +759,7 @@ struct RailwayPullResponse {
 
 #[derive(Deserialize)]
 struct RailwayPullData {
-    variables: BTreeMap<String, PulledSecret>,
+    variables: BTreeMap<String, SecretValue>,
 }
 
 fn parse_railway_pull_response(
