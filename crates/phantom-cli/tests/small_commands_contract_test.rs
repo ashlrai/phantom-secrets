@@ -44,7 +44,8 @@ fn completion_rejects_an_unknown_or_missing_shell_with_usage_help() {
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?} wrote a partial script");
-        assert!(text(&out.stderr).contains("Usage"), "{args:?}");
+        // clap names the valid shells and points at --help; a missing shell also prints Usage.
+        assert!(text(&out.stderr).contains("--help"), "{args:?}");
     }
 }
 
@@ -81,7 +82,12 @@ fn open_refuses_arbitrary_destinations_before_the_terminal_check() {
             .unwrap();
         assert!(!out.status.success(), "{target} accepted");
         let stderr = text(&out.stderr);
-        assert!(stderr.contains("reviewed alias"), "{target}: {stderr}");
+        // URL-shaped input is refused as not a reviewed alias; anything else
+        // is refused as an unknown alias with the reviewed list.
+        assert!(
+            stderr.contains("reviewed alias") || stderr.contains("Unknown browser alias"),
+            "{target}: {stderr}"
+        );
         assert!(!stderr.contains("No browser process"), "{target}: {stderr}");
     }
 }
