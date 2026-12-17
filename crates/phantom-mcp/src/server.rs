@@ -6107,36 +6107,13 @@ fn unwrap_package_scripts(pkg: &mut serde_json::Value) -> Vec<String> {
 
 struct SensitiveSecretMap(std::collections::BTreeMap<String, zeroize::Zeroizing<String>>);
 
-#[derive(serde::Deserialize)]
-struct ParsedSensitiveSecret(String);
-
-impl ParsedSensitiveSecret {
-    fn into_zeroizing(mut self) -> zeroize::Zeroizing<String> {
-        zeroize::Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedSensitiveSecret {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.0.zeroize();
-    }
-}
-
 impl SensitiveSecretMap {
     fn new(values: std::collections::BTreeMap<String, zeroize::Zeroizing<String>>) -> Self {
         Self(values)
     }
 
     fn parse_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        let parsed: std::collections::BTreeMap<String, ParsedSensitiveSecret> =
-            serde_json::from_slice(bytes)?;
-        Ok(Self::new(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes).map(Self::new)
     }
 }
 
@@ -10531,7 +10508,8 @@ mod tests {
 
         // The MCP report and `phantom why --json` stay the same shape.
         let config = PhantomConfig::load(&dir.path().join(".phantom.toml")).unwrap();
-        let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+        let dotenv =
+            DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
         for key in ["OPENAI_API_KEY", "GROQ_API_KEY", "NODE_ENV", "NOPE"] {
             assert_eq!(
                 structured_report(&why(key)),
@@ -10573,7 +10551,8 @@ mod tests {
         assert_no_value_leak(&unprotected, &[value]);
 
         // Same report as `phantom why --json` in an uninitialized project.
-        let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+        let dotenv =
+            DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
         for key in ["STRIPE_SECRET_KEY", "NODE_ENV", "NOPE"] {
             assert_eq!(
                 structured_report(&why(key).unwrap()),
@@ -10668,7 +10647,8 @@ mod tests {
             assert!(text.contains("vault/dotenv drift"), "{text}");
             assert!(text.contains("phantom_doctor"), "{text}");
             // The JSON shape is unchanged.
-            let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+            let dotenv =
+                DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
             let config = PhantomConfig::load(&config_path).unwrap();
             assert_eq!(
                 structured_report(&result),

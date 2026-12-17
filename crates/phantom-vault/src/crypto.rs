@@ -51,6 +51,27 @@ impl DecryptionCache {
         decrypt_uncached(encrypted, passphrase, self)
     }
 
+    /// [`encrypt_with_format`] that also remembers the new blob's key, so the
+    /// next [`decrypt`](Self::decrypt) of what this call wrote is a cache hit
+    /// instead of a second 64 MiB Argon2id derivation. Same trust boundary as
+    /// a decrypt hit: the key is the caller-passphrase's, held zeroizing in
+    /// this instance only.
+    pub(crate) fn encrypt(
+        &mut self,
+        plaintext: &[u8],
+        passphrase: &str,
+        format: WriteFormat,
+    ) -> Result<Vec<u8>> {
+        let (output, key) = encrypt_keeping_key(plaintext, passphrase, format)?;
+        let header_len = match format {
+            WriteFormat::Tagged => blob_format::HEADER_LEN,
+            WriteFormat::Legacy => 0,
+        };
+        let (aad, body) = output.split_at(header_len);
+        self.remember(body, (header_len != 0).then_some(aad), key);
+        Ok(output)
+    }
+
     fn remember(&mut self, body: &[u8], aad: Option<&[u8]>, key: Zeroizing<[u8; KEY_LEN]>) {
         let mut prefix = aad.unwrap_or_default().to_vec();
         prefix.extend_from_slice(&body[..SALT_LEN + NONCE_LEN]);
@@ -171,16 +192,26 @@ pub fn encrypt_with_format(
     passphrase: &str,
     format: WriteFormat,
 ) -> Result<Vec<u8>> {
+    encrypt_keeping_key(plaintext, passphrase, format).map(|(output, _key)| output)
+}
+
+/// Encrypt and hand back the derived key with the blob. [`DecryptionCache`]
+/// uses it to avoid re-deriving the key it just made when the next operation
+/// re-opens the file it just wrote (the Argon2id derivation dominates a
+/// vault read or write).
+fn encrypt_keeping_key(
+    plaintext: &[u8],
+    passphrase: &str,
+    format: WriteFormat,
+) -> Result<(Vec<u8>, DerivedKey)> {
     let salt: [u8; SALT_LEN] = rand::random();
     let nonce_bytes: [u8; NONCE_LEN] = rand::random();
 
-    // The cipher is `ZeroizeOnDrop`; the derived key buffer drops (and is
-    // scrubbed) at the end of this block, before the plaintext is touched.
-    let cipher = {
-        let key = derive_key(passphrase, &salt)?;
-        ChaCha20Poly1305::new_from_slice(key.as_slice())
-            .map_err(|e| PhantomError::VaultError(format!("Cipher init failed: {e}")))?
-    };
+    let key = derive_key(passphrase, &salt)?;
+    // The cipher is `ZeroizeOnDrop`; it drops (and is scrubbed) with this
+    // function's locals.
+    let cipher = ChaCha20Poly1305::new_from_slice(key.as_slice())
+        .map_err(|e| PhantomError::VaultError(format!("Cipher init failed: {e}")))?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
     let header = blob_format::header();
@@ -205,7 +236,7 @@ pub fn encrypt_with_format(
     output.extend_from_slice(&nonce_bytes);
     output.extend_from_slice(&ciphertext);
 
-    Ok(output)
+    Ok((output, key))
 }
 
 /// Decrypt data produced by [`encrypt`], tagged or untagged.
@@ -886,6 +917,38 @@ mod tests {
             cache.decrypt(&replacement, passphrase).unwrap().as_slice(),
             b"after"
         );
+    }
+
+    #[test]
+    fn cache_encrypt_makes_the_next_read_of_that_blob_a_hit() {
+        let passphrase = "synthetic-cache-write-passphrase";
+        for format in [WriteFormat::Legacy, WriteFormat::Tagged] {
+            let mut cache = DecryptionCache::default();
+            let blob = cache.encrypt(b"written", passphrase, format).unwrap();
+            // A wrong passphrase can only succeed through the remembered
+            // key, so success proves no second derivation happened.
+            assert_eq!(
+                cache
+                    .decrypt(&blob, "not-the-passphrase")
+                    .unwrap()
+                    .as_slice(),
+                b"written"
+            );
+            // The blob is the ordinary on-disk format for any other reader.
+            assert_eq!(decrypt(&blob, passphrase).unwrap().as_slice(), b"written");
+            assert!(decrypt(&blob, "not-the-passphrase").is_err());
+            // A later write replaces the entry; the old blob misses and
+            // must authenticate with the real passphrase.
+            let next = cache.encrypt(b"rewritten", passphrase, format).unwrap();
+            assert_eq!(
+                cache
+                    .decrypt(&next, "not-the-passphrase")
+                    .unwrap()
+                    .as_slice(),
+                b"rewritten"
+            );
+            assert!(cache.decrypt(&blob, "not-the-passphrase").is_err());
+        }
     }
 
     #[test]

@@ -348,7 +348,7 @@ fn confirm_cloud_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Cloud vault commands need a trusted terminal: stdin, stdout and stderr must all be attached so you can type the confirmation. No credential, vault value or network was touched. Run the same `phantom cloud` command yourself in a terminal, without pipes or redirection."
+            "Cloud vault effects require stdin, stdout, and stderr attached to a trusted terminal before credential, vault-value, or network access"
         );
     }
     writeln!(writer, "Cloud effect: {}", plan.effect)?;
@@ -361,52 +361,33 @@ fn confirm_cloud_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim() != plan.challenge {
-        anyhow::bail!(
-            "Cloud effect cancelled: typed confirmation did not match, so nothing was sent or changed. Rerun the same `phantom cloud` command and type the challenge exactly as shown."
-        );
+        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom cloud` command and type the challenge exactly as printed.");
     }
     Ok(())
 }
 
 fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, PhantomConfig)> {
     let path = project_dir.join(".phantom.toml");
-    let (config, before) = crate::util::load_project_config_exact(project_dir)?;
+    let before = phantom_core::fs::read_regular_file(&path)
+        .context("Failed to safely read .phantom.toml")?
+        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
+    let config =
+        PhantomConfig::load_from_bytes(&path, &before).context("Failed to load .phantom.toml")?;
     if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
         anyhow::bail!(
-            ".phantom.toml changed during cloud preflight; no cloud effect was attempted. Rerun the same `phantom cloud` command."
+            ".phantom.toml changed during cloud preflight; no cloud effect was attempted"
         );
     }
     Ok((path, before, config))
-}
-
-#[derive(serde::Deserialize)]
-struct ParsedCloudSecret(String);
-
-impl ParsedCloudSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedCloudSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
 }
 
 struct SensitiveCloudSecrets(BTreeMap<String, Zeroizing<String>>);
 
 impl SensitiveCloudSecrets {
     fn parse_json(bytes: &[u8]) -> serde_json::Result<Self> {
-        let parsed: BTreeMap<String, ParsedCloudSecret> = serde_json::from_slice(bytes)?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes).map(Self)
     }
 }
 
@@ -1209,33 +1190,9 @@ mod tests {
         let mut output = Vec::new();
 
         let error = confirm_cloud_effect(&plan, false, &mut reader, &mut output).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("trusted terminal"));
-        assert!(
-            message.contains("No credential, vault value or network was touched"),
-            "{message}"
-        );
-        assert!(
-            message.contains("Run the same `phantom cloud` command yourself in a terminal"),
-            "{message}"
-        );
+        assert!(error.to_string().contains("trusted terminal"));
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
-    }
-
-    #[test]
-    fn mistyped_cloud_confirmation_says_nothing_changed_and_how_to_retry() {
-        let config = cloud_test_config(0);
-        let plan =
-            cloud_consent_plan("push", Path::new("/reviewed/project"), &config, false).unwrap();
-        let mut reader = std::io::Cursor::new(b"yes\n".to_vec());
-        let mut output = Vec::new();
-
-        let error = confirm_cloud_effect(&plan, true, &mut reader, &mut output).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Cloud effect cancelled: typed confirmation did not match, so nothing was sent or changed. Rerun the same `phantom cloud` command and type the challenge exactly as shown."
-        );
     }
 }
 

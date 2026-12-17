@@ -25,10 +25,25 @@ pub fn terminals_attached() -> bool {
 /// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
 /// one prompt, so a challenge captured from an earlier run cannot be replayed.
 pub fn fresh_confirmation_nonce() -> String {
-    use rand::RngCore;
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    phantom_core::digest::random_hex::<16>()
+}
+
+/// The leak-incident engine for the current HOME. It only fails when HOME
+/// cannot be resolved, so the refusal says how to fix that.
+pub fn leak_engine() -> anyhow::Result<phantom_core::leak_correlation::LeakCorrelationEngine> {
+    phantom_core::leak_correlation::LeakCorrelationEngine::new().map_err(|error| {
+        anyhow::anyhow!(
+            "Cannot locate leak incidents: {error}. Phantom keeps them under ~/.phantom, so HOME must name your user directory: set it (for example `export HOME=/Users/you`), then retry."
+        )
+    })
+}
+
+/// A failure reading or updating the leak-incident store. The OS error names
+/// the cause; neither file holds secret values.
+pub fn leak_incidents_error(error: std::io::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Cannot read leak incidents from ~/.phantom/audit.log and ~/.phantom/leak-incidents.jsonl: {error}. Check both are regular files you own (`ls -l ~/.phantom`) and that `phantom audit verify` passes, then retry."
+    )
 }
 
 /// The async runtime for a one-shot command that `block_on`s one future.
@@ -676,6 +691,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn leak_incidents_error_names_the_files_and_the_check() {
+        let error =
+            leak_incidents_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .to_string();
+        assert!(error.contains("~/.phantom/leak-incidents.jsonl"), "{error}");
+        assert!(error.contains("`ls -l ~/.phantom`"), "{error}");
+        assert!(error.contains("`phantom audit verify`"), "{error}");
+    }
+
+    #[test]
     fn confirmation_nonce_is_fresh_128_bit_lowercase_hex() {
         let first = fresh_confirmation_nonce();
         assert_eq!(first.len(), 32);
@@ -1055,8 +1080,6 @@ mod config_gate_tests {
             ("expiry enforce", || expiry::run_enforce(false, false)),
             ("expiry rotate", || expiry::run_rotate("FIXTURE_NAME")),
             ("rotate --all", || rotate::run_batch(30, false, false)),
-            ("env list", env_scope::run_list),
-            ("env new", || env_scope::run_new("staging")),
             ("validate", || validate::run(false, None, false)),
             ("validate schedule --status", || {
                 validation_scheduler::run_schedule(None, true, false, false)

@@ -52,9 +52,8 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Compare quickstart temporary prefixes and fallbacks | [Quickstart temporary prefix reference](quickstart-temp-prefix-reference.md) |
 | Locate temporary installer files and their environment inputs | [Installer temporary locations](installer-temp-environment.md) |
 | Find staging and PATH-update temporary paths in both Unix installers | [Installer temporary paths](installer-temporary-paths.md) |
-| Identify PATH update temporary files and their cleanup | [Installer PATH update reference](installer-path-update-reference.md) |
+| Identify PATH update temporary files, steps, and cleanup | [Installer PATH update steps](installer-path-update-steps.md) |
 | Review both Unix installer copies after edits | [Installer copy maintenance](installer-copy-maintenance.md) |
-| Review failure-reporting questions for Unix PATH setup | [Installer PATH update questions](installer-path-update-questions.md) |
 | Find the Unix installer's staging parent and directory name | [Installer stage parent](installer-stage-parent.md) |
 | Reference the repository installer's staging directory | [Installer staging directory reference](installer-staging-directory-reference.md) |
 | Interpret the Unix installer staging prefix | [Installer staging prefix](installer-staging-prefix.md) |
@@ -71,6 +70,7 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Understand commercial support boundaries | [Commercial support](commercial-support.md) |
 | Use the project name or logo accurately | [Project name and logo use](trademark-policy.md) |
 | Diagnose an install, vault, proxy, or cloud problem | [Troubleshooting](troubleshooting.md) |
+| Count or prune orphaned Phantom keychain items | [Vault hygiene](vault-hygiene.md) |
 | Run LiteLLM as an optional gateway that never holds a real key (experimental) | [LiteLLM gateway](litellm.md) |
 | Use Phantom with AI agents: exec, the proxy, LiteLLM, Temporal and post-quantum TLS, each claim tied to a test | [Phantom with agents](phantom-with-agents.md) |
 | Use the Phantom workbench (`phm`), a separate product from this CLI | [Phantom workbench guides](#phantom-workbench) |
@@ -186,10 +186,7 @@ and the published site can be newer than the copies on `main`.
 - [Unix installer staging and cleanup](installer-staging.md)
 - [Repository installer staging review](installer-staging-review.md)
 - [Repository Unix installer staging error map](installer-staging-error-map.md)
-- [Unix installer PATH update flow](installer-path-update-flow.md)
 - [Unix installer PATH update steps](installer-path-update-steps.md)
-- [Unix installer PATH temporary files](installer-path-review.md)
-- [Unix installer PATH temporary-file failures](installer-temp-failure-reference.md)
 - [Original provider-issuance design contract](design/issuance-contract.md)
 - [Contributing guide](../CONTRIBUTING.md)
 - [Roadmap and milestone gates](../ROADMAP.md)

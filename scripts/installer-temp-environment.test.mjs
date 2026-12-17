@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const doc = read('docs/installer-temp-environment.md');
-const pathReference = read('docs/installer-path-update-reference.md');
+const pathReference = read('docs/installer-path-update-steps.md');
 const installer = read('scripts/install.sh');
 const quickstart = read('apps/web/src/components/landing/QuickStart.tsx');
 
@@ -25,15 +25,15 @@ test('documented temporary locations remain tied to their source templates', () 
   }
 });
 
-test('PATH update reference identifies both temporary siblings and their source', () => {
-  assert.match(read('docs/README.md'), /\]\(installer-path-update-reference\.md\)/);
+test('PATH update steps identify both temporary siblings and their source', () => {
+  assert.match(read('docs/README.md'), /\]\(installer-path-update-steps\.md\)/);
+  assert.match(doc, /\]\(installer-path-update-steps\.md\)/);
   for (const name of ['before', 'candidate']) {
     assert.ok(pathReference.includes(`.phantom-path.${name}.XXXXXX`));
     assert.ok(installer.includes(`mktemp "$rc_parent/.phantom-path.${name}.XXXXXX"`));
   }
   assert.match(pathReference, /exit trap/);
-  // Installer line numbers live only in the test-checked source map.
-  assert.ok((pathReference.match(/\]\(installer-copy-source-map\.md\)/g) ?? []).length >= 4);
+  assert.match(pathReference, /\]\(\.\.\/scripts\/install\.sh\)/);
 });
 
 test('source citations point at the cited code', () => {

@@ -7,8 +7,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::fs;
-use phantom_core::importers::Importer;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use super::export_cmd::{self, PassphrasePurpose, MAX_ENCRYPTED_BACKUP_BYTES};
 
@@ -107,21 +106,6 @@ pub fn run(
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
-struct ParsedImportedSecret(String);
-
-impl ParsedImportedSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedImportedSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 struct ImportedSecrets(BTreeMap<String, Zeroizing<String>>);
 
 /// The secrets in an encrypted `phantom export` backup. Both refusals say
@@ -136,16 +120,9 @@ fn decrypt_backup(encrypted: &[u8], passphrase: &str) -> Result<ImportedSecrets>
 
 impl ImportedSecrets {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        let parsed: BTreeMap<String, ParsedImportedSecret> = serde_json::from_slice(bytes)
-            .map_err(|error| {
-                anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error))
-            })?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes)
+            .map(Self)
+            .map_err(|error| anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error)))
     }
 }
 
@@ -190,10 +167,11 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     }
     let opened_metadata = file.metadata()?;
     if opened_metadata.len() > MAX_ENCRYPTED_BACKUP_BYTES {
-        anyhow::bail!(
-            "Import source exceeds the {}-byte safety limit",
-            MAX_ENCRYPTED_BACKUP_BYTES
-        );
+        return Err(phantom_core::importers::too_large_error(
+            label,
+            path,
+            MAX_ENCRYPTED_BACKUP_BYTES,
+        ));
     }
 
     let identity = opened_source_identity(&file)?;
@@ -203,10 +181,11 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
         .read_to_end(&mut bytes)
         .with_context(|| format!("Failed to read {label}: {}", path.display()))?;
     if bytes.len() as u64 > MAX_ENCRYPTED_BACKUP_BYTES {
-        anyhow::bail!(
-            "Import source exceeds the {}-byte safety limit",
-            MAX_ENCRYPTED_BACKUP_BYTES
-        );
+        return Err(phantom_core::importers::too_large_error(
+            label,
+            path,
+            MAX_ENCRYPTED_BACKUP_BYTES,
+        ));
     }
     let reopened = fs::open_nofollow(path).with_context(|| {
         let purpose = if cfg!(windows) {
@@ -278,10 +257,12 @@ fn opened_source_identity(opened: &File) -> Result<String> {
 ///
 /// Supported sources: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
 pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
+    // A typo in --from fails before the terminal gate and any file read.
+    let parse = competitor_parser(source)?;
     export_cmd::require_attached_terminals("Competitor secret import")?;
     let project = load_import_project_exact()?;
     let source_snapshot = read_import_source(Path::new(file), "competitor import source")?;
-    let secrets = parse_competitor_source(source, &source_snapshot.bytes)
+    let secrets = parse(&source_snapshot.bytes)
         .with_context(|| format!("Failed to parse {source} export file: {file}"))?;
 
     if secrets.is_empty() {
@@ -399,21 +380,22 @@ fn managed_dotenv_has_plaintext(project_dir: &Path, env_path: &Path) -> bool {
     )
 }
 
+/// The parser for `--from <source>`. `env` goes through the CLI's dotenv
+/// parser, which also validates the file for mutation; every other source
+/// uses the shared importer.
+fn competitor_parser(source: &str) -> Result<phantom_core::importers::SourceParser> {
+    if source == "env" {
+        return Ok(parse_env_source);
+    }
+    phantom_core::importers::parser_for(source)
+}
+
+#[cfg(test)]
 fn parse_competitor_source(
     source: &str,
     bytes: &[u8],
 ) -> Result<BTreeMap<String, Zeroizing<String>>> {
-    match source {
-        "doppler" => phantom_core::importers::doppler::DopplerImporter::parse(bytes),
-        "infisical" => phantom_core::importers::infisical::InfisicalImporter::parse(bytes),
-        "dotenvx" => phantom_core::importers::dotenvx::DotenvxImporter::parse(bytes),
-        "1password" => phantom_core::importers::onepassword::OnePasswordImporter::parse(bytes),
-        "env" => parse_env_source(bytes),
-        other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
-        ),
-    }
+    competitor_parser(source)?(bytes)
 }
 
 fn parse_env_source(bytes: &[u8]) -> Result<BTreeMap<String, Zeroizing<String>>> {
@@ -745,7 +727,7 @@ mod fail_closed_tests {
     fn backup_restore_gates_rotation_before_the_challenge() {
         let source = include_str!("import_cmd.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        let run = &run[..run.find("struct ParsedImportedSecret").unwrap()];
+        let run = &run[..run.find("struct ImportedSecrets").unwrap()];
         let gate = run
             .find("RESTORE_ACTION")
             .expect("backup restore must gate rotation");

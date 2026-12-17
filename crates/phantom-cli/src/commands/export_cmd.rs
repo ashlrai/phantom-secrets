@@ -116,7 +116,7 @@ pub(crate) fn acquire_passphrase(
                 .context("Failed to confirm passphrase from terminal")?,
         );
         if passphrase.as_str() != confirmation.as_str() {
-            anyhow::bail!("Backup passphrases did not match");
+            anyhow::bail!("Backup passphrases did not match, so nothing was written. Run `phantom export` again and type the same passphrase at both prompts.");
         }
     }
 
@@ -146,13 +146,13 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         .with_context(|| format!("Failed to inspect passphrase file: {}", path.display()))?;
     if before.file_type().is_symlink() || !before.is_file() {
         anyhow::bail!(
-            "Passphrase file must be a regular file and must not be a symlink: {}",
+            "Passphrase file must be a regular file and must not be a symlink: {}. Create a private one with `install -m 600 /dev/null <file>`, write the passphrase on one line, and retry.",
             path.display()
         );
     }
     if before.len() > MAX_PASSPHRASE_BYTES {
         anyhow::bail!(
-            "Passphrase file exceeds the {}-byte limit",
+            "Passphrase file exceeds the {}-byte limit. It should hold one passphrase on one line; shorten it and retry.",
             MAX_PASSPHRASE_BYTES
         );
     }
@@ -162,7 +162,10 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            anyhow::bail!("Passphrase file must not be a symlink: {}", path.display())
+            anyhow::bail!(
+                "Passphrase file must not be a symlink: {}. Point --passphrase-file at the regular file itself, with mode 0600 (`chmod 600 <file>`).",
+                path.display()
+            )
         }
         Err(error) => {
             return Err(error)
@@ -178,7 +181,7 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         .with_context(|| format!("Failed to read passphrase file: {}", path.display()))?;
     if bytes.len() as u64 > MAX_PASSPHRASE_BYTES {
         anyhow::bail!(
-            "Passphrase file exceeds the {}-byte limit",
+            "Passphrase file exceeds the {}-byte limit. It should hold one passphrase on one line; shorten it and retry.",
             MAX_PASSPHRASE_BYTES
         );
     }
@@ -190,10 +193,10 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         }
     }
     if bytes.contains(&b'\n') || bytes.contains(&b'\r') || bytes.contains(&0) {
-        anyhow::bail!("Passphrase file must contain exactly one text line without NUL bytes");
+        anyhow::bail!("Passphrase file must contain exactly one text line without NUL bytes. Rewrite it with `printf '%s\\n' '<passphrase>' > <file>` (or edit it down to one line), then retry.");
     }
 
-    let text = std::str::from_utf8(&bytes).context("Passphrase file is not valid UTF-8")?;
+    let text = std::str::from_utf8(&bytes).context("Passphrase file is not valid UTF-8. Re-save it as plain UTF-8 text on one line, then retry")?;
     validate_passphrase(text)?;
     Ok(Zeroizing::new(text.to_owned()))
 }
@@ -498,7 +501,7 @@ pub(crate) fn confirm_effect(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Secret transfer cancelled: typed confirmation did not match");
+        anyhow::bail!("Secret transfer cancelled: typed confirmation did not match, so nothing was transferred. Re-run the command and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -581,7 +584,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
     }
     let file_name = relative
         .file_name()
-        .ok_or_else(|| anyhow::anyhow!("Backup output must name a file"))?;
+        .ok_or_else(|| anyhow::anyhow!("Backup output must name a file, not a directory. Pass a file name such as `--output phantom-backup.enc`."))?;
     let mut current = project_dir.to_path_buf();
     if let Some(parent) = relative.parent() {
         for component in parent.components() {
@@ -591,7 +594,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             current.push(component);
             let metadata = std::fs::symlink_metadata(&current).with_context(|| {
                 format!(
-                    "Backup parent directory does not exist: {}",
+                    "Backup parent directory does not exist: {}. Create it with `mkdir -p <dir>`, or choose another --output path.",
                     current.display()
                 )
             })?;
@@ -605,7 +608,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
     }
     let canonical_parent = current.canonicalize()?;
     if !canonical_parent.starts_with(project_dir) {
-        anyhow::bail!("Backup output must remain inside the current project");
+        anyhow::bail!("Backup output must remain inside the current project. Pick a path under the project directory, for example `phantom export --output backups/phantom.enc`.");
     }
     let path = canonical_parent.join(file_name);
     validate_new_destination(&path)?;
@@ -619,22 +622,28 @@ fn validate_new_destination(path: &Path) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
     let parent_meta = std::fs::metadata(parent).with_context(|| {
         format!(
-            "Backup parent directory does not exist: {}",
+            "Backup parent directory does not exist: {}. Create it with `mkdir -p <dir>`, or choose another --output path.",
             parent.display()
         )
     })?;
     if !parent_meta.is_dir() {
-        anyhow::bail!("Backup parent is not a directory: {}", parent.display());
+        anyhow::bail!(
+            "Backup parent is not a directory: {}. Choose --output inside a real directory, or rename the file in the way.",
+            parent.display()
+        );
     }
     if path.file_name().is_none() {
-        anyhow::bail!("Backup output must name a file");
+        anyhow::bail!("Backup output must name a file, not a directory. Pass a file name such as `--output phantom-backup.enc`.");
     }
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            anyhow::bail!("Refusing symlink backup target: {}", path.display())
+            anyhow::bail!(
+                "Refusing symlink backup target: {}. Remove the link or choose a different --output path.",
+                path.display()
+            )
         }
         Ok(_) => anyhow::bail!(
-            "Backup target already exists; refusing to overwrite it: {}",
+            "Backup target already exists; refusing to overwrite it: {}. Choose a new --output path, or move the old backup away first.",
             path.display()
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -788,6 +797,65 @@ mod tests {
         let output = String::from_utf8(writer).unwrap();
         assert!(output.contains("same-user shell"));
         assert!(!output.contains("different challenge"));
+    }
+
+    /// Every refusal on the export path names the next command or flag, and
+    /// none echoes anything beyond the path the user supplied.
+    #[test]
+    fn export_destination_errors_name_the_fix() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+
+        let escape = resolve_export_destination(&project, "../escape.enc")
+            .unwrap_err()
+            .to_string();
+        assert!(escape.contains("relative path inside the current project"));
+
+        std::fs::write(project.join("taken.enc"), b"x").unwrap();
+        let taken = resolve_export_destination(&project, "taken.enc")
+            .unwrap_err()
+            .to_string();
+        assert!(taken.contains("Choose a new --output path"), "{taken}");
+
+        let missing = resolve_export_destination(&project, "nope/backup.enc")
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("mkdir -p"), "{missing}");
+
+        let not_dir = validate_new_destination(&project.join("taken.enc").join("b.enc"))
+            .unwrap_err()
+            .to_string();
+        assert!(not_dir.contains("--output"), "{not_dir}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn passphrase_file_errors_name_the_fix() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempdir().unwrap();
+
+        let target = dir.path().join("real");
+        std::fs::write(&target, b"one line\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("link");
+        symlink(&target, &link).unwrap();
+        let linked = read_passphrase_file(&link).unwrap_err().to_string();
+        assert!(linked.contains("must not be a symlink"), "{linked}");
+        assert!(
+            linked.contains("chmod 600") || linked.contains("install -m 600"),
+            "{linked}"
+        );
+
+        let multi = dir.path().join("multi");
+        std::fs::write(&multi, b"first\nsecond\n").unwrap();
+        std::fs::set_permissions(&multi, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let multi_error = read_passphrase_file(&multi).unwrap_err().to_string();
+        assert!(
+            multi_error.contains("exactly one text line"),
+            "{multi_error}"
+        );
+        assert!(multi_error.contains("one line"), "{multi_error}");
+        assert!(!multi_error.contains("second"), "{multi_error}");
     }
 
     #[test]

@@ -168,7 +168,9 @@ async fn run_async(
                 fully_succeeded: false,
             };
             eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-            anyhow::bail!("Provider pull failed without local mutation: {error}");
+            anyhow::bail!(
+                "Provider pull failed without local mutation: {error}. Check the API token, the --project value, and your network, then retry `phantom pull`."
+            );
         }
     };
 
@@ -186,7 +188,7 @@ async fn run_async(
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
         anyhow::bail!(
-            "Provider pull returned no secrets; no local mutation occurred. Check that --project (and, for Railway, --environment and --service) names where the variables are defined, then rerun the same `phantom pull` command."
+            "Provider pull returned no secrets; no local mutation occurred. Check that --project (and --environment for Railway) name the project that holds them and that the token can read it, then retry `phantom pull`."
         );
     }
 
@@ -343,7 +345,7 @@ fn run_pull_confirmation(
         .context("Failed to read trusted-terminal pull confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
-            "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed. Rerun the same `phantom pull` command and type the challenge exactly as shown."
+            "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed."
         );
     }
     Ok(())
@@ -480,7 +482,7 @@ fn provider_token(
 ) -> Result<Zeroizing<String>> {
     value.map(Zeroizing::new).map_err(|_| {
         anyhow::anyhow!(
-            "{token_env} is not set (or is not valid UTF-8), so Phantom cannot sign in to {platform}; nothing was pulled. Set it in this shell without echoing it, for example `read -rs {token_env} && export {token_env}`, then rerun the same `phantom pull` command."
+            "{token_env} missing or not valid UTF-8. Export your {platform} API token in this shell (`export {token_env}=<token>`; keep it out of .env), then retry `phantom pull`."
         )
     })
 }
@@ -488,6 +490,19 @@ fn provider_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_provider_token_names_the_export_command() {
+        let error = provider_token(
+            Err(std::env::VarError::NotPresent),
+            "VERCEL_TOKEN",
+            &Platform::Vercel,
+        )
+        .expect_err("a missing token must fail")
+        .to_string();
+        assert!(error.contains("`export VERCEL_TOKEN=<token>`"), "{error}");
+        assert!(error.contains("`phantom pull`"), "{error}");
+    }
 
     #[test]
     fn unknown_provider_names_the_supported_ones_with_an_example() {
@@ -623,9 +638,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match exactly"));
-        assert!(error.to_string().contains(
-            "Rerun the same `phantom pull` command and type the challenge exactly as shown."
-        ));
     }
 
     #[test]
@@ -1060,22 +1072,6 @@ mod tests {
 
 #[cfg(all(test, unix))]
 mod error_redaction_tests {
-    /// An unset token names the variable, says nothing was pulled, and gives
-    /// a way to set it that keeps the token out of shell history.
-    #[test]
-    fn missing_provider_token_names_the_variable_and_the_fix() {
-        let error = super::provider_token(
-            Err(std::env::VarError::NotPresent),
-            "RAILWAY_TOKEN",
-            &super::Platform::Railway,
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "RAILWAY_TOKEN is not set (or is not valid UTF-8), so Phantom cannot sign in to railway; nothing was pulled. Set it in this shell without echoing it, for example `read -rs RAILWAY_TOKEN && export RAILWAY_TOKEN`, then rerun the same `phantom pull` command."
-        );
-    }
-
     #[test]
     fn non_unicode_provider_token_does_not_survive_in_error_chain() {
         use rand::RngCore;

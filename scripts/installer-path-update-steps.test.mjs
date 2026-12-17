@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -101,8 +101,40 @@ test('the document covers the observable steps and artifacts', () => {
     'set -gx PATH', 'export PATH',
     'grep -qxF', 'cmp -s', 'mv -f', 'cp -p',
     'return 1', 'warn',
-    'installer-path-update-flow.md', 'installer-path-update-reference.md',
+    '](installer-staging.md)',
   ]) assert.ok(doc.includes(fragment), `document must cover ${fragment}`);
+});
+
+test('the documented post-move rollback matches the installer', () => {
+  // Earlier pages claimed a failed post-move check left the startup file
+  // replaced. The installer restores an existing file from the snapshot and
+  // deletes one it created, and removes the snapshot only after the check.
+  const body = pathUpdateFunction(installer, 'scripts/install.sh');
+  const failure = body.slice(body.indexOf('grep -qxF "$marker" "$rc"'));
+  assert.ok(body.indexOf('mv -f "$candidate_tmp" "$rc"') < body.length - failure.length,
+    'the post-move check must follow the move');
+  assertOrdered(failure, [
+    'rm -f -- "$rc" "$before_tmp" "$candidate_tmp"',
+    'cp -p "$before_tmp" "$rc" 2>/dev/null || true',
+    'return 1',
+    '\n  rm -f -- "$before_tmp"\n',
+  ], 'install.sh post-move rollback');
+  for (const fragment of [
+    'restores an existing',
+    'newly created `rc`',
+    'is deleted',
+    'Only\n    after this check passes is the snapshot removed',
+  ]) assert.ok(doc.includes(fragment), `document must describe rollback: ${fragment}`);
+  assert.doesNotMatch(doc, /does not restore/);
+});
+
+test('this is the only page describing the PATH update', () => {
+  // The flow, reference, questions, review, and temp-failure pages were folded
+  // in here after they drifted from the installer; keep one source of truth.
+  const pages = readdirSync(new URL('../docs/', import.meta.url))
+    .filter((name) => /^installer-(path|temp-failure)/.test(name));
+  assert.deepEqual(pages, ['installer-path-update-steps.md']);
+  assert.match(read('docs/README.md'), /\]\(installer-path-update-steps\.md\)/);
 });
 
 test('the public installer copy still carries the identical PATH-update function', () => {

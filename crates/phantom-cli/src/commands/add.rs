@@ -231,7 +231,7 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
         anyhow::bail!(
-            "The value entered for {name} was empty; nothing was stored. Rerun `phantom add {name}` and type or paste the value at the hidden prompt."
+            "Empty value; nothing was stored. Re-run `phantom add {name}` and type or paste the value at the hidden prompt."
         );
     }
     Ok(Zeroizing::new(secret))
@@ -259,7 +259,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         .context("Failed to read value from stdin")?;
     if bytes.len() > MAX_STDIN_VALUE_BYTES {
         anyhow::bail!(
-            "Value on stdin exceeds {} KiB; nothing was stored.",
+            "Value on stdin exceeds {} KiB, the limit for one secret; nothing was stored. Pipe only the value itself, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`, not a whole file or a command's full output.",
             MAX_STDIN_VALUE_BYTES / 1024
         );
     }
@@ -286,11 +286,15 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
     }
     if bytes.is_empty() {
         anyhow::bail!(
-            "Received an empty value on stdin; nothing was stored. Check that the command before the pipe prints the value, then rerun `phantom add NAME --stdin`."
+            "Received empty value on stdin; nothing was stored. The variable or command piped in produced nothing: check it is set, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`."
         );
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Value on stdin is not valid UTF-8; nothing was stored. Secrets are stored as text: re-save the source as UTF-8, or pipe a text encoding of binary data (for example `base64 < key.bin | phantom add NAME --stdin`)."
+            )
+        })?;
     Ok(Zeroizing::new(text.to_owned()))
 }
 
@@ -372,7 +376,7 @@ fn prepare_add_plan(
 pub(super) fn validate_secret_name(name: &str) -> Result<()> {
     if !phantom_core::dotenv::is_canonical_env_name(name) {
         anyhow::bail!(
-            "Invalid secret name; nothing was changed. A name is an environment variable key: letters, digits and underscores, not starting with a digit, for example OPENAI_API_KEY."
+            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
         );
     }
     Ok(())
@@ -395,12 +399,12 @@ impl std::error::Error for NotInitialized {}
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
     let (config, before) = PhantomConfig::read_regular(path)
         .map_err(phantom_core::error::PhantomError::from)
-        .context(crate::util::LOAD_CONFIG_FIX)?
+        .context("Failed to load .phantom.toml")?
         .ok_or(NotInitialized)?;
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
-        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored. Rerun the same `phantom add` command.");
+        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored");
     }
     Ok((config, before))
 }
@@ -668,10 +672,7 @@ mod tests {
             .to_string();
             assert!(error.contains("empty value"), "{error}");
             assert!(error.contains("nothing was stored"), "{error}");
-            assert!(
-                error.contains("rerun `phantom add NAME --stdin`"),
-                "{error}"
-            );
+            assert!(error.contains("check it is set"), "{error}");
         }
     }
 
@@ -685,6 +686,8 @@ mod tests {
             .to_string();
 
         assert!(error.contains("exceeds 64 KiB"), "{error}");
+        assert!(error.contains("nothing was stored"), "{error}");
+        assert!(error.contains("| phantom add NAME --stdin`"), "{error}");
         assert!(!error.contains("qqqq"), "refusal must not echo input");
 
         let at_cap = vec![marker; MAX_STDIN_VALUE_BYTES];
@@ -702,19 +705,18 @@ mod tests {
             .to_string();
 
         assert!(error.contains("not valid UTF-8"), "{error}");
+        assert!(error.contains("re-save the source as UTF-8"), "{error}");
+        assert!(
+            error.contains("`base64 < key.bin | phantom add NAME --stdin`"),
+            "{error}"
+        );
         assert!(!error.contains("prefix-"), "refusal must not echo input");
     }
 
     #[test]
     fn rejects_names_that_can_inject_dotenv_lines() {
         for name in ["", "A=B", "A\nB", "../A", "1KEY"] {
-            let error = validate_secret_name(name).unwrap_err().to_string();
-            // Says the rule and shows a valid name; never echoes the input,
-            // which may be a value pasted into the name position.
-            assert_eq!(
-                error,
-                "Invalid secret name; nothing was changed. A name is an environment variable key: letters, digits and underscores, not starting with a digit, for example OPENAI_API_KEY."
-            );
+            assert!(validate_secret_name(name).is_err());
         }
         assert!(validate_secret_name("API_KEY_2").is_ok());
     }

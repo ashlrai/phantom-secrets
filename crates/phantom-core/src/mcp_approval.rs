@@ -400,7 +400,7 @@ pub fn compute_arg_hash(params_json: &str, key: &[u8]) -> String {
     sorted.remove("approval_token");
     sorted.remove("approval_nonce");
     let canonical = serde_json::to_string(&sorted).unwrap_or_else(|_| params_json.to_string());
-    hmac_sha256_hex(key, canonical.as_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 fn invalid_approval_input(message: impl Into<String>) -> std::io::Error {
@@ -1013,12 +1013,6 @@ fn generate_32_bytes() -> Vec<u8> {
     let mut bytes = vec![0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     bytes
-}
-
-fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
-    mac.update(data);
-    hex::encode(mac.finalize().into_bytes())
 }
 
 // ── Public query helpers ───────────────────────────────────────────────────────
@@ -1696,7 +1690,7 @@ mod tests {
 
         assert_eq!(
             compute_typed_approval_token(&nonce, &arg_hash, &key),
-            hmac_sha256_hex(&key, legacy_message.as_bytes())
+            crate::digest::hmac_sha256_hex(&key, legacy_message.as_bytes())
         );
     }
 
