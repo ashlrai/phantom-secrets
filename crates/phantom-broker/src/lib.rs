@@ -3,9 +3,9 @@
 //! This crate does not authenticate Locus, verify signatures, open local
 //! transports, resolve secrets, inject proxy credentials, or accept MCP
 //! bearers. Its production transport is deliberately unavailable.
-//! Value-bearing locators and signatures remain private and undecodable; the
-//! broker must stay deny-all until an authenticated Locus contract replaces
-//! remaining human-readable authority labels with shared opaque identifiers.
+//! Grant frames carry metadata only. The broker must stay deny-all until an
+//! authenticated Locus contract replaces remaining human-readable authority
+//! labels with shared opaque identifiers.
 
 mod codec;
 mod lease;

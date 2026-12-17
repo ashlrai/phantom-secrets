@@ -194,10 +194,9 @@ fn refs_only_fixture() {
             panic!("refs-only without a reference reached the registry factory")
         })
         .await;
-        assert!(refused
-            .unwrap_err()
-            .to_string()
-            .contains("--refs-only needs at least one NAME=secret://NAME"));
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("--refs-only needs at least one NAME=secret://NAME"));
+        assert!(refused.contains("OPENAI_API_KEY=secret://OPENAI_API_KEY phantom exec --refs-only"));
         println!("refs-only verified");
         println!("default verified");
     });

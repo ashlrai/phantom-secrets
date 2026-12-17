@@ -335,14 +335,10 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
             .checksum_from_asset("SHA256SUMS")
             .no_confirm(true)
             .build()?;
-        let releases = update.get_latest_release().with_context(|| {
-            "Could not fetch the latest Phantom release from GitHub. Check your network connection and proxy settings, then retry `phantom upgrade --check-only`."
-        })?;
-        let latest = releases.latest().ok_or_else(|| {
-            anyhow::anyhow!(
-                "GitHub returned no Phantom releases. Check https://github.com/ashlrai/phantom-secrets/releases, then retry."
-            )
-        })?;
+        let releases = update.get_latest_release()?;
+        let latest = releases
+            .latest()
+            .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases. Check your network and proxy settings, then run `phantom upgrade --check-only` again"))?;
         let latest_ver = latest.version().trim_start_matches('v');
         if releases.is_update_available()? {
             println!(
@@ -381,14 +377,10 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         .checksum_from_asset("SHA256SUMS")
         .no_confirm(true)
         .build()?;
-    let releases = update.get_latest_release().with_context(|| {
-        "Could not fetch the latest Phantom release from GitHub. Check your network connection and proxy settings, then retry `phantom upgrade`."
-    })?;
-    let latest = releases.latest().ok_or_else(|| {
-        anyhow::anyhow!(
-            "GitHub returned no Phantom releases. Check https://github.com/ashlrai/phantom-secrets/releases, then retry."
-        )
-    })?;
+    let releases = update.get_latest_release()?;
+    let latest = releases
+        .latest()
+        .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases. Check your network and proxy settings, then run `phantom upgrade --check-only` again"))?;
     if !releases.is_update_available()? {
         println!(
             "{} phantom {} is already at the latest version.",
@@ -405,7 +397,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
             .any(|asset| asset.name() == "SHA256SUMS")
     {
         anyhow::bail!(
-            "Release v{} is missing the exact {} archive or SHA256SUMS; no download or replacement was attempted",
+            "Release v{} is missing the exact {} archive or SHA256SUMS; no download or replacement was attempted. The release may still be publishing: retry `phantom upgrade` in a few minutes",
             latest_version,
             expected_archive
         );
@@ -415,14 +407,14 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         build_upgrade_plan(&install_path, current, &latest_version, target, source)?;
     if reviewed_plan.install != initial_plan.install {
         anyhow::bail!(
-            "The installed Phantom binary changed during release lookup; refusing to authorize or download an update"
+            "The installed Phantom binary changed during release lookup; refusing to authorize or download an update. Nothing was changed; run `phantom upgrade` again"
         );
     }
     require_trusted_terminal_upgrade(&reviewed_plan, "verified-replacement")?;
     let final_plan = build_upgrade_plan(&install_path, current, &latest_version, target, source)?;
     if final_plan != reviewed_plan {
         anyhow::bail!(
-            "The reviewed upgrade plan changed after confirmation; no download or replacement was attempted"
+            "The reviewed upgrade plan changed after confirmation; no download or replacement was attempted. Run `phantom upgrade` again to review the new plan"
         );
     }
 
@@ -497,7 +489,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                 guidance.yellow(),
             );
             report_failed_upgrade_state(&reviewed_plan);
-            anyhow::bail!("Upgrade was not completed because the install target was not writable");
+            anyhow::bail!("Upgrade was not completed because the install target was not writable. Nothing was replaced; follow the install guidance printed above, or run `phantom upgrade` as the user that owns the install");
         }
         Err(self_update::errors::Error::InstallPathNotWritable { .. }) => {
             let guidance = permission_denied_guidance(source, &latest_version);
@@ -507,7 +499,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                 guidance.yellow(),
             );
             report_failed_upgrade_state(&reviewed_plan);
-            anyhow::bail!("Upgrade was not completed because the install target was not writable");
+            anyhow::bail!("Upgrade was not completed because the install target was not writable. Nothing was replaced; follow the install guidance printed above, or run `phantom upgrade` as the user that owns the install");
         }
         Err(error) => {
             let state = failed_upgrade_state(&reviewed_plan);
@@ -717,10 +709,7 @@ fn prompt_upgrade(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!(
-            "Upgrade cancelled: the fresh exact challenge did not match. {}",
-            crate::util::challenge_retry("phantom upgrade")
-        );
+        anyhow::bail!("Upgrade cancelled: the fresh exact challenge did not match. Nothing was downloaded or replaced; run `phantom upgrade` again and type the challenge exactly as shown");
     }
     Ok(())
 }
@@ -1466,15 +1455,18 @@ mod tests {
             "{}\n",
             upgrade_challenge(&reviewed_json, "verified-replacement", &nonce)
         );
-        assert!(prompt_upgrade(
+        let error = prompt_upgrade(
             &changed,
             "verified-replacement",
             &nonce,
             &mut std::io::Cursor::new(replay),
             &mut Vec::new(),
-            &mut Vec::new()
+            &mut Vec::new(),
         )
-        .is_err());
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("run `phantom upgrade` again"), "{error}");
+        assert!(error.contains("Nothing was downloaded"), "{error}");
     }
 
     #[test]

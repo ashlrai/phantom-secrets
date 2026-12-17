@@ -10,7 +10,11 @@ pub fn run(quiet: bool) -> Result<()> {
     run_in(&project_dir, quiet, || {})
 }
 
-fn run_in(project_dir: &std::path::Path, quiet: bool, after_lock: impl FnOnce()) -> Result<()> {
+pub(crate) fn run_in(
+    project_dir: &std::path::Path,
+    quiet: bool,
+    after_lock: impl FnOnce(),
+) -> Result<()> {
     let pkg_path = project_dir.join("package.json");
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
         .context("Failed to acquire the project transaction lock")?;
@@ -19,7 +23,7 @@ fn run_in(project_dir: &std::path::Path, quiet: bool, after_lock: impl FnOnce())
     let before = target
         .read_regular()
         .context("Failed to inspect package.json")?
-        .ok_or_else(|| anyhow::anyhow!("No package.json found in current directory."))?;
+        .ok_or_else(|| anyhow::anyhow!("No package.json found in this directory, so there is nothing to unwrap. cd to the project root that has one, then run `phantom unwrap`."))?;
     let content = std::str::from_utf8(before.bytes()).context("package.json is not valid UTF-8")?;
     let mut pkg: serde_json::Value =
         serde_json::from_str(content).context("Failed to parse package.json")?;

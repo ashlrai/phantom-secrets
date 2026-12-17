@@ -5,27 +5,15 @@
 //! `schedule --disable`  — turn off the scheduler.
 //! `history`             — display past validation runs.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use colored::Colorize;
-use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
-use sha2::{Digest, Sha256};
 use std::io::Write;
 
 /// Run `phantom validate schedule [interval] [--status] [--disable]`.
 pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let state_path = state_file_path(config.local_project_id());
     let (mut state, before) = SchedulerState::load_exact(&state_path)?;
 
@@ -100,19 +88,18 @@ fn require_trusted_terminal_schedule(
     if !crate::util::terminals_attached() {
         anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written");
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-validation-schedule-v1\0");
-    digest.update(config_before);
-    if let Some(before) = state_before {
-        digest.update(before);
-    }
+    let digest = phantom_core::digest::sha256_hex_parts(&[
+        b"phantom-validation-schedule-v1\0",
+        config_before,
+        state_before.unwrap_or(b""),
+    ]);
     let challenge = format!(
         "SET VALIDATION SCHEDULE {} IN {} ID {} STATE {} DIGEST {}",
         schedule.description(),
         project_dir.display(),
         project_id,
         state_path.display(),
-        hex::encode(digest.finalize())
+        digest
     );
     eprintln!("This changes persistent validation scheduler policy.\nType this exact challenge to continue:\n{challenge}");
     eprint!("> ");
@@ -131,17 +118,7 @@ fn require_trusted_terminal_schedule(
 /// Run `phantom validate history [--last N] [--json]`.
 pub fn run_history(last: Option<usize>, json: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let config = crate::util::load_project_config(&project_dir)?;
     let state_path = state_file_path(config.local_project_id());
     let state = SchedulerState::load(&state_path)?;
 
@@ -265,10 +242,7 @@ fn print_schedule_status(state: &SchedulerState, json: bool) -> Result<()> {
 
 fn format_timestamp(ts: u64) -> String {
     // Minimal formatting: show relative time.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = phantom_core::clock::now_unix();
     let age = now.saturating_sub(ts);
 
     if age < 60 {

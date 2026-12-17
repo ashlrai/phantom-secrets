@@ -648,7 +648,7 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
         .output()
         .map_err(|_| {
             anyhow::anyhow!(
-                "Failed to inspect staged paths: could not run git (is it on PATH?); clean status is indeterminate"
+                "Failed to inspect staged paths: could not run git (is it on PATH?); clean status is indeterminate. Install git or add it to PATH, then run `phantom check --staged` again."
             )
         })?;
     if !output.status.success() {
@@ -662,7 +662,7 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
         );
     }
     let raw = String::from_utf8(output.stdout).map_err(|_| {
-        anyhow::anyhow!("Staged path list is not valid UTF-8; clean status is indeterminate")
+        anyhow::anyhow!("Staged path list is not valid UTF-8; clean status is indeterminate. Rename the staged file(s) with non-UTF-8 names (`git status` lists them), then run `phantom check --staged` again.")
     })?;
     parse_raw_entries(&raw)
 }
@@ -671,8 +671,9 @@ fn get_staged_entries(cwd: &Path) -> Result<Vec<StagedEntry>> {
 /// then one path, or two (source, destination) for a rename or copy.
 /// Anything unexpected fails closed.
 fn parse_raw_entries(raw: &str) -> Result<Vec<StagedEntry>> {
-    let malformed =
-        || anyhow::anyhow!("Unexpected staged path listing; clean status is indeterminate");
+    let malformed = || {
+        anyhow::anyhow!("Unexpected staged path listing from git; clean status is indeterminate. Run `git diff --cached --raw` to see what git reports, fix it, then run `phantom check --staged` again.")
+    };
     let mut fields = raw.split('\0');
     let mut entries = Vec::new();
     while let Some(header) = fields.next() {
@@ -741,7 +742,7 @@ fn read_staged_bytes(cwd: &Path, file: &str) -> Result<Vec<u8>> {
         .output()
         .map_err(|_| {
             anyhow::anyhow!(
-                "Failed to read staged file {}: could not run git (is it on PATH?); clean status is indeterminate",
+                "Failed to read staged file {}: could not run git (is it on PATH?); clean status is indeterminate. Install git or add it to PATH, then run `phantom check --staged` again.",
                 phantom_core::report::printable_name(file)
             )
         })?;
@@ -781,10 +782,10 @@ fn staged_added_lines_all(cwd: &Path, entries: &[StagedEntry]) -> Result<Vec<Str
         ])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to inspect staged additions: could not run git (is it on PATH?); clean status is indeterminate")
+            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.")
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git status` to see git's error, fix it, then run `phantom check --staged` again.");
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
     if !diff.starts_with("diff --git ") {
@@ -824,16 +825,23 @@ fn split_diff_sections(diff: &str) -> Vec<&str> {
     sections
 }
 
-/// The `+` payload lines of one unified-diff section, minus the `+++` header.
+/// Only a hunk contains file content. A path (including a type change) can
+/// have multiple patch sections, each with its own file headers.
 fn added_lines_of(diff: &str) -> String {
-    diff.lines()
-        .filter_map(|line| {
-            line.strip_prefix('+')
-                .filter(|_| !line.starts_with("+++ "))
-                .map(str::to_string)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut in_hunk = false;
+    let mut added = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if line.starts_with("@@ ") {
+            in_hunk = true;
+        } else if in_hunk {
+            if let Some(content) = line.strip_prefix('+') {
+                added.push(content);
+            }
+        }
+    }
+    added.join("\n")
 }
 
 /// The staged added lines of `file`, read as plain unified diff whatever the
@@ -867,10 +875,10 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
         ])
         .output()
         .map_err(|_| {
-            anyhow::anyhow!("Failed to inspect staged additions: could not run git (is it on PATH?); clean status is indeterminate")
+            anyhow::anyhow!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.")
         })?;
     if !output.status.success() {
-        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git status` to see git's error, fix it, then run `phantom check --staged` again.");
+        anyhow::bail!("Failed to inspect staged additions; clean status is indeterminate. Run `git diff --cached` to see git's error, fix it, then run `phantom check --staged` again.");
     }
     let diff = String::from_utf8_lossy(&output.stdout);
     Ok(added_lines_of(&diff))
@@ -880,6 +888,14 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
 mod tests {
     use super::*;
     use phantom_core::token::PhantomToken;
+
+    #[test]
+    fn staged_listing_failures_name_the_git_command_to_run() {
+        let error = parse_raw_entries("garbage\0").unwrap_err().to_string();
+        assert!(error.contains("clean status is indeterminate"), "{error}");
+        assert!(error.contains("`git diff --cached --raw`"), "{error}");
+        assert!(error.contains("`phantom check --staged`"), "{error}");
+    }
 
     /// The liveness probe `--runtime` relies on, against the real proxy rather
     /// than a stand-in: 200 for the session's header, nothing for another
@@ -912,9 +928,8 @@ mod tests {
     }
 
     /// A file listed as regular and then swapped for a symlink is refused at
-    /// read time, not followed. Fails if the read goes back to
-    /// `DotenvFile::parse_file`, which follows the link and reports the
-    /// target's key.
+    /// read time, not followed by any read that would chase the link and
+    /// report the target's key.
     #[cfg(unix)]
     #[test]
     fn read_refuses_a_listed_file_swapped_for_a_symlink() {
@@ -1122,7 +1137,7 @@ mod tests {
 
         let paths = dotenv_scan_paths(dir.path()).unwrap();
         assert_eq!(paths, vec![custom.clone()]);
-        let dotenv = DotenvFile::parse_file(&custom).unwrap();
+        let dotenv = DotenvFile::parse_str(&std::fs::read_to_string(&custom).unwrap());
         let names: Vec<_> = dotenv
             .real_secret_entries()
             .into_iter()
@@ -1263,8 +1278,12 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
+        // Isolate test repositories from contributor global gitignore
+        // (`core.excludesfile`), commit signing, and system git config.
         let status = std::process::Command::new("git")
             .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "")
             .args(args)
             .status()
             .unwrap();
@@ -1464,10 +1483,19 @@ mod tests {
         assert_eq!(split_diff_sections(sneaky).len(), 1);
     }
 
+    #[test]
+    fn staged_additions_preserve_header_like_content_only_inside_hunks() {
+        let patch = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+++ heading\n\
+                     diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-old\n+new\n";
+        assert_eq!(added_lines_of(patch), "++ heading\nnew");
+    }
+
     fn git_out(dir: &Path, args: &[&str], stdin: &str) -> String {
         use std::io::Write;
         let mut child = std::process::Command::new("git")
             .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "")
             .args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

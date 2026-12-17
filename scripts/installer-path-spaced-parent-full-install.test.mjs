@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -71,6 +71,48 @@ for (const installer of installers) {
     });
   }
 }
+
+test('repository installer updates an existing fish config in a symlink target with spaces offline', (t) => {
+  const { root, fixture, shims } = createStagingFixture(t, 'phantom-spaced-fish-config-');
+  const home = join(root, 'home');
+  const configLink = join(home, '.config', 'fish');
+  const configDir = join(root, 'dot files');
+  const rc = join(configDir, 'config.fish');
+  const leadingFragment = join(root, 'dot');
+  const trailingFragment = join(root, 'files');
+  const decoy = join(trailingFragment, 'config.fish');
+  const install = join(root, 'bin');
+  const curlLog = join(root, 'curl-called');
+  const original = '# My fish configuration\nset -gx EDITOR vim\n';
+
+  mkdirSync(dirname(configLink), { recursive: true });
+  for (const dir of [configDir, leadingFragment, trailingFragment, install]) mkdirSync(dir);
+  symlinkSync(configDir, configLink);
+  writeFileSync(rc, original);
+  writeFileSync(decoy, '# Leave this file alone\n');
+  writeFileSync(join(shims, 'curl'), '#!/bin/sh\n: > "$TEST_CURL_LOG"\nexit 1\n', { mode: 0o755 });
+
+  const result = spawnSync('/bin/bash', [repositoryInstaller], {
+    cwd: root, encoding: 'utf8', timeout: 30000,
+    env: {
+      HOME: home, SHELL: '/usr/bin/fish', PATH: `${shims}:/usr/bin:/bin`,
+      PHANTOM_INSTALL_DIR: install, PHANTOM_TEST_ALLOW_INSTALLER_OVERRIDES: '1',
+      PHANTOM_TEST_LOCAL_RELEASE_DIR: fixture, PHANTOM_TAG: 'v1.2.3',
+      TEST_CURL_LOG: curlLog,
+    },
+  });
+  assert.ifError(result.error);
+  assert.equal(existsSync(curlLog), false, 'the installer never invoked curl');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(rc, 'utf8'), `${original}\n# phantom-secrets PATH\nset -gx PATH "${install}" $PATH\n`);
+  assert.equal(readlinkSync(configLink), configDir);
+  assert.deepEqual(readdirSync(dirname(configLink)), ['fish']);
+  assert.deepEqual(readdirSync(configDir), ['config.fish']);
+  assert.deepEqual(readdirSync(leadingFragment), []);
+  assert.deepEqual(readdirSync(trailingFragment), ['config.fish']);
+  assert.equal(readFileSync(decoy, 'utf8'), '# Leave this file alone\n');
+  assert.deepEqual(readdirSync(root).sort(), ['bin', 'dot', 'dot files', 'files', 'fixture', 'home', 'payload', 'shims']);
+});
 
 test('repository installer replaces an existing install at a destination with spaces offline', (t) => {
   const { root, fixture, shims } = createStagingFixture(t, 'phantom-spaced-destination-');

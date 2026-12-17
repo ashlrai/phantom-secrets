@@ -9,7 +9,7 @@
 //! secret according to its per-secret schedule (from `.phantom.toml`) and writes
 //! results to `~/.phantom/validation-report.json` for MCP tools to consume.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{record_run, state_file_path, ValidationRunRecord};
@@ -18,7 +18,6 @@ use phantom_core::validator::{
     ValidationStatus,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -154,15 +153,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
 
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let project_id = config.local_project_id().to_string();
 
     if watch {
@@ -411,10 +402,7 @@ fn run_watch_loop(
             // demoted mid-watch ends the watch instead of being sent.
             gate_validation(config, vault.as_ref(), &due_names).require_all()?;
             let due_secrets = retrieve_validation_values(vault.as_ref(), &due_names)?;
-            let now_ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+            let now_ts = phantom_core::clock::now_unix();
 
             let timeout = Duration::from_secs(watch_timeout_secs);
             let validators = default_validators();
@@ -527,17 +515,16 @@ fn require_trusted_terminal_validation(
             "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made"
         );
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-validation-authority-v1\0");
-    digest.update(config_before);
+    let jobs_le = jobs.to_le_bytes();
+    let timeout_le = timeout_secs.to_le_bytes();
+    let watch_flag = [u8::from(watch)];
+    let mut parts: Vec<&[u8]> = vec![b"phantom-validation-authority-v1\0", config_before];
     for name in names {
-        digest.update(b"\0");
-        digest.update(name.as_bytes());
+        parts.push(b"\0");
+        parts.push(name.as_bytes());
     }
-    digest.update(jobs.to_le_bytes());
-    digest.update(timeout_secs.to_le_bytes());
-    digest.update([u8::from(watch)]);
-    let digest = hex::encode(digest.finalize());
+    parts.extend([&jobs_le[..], &timeout_le[..], &watch_flag[..]]);
+    let digest = phantom_core::digest::sha256_hex_parts(&parts);
     let mode = if watch { "WATCH" } else { "ONCE" };
     let challenge = format!(
         "VALIDATE {mode} {} SECRETS IN {} ID {} JOBS {} TIMEOUT {} DIGEST {}",
@@ -664,10 +651,7 @@ fn print_report_human(report: &ValidationReport) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn format_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let secs = phantom_core::clock::now_unix();
     // Simple relative formatting — good enough for a watch-mode status line.
     format!("t={secs}")
 }

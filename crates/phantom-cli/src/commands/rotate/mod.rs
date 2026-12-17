@@ -14,7 +14,6 @@ use phantom_core::fs::{
 };
 use phantom_core::token::TokenMap;
 use phantom_vault::VaultBackend;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroize;
@@ -261,20 +260,11 @@ fn terminal_safe_path(path: &Path, label: &str) -> Result<String> {
 }
 
 fn digest_bytes(domain: &[u8], bytes: &[u8]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(domain);
-    digest.update(bytes);
-    hex::encode(digest.finalize())
+    phantom_core::digest::sha256_hex_parts(&[domain, bytes])
 }
 
 fn names_digest(names: &[String]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-local-token-remap-names-v1\0");
-    for name in names {
-        digest.update((name.len() as u64).to_be_bytes());
-        digest.update(name.as_bytes());
-    }
-    hex::encode(digest.finalize())
+    phantom_core::digest::names_digest(b"phantom-local-token-remap-names-v1\0", names)
 }
 
 fn sorted_names(vault: &dyn VaultBackend) -> Result<Vec<String>> {
@@ -301,10 +291,7 @@ fn prepare_local_token_remap(project_dir: &Path) -> Result<Option<LocalTokenRema
         .context("Failed to retain project directory for token-remap review")?;
     let project_identity = project_anchor.identity();
     let config_path = project_dir.join(".phantom.toml");
-    let config_before = phantom_core::fs::read_regular_file(&config_path)?
-        .context("No .phantom.toml found. Run `phantom init` first.")?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
     let local_project_id = config.local_project_id().to_string();
     let vault = crate::util::open_vault(&local_project_id).context("Failed to initialize vault")?;
@@ -559,13 +546,10 @@ fn resolve_managed_dotenv_path(
     let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
     if let Some(configured) = config.phantom.dotenv_path.as_deref() {
         let configured = phantom_core::managed_dotenv::validate_dotenv_basename(configured)?;
-        let path = project_dir.join(configured);
+        let path = project_dir.join(&configured);
         let target = transaction_lock.target(&path)?;
         let current = target.read_regular()?.with_context(|| {
-            format!(
-                "Configured protected dotenv does not exist: {}",
-                path.display()
-            )
+            phantom_core::managed_dotenv::missing_configured_dotenv_message(&configured)
         })?;
         let dotenv = DotenvFile::parse_str(
             std::str::from_utf8(current.bytes())
@@ -573,8 +557,11 @@ fn resolve_managed_dotenv_path(
         );
         if protected_state && !dotenv.entries().iter().any(|entry| entry.is_phantom) {
             anyhow::bail!(
-                "Protected vault/config state exists, but {} contains no phantom tokens; refusing rotation",
-                path.display()
+                "{}",
+                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
+                    &configured,
+                    "rotation"
+                )
             );
         }
         return Ok(path);
@@ -600,13 +587,15 @@ fn resolve_managed_dotenv_path(
     match token_bearing.len() {
         1 => return Ok(token_bearing.pop().expect("length checked")),
         count if count > 1 => anyhow::bail!(
-            "Legacy config has {count} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename"
+            "{}",
+            phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(count)
         ),
         _ => {}
     }
     if protected_state {
         anyhow::bail!(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing rotation"
+            "{}",
+            phantom_core::managed_dotenv::unresolved_protected_dotenv_message("rotation")
         );
     }
     Ok(existing

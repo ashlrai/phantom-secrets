@@ -46,7 +46,7 @@ pub fn run() -> Result<()> {
     // Initiate device flow
     let flow = rt
         .block_on(auth::initiate_device_flow(&api_base))
-        .map_err(|_| anyhow::anyhow!("Failed to start the Phantom login flow"))?;
+        .map_err(|_| anyhow::anyhow!("Failed to start the Phantom login flow. Check your network and proxy settings, then run `phantom login` again."))?;
     let schedule = validate_device_flow(&flow)?;
     let browser_plan = LoginBrowserPlan {
         operation: "open-device-verification-and-poll",
@@ -286,10 +286,7 @@ fn prompt_login(
     let mut response = String::new();
     reader.read_line(&mut response)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!(
-            "Login cancelled: the fresh exact challenge did not match. {}",
-            crate::util::challenge_retry("phantom login")
-        );
+        anyhow::bail!("Login cancelled: the fresh exact challenge did not match, so nothing was stored. Run `phantom login` again and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -460,6 +457,22 @@ mod tests {
             &mut Vec::new()
         )
         .is_err());
+    }
+
+    #[test]
+    fn wrong_login_challenge_says_nothing_was_stored_and_how_to_retry() {
+        let error = prompt_login(
+            &serde_json::json!({"operation": "open-and-poll"}),
+            "open-and-poll",
+            "nonce",
+            &mut std::io::Cursor::new("nope\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("nothing was stored"), "{error}");
+        assert!(error.contains("`phantom login`"), "{error}");
     }
 
     #[test]

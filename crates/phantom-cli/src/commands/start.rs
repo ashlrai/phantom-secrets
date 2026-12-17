@@ -140,13 +140,7 @@ pub fn run(daemon: bool) -> Result<()> {
 
 async fn run_async() -> Result<()> {
     let project_dir = std::env::current_dir()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        return Err(crate::util::missing_config_error(&project_dir));
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     super::exec::validate_routes_for_launch(&config)?;
 
     let preflight = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])?;
@@ -396,10 +390,11 @@ fn retrieve_start_secret(
     active_env: &str,
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
-    super::exec::retrieve_session_secret(
+    let namespaced = phantom_core::env_scope::namespaced_key(active_env, name);
+    super::exec::resolve_session_secret(
         vault,
         project_id,
-        &phantom_core::env_scope::namespaced_key(active_env, name),
+        vault.retrieve_for_injection(&namespaced),
         name,
         active_env,
         "refusing to start a partial proxy",
@@ -610,7 +605,8 @@ mod shell_tests {
         fn project(active_env: Option<&str>) -> tempfile::TempDir {
             let dir = tempfile::tempdir().unwrap();
             if let Some(env) = active_env {
-                phantom_core::env_scope::write_active_env(dir.path(), env).unwrap();
+                phantom_core::env_scope::write_active_env_if_unchanged(dir.path(), None, env)
+                    .unwrap();
             }
             dir
         }

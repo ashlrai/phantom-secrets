@@ -21,21 +21,11 @@ fn run_in(
 ) -> Result<()> {
     let pkg_path = project_dir.join("package.json");
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+        .context("Could not lock the project; package.json was not changed")?;
     after_lock();
     let target = transaction_lock.target(&pkg_path)?;
-    let before = target
-        .read_regular()
-        .context("Failed to inspect package.json")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No package.json found in current directory.\n\
-                 Run this command from your project root."
-            )
-        })?;
-    let content = std::str::from_utf8(before.bytes()).context("package.json is not valid UTF-8")?;
-    let mut pkg: serde_json::Value =
-        serde_json::from_str(content).context("Failed to parse package.json")?;
+    let before = read_package_json(&target, "wrap")?;
+    let (content, mut pkg) = parse_package_json(&before, "wrap")?;
     let WrapOutcome { wrapped, unwrapped } = apply_wrap(&mut pkg, only, skip)?;
 
     // Always shown, `--quiet` included: these scripts still run without
@@ -60,9 +50,8 @@ fn run_in(
     // Only the wrapped scripts change; key order, indentation and the final
     // newline stay as the user wrote them.
     let output = phantom_core::package_scripts::rewrite_scripts_in_place(content, &pkg)
-        .context("No scripts were wrapped")?;
-    replace_package_json(&target, &before, output.as_bytes())
-        .context("package.json changed after it was read; no scripts were wrapped")?;
+        .map_err(|error| unsupported_layout(error, "wrap"))?;
+    replace_package_json(&target, &before, output.as_bytes(), "wrap")?;
 
     if quiet {
         return Ok(());
@@ -94,12 +83,72 @@ fn run_in(
     Ok(())
 }
 
-fn replace_package_json(
+/// The project's `package.json` for `phantom <command>` (`wrap` or
+/// `unwrap`), read only as a regular, non-symlink file under the lock.
+pub(super) fn read_package_json(
+    target: &phantom_core::fs::AnchoredTarget,
+    command: &str,
+) -> Result<phantom_core::fs::AnchoredRead> {
+    target
+        .read_regular()
+        .with_context(|| {
+            format!(
+                "Could not read package.json; nothing was changed. Check that it is a regular file (not a symlink) you can read, then rerun `phantom {command}`."
+            )
+        })?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "No package.json found in the current directory, so there are no scripts to change. Run `phantom {command}` from the directory that holds your package.json."
+            )
+        })
+}
+
+/// The text and parsed value of the `package.json` just read. A parse error
+/// names its line and column, never file content.
+pub(super) fn parse_package_json<'a>(
+    before: &'a phantom_core::fs::AnchoredRead,
+    command: &str,
+) -> Result<(&'a str, serde_json::Value)> {
+    let content = std::str::from_utf8(before.bytes()).map_err(|_| {
+        anyhow::anyhow!(
+            "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom {command}`."
+        )
+    })?;
+    let pkg = serde_json::from_str(content).map_err(|error| {
+        anyhow::anyhow!(
+            "Failed to parse package.json: invalid JSON at line {} column {}; nothing was changed. Fix the syntax there, then rerun `phantom {command}`.",
+            error.line(),
+            error.column()
+        )
+    })?;
+    Ok((content, pkg))
+}
+
+/// `package.json` parses, but its `scripts` cannot be edited in place.
+pub(super) fn unsupported_layout(
+    error: phantom_core::package_scripts::PackageJsonEditError,
+    command: &str,
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{error}; nothing was changed. Fix \"scripts\" in package.json, then rerun `phantom {command}`."
+    )
+}
+
+/// Replace `package.json` only if it still holds the bytes that were read.
+pub(super) fn replace_package_json(
     target: &phantom_core::fs::AnchoredTarget,
     before: &phantom_core::fs::AnchoredRead,
     content: &[u8],
+    command: &str,
 ) -> Result<()> {
-    match target.replace_if_exact_with_permissions(Some(before), content, before.permissions())? {
+    let effect = target
+        .replace_if_exact_with_permissions(Some(before), content, before.permissions())
+        .with_context(|| {
+            format!(
+                "package.json was not changed: it was edited after Phantom read it, or could not be written. Rerun `phantom {command}`."
+            )
+        })?;
+    match effect {
         phantom_core::fs::AnchoredEffect::Durable(_) => Ok(()),
         phantom_core::fs::AnchoredEffect::CommittedVerifiedButDurabilityUncertain { .. } => {
             eprintln!(
@@ -109,7 +158,7 @@ fn replace_package_json(
         }
         phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => {
             anyhow::bail!(
-                "package.json was replaced, but durability could not be verified: {error}"
+                "package.json was replaced, but durability could not be verified: {error}. Check the file before rerunning `phantom {command}`; `git diff package.json` shows what changed."
             )
         }
     }
@@ -339,6 +388,88 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// `phantom wrap` and `phantom unwrap` on `package.json` bytes that
+    /// neither can use: each refusal names its own command, and the file is
+    /// left exactly as it was.
+    fn refusals(package_json: Option<&[u8]>) -> [String; 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let path = project.join("package.json");
+        if let Some(bytes) = package_json {
+            std::fs::write(&path, bytes).unwrap();
+        }
+        let wrap = run_in(&project, &None, &None, true, || {}).unwrap_err();
+        let unwrap = crate::commands::unwrap::run_in(&project, true, || {}).unwrap_err();
+        assert_eq!(std::fs::read(&path).ok().as_deref(), package_json);
+        [format!("{wrap:#}"), format!("{unwrap:#}")]
+    }
+
+    #[test]
+    fn a_missing_package_json_says_where_to_run_the_command() {
+        let [wrap, unwrap] = refusals(None);
+        assert_eq!(
+            wrap,
+            "No package.json found in the current directory, so there are no scripts to change. Run `phantom wrap` from the directory that holds your package.json."
+        );
+        assert_eq!(
+            unwrap,
+            "No package.json found in this directory, so there is nothing to unwrap. cd to the project root that has one, then run `phantom unwrap`."
+        );
+    }
+
+    #[test]
+    fn invalid_json_names_the_position_and_never_the_content() {
+        let [wrap, unwrap] = refusals(Some(b"{\"scripts\": {\"dev\": \"next dev\",}\n"));
+        assert_eq!(
+            wrap,
+            "Failed to parse package.json: invalid JSON at line 1 column 32; nothing was changed. Fix the syntax there, then rerun `phantom wrap`."
+        );
+        assert_eq!(
+            unwrap,
+            "Failed to parse package.json: trailing comma at line 1 column 32"
+        );
+    }
+
+    #[test]
+    fn non_utf8_package_json_says_to_save_it_as_utf8() {
+        let [wrap, unwrap] = refusals(Some(b"{\"scripts\": {\"dev\": \"next \xff dev\"}}\n"));
+        assert_eq!(
+            wrap,
+            "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom wrap`."
+        );
+        assert_eq!(
+            unwrap,
+            "package.json is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 26"
+        );
+    }
+
+    /// Two top-level `scripts` members parse (the last wins), but an
+    /// in-place edit would be ambiguous.
+    #[test]
+    fn scripts_that_cannot_be_edited_in_place_name_the_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let ambiguous =
+            "{\"scripts\": {\"dev\": \"next dev\"}, \"scripts\": {\"dev\": \"next dev\"}}\n";
+        std::fs::write(project.join("package.json"), ambiguous).unwrap();
+        let error = run_in(&project, &None, &None, true, || {}).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.starts_with("package.json could not be edited in place: "),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(
+                "; nothing was changed. Fix \"scripts\" in package.json, then rerun `phantom wrap`."
+            ),
+            "{message}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join("package.json")).unwrap(),
+            ambiguous
+        );
+    }
+
     #[test]
     fn wrap_uses_retained_root_after_rename() {
         let container = tempfile::tempdir().unwrap();

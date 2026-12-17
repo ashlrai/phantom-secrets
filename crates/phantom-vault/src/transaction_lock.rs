@@ -224,20 +224,20 @@ fn lock_paths_at(project_dir: &Path, anchor: &Path) -> Result<ProjectLockPaths> 
         std::env::current_dir()
             .map_err(|error| {
                 PhantomError::VaultError(format!(
-                    "Cannot resolve the current directory for project transaction locking: {error}"
+                    "Cannot resolve the current directory for project transaction locking: {error}. Run the command from an existing directory."
                 ))
             })?
             .join(project_dir)
     };
     let canonical = project_dir.canonicalize().map_err(|error| {
         PhantomError::VaultError(format!(
-            "Cannot resolve project directory {} for transaction locking: {error}",
+            "Cannot resolve project directory {} for transaction locking: {error}. Check the directory exists and you can read it.",
             project_dir.display()
         ))
     })?;
     if !canonical.is_dir() {
         return Err(PhantomError::VaultError(format!(
-            "Transaction lock root is not a directory: {}",
+            "Transaction lock root is not a directory: {}. The project path must be a directory; move or remove the file at that path, then retry.",
             canonical.display()
         )));
     }
@@ -273,13 +273,13 @@ fn open_lock_anchor(path: &Path) -> Result<TrustedAnchor> {
     }
     builder.create(path).map_err(|error| {
         PhantomError::VaultError(format!(
-            "Cannot create trusted project-lock anchor {}: {error}",
+            "Cannot create trusted project-lock anchor {}: {error}. Check write permission on the app-data directory, then retry.",
             path.display()
         ))
     })?;
     TrustedAnchor::open_canonical_private(path).map_err(|error| {
         PhantomError::VaultError(format!(
-            "Cannot retain trusted project-lock anchor {}: {error}",
+            "Cannot retain trusted project-lock anchor {}: {error}. Check it is a user-owned directory, then retry.",
             path.display()
         ))
     })
@@ -301,31 +301,37 @@ fn acquire_filesystem_locks_until(
     // current Phantom writers into different lock domains.
     let stable = anchor
         .acquire_lock_until(&paths.stable, deadline)
-        .map_err(|error| {
-            PhantomError::VaultError(format!(
-                "Cannot acquire stable project transaction lock {}: {error}",
-                paths.stable.display()
-            ))
-        })?;
+        .map_err(|error| lock_acquire_error("stable", &paths.stable, error))?;
 
     // One-release bridge for Phantom versions that only know the historical
     // transaction-locks/<digest>.lock location. Always take it second to keep
     // lock ordering deterministic. Do not remove the legacy file on drop.
     let legacy = anchor
         .acquire_lock_until(&paths.legacy, deadline)
-        .map_err(|error| {
-            PhantomError::VaultError(format!(
-                "Cannot acquire legacy project transaction lock {}: {error}",
-                paths.legacy.display()
-            ))
-        })?;
+        .map_err(|error| lock_acquire_error("legacy", &paths.legacy, error))?;
     Ok(ProjectFilesystemLocks { stable, legacy })
+}
+
+/// A filesystem lock acquisition failure: contention (the deadline elapsed)
+/// means another phantom command is mid-write on the project; anything else
+/// is a lock-directory problem the user can inspect.
+fn lock_acquire_error(label: &str, name: &Path, error: std::io::Error) -> PhantomError {
+    let fix = match error.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+            "another phantom command may be writing to this project; retry after it finishes"
+        }
+        _ => "check permissions on the app-data lock directory",
+    };
+    PhantomError::VaultError(format!(
+        "Cannot acquire {label} project transaction lock {}: {error}. Hint: {fix}.",
+        name.display()
+    ))
 }
 
 fn retain_project_root(paths: &ProjectLockPaths) -> Result<TrustedAnchor> {
     let project = TrustedAnchor::open(&paths.identity).map_err(|error| {
         PhantomError::VaultError(format!(
-            "Cannot retain canonical project root {}: {error}",
+            "Cannot retain canonical project root {}: {error}. Check the project directory still exists and is readable, then retry.",
             paths.identity.display()
         ))
     })?;
@@ -384,7 +390,7 @@ impl ProjectTransactionLock {
         let relative = self.relative_payload(path.as_ref())?;
         self.project.target(relative).map_err(|error| {
             PhantomError::VaultError(format!(
-                "Cannot retain project payload target {}: {error}",
+                "Cannot retain project payload target {}: {error}. Check the path is inside the project and accessible, then retry.",
                 path.as_ref().display()
             ))
         })
@@ -433,13 +439,13 @@ impl ProjectTransactionLock {
                         Ok(ProjectDirectoryPreparation::CommittedButUncertain { receipt, error })
                     }
                     Err(error) => Err(PhantomError::VaultError(format!(
-                        "Cannot create private project child directory {}: {error}",
+                        "Cannot create private project child directory {}: {error}. Check the project directory is writable, then retry.",
                         path.display()
                     ))),
                 }
             }
             Err(error) => Err(PhantomError::VaultError(format!(
-                "Cannot retain project child directory {}: {error}",
+                "Cannot retain project child directory {}: {error}. Check it exists as a directory you can access, then retry.",
                 path.display()
             ))),
         }
@@ -461,7 +467,7 @@ impl ProjectTransactionLock {
             .or_else(|_| path.strip_prefix(&self.canonical_root))
             .map_err(|_| {
                 PhantomError::VaultError(format!(
-                    "Project payload target {} is outside canonical project root {}",
+                    "Project payload target {} is outside canonical project root {}. Pass a path inside the project.",
                     path.display(),
                     self.canonical_root.display()
                 ))
@@ -896,6 +902,65 @@ mod tests {
         lock.target("state").unwrap();
         let error = lock.target(outside.path().join("state")).unwrap_err();
         assert!(error.to_string().contains("outside canonical project root"));
+        assert!(error.to_string().contains("Pass a path inside the project"));
+    }
+
+    /// A filesystem-lock acquisition failure says whether the fix is to wait
+    /// for the other writer (contention) or to inspect the lock directory.
+    #[test]
+    fn filesystem_lock_failures_name_the_retry_or_the_fix() {
+        let name = Path::new("project.lock");
+
+        let timeout = lock_acquire_error(
+            "stable",
+            name,
+            std::io::Error::from(std::io::ErrorKind::TimedOut),
+        )
+        .to_string();
+        assert!(
+            timeout.contains("stable project transaction lock"),
+            "{timeout}"
+        );
+        assert!(
+            timeout.contains("another phantom command may be writing"),
+            "{timeout}"
+        );
+
+        let other = lock_acquire_error(
+            "legacy",
+            name,
+            std::io::Error::from(std::io::ErrorKind::Other),
+        )
+        .to_string();
+        assert!(other.contains("legacy project transaction lock"), "{other}");
+        assert!(other.contains("app-data lock directory"), "{other}");
+    }
+
+    /// A project directory that cannot be resolved says what to check rather
+    /// than only naming the io error, and a non-directory says the same.
+    #[test]
+    fn unresolvable_or_file_lock_roots_say_what_to_check() {
+        let lock_root = tempdir().unwrap();
+        let error = lock_paths_at(
+            Path::new("/nonexistent-phantom-lock-fixture"),
+            lock_root.path(),
+        )
+        .err()
+        .expect("a missing project directory must not lock")
+        .to_string();
+        assert!(
+            error.contains("Cannot resolve project directory"),
+            "{error}"
+        );
+        assert!(error.contains("exists and you can read it"), "{error}");
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let error = lock_paths_at(file.path(), lock_root.path())
+            .err()
+            .expect("a file is not a lock root")
+            .to_string();
+        assert!(error.contains("is not a directory"), "{error}");
+        assert!(error.contains("move or remove the file"), "{error}");
     }
 
     #[cfg(unix)]

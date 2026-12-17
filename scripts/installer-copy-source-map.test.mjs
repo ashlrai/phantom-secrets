@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadSources } from './freshness/sources.mjs';
@@ -51,4 +51,14 @@ test('complete copies match as described in the map', () => {
   // Only the reviewed source and published release tags differ.
   assert.ok(repository.includes(`CANDIDATE_TAG="v${sourceVersion}"`));
   assert.equal(repository.replace(`CANDIDATE_TAG="v${sourceVersion}"`, 'CANDIDATE_TAG="v0.8.11"'), web, 'Review and update the source map for installer drift');
+});
+
+test('only this map cites installer line numbers', () => {
+  // The rows above pin each map link to its code; other docs link here instead,
+  // because unpinned line links drift silently when either installer changes.
+  const docsDir = new URL('../docs/', import.meta.url);
+  const offenders = readdirSync(docsDir)
+    .filter((name) => name.endsWith('.md') && name !== 'installer-copy-source-map.md')
+    .filter((name) => /install\.sh#L\d/.test(readFileSync(new URL(name, docsDir), 'utf8')));
+  assert.deepEqual(offenders, [], 'Link installer sections to installer-copy-source-map.md');
 });

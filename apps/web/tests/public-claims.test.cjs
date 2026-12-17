@@ -201,9 +201,7 @@ const repositoryGuidanceClaims = {
   "SECURITY.md": readRepo("SECURITY.md"),
   "SUPPORT.md": readRepo("SUPPORT.md"),
   "examples/README.md": readRepo("examples/README.md"),
-  "integrations/github-actions/example-workflow.yml": readRepo(
-    "integrations/github-actions/example-workflow.yml",
-  ),
+  "integrations/github-actions/README.md": readRepo("integrations/github-actions/README.md"),
   "integrations/railway/README.md": readRepo("integrations/railway/README.md"),
   ...staticDocumentationClaims,
   ...publishedPackageDocumentationClaims,

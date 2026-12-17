@@ -168,6 +168,7 @@ impl RelativeCwd {
         let path = Path::new(&value);
         if value.is_empty()
             || value.len() > 512
+            || value.contains('\0')
             || path.is_absolute()
             || (value != "."
                 && path
@@ -210,3 +211,203 @@ pub enum ActionError {
 }
 
 use sha2::Digest;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cwd(value: &str) -> RelativeCwd {
+        RelativeCwd::parse(value).unwrap()
+    }
+
+    #[test]
+    fn package_and_filter_accept_only_bounded_cargo_safe_names() {
+        for ok in ["phantom-core", "a", "x_y.z", "A1-b_2.c"] {
+            assert!(PackageName::parse(ok).is_ok(), "{ok}");
+        }
+        // Option-like, spaced, shell-ish, empty, non-ASCII, NUL, or oversize
+        // input must never reach cargo's argv.
+        for bad in [
+            "",
+            "-p",
+            "--manifest-path",
+            ".hidden",
+            "_x",
+            "a b",
+            "a;b",
+            "a/b",
+            "a\0b",
+            "pâckage",
+            "a:b",
+        ] {
+            assert_eq!(
+                PackageName::parse(bad),
+                Err(ActionError::InvalidPackage),
+                "{bad:?}"
+            );
+        }
+        assert!(PackageName::parse("a".repeat(128)).is_ok());
+        assert!(PackageName::parse("a".repeat(129)).is_err());
+
+        // A filter additionally allows `::` module paths but is never option-like.
+        assert!(TestFilter::parse("audit::tests::name_1").is_ok());
+        for bad in ["", "--nocapture", "-x", ":lead", "a b", "a\nb", "a*"] {
+            assert_eq!(
+                TestFilter::parse(bad),
+                Err(ActionError::InvalidFilter),
+                "{bad:?}"
+            );
+        }
+        assert!(TestFilter::parse("t".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn cwd_must_stay_inside_the_workspace() {
+        for ok in [".", "crates", "crates/phantom-core", "a.b/c-d"] {
+            assert!(RelativeCwd::parse(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "/",
+            "/etc",
+            "..",
+            "../x",
+            "a/../b",
+            "a/..",
+            "./a",
+            "a\0b",
+            &"a/".repeat(300),
+        ] {
+            assert_eq!(
+                RelativeCwd::parse(bad),
+                Err(ActionError::InvalidCwd),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(RelativeCwd::workspace_root(), cwd("."));
+    }
+
+    #[test]
+    fn cwd_resolves_under_the_root() {
+        let root = Path::new("/ws");
+        assert_eq!(cwd(".").resolve(root), root);
+        assert_eq!(cwd("a/b").resolve(root), root.join("a/b"));
+    }
+
+    #[test]
+    fn argv_pins_locked_and_scopes_to_the_named_package_or_workspace() {
+        let pkg = Some(PackageName::parse("fixture").unwrap());
+        let check = |package| EngineeringAction::CargoCheck {
+            package,
+            cwd: cwd("."),
+        };
+        assert_eq!(
+            check(pkg.clone()).argv(),
+            ["check", "--locked", "--package", "fixture"]
+        );
+        assert_eq!(check(None).argv(), ["check", "--locked", "--workspace"]);
+
+        let test = EngineeringAction::CargoTest {
+            package: pkg.clone(),
+            filter: Some(TestFilter::parse("name").unwrap()),
+            cwd: cwd("."),
+        };
+        assert_eq!(
+            test.argv(),
+            ["test", "--locked", "--package", "fixture", "--", "name"]
+        );
+        let unfiltered = EngineeringAction::CargoTest {
+            package: None,
+            filter: None,
+            cwd: cwd("."),
+        };
+        assert_eq!(unfiltered.argv(), ["test", "--locked", "--workspace"]);
+
+        let clippy = EngineeringAction::CargoClippy {
+            package: None,
+            cwd: cwd("."),
+        };
+        assert_eq!(
+            clippy.argv(),
+            ["clippy", "--locked", "--workspace", "--", "-D", "warnings"]
+        );
+        assert_eq!(
+            EngineeringAction::CargoFmtCheck { cwd: cwd("x") }.argv(),
+            ["fmt", "--all", "--", "--check"]
+        );
+    }
+
+    #[test]
+    fn every_action_requires_the_engineering_check_operation() {
+        let action = EngineeringAction::CargoFmtCheck { cwd: cwd(".") };
+        assert_eq!(
+            action.required_operation(),
+            phantom_authority::Operation::RunEngineeringCheck
+        );
+    }
+
+    #[test]
+    fn deserialization_applies_the_same_validation_and_rejects_unknown_fields() {
+        let ok: EngineeringAction = serde_json::from_str(
+            r#"{"action":"cargo_check","package":"phantom-core","cwd":"crates"}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.cwd(), &cwd("crates"));
+
+        for bad in [
+            r#"{"action":"cargo_check","cwd":"../x"}"#,
+            r#"{"action":"cargo_check","package":"--evil","cwd":"."}"#,
+            r#"{"action":"cargo_test","filter":"-x","cwd":"."}"#,
+            r#"{"action":"cargo_check","cwd":".","extra":1}"#,
+            r#"{"action":"cargo_publish","cwd":"."}"#,
+            r#"{"action":"cargo_check"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EngineeringAction>(bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn digest_is_stable_and_binds_every_field() {
+        let base = EngineeringAction::CargoTest {
+            package: Some(PackageName::parse("a").unwrap()),
+            filter: Some(TestFilter::parse("f").unwrap()),
+            cwd: cwd("."),
+        };
+        let digest = base.canonical_digest().unwrap();
+        assert_eq!(digest.len(), 64);
+        assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(digest, base.clone().canonical_digest().unwrap());
+
+        let reparsed: EngineeringAction =
+            serde_json::from_str(&serde_json::to_string(&base).unwrap()).unwrap();
+        assert_eq!(reparsed.canonical_digest().unwrap(), digest);
+
+        let variants = [
+            EngineeringAction::CargoTest {
+                package: Some(PackageName::parse("b").unwrap()),
+                filter: Some(TestFilter::parse("f").unwrap()),
+                cwd: cwd("."),
+            },
+            EngineeringAction::CargoTest {
+                package: Some(PackageName::parse("a").unwrap()),
+                filter: None,
+                cwd: cwd("."),
+            },
+            EngineeringAction::CargoTest {
+                package: Some(PackageName::parse("a").unwrap()),
+                filter: Some(TestFilter::parse("f").unwrap()),
+                cwd: cwd("sub"),
+            },
+            EngineeringAction::CargoCheck {
+                package: Some(PackageName::parse("a").unwrap()),
+                cwd: cwd("."),
+            },
+        ];
+        for variant in variants {
+            assert_ne!(variant.canonical_digest().unwrap(), digest, "{variant:?}");
+        }
+    }
+}

@@ -17,8 +17,8 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
     }
     let config_path = project_dir.join(".phantom.toml");
 
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
+    let Some(config) =
+        crate::util::load_config_if_present(&config_path).context(crate::util::LOAD_CONFIG_FIX)?
     else {
         if oneline {
             println!("not initialized");

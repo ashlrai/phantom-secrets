@@ -9,7 +9,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::Write;
 
 /// One entry in the expiry report.
@@ -227,13 +226,7 @@ fn run_token_remap(expiring: &[ExpiryEntry], config: &PhantomConfig, json: bool)
 /// existing lifecycle metadata.
 pub fn run_set(key: &str, days: u64) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
         format!("Secret '{key}' not found in vault; no policy was written.")
@@ -286,17 +279,19 @@ fn require_trusted_terminal_expiry_set(
     if !crate::util::terminals_attached() {
         anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written");
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-expiry-set-v1\0");
-    digest.update(config_before);
-    digest.update(serde_json::to_vec(&metadata_before)?);
+    let metadata_bytes = serde_json::to_vec(&metadata_before)?;
+    let digest = phantom_core::digest::sha256_hex_parts(&[
+        b"phantom-expiry-set-v1\0",
+        config_before,
+        &metadata_bytes,
+    ]);
     let challenge = format!(
         "SET EXPIRY {} DAYS {} IN {} ID {} DIGEST {}",
         key,
         days,
         project_dir.display(),
         project_id,
-        hex::encode(digest.finalize())
+        digest
     );
     eprintln!("This changes persistent local credential lifecycle policy.\nType this exact challenge to continue:\n{challenge}");
     eprint!("> ");

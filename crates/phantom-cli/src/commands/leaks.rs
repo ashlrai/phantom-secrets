@@ -124,18 +124,15 @@ fn provider_name_for(secret_name: &str) -> Option<String> {
 /// default policy (`plan`). A present but invalid policy is an error.
 fn load_policy() -> Result<OnLeak> {
     let path = crate::util::project_dir()?.join(".phantom.toml");
-    let Some(config) = crate::util::load_config_if_present(&path).map_err(|e| {
-        anyhow::anyhow!(
-            "Cannot read .phantom.toml: {e}. Fix or restore it — `phantom doctor` diagnoses common problems — then retry."
-        )
-    })?
+    let Some(config) = crate::util::load_config_if_present(&path)
+        .map_err(|e| anyhow::anyhow!("Cannot read .phantom.toml: {e}. Fix the position it names, then run `phantom doctor` to re-check it."))?
     else {
         return Ok(OnLeak::default());
     };
     config
         .leak_response
         .effective()
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .map_err(|e| anyhow::anyhow!("Invalid [leak_response] policy in .phantom.toml: {e}. Fix that section, then re-run `phantom leaks plan`."))
 }
 
 /// Run `phantom leaks plan`. Reads incidents only; writes nothing.
@@ -178,11 +175,10 @@ pub fn run_plan(min_confidence: f64, json: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let engine = LeakCorrelationEngine::new()
-        .map_err(|e| anyhow::anyhow!("Cannot initialise leak correlation engine: {e}"))?;
+    let engine = crate::util::leak_engine()?;
     let view = engine
         .incident_view(min_confidence)
-        .map_err(|e| anyhow::anyhow!("Failed to read leak incidents: {e}"))?;
+        .map_err(crate::util::leak_incidents_error)?;
     let plan = build_plan(&view.persisted, provider_name_for);
     // The plan covers persisted incidents only. Say so when the audit log
     // holds leak events no backfill has persisted (stderr keeps --json clean).

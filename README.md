@@ -183,7 +183,7 @@ no live grant flow runs in current releases. **Authority grant** means the inact
 authority type in `phantom-authority`. A provider grant cannot be reinterpreted
 as an authority grant, Locus credential, broker lease, or execution permit. See
 the [design-era grant lifecycle specification](docs/grants-spec.md); the
-[issuance contract](ISSUANCE_CONTRACT.md) is the original design contract and
+[issuance contract](docs/design/issuance-contract.md) is the original design contract and
 retains design-era status language.
 
 ## MCP Integration (Claude Code, Cursor, Windsurf, Codex, Gemini CLI)
