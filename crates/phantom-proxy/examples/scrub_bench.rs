@@ -1,4 +1,4 @@
-//! Micro-benchmark for the buffered response scrubber hot path.
+//! Micro-benchmark for the buffered response scrubber and header hot paths.
 //! Run: cargo run --release -p phantom-secrets-proxy --example scrub_bench
 use phantom_proxy::ResponseScrubber;
 use std::collections::HashMap;
@@ -59,4 +59,33 @@ fn main() {
             b.len() as f64 / med / 1e6
         );
     }
+
+    // Every response header value is scrubbed against every session value.
+    let m: HashMap<String, String> = (0..20)
+        .map(|n| {
+            (
+                format!("KEY{n}"),
+                format!("fixture-{n:02}-{}", "x".repeat(24)),
+            )
+        })
+        .collect();
+    let sc = ResponseScrubber::from_named_map(&m);
+    let headers: Vec<String> = (0..14)
+        .map(|i| format!("request-{i}; remaining=4999; reset=1s; region=iad"))
+        .collect();
+    let mut t = Vec::new();
+    for _ in 0..2000 {
+        let s = Instant::now();
+        for value in &headers {
+            let _ = sc.scrub_header("x-upstream", value);
+        }
+        t.push(s.elapsed().as_secs_f64());
+    }
+    t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "{} clean headers x {} values: median {:.2} us",
+        headers.len(),
+        m.len(),
+        t[t.len() / 2] * 1e6
+    );
 }

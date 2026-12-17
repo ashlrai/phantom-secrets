@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::fs;
+use phantom_core::importers::Importer;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::export_cmd::{self, PassphrasePurpose, MAX_ENCRYPTED_BACKUP_BYTES};
@@ -111,35 +112,13 @@ pub fn run(
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
-struct ParsedImportedSecret(String);
-
-impl ParsedImportedSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedImportedSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 struct ImportedSecrets(BTreeMap<String, Zeroizing<String>>);
 
 impl ImportedSecrets {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        let parsed: BTreeMap<String, ParsedImportedSecret> = serde_json::from_slice(bytes)
-            .map_err(|error| {
-                anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error))
-            })?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes)
+            .map(Self)
+            .map_err(|error| anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error)))
     }
 }
 
@@ -710,7 +689,7 @@ mod fail_closed_tests {
     fn backup_restore_gates_rotation_before_the_challenge() {
         let source = include_str!("import_cmd.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        let run = &run[..run.find("struct ParsedImportedSecret").unwrap()];
+        let run = &run[..run.find("struct ImportedSecrets").unwrap()];
         let gate = run
             .find("RESTORE_ACTION")
             .expect("backup restore must gate rotation");

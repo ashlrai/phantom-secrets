@@ -30,7 +30,9 @@ pub(crate) fn lock_path(local_project_id: &str) -> Result<PathBuf> {
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit())
     {
-        anyhow::bail!("Invalid machine-local project identifier for proxy locking");
+        anyhow::bail!(
+            "Invalid machine-local project identifier for proxy locking: `project_id` in .phantom.toml must be 64 hex characters. Fix it there, or re-run `phantom init` to regenerate it"
+        );
     }
     Ok(lock_root()?.join(format!("{local_project_id}.lock")))
 }
@@ -270,6 +272,17 @@ impl Drop for ProxyLifetimeLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A malformed `project_id` must name the rule and the fix, not just
+    /// "invalid": the id comes from .phantom.toml and `phantom init`
+    /// regenerates it.
+    #[test]
+    fn invalid_project_id_error_names_the_fix() {
+        let message = lock_path("not-hex").unwrap_err().to_string();
+        assert!(message.contains("64 hex characters"), "{message}");
+        assert!(message.contains(".phantom.toml"), "{message}");
+        assert!(message.contains("`phantom init`"), "{message}");
+    }
 
     #[test]
     fn stable_lock_file_is_never_unlinked_between_owners() {

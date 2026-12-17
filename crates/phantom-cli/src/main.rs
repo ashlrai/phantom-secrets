@@ -107,6 +107,10 @@ struct Cli {
     #[arg(short, long, global = true)]
     verbose: bool,
 
+    /// Enable verbose logging and print a stack backtrace with command failures
+    #[arg(long, global = true)]
+    debug: bool,
+
     /// Suppress progress output from exec, wrap, and unwrap (errors and warnings still print; other commands ignore it)
     #[arg(short, long, global = true)]
     quiet: bool,
@@ -814,6 +818,15 @@ enum Commands {
 /// of relying on the OS default.
 const MAIN_STACK_SIZE: usize = 16 * 1024 * 1024;
 
+/// Whether `--debug` was passed. `dispatch::run` records it after parsing so
+/// `report_error`, which runs on the main thread after the worker has joined,
+/// can choose the backtrace rendering.
+static DEBUG_ERRORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_debug_errors(enabled: bool) {
+    DEBUG_ERRORS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn main() -> std::process::ExitCode {
     panic_report::install_panic_hook();
     let handle = match std::thread::Builder::new()
@@ -861,14 +874,34 @@ fn main() -> std::process::ExitCode {
 /// `RUST_LIB_BACKTRACE` is set. Agent and CI shells commonly export
 /// `RUST_BACKTRACE=1`, which buried actionable messages such as the non-TTY
 /// `phantom add` refusal under dozens of frames. Keep the same
-/// `Error:`/`Caused by:` layout without the backtrace.
+/// `Error:`/`Caused by:` layout without the backtrace by default; the
+/// global `--debug` flag opts back into the `{:?}` rendering (chain plus
+/// backtrace), and `dispatch::run` arms the backtrace env vars for it before
+/// any command work runs.
 fn report_error(error: &anyhow::Error) -> std::process::ExitCode {
     if let Some(json_error) = error.downcast_ref::<cli_json::JsonCommandError>() {
         eprintln!("{json_error}");
     } else {
-        eprintln!("{}", format_error(error));
+        eprintln!(
+            "{}",
+            render_error(
+                error,
+                DEBUG_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+            )
+        );
     }
     std::process::ExitCode::FAILURE
+}
+
+/// The error text for one failure. Default keeps the `Error:`/`Caused by:`
+/// layout without a backtrace; `--debug` switches to anyhow's `{:?}` (numbered
+/// causes plus the captured stack backtrace).
+fn render_error(error: &anyhow::Error, debug: bool) -> String {
+    if debug {
+        format!("Error: {error:?}")
+    } else {
+        format_error(error)
+    }
 }
 
 fn format_error(error: &anyhow::Error) -> String {

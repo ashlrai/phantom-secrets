@@ -8,15 +8,34 @@ use crate::{cli_json::apply_global_json, commands, Cli, Commands, UsageError};
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
+/// Whether the process args carry `--debug` before the `--` separator. Args
+/// after `--` belong to the wrapped command, not to Phantom, so a child's own
+/// `--debug` (e.g. `phantom exec -- tool --debug`) must not enable ours.
+fn debug_flag_in_args(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.take_while(|arg| arg.as_os_str() != "--")
+        .any(|arg| arg.as_os_str() == "--debug")
+}
+
 pub(crate) fn run() -> anyhow::Result<()> {
     // Probe before parsing or logging, without touching project/vault state.
     if crate::handshake::requested(std::env::args_os().skip(1)) {
         return crate::handshake::print();
     }
+    // anyhow captures a backtrace when an error is constructed, and only when
+    // RUST_BACKTRACE/RUST_LIB_BACKTRACE is set; std caches that check on the
+    // first capture, so --debug must arm it before any command work runs.
+    if debug_flag_in_args(std::env::args_os().skip(1)) {
+        for var in ["RUST_BACKTRACE", "RUST_LIB_BACKTRACE"] {
+            if std::env::var_os(var).is_none() {
+                std::env::set_var(var, "1");
+            }
+        }
+    }
     let mut cli = Cli::parse();
     if cli.ashlr_handshake {
         return crate::handshake::print();
     }
+    crate::set_debug_errors(cli.debug);
     let global_json = cli.json;
     if global_json {
         if let Err(command) = apply_global_json(&mut cli.command) {
@@ -29,8 +48,8 @@ pub(crate) fn run() -> anyhow::Result<()> {
 
     crate::panic_report::set_verbose(cli.verbose);
 
-    // Initialize logging — only show tracing output in verbose mode
-    let filter = if cli.verbose {
+    // Initialize logging — only show tracing output in verbose or debug mode
+    let filter = if cli.verbose || cli.debug {
         EnvFilter::new("debug")
     } else {
         // Suppress all tracing output by default — our CLI uses println for user-facing output
@@ -571,5 +590,27 @@ pub(crate) fn run() -> anyhow::Result<()> {
         result.map_err(|error| error.context(crate::cli_json::JsonCommandError))
     } else {
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::debug_flag_in_args;
+    use std::ffi::OsString;
+
+    fn args<'a>(items: &'a [&'a str]) -> impl Iterator<Item = OsString> + 'a {
+        items.iter().map(OsString::from)
+    }
+
+    #[test]
+    fn debug_flag_scan_stops_at_the_command_separator() {
+        // A child's own `--debug` must not enable Phantom's.
+        assert!(!debug_flag_in_args(args(&[
+            "exec", "--", "tool", "--debug"
+        ])));
+        assert!(debug_flag_in_args(args(&["--debug", "exec", "--", "tool"])));
+        assert!(debug_flag_in_args(args(&["exec", "--debug", "--", "tool"])));
+        assert!(debug_flag_in_args(args(&["status", "--debug"])));
+        assert!(!debug_flag_in_args(args(&["status"])));
     }
 }

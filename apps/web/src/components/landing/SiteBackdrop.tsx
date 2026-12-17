@@ -1,4 +1,4 @@
-// A full-page, decorative scene of agents working along lanes.
+// A full-page, decorative scene: atmospheric light, a perspective grid and agents working along lanes.
 // Pure CSS: only transform and opacity animate, so the compositor does the work and no JavaScript ships.
 // Reduced motion freezes it; narrow screens draw fewer lanes. See .phm-backdrop in globals.css.
 const LANES = [
@@ -15,6 +15,10 @@ export function SiteBackdrop() {
   return (
     <div className="phm-backdrop" aria-hidden="true">
       <div className="phm-backdrop__aurora" />
+      <div className="phm-backdrop__beams" />
+      <div className="phm-backdrop__mesh" />
+      <div className="phm-backdrop__horizon" />
+      <div className="phm-backdrop__grid" />
       <div className="phm-backdrop__dust" />
       <div className="phm-backdrop__core" />
       <div className="phm-backdrop__field">
@@ -34,6 +38,7 @@ export function SiteBackdrop() {
         ))}
       </div>
       <div className="phm-backdrop__scrim" />
+      <div className="phm-backdrop__grain" />
     </div>
   );
 }

@@ -141,3 +141,41 @@ fn quick_start_commands_parse() {
             .unwrap_or_else(|error| panic!("{argv:?} must parse: {error}"));
     }
 }
+
+#[test]
+fn debug_is_a_global_flag_and_stays_out_of_child_args() {
+    for argv in [
+        vec!["phantom", "--debug", "status"],
+        vec!["phantom", "status", "--debug"],
+    ] {
+        let cli = Cli::try_parse_from(&argv)
+            .unwrap_or_else(|error| panic!("{argv:?} must parse: {error}"));
+        assert!(cli.debug, "{argv:?} must set the debug flag");
+    }
+    // `--debug` after `--` belongs to the wrapped command, not to Phantom.
+    let cli = Cli::try_parse_from(vec!["phantom", "exec", "--", "tool", "--debug"])
+        .expect("exec argv must parse");
+    assert!(!cli.debug);
+}
+
+/// `--debug` selects anyhow's `{:?}` rendering (numbered causes plus the
+/// captured backtrace) while the default stays the plain `Error:`/`Caused
+/// by:` text. Both keep the same message wording.
+#[test]
+fn debug_rendering_swaps_the_error_layout() {
+    // anyhow numbers causes only at 2+ depth, so the chain needs two causes.
+    let error = anyhow::anyhow!("root cause")
+        .context("middle cause")
+        .context("outer context");
+    let plain = crate::render_error(&error, false);
+    assert!(plain.starts_with("Error: outer context"), "{plain}");
+    assert!(plain.contains("\n    middle cause"), "{plain}");
+    assert!(plain.contains("\n    root cause"), "{plain}");
+    assert!(!plain.contains("    0: "), "{plain}");
+    let debug = crate::render_error(&error, true);
+    assert!(debug.starts_with("Error: outer context"), "{debug}");
+    assert!(
+        debug.contains("Caused by:") && debug.contains("    0: ") && debug.contains("    1: "),
+        "debug rendering must use anyhow's numbered causes: {debug}"
+    );
+}
