@@ -11,30 +11,37 @@ use crate::Cli;
 /// See the "Shell completion" section in INTEGRATION.md for the recommended
 /// per-shell paths.
 pub fn run(shell: Shell) -> anyhow::Result<()> {
-    let mut cmd = Cli::command();
-    generate(shell, &mut cmd, "phantom", &mut io::stdout());
+    write_script(shell, &mut io::stdout());
     Ok(())
+}
+
+fn write_script(shell: Shell, out: &mut dyn io::Write) {
+    let mut cmd = Cli::command();
+    generate(shell, &mut cmd, "phantom", out);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `phantom completion <shell>` should print a non-empty script for every
-    /// `Shell` variant that `clap_complete` knows about, without panicking
-    /// or returning an error. We don't try to parse the generated text —
-    /// that's `clap_complete`'s contract — but the smoke ensures the
-    /// command stays wired up as the `Cli` definition evolves.
+    /// Every shell gets a script bound to the `phantom` command that names
+    /// real subcommands, so a rename or a dropped command shows up here.
     #[test]
-    fn completion_runs_for_every_shell_variant() {
-        for shell in [
-            Shell::Bash,
-            Shell::Zsh,
-            Shell::Fish,
-            Shell::PowerShell,
-            Shell::Elvish,
+    fn completion_script_is_bound_to_phantom_and_names_real_subcommands() {
+        for (shell, marker) in [
+            (Shell::Bash, "_phantom"),
+            (Shell::Zsh, "#compdef phantom"),
+            (Shell::Fish, "complete -c phantom"),
+            (Shell::PowerShell, "Register-ArgumentCompleter"),
+            (Shell::Elvish, "phantom"),
         ] {
-            run(shell).unwrap_or_else(|err| panic!("phantom completion {shell:?} failed: {err}"));
+            let mut out = Vec::new();
+            write_script(shell, &mut out);
+            let script = String::from_utf8(out).unwrap();
+            assert!(script.contains(marker), "{shell:?} lacks {marker:?}");
+            for subcommand in ["exec", "init", "doctor"] {
+                assert!(script.contains(subcommand), "{shell:?} omits {subcommand}");
+            }
         }
     }
 
