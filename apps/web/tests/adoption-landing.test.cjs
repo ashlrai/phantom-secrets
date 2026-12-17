@@ -104,6 +104,7 @@ test("landing calls to action have accessible names and destinations", async () 
       if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       if (name === "next/image") return { __esModule: true, default: () => null };
       if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+      if (name === "./DesktopDownloads") return { DesktopDownloads: () => null };
       if (name === "@/components/brand/ProjectMark") return { ProjectMark: () => null };
       if (name === "@/lib/ecosystem-projects") return { ECOSYSTEM_PROJECTS: [] };
       if (name === "@/lib/workbench-release") return { WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };

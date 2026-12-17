@@ -48,6 +48,33 @@ fn competitor_import_headless_denial_precedes_project_and_source_access() {
 }
 
 #[test]
+fn unknown_import_source_is_refused_first_with_the_command_to_run() {
+    let dir = common::canonical_tempdir();
+    let output = phantom(&dir)
+        .args(["import", "--from", "dopler", "--file", "missing.json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let message = combined_output(&output);
+    assert!(
+        message.contains("Unknown import source 'dopler'; nothing was read"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`phantom import --from <source> --file <path>`"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Supported: doppler, infisical, dotenvx, 1password, env"),
+        "{message}"
+    );
+    // The typo is reported before the terminal gate and any file access.
+    assert!(!message.contains("trusted terminal"), "{message}");
+    assert!(!message.contains("Failed to parse"), "{message}");
+    assert!(fs::read_dir(dir.path()).unwrap().next().is_none());
+}
+
+#[test]
 fn competitor_import_force_cannot_mutate_vault_without_terminal_consent() {
     let dir = common::canonical_tempdir();
     phantom(&dir).args(["init", "--empty"]).assert().success();
