@@ -136,8 +136,7 @@ pub(super) fn write_report(
 
     if report_type != "compliance" {
         return Err(anyhow::anyhow!(
-            "Unknown report type '{}'. Supported: compliance",
-            report_type
+            "Unknown report type '{report_type}'; no report was built. The only supported type is compliance: run `phantom audit report` (or `phantom audit report --type compliance`)."
         ));
     }
 

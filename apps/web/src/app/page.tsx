@@ -7,6 +7,7 @@ import { EcosystemStars } from "@/components/landing/EcosystemStars";
 import { WorkbenchIntegrations } from "@/components/landing/WorkbenchIntegrations";
 import { WorkbenchStructuredData } from "@/components/landing/WorkbenchStructuredData";
 import { getWorkbenchRelease } from "@/lib/workbench-release";
+import { getDesktopDownloads } from "@/lib/desktop-downloads";
 
 export const revalidate = 300;
 
@@ -32,9 +33,11 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
+  const pendingDownloads = getDesktopDownloads();
   const release = await getWorkbenchRelease();
+  const downloads = await pendingDownloads;
   return <><Nav showStars={false} /><WorkbenchStructuredData release={release} /><main id="main-content" tabIndex={-1} className="phantom-workbench-surface">
-    <WorkbenchHero release={release}><EcosystemStars /></WorkbenchHero>
+    <WorkbenchHero release={release} downloads={downloads}><EcosystemStars /></WorkbenchHero>
     <div className="phantom-home-content">
       <PhantomWorldScene />
       <WorkbenchIntegrations />

@@ -189,16 +189,13 @@ pub(super) fn write_anomalies_once(
 }
 
 pub fn run_incidents(min_confidence: f64, json: bool, auto_rotate_on_high: bool) -> Result<()> {
-    use phantom_core::leak_correlation::LeakCorrelationEngine;
-
     if auto_rotate_on_high {
         anyhow::bail!(
             "--auto-rotate-on-high is deprecated and disabled: remapping a local phm_ token does not rotate the leaked provider credential and must not clear an incident. Review the incident, rotate at the provider, then store the replacement from a trusted terminal. Automated live provider issuance is disabled."
         );
     }
 
-    let engine = LeakCorrelationEngine::new()
-        .map_err(|e| anyhow::anyhow!("Cannot initialise leak correlation engine: {e}"))?;
+    let engine = crate::util::leak_engine()?;
 
     // This command is read-only. Correlation and incident persistence are an
     // explicit backfill effect guarded by the audit terminal ceremony.
@@ -208,7 +205,7 @@ pub fn run_incidents(min_confidence: f64, json: bool, auto_rotate_on_high: bool)
     // reported as all clear.
     let view = engine
         .incident_view(min_confidence)
-        .map_err(|e| anyhow::anyhow!("Failed to read leak incidents: {e}"))?;
+        .map_err(crate::util::leak_incidents_error)?;
     let audit_log_present = view.audit_log_present;
     let incidents = view.persisted;
     let uncorrelated = view.uncorrelated;
@@ -335,9 +332,7 @@ pub(super) fn write_alerts(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
-    use phantom_core::leak_correlation::{
-        AlertingConfig, HttpAlertDispatch, LeakCorrelationEngine, LeakIncidentAlerter,
-    };
+    use phantom_core::leak_correlation::{AlertingConfig, HttpAlertDispatch, LeakIncidentAlerter};
 
     // Resolve home dir for the alerts file.
     let home = phantom_core::home::home_dir().map_err(|_| home_dir_error(None))?;
@@ -374,8 +369,7 @@ pub(super) fn write_alerts(
         recheck_optional_regular_file(&config_path, config_before.as_deref())?;
 
         // Re-run correlation to pick up any new incidents.
-        let engine = LeakCorrelationEngine::new()
-            .map_err(|e| anyhow::anyhow!("Cannot initialise leak correlation engine: {e}"))?;
+        let engine = crate::util::leak_engine()?;
         let incidents = engine
             .run()
             .map_err(|e| anyhow::anyhow!("Correlation engine failed: {e}"))?;

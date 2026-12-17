@@ -44,19 +44,37 @@ pub trait Importer {
 ///
 /// `source` must be one of: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
 pub fn import_from(source: &str, file: &Path) -> Result<SecretMap> {
-    let parser: fn(&[u8]) -> Result<SecretMap> = match source {
+    let parser = parser_for(source)?;
+    let bytes = read_competitor_export(file)?;
+    parser(bytes.as_slice())
+}
+
+/// A parser for one import source format.
+pub type SourceParser = fn(&[u8]) -> Result<SecretMap>;
+
+/// The parser for `source`, or an error naming the supported sources. Call it
+/// before reading the file so a typo in `--from` fails first.
+pub fn parser_for(source: &str) -> Result<SourceParser> {
+    Ok(match source {
         "doppler" => doppler::DopplerImporter::parse,
         "infisical" => infisical::InfisicalImporter::parse,
         "dotenvx" => dotenvx::DotenvxImporter::parse,
         "1password" => onepassword::OnePasswordImporter::parse,
         "env" => env_importer,
+        // The list stays last: doc checks read every word after "Supported: ".
         other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
+            "Unknown import source '{other}'; nothing was read. Re-run as `phantom import --from <source> --file <path>` with one of the supported sources. Supported: doppler, infisical, dotenvx, 1password, env"
         ),
-    };
-    let bytes = read_competitor_export(file)?;
-    parser(bytes.as_slice())
+    })
+}
+
+/// The refusal for an import file over the size limit. Never includes content.
+pub fn too_large_error(label: &str, path: &Path, limit_bytes: u64) -> anyhow::Error {
+    anyhow::anyhow!(
+        "The {label} {} is larger than the {} MiB import limit; nothing was imported. Check that --file names the export itself, or split the export into smaller files and import each one.",
+        path.display(),
+        limit_bytes / (1024 * 1024)
+    )
 }
 
 /// Read an import from one authoritative regular-file handle without following
@@ -93,10 +111,11 @@ fn read_competitor_export_with_hook(
     }
     let metadata = opened.metadata()?;
     if metadata.len() > MAX_COMPETITOR_IMPORT_BYTES {
-        anyhow::bail!(
-            "Import source exceeds the {}-byte safety limit",
-            MAX_COMPETITOR_IMPORT_BYTES
-        );
+        return Err(too_large_error(
+            "import source",
+            path,
+            MAX_COMPETITOR_IMPORT_BYTES,
+        ));
     }
     after_open()?;
 
@@ -107,10 +126,11 @@ fn read_competitor_export_with_hook(
         .read_to_end(&mut bytes)
         .with_context(|| format!("Cannot read import file {}", path.display()))?;
     if bytes.len() as u64 > MAX_COMPETITOR_IMPORT_BYTES {
-        anyhow::bail!(
-            "Import source exceeds the {}-byte safety limit",
-            MAX_COMPETITOR_IMPORT_BYTES
-        );
+        return Err(too_large_error(
+            "import source",
+            path,
+            MAX_COMPETITOR_IMPORT_BYTES,
+        ));
     }
     let reopened = fs::open_nofollow(path)
         .with_context(|| format!("Cannot re-open import file {}", path.display()))?;
@@ -461,8 +481,30 @@ mod secure_read_tests {
         let path = dir.path().join("huge.json");
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(MAX_COMPETITOR_IMPORT_BYTES + 1).unwrap();
-        let error = read_competitor_export(&path).unwrap_err();
-        assert!(error.to_string().contains("safety limit"));
+        let error = read_competitor_export(&path).unwrap_err().to_string();
+        assert!(
+            error.contains("larger than the 64 MiB import limit"),
+            "{error}"
+        );
+        assert!(error.contains("nothing was imported"), "{error}");
+        assert!(error.contains("split the export"), "{error}");
+    }
+
+    #[test]
+    fn unknown_source_names_the_command_before_reading_the_file() {
+        let missing = Path::new("definitely-missing-import-file.json");
+        let error = import_from("dopler", missing).unwrap_err().to_string();
+        assert!(error.contains("Unknown import source 'dopler'"), "{error}");
+        assert!(error.contains("nothing was read"), "{error}");
+        assert!(
+            error.contains("`phantom import --from <source> --file <path>`"),
+            "{error}"
+        );
+        // Doc checks parse the list after this marker to the end.
+        assert!(
+            error.ends_with("Supported: doppler, infisical, dotenvx, 1password, env"),
+            "{error}"
+        );
     }
 
     #[cfg(unix)]
