@@ -9,7 +9,7 @@
 //! secret according to its per-secret schedule (from `.phantom.toml`) and writes
 //! results to `~/.phantom/validation-report.json` for MCP tools to consume.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{record_run, state_file_path, ValidationRunRecord};
@@ -153,15 +153,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
 
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let project_id = config.local_project_id().to_string();
 
     if watch {

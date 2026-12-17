@@ -168,11 +168,21 @@ fn missing_or_invalid_package_json_fails_without_writing() {
     for command in ["wrap", "unwrap"] {
         let output = run(&dir, &[command]);
         assert_eq!(output.status.code(), Some(1), "{command}");
+        let stderr = text(&output.stderr);
         assert!(
-            text(&output.stderr).contains("No package.json found"),
-            "{command}: {}",
-            text(&output.stderr)
+            stderr.contains("No package.json found"),
+            "{command}: {stderr}"
         );
+        // The fix names the command to rerun and where to run it (wrap's
+        // wording; unwrap keeps main's own next-step text).
+        if command == "wrap" {
+            assert!(
+                stderr.contains(&format!(
+                    "Run `phantom {command}` from the directory that holds your package.json"
+                )),
+                "{command}: {stderr}"
+            );
+        }
         assert!(!package(&dir).exists(), "{command} created package.json");
     }
 
@@ -181,11 +191,71 @@ fn missing_or_invalid_package_json_fails_without_writing() {
     for command in ["wrap", "unwrap"] {
         let output = run(&dir, &[command]);
         assert_eq!(output.status.code(), Some(1), "{command}");
+        let stderr = text(&output.stderr);
+        // Where the JSON breaks, that nothing changed, and what to rerun;
+        // never the file's content.
         assert!(
-            text(&output.stderr).contains("Failed to parse package.json"),
-            "{command}: {}",
-            text(&output.stderr)
+            stderr.contains("Failed to parse package.json"),
+            "{command}: {stderr}"
         );
+        if command == "wrap" {
+            assert!(
+                stderr.contains(&format!(
+                    "Failed to parse package.json: invalid JSON at line 1 column 32; nothing was changed. Fix the syntax there, then rerun `phantom {command}`."
+                )),
+                "{command}: {stderr}"
+            );
+        }
+        assert!(!stderr.contains("next dev"), "{command}: {stderr}");
         assert_eq!(std::fs::read_to_string(package(&dir)).unwrap(), invalid);
     }
+}
+
+#[test]
+fn non_utf8_package_json_names_the_fix_and_is_left_alone() {
+    let dir = common::canonical_tempdir();
+    let invalid: &[u8] = b"{\"scripts\": {\"dev\": \"next \xff dev\"}}\n";
+    std::fs::write(package(&dir), invalid).unwrap();
+    for command in ["wrap", "unwrap"] {
+        let output = run(&dir, &[command]);
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains("package.json is not valid UTF-8"),
+            "{command}: {stderr}"
+        );
+        if command == "wrap" {
+            assert!(
+                stderr.contains(&format!(
+                    "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom {command}`."
+                )),
+                "{command}: {stderr}"
+            );
+        }
+        assert_eq!(std::fs::read(package(&dir)).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn scripts_that_cannot_be_edited_in_place_name_the_fix_and_are_left_alone() {
+    let dir = common::canonical_tempdir();
+    // Two members named "scripts": serde keeps the last, so there is a
+    // script to wrap, but the file cannot be edited in place unambiguously.
+    let ambiguous =
+        "{\"scripts\": {\"dev\": \"next dev\"}, \"scripts\": {\"dev\": \"next dev\"}}\n";
+    std::fs::write(package(&dir), ambiguous).unwrap();
+    let output = run(&dir, &["wrap"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("package.json could not be edited in place"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "nothing was changed. Fix \"scripts\" in package.json, then rerun `phantom wrap`."
+        ),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(package(&dir)).unwrap(), ambiguous);
 }

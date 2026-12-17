@@ -226,13 +226,7 @@ fn run_token_remap(expiring: &[ExpiryEntry], config: &PhantomConfig, json: bool)
 /// existing lifecycle metadata.
 pub fn run_set(key: &str, days: u64) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
         format!("Secret '{key}' not found in vault; no policy was written.")

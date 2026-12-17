@@ -5,26 +5,15 @@
 //! `schedule --disable`  — turn off the scheduler.
 //! `history`             — display past validation runs.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use colored::Colorize;
-use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
 use std::io::Write;
 
 /// Run `phantom validate schedule [interval] [--status] [--disable]`.
 pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let state_path = state_file_path(config.local_project_id());
     let (mut state, before) = SchedulerState::load_exact(&state_path)?;
 
@@ -128,17 +117,7 @@ fn require_trusted_terminal_schedule(
 /// Run `phantom validate history [--last N] [--json]`.
 pub fn run_history(last: Option<usize>, json: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let config = crate::util::load_project_config(&project_dir)?;
     let state_path = state_file_path(config.local_project_id());
     let state = SchedulerState::load(&state_path)?;
 

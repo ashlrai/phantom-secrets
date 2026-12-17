@@ -291,10 +291,7 @@ fn prepare_local_token_remap(project_dir: &Path) -> Result<Option<LocalTokenRema
         .context("Failed to retain project directory for token-remap review")?;
     let project_identity = project_anchor.identity();
     let config_path = project_dir.join(".phantom.toml");
-    let config_before = phantom_core::fs::read_regular_file(&config_path)?
-        .context("No .phantom.toml found. Run `phantom init` first.")?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
     let local_project_id = config.local_project_id().to_string();
     let vault = crate::util::open_vault(&local_project_id).context("Failed to initialize vault")?;

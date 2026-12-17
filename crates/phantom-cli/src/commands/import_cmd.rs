@@ -34,12 +34,7 @@ pub fn run(
     let passphrase = export_cmd::acquire_passphrase(passphrase_file, PassphrasePurpose::Import)?;
     let source = read_import_source(Path::new(file), "encrypted backup")?;
 
-    // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
-    let decrypted = phantom_vault::crypto::decrypt(&source.bytes, passphrase.as_str())
-        .context("Failed to decrypt import file — wrong passphrase or corrupt data")?;
-
-    let secrets = ImportedSecrets::parse(&decrypted)
-        .context("Failed to parse import data — file may be corrupt")?;
+    let secrets = decrypt_backup(&source.bytes, passphrase.as_str())?;
 
     if secrets.0.is_empty() {
         println!("{} No secrets found in import file.", "!".yellow().bold());
@@ -112,6 +107,16 @@ pub fn run(
 }
 
 struct ImportedSecrets(BTreeMap<String, Zeroizing<String>>);
+
+/// The secrets in an encrypted `phantom export` backup. Both refusals say
+/// nothing was imported and what to rerun; neither carries backup content.
+fn decrypt_backup(encrypted: &[u8], passphrase: &str) -> Result<ImportedSecrets> {
+    // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
+    let decrypted = phantom_vault::crypto::decrypt(encrypted, passphrase)
+        .context("Could not decrypt the backup, so nothing was imported: the passphrase is not the one given to `phantom export`, or the file is damaged or is not a Phantom backup. Rerun the same `phantom import` command with the export passphrase")?;
+    ImportedSecrets::parse(&decrypted)
+        .context("The backup decrypted, but its contents are not a Phantom secret export, so nothing was imported. Create a fresh backup with `phantom export`, then rerun `phantom import`")
+}
 
 impl ImportedSecrets {
     fn parse(bytes: &[u8]) -> Result<Self> {
@@ -426,11 +431,7 @@ struct ImportConsentPlan {
 fn load_import_project_exact() -> Result<ImportProject> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
-    let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv before import")?;
     if let Some(dotenv) = managed.file.as_ref() {
@@ -484,7 +485,7 @@ fn recheck_project(project: &ImportProject) -> Result<()> {
         != Some(project.config_before.as_slice())
     {
         anyhow::bail!(
-            ".phantom.toml changed during import review; no destination mutation was committed"
+            ".phantom.toml changed during import review; nothing was imported. Rerun the same `phantom import` command."
         );
     }
     Ok(())
@@ -684,6 +685,44 @@ mod fail_closed_tests {
     /// restoring an old backup laundered an overdue value. The restore gate
     /// runs on every entry the restore would write, before the
     /// trusted-terminal challenge and before any vault write.
+    /// A backup that will not decrypt, and one that decrypts to something
+    /// else, each say nothing was imported and name the command to rerun.
+    #[test]
+    fn an_unusable_backup_says_nothing_was_imported_and_what_to_rerun() {
+        let passphrase = "backup-refusal-fixture-passphrase";
+        let Err(error) = decrypt_backup(b"not a phantom backup", passphrase) else {
+            panic!("garbage decrypted");
+        };
+        assert!(
+            error.to_string().starts_with(
+                "Could not decrypt the backup, so nothing was imported: the passphrase is not the one given to `phantom export`, or the file is damaged or is not a Phantom backup. Rerun the same `phantom import` command"
+            ),
+            "{error}"
+        );
+
+        let marker = "not-a-secret-export-marker";
+        let encrypted =
+            phantom_vault::crypto::encrypt(format!("[\"{marker}\"]").as_bytes(), passphrase)
+                .unwrap();
+        let Err(error) = decrypt_backup(&encrypted, "another-passphrase") else {
+            panic!("wrong passphrase decrypted");
+        };
+        assert!(error
+            .to_string()
+            .starts_with("Could not decrypt the backup"));
+        let Err(error) = decrypt_backup(&encrypted, passphrase) else {
+            panic!("a JSON array parsed as a secret export");
+        };
+        let rendered = format!("{error:#}");
+        assert!(
+            rendered.starts_with(
+                "The backup decrypted, but its contents are not a Phantom secret export, so nothing was imported. Create a fresh backup with `phantom export`, then rerun `phantom import`"
+            ),
+            "{rendered}"
+        );
+        assert!(!rendered.contains(marker), "refusal echoed backup content");
+    }
+
     #[test]
     fn backup_restore_gates_rotation_before_the_challenge() {
         let source = include_str!("import_cmd.rs");

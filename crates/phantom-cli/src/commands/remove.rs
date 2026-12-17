@@ -141,7 +141,7 @@ fn require_trusted_terminal_remove(plan: &phantom_vault::ManagedRemovePlan) -> R
         .context("Failed to read trusted-terminal removal confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "Removal confirmation did not match exactly. No secret value was read and no state changed."
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command and type the challenge exactly as shown."
         );
     }
     Ok(())
