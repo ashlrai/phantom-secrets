@@ -872,11 +872,19 @@ impl LeakIncidentAlerter {
     ///
     /// Returns the list of newly emitted alerts.
     pub fn process_incidents(&self, incidents: &[LeakIncident]) -> std::io::Result<Vec<LeakAlert>> {
+        self.process_incidents_at(incidents, now_unix())
+    }
+
+    fn process_incidents_at(
+        &self,
+        incidents: &[LeakIncident],
+        now: u64,
+    ) -> std::io::Result<Vec<LeakAlert>> {
         if !self.config.enabled || self.config.backends.is_empty() {
             return Ok(vec![]);
         }
 
-        let alerted_ids = self.load_alerted_incident_ids()?;
+        let alerted_ids = self.load_alerted_incident_ids_at(now)?;
         let mut new_alerts = Vec::new();
 
         for incident in incidents {
@@ -934,7 +942,7 @@ impl LeakIncidentAlerter {
                 location_label: incident.location_label.clone(),
                 confidence: incident.confidence,
                 event_count: incident.event_count,
-                alerted_at: now_unix(),
+                alerted_at: now,
                 backends_notified,
                 remediation: incident.remediation.clone(),
             };
@@ -1016,13 +1024,15 @@ impl LeakIncidentAlerter {
 
     // ── Private ───────────────────────────────────────────────────────────────
 
-    fn load_alerted_incident_ids(&self) -> std::io::Result<std::collections::HashSet<String>> {
+    fn load_alerted_incident_ids_at(
+        &self,
+        now: u64,
+    ) -> std::io::Result<std::collections::HashSet<String>> {
         let mut ids = std::collections::HashSet::new();
         let Some(bytes) = crate::fs::read_regular_file(&self.alerts_path)? else {
             return Ok(ids);
         };
         let reader = std::io::BufReader::new(bytes.as_slice());
-        let now = now_unix();
         let hour_start = (now / 3600) * 3600;
 
         for line in reader.lines() {
@@ -1274,8 +1284,8 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
         let now = now_unix();
-        // 4 events within the same hour for the same secret.
-        let base = (now / 3600) * 3600; // start of current hour
+        // 4 events within the same past hour bucket (never future timestamps).
+        let base = (now / 3600 - 1) * 3600;
         let engine = make_engine(tmp.path());
         write_audit_log(
             &engine.audit_log_path,
@@ -1750,7 +1760,8 @@ mod tests {
         );
     }
 
-    // Test 6: alert deduplication — same incident processed twice in same hour → only one alert
+    // Test 6: alert deduplication — same incident processed twice in same hour → only one alert,
+    // and deduplication expires in the next hour window.
     #[test]
     fn alerter_deduplicates_same_incident_same_hour() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1765,17 +1776,31 @@ mod tests {
         };
         let alerter = make_alerter_with_spy(tmp.path(), config, spy.clone());
         let inc = make_incident("DUP_KEY", 0.95, 4);
+        // Fixed timestamp within one calendar hour (never races a wall-clock hour boundary).
+        let t = 1_700_000_000_u64;
 
         let first = alerter
-            .process_incidents(std::slice::from_ref(&inc))
+            .process_incidents_at(std::slice::from_ref(&inc), t)
             .unwrap();
         assert_eq!(first.len(), 1, "first call should produce one alert");
 
-        let second = alerter.process_incidents(&[inc]).unwrap();
-        assert_eq!(second.len(), 0, "second call should be deduplicated");
+        let second = alerter
+            .process_incidents_at(std::slice::from_ref(&inc), t + 1)
+            .unwrap();
+        assert_eq!(
+            second.len(),
+            0,
+            "second call in same hour should be deduplicated"
+        );
 
-        // Webhook called only once total
+        // Webhook called only once within the hour
         assert_eq!(spy.webhook_calls.lock().unwrap().len(), 1);
+
+        // Next calendar hour window allows a new alert for the incident
+        let next_hour = ((t / 3600) + 1) * 3600;
+        let third = alerter.process_incidents_at(&[inc], next_hour).unwrap();
+        assert_eq!(third.len(), 1, "next hour window should emit a fresh alert");
+        assert_eq!(spy.webhook_calls.lock().unwrap().len(), 2);
     }
 
     // Test 7: alert persisted to disk
@@ -1973,7 +1998,7 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
         let now = now_unix();
-        let base = (now / 3600) * 3600;
+        let base = (now / 3600 - 1) * 3600;
 
         // Write 4 proxy leak events to audit log
         let engine = make_engine(tmp.path());

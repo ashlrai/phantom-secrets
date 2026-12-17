@@ -277,14 +277,35 @@ mod tests {
         // This is a process-global lock-order test. Running its watchdog beside
         // unrelated ENV_LOCK users can starve the deliberately blocked thread
         // and misclassify scheduler contention as a deadlock. Re-enter only
-        // this exact test in a bounded child process so the same production
-        // locks are exercised without unrelated test-harness interference.
+        // this exact test in a bounded child process with its own HOME so the
+        // child never inherits another parallel test's ephemeral TempDir.
         if std::env::var(ISOLATED_CHILD_ENV).as_deref() != Ok("1") {
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", TEST_NAME, "--nocapture"])
-                .env(ISOLATED_CHILD_ENV, "1")
-                .spawn()
-                .unwrap();
+            let isolated_home = TempDir::new().unwrap();
+            let home_path = crate::test_support::canonical_tempdir_path(&isolated_home);
+            let mut child = {
+                // Hold ENV_LOCK only across spawn so the child never observes a
+                // concurrent set_var/remove_var in the parent process, then
+                // release it immediately before waiting on the child.
+                let _spawn_guard = crate::test_support::ENV_LOCK
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", TEST_NAME, "--nocapture"])
+                    .env("HOME", &home_path)
+                    .env("USERPROFILE", &home_path)
+                    .env("XDG_DATA_HOME", home_path.join("xdg-data"))
+                    .env("XDG_CONFIG_HOME", home_path.join("xdg-config"))
+                    .env("XDG_STATE_HOME", home_path.join("xdg-state"))
+                    .env("XDG_CACHE_HOME", home_path.join("xdg-cache"))
+                    .env("LOCALAPPDATA", home_path.join("local-app-data"))
+                    .env("APPDATA", home_path.join("app-data"))
+                    .env_remove("PHANTOM_VAULT_PASSPHRASE")
+                    .env_remove("PHANTOM_REQUIRE_KEYCHAIN")
+                    .env_remove("PHANTOM_AUDIT")
+                    .env(ISOLATED_CHILD_ENV, "1")
+                    .spawn()
+                    .unwrap()
+            };
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 if let Some(status) = child.try_wait().unwrap() {

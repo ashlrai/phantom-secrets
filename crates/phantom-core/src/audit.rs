@@ -2276,7 +2276,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::test_support::{with_audit_home, with_env_var, ENV_LOCK};
+    use crate::test_support::{with_audit_home, with_env_var, ScopedEnv};
     use serde_json::Value;
     use std::sync::{Arc, Barrier};
     use tempfile::tempdir;
@@ -2368,33 +2368,14 @@ mod tests {
 
     #[test]
     fn log_result_required_errors_when_home_missing() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev_home = std::env::var("HOME").ok();
-        let prev_userprofile = std::env::var("USERPROFILE").ok();
-        let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-        unsafe {
-            std::env::remove_var("HOME");
-            std::env::remove_var("USERPROFILE");
-            std::env::set_var("PHANTOM_AUDIT", "required");
-        }
+        let _env = ScopedEnv::new(&[
+            ("HOME", None),
+            ("USERPROFILE", None),
+            ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("required"))),
+        ]);
 
         let err = log_result("vault.store", Some("KEY")).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-
-        unsafe {
-            match prev_home {
-                Some(p) => std::env::set_var("HOME", p),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_userprofile {
-                Some(p) => std::env::set_var("USERPROFILE", p),
-                None => std::env::remove_var("USERPROFILE"),
-            }
-            match prev_audit {
-                Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
     }
 
     #[test]
@@ -2432,29 +2413,15 @@ mod tests {
 
     #[test]
     fn no_file_written_when_disabled() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
-        let prev_home = std::env::var("HOME").ok();
-        let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::remove_var("PHANTOM_AUDIT");
-        }
+        let _env = ScopedEnv::new(&[
+            ("HOME", Some(tmp.path().as_os_str())),
+            ("PHANTOM_AUDIT", None),
+        ]);
 
         log("vault.store", Some("X"));
         let path = tmp.path().join(".phantom").join("audit.log");
         assert!(!path.exists(), "should not write when disabled");
-
-        unsafe {
-            match prev_home {
-                Some(p) => std::env::set_var("HOME", p),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_audit {
-                Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
     }
 
     /// Defensive sanity: log() should NEVER write the value. We don't have
@@ -2720,13 +2687,8 @@ mod tests {
 
     #[test]
     fn read_hmac_key_requires_exactly_32_bytes() {
-        let dir = std::env::temp_dir().join(format!(
-            "phantom-hmac-len-{}-{}",
-            std::process::id(),
-            now_unix()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("audit-hmac-key");
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("audit-hmac-key");
         for len in [0usize, 1, 31, 33, 64] {
             std::fs::write(&path, hex::encode(vec![0xabu8; len])).unwrap();
             let err = read_hmac_key(&path).unwrap_err();
@@ -2749,7 +2711,6 @@ mod tests {
         let msg = read_hmac_key(&path).unwrap_err().to_string();
         assert!(msg.contains("not valid hex"));
         assert!(!msg.contains("secret"));
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

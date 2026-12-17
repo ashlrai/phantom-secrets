@@ -11,10 +11,6 @@ mod common;
 use phantom_core::clock::now_unix;
 use phantom_core::leak_correlation::{LeakCorrelationEngine, LeakIncident};
 use std::io::Write as _;
-use std::sync::Mutex;
-
-// Serialise tests that mutate HOME.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -71,7 +67,6 @@ fn append_incident(incidents_path: &std::path::Path, inc: &LeakIncident) {
 
 #[test]
 fn realtime_default_confidence_returns_single_event_incident() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 
@@ -98,10 +93,9 @@ fn realtime_default_confidence_returns_single_event_incident() {
 
 #[test]
 fn realtime_incident_has_all_required_summary_fields() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
-    let base = (now / 3600) * 3600;
+    let base = (now / 3600 - 1) * 3600;
 
     let (engine, audit_path, _) = make_engine(tmp.path());
     write_audit_log(
@@ -143,10 +137,9 @@ fn realtime_incident_has_all_required_summary_fields() {
 
 #[test]
 fn realtime_incidents_ordered_by_confidence_descending() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
-    let base = (now / 3600) * 3600;
+    let base = (now / 3600 - 1) * 3600;
 
     let (engine, audit_path, _) = make_engine(tmp.path());
 
@@ -185,7 +178,6 @@ fn realtime_incidents_ordered_by_confidence_descending() {
 
 #[test]
 fn realtime_excludes_incidents_older_than_24h() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 
@@ -226,7 +218,6 @@ fn realtime_excludes_incidents_older_than_24h() {
 
 #[test]
 fn realtime_rotation_clears_incident() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 
@@ -262,7 +253,6 @@ fn realtime_rotation_clears_incident() {
 
 #[test]
 fn realtime_exactly_0_5_confidence_is_included() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 
@@ -295,7 +285,6 @@ fn realtime_exactly_0_5_confidence_is_included() {
 fn realtime_persisted_rotation_event_clears_incident() {
     // A separately approved rotation records vault.store. Read-only incident
     // inspection then omits the remediated incident without performing a write.
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 
@@ -335,7 +324,6 @@ fn realtime_persisted_rotation_event_clears_incident() {
 
 #[test]
 fn realtime_high_confidence_does_not_imply_rotation() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 
@@ -405,7 +393,6 @@ fn mcp_realtime_params_reject_legacy_auto_rotation_fields() {
 
 #[test]
 fn realtime_multiple_incidents_all_summarised() {
-    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
     let now = now_unix();
 

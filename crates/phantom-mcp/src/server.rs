@@ -12636,17 +12636,33 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    fn isolated_git(dir: &std::path::Path) -> std::process::Command {
+        let mut command = std::process::Command::new("git");
+        command
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR");
+        command
+    }
+
     #[cfg(unix)]
     #[test]
     fn mcp_doctor_fix_refuses_to_overwrite_non_utf8_hook() {
         let _environment = TestEnvironment::new();
         let (server, dir) = setup_test_project();
-        assert!(std::process::Command::new("git")
-            .args(["init", "--quiet"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success());
+        for args in [
+            vec!["init", "--quiet"],
+            vec!["config", "core.hooksPath", ".git/hooks"],
+        ] {
+            assert!(isolated_git(dir.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
         let hook = dir.path().join(".git/hooks/pre-commit");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         let original = b"#!/bin/sh\necho user-hook\n\xff\n";
@@ -12717,9 +12733,8 @@ mod tests {
             vec!["init", "--quiet"],
             vec!["config", "core.hooksPath", "effective-hooks"],
         ] {
-            assert!(std::process::Command::new("git")
+            assert!(isolated_git(dir.path())
                 .args(args)
-                .current_dir(dir.path())
                 .status()
                 .unwrap()
                 .success());
@@ -15607,10 +15622,10 @@ mod tests {
         let now = phantom_core::clock::now_unix();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
-        for day in 1u64..=7 {
+        for day in 1u64..=6 {
             for i in 0u64..2 {
                 entries.push((
-                    now - day * 86400 + i * 1800,
+                    now - day * 86400 - (i + 1) * 3600,
                     "vault.retrieve",
                     Some("HOTKEY"),
                 ));
@@ -15679,8 +15694,8 @@ mod tests {
         let now = phantom_core::clock::now_unix();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
-        for day in 1u64..=7 {
-            entries.push((now - day * 86400, "vault.retrieve", Some("ACKKEY")));
+        for day in 1u64..=6 {
+            entries.push((now - day * 86400 - 3600, "vault.retrieve", Some("ACKKEY")));
         }
         for i in 0u64..30 {
             entries.push((now - 80000 + i * 2500, "vault.retrieve", Some("ACKKEY")));
@@ -15719,9 +15734,9 @@ mod tests {
 
         // Two spiking keys.
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
-        for day in 1u64..=7 {
-            entries.push((now - day * 86400, "vault.retrieve", Some("KEY_A")));
-            entries.push((now - day * 86400 + 100, "vault.retrieve", Some("KEY_B")));
+        for day in 1u64..=6 {
+            entries.push((now - day * 86400 - 3600, "vault.retrieve", Some("KEY_A")));
+            entries.push((now - day * 86400 - 3500, "vault.retrieve", Some("KEY_B")));
         }
         for i in 0u64..30 {
             entries.push((now - 80000 + i * 2500, "vault.retrieve", Some("KEY_A")));
@@ -15760,8 +15775,12 @@ mod tests {
 
         let now = phantom_core::clock::now_unix();
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
-        for day in 1u64..=7 {
-            entries.push((now - day * 86400, "vault.retrieve", Some("OPENAI_API_KEY")));
+        for day in 1u64..=6 {
+            entries.push((
+                now - day * 86400 - 3600,
+                "vault.retrieve",
+                Some("OPENAI_API_KEY"),
+            ));
         }
         for i in 0u64..30 {
             entries.push((
@@ -16731,15 +16750,20 @@ mod tests {
 
     /// Writes `proxy.response_leak` lines (name only, never a value) into
     /// `$HOME/.phantom/audit.log` the way the proxy's audit hook does.
+    ///
+    /// Anchors every event to the start of the previous calendar hour so
+    /// repeated names never split across an hour bucket (`ts / 3600`) when a
+    /// test runs near `:00:10`, while staying well within the 24 h window.
     fn write_leak_events(home: &std::path::Path, names: &[&str]) {
         let dir = home.join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
         let now = phantom_core::clock::now_unix();
+        let hour_start = (now / 3600 - 1) * 3600;
         let mut lines = String::new();
         for (offset, name) in names.iter().enumerate() {
             lines.push_str(&format!(
                 "{{\"ts\":{},\"op\":\"proxy.response_leak\",\"name\":\"{}\",\"pid\":1,\"process\":\"phantom\"}}\n",
-                now - 10 - offset as u64,
+                hour_start + 100 + offset as u64,
                 name
             ));
         }
@@ -17312,12 +17336,16 @@ mod tests {
     fn compliance_status_rejects_stale_network_capable_hook() {
         let _environment = TestEnvironment::new();
         let (server, dir) = setup_initialized_project();
-        assert!(std::process::Command::new("git")
-            .args(["init", "--quiet"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success());
+        for args in [
+            vec!["init", "--quiet"],
+            vec!["config", "core.hooksPath", ".git/hooks"],
+        ] {
+            assert!(isolated_git(dir.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
         std::fs::create_dir_all(dir.path().join(".git/hooks")).unwrap();
         std::fs::write(
             dir.path().join(".git/hooks/pre-commit"),

@@ -17,6 +17,18 @@ mod util;
 pub(crate) mod test_support {
     pub(crate) use phantom_core::PROCESS_ENV_LOCK as ENV_LOCK;
 
+    pub(crate) fn isolated_git(dir: &std::path::Path) -> std::process::Command {
+        let mut command = std::process::Command::new("git");
+        command
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR");
+        command
+    }
+
     pub(crate) fn canonical_tempdir_path(dir: &tempfile::TempDir) -> std::path::PathBuf {
         dir.path()
             .canonicalize()

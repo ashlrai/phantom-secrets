@@ -599,8 +599,7 @@ mod tests {
 
     #[test]
     fn mode_a_is_denied_before_bootstrap_access() {
-        let _g = env_guard();
-        std::env::remove_var("SUPABASE_REFRESH_TOKEN");
+        let _env = crate::test_support::ScopedEnv::new(&[("SUPABASE_REFRESH_TOKEN", None)]);
         let error = SupabaseManagementProvider
             .initiate_rotation("SUPABASE_REFRESH_TOKEN", &base_config(None))
             .expect_err("Mode A must fail before bootstrap lookup");
@@ -611,21 +610,23 @@ mod tests {
 
     #[test]
     fn mode_a_mock_is_also_denied() {
-        let _g = env_guard();
-        std::env::set_var("SUPABASE_REFRESH_TOKEN", "sbmock_bootstrap");
+        let _env = crate::test_support::ScopedEnv::new(&[(
+            "SUPABASE_REFRESH_TOKEN",
+            Some(std::ffi::OsStr::new("sbmock_bootstrap")),
+        )]);
 
         let err = SupabaseManagementProvider
             .initiate_rotation("SUPABASE_REFRESH_TOKEN", &base_config(None))
             .unwrap_err();
         assert!(matches!(err, RotationProviderError::NotSupported { .. }));
-
-        std::env::remove_var("SUPABASE_REFRESH_TOKEN");
     }
 
     #[test]
     fn mode_b_non_mock_is_denied_before_network() {
-        let _g = env_guard();
-        std::env::set_var("SUPABASE_PROJECT_KEY", "sbat_management_access_token");
+        let _env = crate::test_support::ScopedEnv::new(&[(
+            "SUPABASE_PROJECT_KEY",
+            Some(std::ffi::OsStr::new("sbat_management_access_token")),
+        )]);
 
         let mut config = base_config(Some("abcdefghijklmnop"));
         config.api_key_env = Some("SUPABASE_PROJECT_KEY".to_string());
@@ -636,14 +637,14 @@ mod tests {
         assert!(error
             .to_string()
             .contains("current provider challenge contract"));
-
-        std::env::remove_var("SUPABASE_PROJECT_KEY");
     }
 
     #[test]
     fn mode_b_mock_bootstrap_takes_guarded_fast_path() {
-        let _g = env_guard();
-        std::env::set_var("SUPABASE_REFRESH_TOKEN", "sbmock_bootstrap");
+        let _env = crate::test_support::ScopedEnv::new(&[(
+            "SUPABASE_REFRESH_TOKEN",
+            Some(std::ffi::OsStr::new("sbmock_bootstrap")),
+        )]);
         let config = base_config(Some("abcdefghijklmnop"));
         let challenge = SupabaseManagementProvider
             .initiate_rotation("SUPABASE_REFRESH_TOKEN", &config)
@@ -652,7 +653,6 @@ mod tests {
             .finalize_rotation(&challenge, &config)
             .unwrap();
         assert_eq!(value.as_str(), "sb_secret_rotated_mock_value");
-        std::env::remove_var("SUPABASE_REFRESH_TOKEN");
     }
 
     #[test]

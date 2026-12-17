@@ -1985,12 +1985,16 @@ mod tests {
     #[test]
     fn doctor_hook_repair_uses_exact_hook_plan_without_project_lock() {
         let project = tempfile::tempdir().unwrap();
-        assert!(std::process::Command::new("git")
-            .args(["init", "--quiet"])
-            .current_dir(project.path())
-            .status()
-            .unwrap()
-            .success());
+        for args in [
+            vec!["init", "--quiet"],
+            vec!["config", "core.hooksPath", ".git/hooks"],
+        ] {
+            assert!(crate::test_support::isolated_git(project.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
         let hook = project.path().join(".git/hooks/pre-commit");
         std::fs::write(&hook, "#!/bin/sh\necho stale\n").unwrap();
 

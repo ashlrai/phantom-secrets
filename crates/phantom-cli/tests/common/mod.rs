@@ -5,6 +5,7 @@ use tempfile::TempDir;
 /// canonical path. On macOS, `temp_dir()` is commonly rooted at `/var`, which
 /// is a symlink to `/private/var`; passing that lexical alias as `HOME` or cwd
 /// makes Phantom's no-follow transaction-lock checks correctly reject it.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
 pub fn canonical_tempdir() -> TempDir {
     let root = std::env::temp_dir()
         .canonicalize()
@@ -113,4 +114,65 @@ pub fn encrypted_file(dir: &TempDir, project_id: &str) -> std::path::PathBuf {
     #[cfg(not(any(windows, target_os = "macos")))]
     let base = dir.path().join("data/phantom-secrets");
     base.join("vaults").join(format!("{project_id}.vault"))
+}
+
+/// Holds `phantom_core::PROCESS_ENV_LOCK` and restores every overridden
+/// environment variable on drop, including when a test panics.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub struct ScopedEnv {
+    _guard: phantom_core::ProcessEnvGuard,
+    previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+impl ScopedEnv {
+    pub fn new(overrides: &[(&'static str, Option<&std::ffi::OsStr>)]) -> Self {
+        let guard = phantom_core::PROCESS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut previous = Vec::with_capacity(overrides.len());
+        for &(key, value) in overrides {
+            previous.push((key, std::env::var_os(key)));
+            // SAFETY: serialized process-wide via `PROCESS_ENV_LOCK`.
+            unsafe {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+        Self {
+            _guard: guard,
+            previous,
+        }
+    }
+}
+
+impl Drop for ScopedEnv {
+    fn drop(&mut self) {
+        for (key, value) in self.previous.drain(..).rev() {
+            // SAFETY: `self._guard` is still held throughout `Drop::drop`.
+            unsafe {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+}
+
+/// Build a `git` command isolated from host global/system config (such as
+/// `core.excludesfile` or `core.hooksPath`) and inherited `GIT_*` pointers.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn isolated_git(dir: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR");
+    command
 }

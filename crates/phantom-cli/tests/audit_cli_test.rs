@@ -4,33 +4,18 @@
 mod common;
 
 use assert_cmd::Command;
-use std::sync::Mutex;
-
-/// Tests that point this process's HOME at a temp dir must not race.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Write two signed audit events under `home/.phantom` (names only, no values).
 fn write_signed_events(home: &std::path::Path) {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-    unsafe {
-        std::env::set_var("HOME", home);
-        std::env::set_var("PHANTOM_AUDIT", "1");
-    }
-    phantom_core::audit::log_result("vault.store", Some("VERIFY_FIXTURE_KEY"))
-        .expect("write first audit event");
-    phantom_core::audit::log_result("vault.retrieve", Some("VERIFY_FIXTURE_KEY"))
-        .expect("write second audit event");
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
+    {
+        let _env = common::ScopedEnv::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+        ]);
+        phantom_core::audit::log_result("vault.store", Some("VERIFY_FIXTURE_KEY"))
+            .expect("write first audit event");
+        phantom_core::audit::log_result("vault.retrieve", Some("VERIFY_FIXTURE_KEY"))
+            .expect("write second audit event");
     }
     assert!(home.join(".phantom/audit.log").is_file());
     assert!(home.join(".phantom/audit-head.json").is_file());
@@ -315,6 +300,7 @@ fn audit_incidents_json_shape_is_stable_when_empty() {
         .expect("binary not found")
         .current_dir(tmp.path())
         .env("HOME", tmp.path())
+        .env_remove("PHANTOM_AUDIT")
         .args(["audit", "incidents", "--json"])
         .output()
         .unwrap();

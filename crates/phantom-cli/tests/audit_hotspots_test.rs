@@ -16,10 +16,12 @@ fn write_spike_log(home: &std::path::Path) {
     std::fs::create_dir_all(&dir).unwrap();
     let now = now_unix();
     let mut lines = Vec::new();
-    for day in 1u64..=7 {
+    // Keep baseline entries strictly inside (now - 7d, now - 1d) so a second
+    // tick before the subprocess runs never drops day 7 or shifts day 1.
+    for day in 1u64..=6 {
         lines.push(format!(
             r#"{{"seq":1,"ts":{},"op":"vault.retrieve","name":"{SECRET}","pid":1,"process":"phantom"}}"#,
-            now - day * 86400
+            now - day * 86400 - 3600
         ));
     }
     for i in 0u64..30 {

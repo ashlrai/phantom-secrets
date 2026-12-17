@@ -29,13 +29,9 @@ fn phantom_command(dir: &Path, home: &Path) -> Command {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let status = common::isolated_git(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
         .status()
         .unwrap();
     assert!(status.success(), "git {args:?}");

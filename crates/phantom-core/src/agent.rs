@@ -864,6 +864,11 @@ mod tests {
             vec!["config", "core.hooksPath", "effective-hooks"],
         ] {
             let output = std::process::Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
                 .args(&args)
                 .current_dir(dir)
                 .output()
