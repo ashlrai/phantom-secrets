@@ -246,7 +246,8 @@ fn path_json_reports_the_log_location_under_home() {
     let human = phantom(tmp.path(), &["audit", "path"]);
     let printed = String::from_utf8_lossy(&human.stdout).trim().to_string();
     assert!(
-        printed.ends_with(".phantom/audit.log"),
+        // Path::ends_with compares components, so Windows' backslashes match too.
+        std::path::Path::new(&printed).ends_with(".phantom/audit.log"),
         "unexpected path: {printed}"
     );
 
