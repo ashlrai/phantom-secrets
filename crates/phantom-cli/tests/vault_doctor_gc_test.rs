@@ -30,6 +30,7 @@ fn phantom(dir: &TempDir, args: &[&str]) -> std::process::Output {
 
 /// The command either answers or refuses with a keychain- or
 /// `security`-naming message on stderr and nothing on stdout.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn assert_summary_or_keychain_refusal(output: &std::process::Output) -> Option<Value> {
     if output.status.success() {
         let report: Value = serde_json::from_slice(&output.stdout)
