@@ -542,12 +542,6 @@ pub fn check_expiry(expires_at: u64, grace_days: u64, now_secs: u64) -> ExpirySt
     }
 }
 
-/// Compute a new `expires_at` timestamp that is `rotation_window_days` from
-/// `now_secs`. Used by `phantom expiry rotate` to reset the expiry timer.
-pub fn compute_new_expires_at(rotation_window_days: u64, now_secs: u64) -> u64 {
-    now_secs + rotation_window_days * 86_400
-}
-
 /// Compute the next scheduled rotation time after `now_secs`.
 ///
 /// Returns `None` when strategy is `Never` or if `now_secs` wraps.

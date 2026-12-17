@@ -341,7 +341,7 @@ fn create_request_at(
     {
         return Err(WorkspaceRequestError::PendingLimit);
     }
-    let request_id = random_hex_32();
+    let request_id = crate::digest::random_hex::<32>();
     let mut record = AuthenticatedRecord {
         request_id: request_id.clone(),
         workspace_scope_hash,
@@ -766,12 +766,6 @@ fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<Ve
     mac.update(RECORD_DOMAIN);
     mac.update(&bytes);
     Ok(mac.finalize().into_bytes().to_vec())
-}
-
-fn random_hex_32() -> String {
-    let mut bytes = [0_u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
 }
 
 #[cfg(test)]
@@ -1329,7 +1323,7 @@ mod tests {
                 let contents = if entry == REQUEST_LOCK_FILE {
                     Vec::new()
                 } else {
-                    random_hex_32().into_bytes()
+                    crate::digest::random_hex::<32>().into_bytes()
                 };
                 std::fs::write(&shared, &contents).unwrap();
                 std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();

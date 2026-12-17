@@ -1,9 +1,12 @@
 use phantom_core::clock::now_unix;
 use std::collections::HashMap;
+use std::sync::Arc;
 use zeroize::Zeroize;
 
 use phantom_core::audit::{LeakEvent, LeakLocation, LeakSeverity};
 use phantom_core::redact::response::FORMAT_SPECS;
+
+use crate::response_scrubber::ResponseScrubber;
 
 /// A secret-bearing string whose owned allocation is erased before release.
 /// Deliberately does not implement `Debug` or `Display`.
@@ -77,22 +80,19 @@ impl ResponseLeakAnalyzer {
     /// the named mapping isn't available in this form. Prefer [`new`] with named
     /// mappings for human-readable key names.
     pub fn from_token_map(token_to_secret: &HashMap<String, String>) -> Self {
-        Self::from_token_secret_pairs(
-            token_to_secret
-                .iter()
-                .map(|(token, secret)| (token.as_str(), secret.as_str())),
-        )
+        // Keys are phantom tokens: invert to secret→token. The one owned
+        // analyzer copy of each value is zeroized on drop.
+        let vault_values = token_to_secret
+            .iter()
+            .map(|(token, secret)| (SecretValue::new(secret.as_str()), token.clone()))
+            .collect();
+        Self::with_partial_filter(vault_values)
     }
 
-    pub(crate) fn from_token_secret_pairs<'a>(
-        pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Self {
-        // Here keys are phantom tokens — invert to secret→token while ensuring
-        // the one required owned analyzer copy is zeroized on drop.
-        let vault_values = pairs
-            .into_iter()
-            .map(|(token, secret)| (SecretValue::new(secret), token.to_string()))
-            .collect();
+    /// This analyzer plus one more managed `value`, reported as `name`.
+    pub(crate) fn with_value(&self, name: &str, value: &str) -> Self {
+        let mut vault_values = self.vault_values.clone();
+        vault_values.push((SecretValue::new(value), name.to_string()));
         Self::with_partial_filter(vault_values)
     }
 
@@ -278,11 +278,6 @@ impl ResponseLeakAnalyzer {
         self.scan_str(value, LeakLocation::Header(header_name.to_string()))
     }
 
-    /// Analyze the HTTP status line (e.g. forwarded error reasons) for leaks.
-    pub fn analyze_status_line(&self, status: &str) -> (String, Vec<LeakEvent>) {
-        self.scan_str(status, LeakLocation::StatusLine)
-    }
-
     /// Return the name of an exact managed value represented by `candidate`.
     ///
     /// Streaming response scrubbing uses this byte-oriented view so it can
@@ -337,7 +332,7 @@ impl ResponseLeakAnalyzer {
             if secret_val.is_empty() {
                 continue;
             }
-            let count = result.matches(secret_val).count();
+            let count = count_occurrences(result.as_bytes(), secret_val.as_bytes());
             if count > 0 {
                 // Determine a sensible pattern label from the value prefix.
                 let pattern = format_pattern_label(secret_val);
@@ -553,38 +548,47 @@ fn format_pattern_label(_value: &str) -> String {
     "vault-secret".to_string()
 }
 
+/// Haystacks shorter than this (nearly every response header value) are
+/// scanned for a managed value's first byte; building a substring searcher
+/// for each (header, value) pair costs more than that scan.
+const SEARCHER_MIN_HAYSTACK: usize = 256;
+
+/// Non-overlapping, left-to-right occurrences of `needle` in `haystack`.
+/// Every response header and body is tested against every managed value, so
+/// the common clean case must stay cheap: a value that cannot fit costs
+/// nothing, and a short haystack is never worth a searcher.
 fn count_occurrences(haystack: &[u8], needle: &[u8]) -> usize {
-    if needle.is_empty() {
+    if needle.is_empty() || needle.len() > haystack.len() {
         return 0;
     }
+    if haystack.len() >= SEARCHER_MIN_HAYSTACK {
+        return memchr::memmem::find_iter(haystack, needle).count();
+    }
     let mut count = 0;
-    let mut i = 0;
-    while i + needle.len() <= haystack.len() {
-        if &haystack[i..i + needle.len()] == needle {
+    let mut cursor = 0;
+    while let Some(offset) = memchr::memchr(needle[0], &haystack[cursor..]) {
+        cursor += offset;
+        if haystack[cursor..].starts_with(needle) {
             count += 1;
-            i += needle.len();
+            cursor += needle.len();
         } else {
-            i += 1;
+            cursor += 1;
         }
     }
     count
 }
 
 fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> {
-    if needle.is_empty() {
-        return haystack.to_vec();
-    }
     let mut result = Vec::with_capacity(haystack.len());
-    let mut i = 0;
-    while i < haystack.len() {
-        if i + needle.len() <= haystack.len() && &haystack[i..i + needle.len()] == needle {
+    let mut cursor = 0;
+    if !needle.is_empty() {
+        for start in memchr::memmem::find_iter(haystack, needle) {
+            result.extend_from_slice(&haystack[cursor..start]);
             result.extend_from_slice(replacement);
-            i += needle.len();
-        } else {
-            result.push(haystack[i]);
-            i += 1;
+            cursor = start + needle.len();
         }
     }
+    result.extend_from_slice(&haystack[cursor..]);
     result
 }
 
@@ -593,10 +597,14 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> 
 /// Client-controlled phantom-token substitution is disabled in this release.
 #[derive(Clone)]
 pub struct Interceptor {
-    /// phantom_token_string -> real_secret_value (for outgoing requests)
-    token_map: HashMap<String, SecretValue>,
     /// env var / secret name -> real_secret_value (for configured header injection)
     named_secrets: HashMap<String, SecretValue>,
+    /// Scrubber over every session token's value. Built once per session and
+    /// shared by its requests, so a request neither copies the session's
+    /// secret values nor rebuilds the match filters.
+    session_scrubber: Arc<ResponseScrubber>,
+    /// Number of session token mappings.
+    token_count: usize,
 }
 
 impl Interceptor {
@@ -611,7 +619,21 @@ impl Interceptor {
         mappings: HashMap<String, String>,
         named_mappings: HashMap<String, String>,
     ) -> Self {
-        Self::new_inner(mappings, named_mappings)
+        let session_scrubber = Arc::new(ResponseScrubber::from_token_map(&mappings));
+        let token_count = mappings.len();
+        // The scrubber holds its own zeroizing copies; erase the caller's.
+        for (_, mut secret) in mappings {
+            secret.zeroize();
+        }
+        let named_secrets = named_mappings
+            .into_iter()
+            .map(|(name, secret)| (name, SecretValue::new(secret)))
+            .collect();
+        Self {
+            named_secrets,
+            session_scrubber,
+            token_count,
+        }
     }
 
     /// Create an interceptor from explicitly named token mappings. This is
@@ -624,25 +646,7 @@ impl Interceptor {
             .into_iter()
             .map(|(token, (_, value))| (token, value))
             .collect();
-        Self::new_inner(values, named_mappings)
-    }
-
-    fn new_inner(
-        mappings: HashMap<String, String>,
-        named_mappings: HashMap<String, String>,
-    ) -> Self {
-        let token_map = mappings
-            .into_iter()
-            .map(|(token, secret)| (token, SecretValue::new(secret)))
-            .collect();
-        let named_secrets = named_mappings
-            .into_iter()
-            .map(|(name, secret)| (name, SecretValue::new(secret)))
-            .collect();
-        Self {
-            token_map,
-            named_secrets,
-        }
+        Self::new_with_named(values, named_mappings)
     }
 
     /// Format a header value using a configured secret name.
@@ -690,35 +694,131 @@ impl Interceptor {
 
     /// Number of token mappings.
     pub fn len(&self) -> usize {
-        self.token_map.len()
+        self.token_count
     }
 
     pub fn is_empty(&self) -> bool {
-        self.token_map.is_empty()
+        self.token_count == 0
     }
 
-    /// Build a [`crate::response_scrubber::ResponseScrubber`] from this
-    /// interceptor's token→secret mapping, plus one optional request-specific
-    /// value the proxy derived from a vault value and sent upstream, as
-    /// `(secret_key_name, derived_value)`. Used for the encoded
-    /// `base64(username:secret)` of a Basic route: an upstream that echoes
-    /// it would otherwise hand the client a trivially decodable credential.
+    /// The response scrubber for one request: this session's token values,
+    /// plus one optional request-specific value the proxy derived from a
+    /// vault value and sent upstream, as `(secret_key_name, derived_value)`.
+    /// Used for the encoded `base64(username:secret)` of a Basic route: an
+    /// upstream that echoes it would otherwise hand the client a trivially
+    /// decodable credential. Without one, every request shares the session's
+    /// scrubber.
     pub fn to_response_scrubber_with_injected(
         &self,
         injected: Option<(&str, &str)>,
-    ) -> crate::response_scrubber::ResponseScrubber {
-        crate::response_scrubber::ResponseScrubber::from_token_secret_pairs(
-            self.token_map
-                .iter()
-                .map(|(token, secret)| (token.as_str(), secret.as_str()))
-                .chain(injected.filter(|(_, value)| !value.is_empty())),
-        )
+    ) -> Arc<ResponseScrubber> {
+        match injected.filter(|(_, value)| !value.is_empty()) {
+            Some((name, value)) => Arc::new(self.session_scrubber.with_value(name, value)),
+            None => Arc::clone(&self.session_scrubber),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first-byte scan and the substring searcher must both count and
+    /// replace exactly like the standard library, including self-overlapping
+    /// needles and haystacks on either side of the switch between them.
+    #[test]
+    fn occurrence_helpers_match_the_standard_library_at_every_haystack_size() {
+        let needles = ["a", "aa", "aba", "ab", "fixture-needle-0123456789"];
+        let units = ["a", "ab", "aab", "abab-", "x", "fixture-needle-0123456789a"];
+        for needle in needles {
+            for unit in units {
+                for len in [0, 1, 2, 3, 25, 26, 255, 256, 257, 700] {
+                    let haystack: String = unit.chars().cycle().take(len).collect();
+                    assert_eq!(
+                        count_occurrences(haystack.as_bytes(), needle.as_bytes()),
+                        haystack.matches(needle).count(),
+                        "count of {needle:?} in {len} bytes of {unit:?}"
+                    );
+                    assert_eq!(
+                        replace_bytes(haystack.as_bytes(), needle.as_bytes(), b"[R]"),
+                        haystack.replace(needle, "[R]").into_bytes(),
+                        "replace of {needle:?} in {len} bytes of {unit:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(count_occurrences(b"abc", b""), 0);
+        assert_eq!(replace_bytes(b"abc", b"", b"[R]"), b"abc");
+    }
+
+    /// A value is found in a header-sized input and in a body-sized one, in
+    /// text and in bytes that are not UTF-8.
+    #[test]
+    fn managed_value_is_redacted_in_short_and_long_inputs() {
+        let secret = "fixture-managed-value-0123456789";
+        let analyzer = ResponseLeakAnalyzer::new(&HashMap::from([(
+            "FIXTURE_KEY".to_string(),
+            secret.to_string(),
+        )]));
+        for padding in [0, SEARCHER_MIN_HAYSTACK * 2] {
+            let text = format!("{}id={secret};", " ".repeat(padding));
+            let (scrubbed, events) = analyzer.analyze_header("x-echo", &text);
+            assert!(!scrubbed.contains(secret), "padding {padding}");
+            assert_eq!(events.len(), 1, "padding {padding}");
+            assert_eq!(events[0].match_count, 1, "padding {padding}");
+
+            let mut bytes = vec![0xff; padding];
+            bytes.extend_from_slice(secret.as_bytes());
+            bytes.push(0xfe);
+            let (scrubbed, events) = analyzer.analyze_body(&bytes);
+            assert_eq!(count_occurrences(&scrubbed, secret.as_bytes()), 0);
+            assert_eq!(events.len(), 1, "padding {padding}");
+            assert_eq!(scrubbed.last(), Some(&0xfe));
+        }
+    }
+
+    /// Requests without a derived value share the session's one scrubber. A
+    /// Basic route's derived value gets its own, and never joins the shared
+    /// one, so it cannot outlive its request.
+    #[test]
+    fn requests_share_the_session_scrubber_except_for_a_derived_value() {
+        let secret = "fixture-session-value-0123456789";
+        let derived = "Zml4dHVyZS1kZXJpdmVkLXZhbHVlLTAxMjM0NTY3ODk=";
+        let interceptor = Interceptor::new_scoped(
+            HashMap::from([(
+                "phm_fixture".to_string(),
+                ("FIXTURE_KEY".to_string(), secret.to_string()),
+            )]),
+            HashMap::new(),
+        );
+        let shared = interceptor.to_response_scrubber_with_injected(None);
+        assert!(Arc::ptr_eq(
+            &shared,
+            &interceptor.to_response_scrubber_with_injected(None)
+        ));
+        assert!(Arc::ptr_eq(
+            &shared,
+            &interceptor.to_response_scrubber_with_injected(Some(("FIXTURE_KEY", "")))
+        ));
+        assert!(Arc::ptr_eq(
+            &shared,
+            &interceptor.clone().to_response_scrubber_with_injected(None)
+        ));
+
+        let body = format!("{secret} {derived}");
+        let own = interceptor.to_response_scrubber_with_injected(Some(("FIXTURE_KEY", derived)));
+        assert!(!Arc::ptr_eq(&shared, &own));
+        let (out, _) = own.scrub_buffered(Some("text/plain"), body.as_bytes());
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains(secret) && !out.contains(derived), "{out}");
+
+        let (out, _) = interceptor
+            .to_response_scrubber_with_injected(None)
+            .scrub_buffered(Some("text/plain"), body.as_bytes());
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains(secret), "{out}");
+        assert!(out.contains(derived), "{out}");
+    }
 
     #[test]
     fn format_header_for_secret_key_uses_named_secret() {

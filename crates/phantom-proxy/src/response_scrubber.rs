@@ -12,12 +12,6 @@
 //! * **SSE handling** — buffered bodies retain line-aware parsing; streaming
 //!   bodies use the same byte-oriented incremental scanner as other content so
 //!   split UTF-8 and event delimiters remain byte-preserving.
-//! * **Adaptive / context-aware scrubbing** — the scrubber learns which JSON
-//!   paths habitually carry a given secret by consulting a
-//!   [`ContextualLeakProfileStore`].  After enough observations (≥
-//!   `PROFILE_CONFIDENCE_THRESHOLD`) any string value found at that JSON path
-//!   is aggressively redacted even when it does not match the exact vault
-//!   value — catching rotated keys and paraphrased secrets.
 //!
 //! On any detected leak the scrubber:
 //! 1. Logs a `LeakEvent` to the audit trail (with anomaly flag via `LeakSeverity::High`).
@@ -25,13 +19,9 @@
 //! 3. Emits a warning to proxy stderr so the developer sees it immediately.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 use crate::interceptor::{ResponseLeakAnalyzer, PARTIAL_MIN_RUN};
 use phantom_core::audit::{LeakEvent, LeakLocation, LeakSeverity};
-use phantom_core::leak_correlation::{
-    extract_json_path, value_at_json_path, ContextualLeakProfileStore, RequestContext,
-};
 use phantom_core::redact::response::FORMAT_SPECS;
 use tracing::warn;
 use zeroize::Zeroize;
@@ -87,9 +77,6 @@ pub struct ScrubEvent {
     pub scrubbed: bool,
     /// Audit events for each distinct (pattern × location) leak found.
     pub leak_events: Vec<LeakEvent>,
-    /// Adaptive scrub hits — paths that were aggressively redacted based on
-    /// learned profiles even when no exact vault-value match occurred.
-    pub adaptive_hits: Vec<AdaptiveScrubHit>,
 }
 
 impl ScrubEvent {
@@ -97,7 +84,6 @@ impl ScrubEvent {
         Self {
             scrubbed: false,
             leak_events: Vec::new(),
-            adaptive_hits: Vec::new(),
         }
     }
 
@@ -106,29 +92,8 @@ impl ScrubEvent {
         Self {
             scrubbed,
             leak_events: events,
-            adaptive_hits: Vec::new(),
         }
     }
-
-    fn with_adaptive(mut self, hits: Vec<AdaptiveScrubHit>) -> Self {
-        if !hits.is_empty() {
-            self.scrubbed = true;
-        }
-        self.adaptive_hits = hits;
-        self
-    }
-}
-
-/// A single redaction made by the adaptive scrubber based on a high-confidence
-/// learned profile rather than an exact vault-value match.
-#[derive(Debug, Clone)]
-pub struct AdaptiveScrubHit {
-    /// Secret name whose profile triggered this redaction.
-    pub secret_name: String,
-    /// The JSON path at which the value was redacted.
-    pub json_path: String,
-    /// Confidence of the profile that triggered this hit.
-    pub profile_confidence: f64,
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -183,27 +148,6 @@ impl StreamingScrubState {
         self.pending.len() + self.suppression_prefix.len() + self.partial_tail.len()
     }
 
-    fn from_legacy_carry(carry: Vec<u8>) -> Self {
-        let suppressing = FORMAT_SPECS.iter().position(|spec| {
-            spec.is_unbounded()
-                && carry.len() == spec.minimum_match_len()
-                && spec.complete_prefix_len(&carry) == Some(carry.len())
-        });
-        if suppressing.is_some() {
-            Self::with_carry(Vec::new(), suppressing, carry)
-        } else {
-            Self::with_carry(carry, None, Vec::new())
-        }
-    }
-
-    fn into_legacy_carry(mut self) -> Vec<u8> {
-        if self.suppressing.is_some() {
-            std::mem::take(&mut self.suppression_prefix)
-        } else {
-            std::mem::take(&mut self.pending)
-        }
-    }
-
     fn clear_suppression(&mut self) {
         self.suppression_prefix.zeroize();
         self.suppression_prefix.clear();
@@ -225,9 +169,9 @@ impl Drop for StreamingScrubState {
     }
 }
 
-/// Real-time response scrubber.  Build once per proxy request from the active
-/// vault mapping; call [`scrub_buffered`] or the streaming helpers as chunks
-/// arrive.
+/// Real-time response scrubber.  Build once per proxy session from the active
+/// vault mapping and share it across requests; call [`scrub_buffered`] or the
+/// streaming helpers as chunks arrive.
 pub struct ResponseScrubber {
     analyzer: ResponseLeakAnalyzer,
 }
@@ -235,21 +179,15 @@ pub struct ResponseScrubber {
 impl ResponseScrubber {
     /// Build from the token→secret mapping used by [`Interceptor::new`].
     pub fn from_token_map(token_to_secret: &HashMap<String, String>) -> Self {
-        Self::from_token_secret_pairs(
-            token_to_secret
-                .iter()
-                .map(|(token, secret)| (token.as_str(), secret.as_str())),
-        )
+        Self {
+            analyzer: ResponseLeakAnalyzer::from_token_map(token_to_secret),
+        }
     }
 
-    pub(crate) fn from_token_secret_pairs<'a>(
-        pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Self {
-        // Collect borrowed pairs so max-length calculation and analyzer
-        // construction share one view without another plaintext owner.
-        let pairs = pairs.into_iter().collect::<Vec<_>>();
+    /// This scrubber plus one more managed `value`, reported as `name`.
+    pub(crate) fn with_value(&self, name: &str, value: &str) -> Self {
         Self {
-            analyzer: ResponseLeakAnalyzer::from_token_secret_pairs(pairs.iter().copied()),
+            analyzer: self.analyzer.with_value(name, value),
         }
     }
 
@@ -258,17 +196,6 @@ impl ResponseScrubber {
         Self {
             analyzer: ResponseLeakAnalyzer::new(named_secrets),
         }
-    }
-
-    /// Compatibility alias for the full bounded streaming state requirement.
-    ///
-    /// Older callers used this as a managed-secret-only overlap. It now returns
-    /// [`Self::stream_buffer_bound`] so empty and short managed maps cannot
-    /// under-size protection for recognized unmanaged credential formats. New
-    /// integrations should use [`StreamingScrubState`] rather than constructing
-    /// their own overlap buffer.
-    pub fn overlap_len(&self) -> usize {
-        self.stream_buffer_bound()
     }
 
     /// Maximum number of response bytes retained between calls by the typed
@@ -331,43 +258,6 @@ impl ResponseScrubber {
         let event = ScrubEvent::from_events(events.clone());
         emit_leak_warnings(&events, None);
         (scrubbed, event)
-    }
-
-    /// Process one chunk from a streaming response using the legacy carry API.
-    ///
-    /// `carry` is opaque scanner state and must only be passed to the next call
-    /// for the same response, then to [`Self::flush_carry`]. New integrations
-    /// should prefer [`Self::scrub_stream_chunk`] with [`StreamingScrubState`],
-    /// which represents suppression state without legacy carry inference.
-    ///
-    /// Returns `(bytes_ready_to_emit, ScrubEvent)`.
-    pub fn scrub_chunk(
-        &self,
-        content_type: Option<&str>,
-        carry: &mut Vec<u8>,
-        chunk: &[u8],
-    ) -> (Vec<u8>, ScrubEvent) {
-        let mut state = StreamingScrubState::from_legacy_carry(std::mem::take(carry));
-        let (mut output, mut event) = self.scrub_stream_chunk(content_type, &mut state, chunk);
-        // The legacy carry has no room for the partial-run tail, so this API
-        // flushes it per call (cross-chunk partial runs need the typed API).
-        let mut events = Vec::new();
-        output.extend(self.partial_stage(&mut state, Vec::new(), true, &mut events));
-        if !events.is_empty() {
-            emit_leak_warnings(&events, content_type);
-            let mut all = event.leak_events.clone();
-            all.extend(events);
-            event = ScrubEvent::from_events(all);
-        }
-        *carry = state.into_legacy_carry();
-        (output, event)
-    }
-
-    /// Flush the remaining carry buffer at end-of-stream.
-    ///
-    /// Returns `(final_bytes, ScrubEvent)`.
-    pub fn flush_carry(&self, content_type: Option<&str>, carry: Vec<u8>) -> (Vec<u8>, ScrubEvent) {
-        self.finish_stream(content_type, StreamingScrubState::from_legacy_carry(carry))
     }
 
     /// Incrementally scrub a response chunk using bounded, byte-oriented state.
@@ -750,311 +640,6 @@ fn record_partial_event(events: &mut Vec<LeakEvent>, name: &str) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// AdaptiveResponseScrubber — context-aware, profile-guided scrubbing
-// ────────────────────────────────────────────────────────────────────────────
-
-/// An enhanced scrubber that combines exact-match vault scrubbing with
-/// adaptive, JSON-path-aware redaction guided by [`ContextualLeakProfileStore`].
-///
-/// ## How it works
-///
-/// 1. **Exact scrub** — delegates to [`ResponseScrubber`] for vault-value and
-///    format-pattern matches (same as the baseline scrubber).
-/// 2. **Profile learning** — after each scrub, if a vault secret was found at a
-///    specific JSON path, that `(secret_name, json_path, content_type, status_code)`
-///    tuple is recorded in the profile store.
-/// 3. **Aggressive path-targeted redaction** — before emitting, for each
-///    high-confidence profile the scrubber walks the parsed JSON tree and
-///    replaces the value at the known path with `[REDACTED:adaptive:<name>]`
-///    even if the exact vault value is absent (covers rotated keys that land
-///    at the same structural location).
-///
-/// The profile store is shared via `Arc<Mutex<_>>` so multiple concurrent
-/// proxy workers can safely read/update it.
-pub struct AdaptiveResponseScrubber {
-    inner: ResponseScrubber,
-    /// Maps secret_key_name → real_secret_value for profile path extraction.
-    named_secrets: HashMap<String, String>,
-    /// Shared profile store.
-    profiles: Arc<Mutex<ContextualLeakProfileStore>>,
-}
-
-impl AdaptiveResponseScrubber {
-    /// Build from a `name → secret_value` map and a shared profile store.
-    pub fn new(
-        named_secrets: HashMap<String, String>,
-        profiles: Arc<Mutex<ContextualLeakProfileStore>>,
-    ) -> Self {
-        Self {
-            inner: ResponseScrubber::from_named_map(&named_secrets),
-            named_secrets,
-            profiles,
-        }
-    }
-
-    /// Build with an in-process-only (non-persisted) profile store.
-    /// Useful for tests and single-process deployments.
-    pub fn ephemeral(named_secrets: HashMap<String, String>) -> Self {
-        let store = ContextualLeakProfileStore::with_path(
-            std::path::PathBuf::from("/dev/null"), // won't persist
-        );
-        Self::new(named_secrets, Arc::new(Mutex::new(store)))
-    }
-
-    /// Scrub a fully-buffered response body with adaptive path-aware redaction.
-    ///
-    /// `ctx` carries the HTTP request metadata used to enrich leak profiles and
-    /// to match against learned profiles for aggressive redaction.
-    pub fn scrub_buffered_adaptive(
-        &self,
-        content_type: Option<&str>,
-        body: &[u8],
-        ctx: Option<&RequestContext>,
-    ) -> (Vec<u8>, ScrubEvent) {
-        if body.is_empty() {
-            return (Vec::new(), ScrubEvent::clean());
-        }
-
-        // Step 1: exact vault + format-pattern scrub.
-        let (scrubbed_bytes, mut event) = self.inner.scrub_buffered(content_type, body);
-
-        // Step 2: profile learning — if vault secrets were found, record paths.
-        if let Some(ctx) = ctx {
-            let ct = content_type.unwrap_or("");
-            if ct.contains("json") || ct.contains("JSON") {
-                // Try to locate each leaked secret in the *original* body to
-                // extract its JSON path before it was redacted.
-                if let Ok(original_str) = std::str::from_utf8(body) {
-                    if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(original_str) {
-                        for (name, value) in &self.named_secrets {
-                            if !value.is_empty() && original_str.contains(value.as_str()) {
-                                if let Some(path) = extract_json_path(&json_val, value) {
-                                    if let Ok(mut store) = self.profiles.lock() {
-                                        let _ = store.record_leak(name, &path, ctx);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Step 3: adaptive path-targeted redaction from high-confidence profiles.
-        let (final_bytes, adaptive_hits) =
-            self.apply_adaptive_redaction(&scrubbed_bytes, content_type, ctx);
-
-        event = event.with_adaptive(adaptive_hits);
-
-        // Emit warnings for adaptive hits.
-        for hit in &event.adaptive_hits {
-            warn!(
-                "[phantom-proxy] ADAPTIVE REDACTION: secret='{}' path='{}' confidence={:.2}",
-                hit.secret_name, hit.json_path, hit.profile_confidence
-            );
-            eprintln!(
-                "[phantom-proxy] ADAPTIVE REDACTION: secret='{}' path='{}' confidence={:.2}",
-                hit.secret_name, hit.json_path, hit.profile_confidence
-            );
-        }
-
-        (final_bytes, event)
-    }
-
-    /// Apply high-confidence profile-guided redaction to a JSON body.
-    ///
-    /// For each high-confidence `(secret_name, json_path)` profile, attempts to
-    /// read the value at that path in `body` and replace it with
-    /// `[REDACTED:adaptive:<secret_name>]`.  Non-JSON bodies are returned
-    /// unchanged.
-    fn apply_adaptive_redaction(
-        &self,
-        body: &[u8],
-        content_type: Option<&str>,
-        ctx: Option<&RequestContext>,
-    ) -> (Vec<u8>, Vec<AdaptiveScrubHit>) {
-        let ct = content_type.unwrap_or("");
-        if !ct.contains("json") && !ct.contains("JSON") {
-            return (body.to_vec(), Vec::new());
-        }
-
-        let Ok(text) = std::str::from_utf8(body) else {
-            return (body.to_vec(), Vec::new());
-        };
-
-        let Ok(mut json_val) = serde_json::from_str::<serde_json::Value>(text) else {
-            return (body.to_vec(), Vec::new());
-        };
-
-        let profiles_snapshot: Vec<(String, String, f64)> = {
-            match self.profiles.lock() {
-                Ok(store) => store
-                    .all_observations()
-                    .into_iter()
-                    .filter(|obs| {
-                        obs.is_high_confidence()
-                            && ctx
-                                .map(|c| {
-                                    // Match on content_type prefix and status code family.
-                                    c.content_type.starts_with(
-                                        &obs.content_type[..obs
-                                            .content_type
-                                            .find(';')
-                                            .unwrap_or(obs.content_type.len())],
-                                    ) || obs.status_code == c.status_code
-                                })
-                                .unwrap_or(true)
-                    })
-                    .map(|obs| {
-                        (
-                            obs.secret_name.clone(),
-                            obs.json_path.clone(),
-                            obs.confidence,
-                        )
-                    })
-                    .collect(),
-                Err(_) => Vec::new(),
-            }
-        };
-
-        if profiles_snapshot.is_empty() {
-            return (body.to_vec(), Vec::new());
-        }
-
-        let mut hits: Vec<AdaptiveScrubHit> = Vec::new();
-
-        for (secret_name, json_path, confidence) in &profiles_snapshot {
-            // Read the current value at this path.
-            let existing_value = value_at_json_path(&json_val, json_path).map(|s| s.to_string());
-
-            let Some(val) = existing_value else {
-                continue;
-            };
-
-            // Skip if already redacted (previous scrub pass already handled it).
-            if val.starts_with("[REDACTED:") {
-                continue;
-            }
-
-            // Skip very short values that could be false-positives.
-            if val.len() < 8 {
-                continue;
-            }
-
-            let replacement = format!("[REDACTED:adaptive:{}]", secret_name);
-            if set_json_path_value(&mut json_val, json_path, &replacement) {
-                hits.push(AdaptiveScrubHit {
-                    secret_name: secret_name.clone(),
-                    json_path: json_path.clone(),
-                    profile_confidence: *confidence,
-                });
-            }
-        }
-
-        if hits.is_empty() {
-            return (body.to_vec(), Vec::new());
-        }
-
-        // Serialize back to JSON with same compactness as input.
-        match serde_json::to_vec(&json_val) {
-            Ok(out) => (out, hits),
-            Err(_) => (body.to_vec(), Vec::new()),
-        }
-    }
-
-    /// Expose the inner `ResponseScrubber` for callers that need the basic scrubber.
-    pub fn inner(&self) -> &ResponseScrubber {
-        &self.inner
-    }
-
-    /// Return a snapshot of all current profile observations (for `phantom doctor`).
-    pub fn profile_observations(&self) -> Vec<phantom_core::leak_correlation::LeakPathObservation> {
-        self.profiles
-            .lock()
-            .map(|store| store.all_observations().into_iter().cloned().collect())
-            .unwrap_or_default()
-    }
-}
-
-/// Set the string value at a dot-notation JSON path within a mutable
-/// `serde_json::Value`.  Returns `true` if the path existed and was updated.
-fn set_json_path_value(root: &mut serde_json::Value, path: &str, new_value: &str) -> bool {
-    // We need a mutable walk.  Build a Vec of path segments first.
-    let segments = parse_path_segments(path);
-    set_by_segments(root, &segments, new_value)
-}
-
-#[derive(Debug)]
-enum PathSegment {
-    Key(String),
-    Index(usize),
-}
-
-fn parse_path_segments(path: &str) -> Vec<PathSegment> {
-    let mut segments = Vec::new();
-    let mut remaining = path;
-
-    loop {
-        if remaining.is_empty() {
-            break;
-        }
-        if remaining.starts_with('.') {
-            remaining = &remaining[1..];
-            let end = remaining.find(['.', '[']).unwrap_or(remaining.len());
-            if end > 0 {
-                segments.push(PathSegment::Key(remaining[..end].to_string()));
-            }
-            remaining = &remaining[end..];
-        } else if remaining.starts_with('[') {
-            let close = match remaining.find(']') {
-                Some(i) => i,
-                None => break,
-            };
-            let idx_str = &remaining[1..close];
-            if let Ok(idx) = idx_str.parse::<usize>() {
-                segments.push(PathSegment::Index(idx));
-            }
-            remaining = &remaining[close + 1..];
-        } else {
-            break;
-        }
-    }
-
-    segments
-}
-
-fn set_by_segments(
-    current: &mut serde_json::Value,
-    segments: &[PathSegment],
-    new_value: &str,
-) -> bool {
-    if segments.is_empty() {
-        if current.is_string() {
-            *current = serde_json::Value::String(new_value.to_string());
-            return true;
-        }
-        return false;
-    }
-
-    match &segments[0] {
-        PathSegment::Key(key) => {
-            if let Some(child) = current.get_mut(key.as_str()) {
-                set_by_segments(child, &segments[1..], new_value)
-            } else {
-                false
-            }
-        }
-        PathSegment::Index(idx) => {
-            if let Some(child) = current.get_mut(*idx) {
-                set_by_segments(child, &segments[1..], new_value)
-            } else {
-                false
-            }
-        }
-    }
-}
-
-// ────────────────────────────────────────────────────────────────────────────
 // Audit + stderr helpers
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -1300,18 +885,18 @@ mod tests {
         let chunk1 = format!("data: {{\"key\":\"{}\"", &secret[..split]);
         let chunk2 = format!("{}\"}}\n\n", &secret[split..]);
 
-        let mut carry = Vec::new();
+        let mut state = StreamingScrubState::new();
         let mut emitted = Vec::new();
 
         let (part1, _) =
-            scrubber.scrub_chunk(Some("text/event-stream"), &mut carry, chunk1.as_bytes());
+            scrubber.scrub_stream_chunk(Some("text/event-stream"), &mut state, chunk1.as_bytes());
         emitted.extend_from_slice(&part1);
 
         let (part2, event2) =
-            scrubber.scrub_chunk(Some("text/event-stream"), &mut carry, chunk2.as_bytes());
+            scrubber.scrub_stream_chunk(Some("text/event-stream"), &mut state, chunk2.as_bytes());
         emitted.extend_from_slice(&part2);
 
-        let (tail, _) = scrubber.flush_carry(Some("text/event-stream"), carry);
+        let (tail, _) = scrubber.finish_stream(Some("text/event-stream"), state);
         emitted.extend_from_slice(&tail);
 
         let result = String::from_utf8(emitted).unwrap();
@@ -1335,16 +920,18 @@ mod tests {
             let chunk1 = format!("prefix-{}", &secret[..split]);
             let chunk2 = format!("{}-suffix", &secret[split..]);
 
-            let mut carry = Vec::new();
+            let mut state = StreamingScrubState::new();
             let mut emitted = Vec::new();
 
-            let (p1, _) = scrubber.scrub_chunk(Some("text/plain"), &mut carry, chunk1.as_bytes());
+            let (p1, _) =
+                scrubber.scrub_stream_chunk(Some("text/plain"), &mut state, chunk1.as_bytes());
             emitted.extend_from_slice(&p1);
 
-            let (p2, _) = scrubber.scrub_chunk(Some("text/plain"), &mut carry, chunk2.as_bytes());
+            let (p2, _) =
+                scrubber.scrub_stream_chunk(Some("text/plain"), &mut state, chunk2.as_bytes());
             emitted.extend_from_slice(&p2);
 
-            let (tail, _) = scrubber.flush_carry(Some("text/plain"), carry);
+            let (tail, _) = scrubber.finish_stream(Some("text/plain"), state);
             emitted.extend_from_slice(&tail);
 
             let result = String::from_utf8(emitted).unwrap();
@@ -1360,12 +947,11 @@ mod tests {
     fn scrub_streaming_no_secrets_passthrough() {
         let scrubber = ResponseScrubber::from_token_map(&HashMap::new());
         let chunk = b"hello world";
-        let mut carry = Vec::new();
-        let (out, event) = scrubber.scrub_chunk(Some("application/json"), &mut carry, chunk);
-        // overlap_len == 0 so everything is emitted immediately
+        let mut state = StreamingScrubState::new();
+        let (out, event) = scrubber.scrub_stream_chunk(Some("application/json"), &mut state, chunk);
         assert_eq!(out, chunk);
         assert!(!event.scrubbed);
-        assert!(carry.is_empty());
+        assert_eq!(state.buffered_len(), 0);
     }
 
     /// Format-pattern match (sk_live_* appearing in a response but NOT registered
@@ -1501,18 +1087,18 @@ mod tests {
         let chunk1 = format!("data: {{\"key\":\"{}", &real_secret[..split]);
         let chunk2 = format!("{}\"}}\n\n", &real_secret[split..]);
 
-        let mut carry = Vec::new();
+        let mut state = StreamingScrubState::new();
         let mut all_emitted = Vec::new();
 
         let (p1, _) =
-            scrubber.scrub_chunk(Some("text/event-stream"), &mut carry, chunk1.as_bytes());
+            scrubber.scrub_stream_chunk(Some("text/event-stream"), &mut state, chunk1.as_bytes());
         all_emitted.extend_from_slice(&p1);
 
         let (p2, _) =
-            scrubber.scrub_chunk(Some("text/event-stream"), &mut carry, chunk2.as_bytes());
+            scrubber.scrub_stream_chunk(Some("text/event-stream"), &mut state, chunk2.as_bytes());
         all_emitted.extend_from_slice(&p2);
 
-        let (tail, _) = scrubber.flush_carry(Some("text/event-stream"), carry);
+        let (tail, _) = scrubber.finish_stream(Some("text/event-stream"), state);
         all_emitted.extend_from_slice(&tail);
 
         let result = String::from_utf8(all_emitted).unwrap();

@@ -14,8 +14,8 @@ mod common;
 use phantom_core::clock::now_unix;
 use phantom_core::config::ValidationScheduleConfig;
 use phantom_core::validator::{
-    run_validation_pipeline, SecretValidator, ValidationMetadata, ValidationResult,
-    ValidationStatus,
+    run_validation_pipeline, SecretValidator, ValidationEntry, ValidationMetadata,
+    ValidationResult, ValidationStatus,
 };
 use phantom_vault::VaultBackend;
 use serde::{Deserialize, Serialize};
@@ -116,7 +116,11 @@ fn validate_all_mixed_results_report_counts_and_exit_signal() {
     assert_eq!(report.unreachable, 1, "only GITHUB should be unreachable");
     assert_eq!(report.not_checked, 1, "NO_VALIDATOR_KEY has no validator");
 
-    let invalid_entries = report.invalid_entries();
+    let invalid_entries: Vec<&ValidationEntry> = report
+        .entries
+        .iter()
+        .filter(|e| e.status == ValidationStatus::Invalid)
+        .collect();
     assert_eq!(invalid_entries.len(), 1);
     assert_eq!(invalid_entries[0].name, "STRIPE_SECRET_KEY");
     assert!(
@@ -128,7 +132,11 @@ fn validate_all_mixed_results_report_counts_and_exit_signal() {
         "reason should mention 401"
     );
 
-    let unreachable_entries = report.unreachable_entries();
+    let unreachable_entries: Vec<&ValidationEntry> = report
+        .entries
+        .iter()
+        .filter(|e| e.status == ValidationStatus::Unreachable)
+        .collect();
     assert_eq!(unreachable_entries.len(), 1);
     assert_eq!(unreachable_entries[0].name, "GITHUB_TOKEN");
 

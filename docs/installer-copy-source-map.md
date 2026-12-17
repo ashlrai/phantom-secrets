@@ -30,7 +30,7 @@ Both installers stage beside the resolved installation directory, check lock
 ownership around promotion, and attempt rollback and cleanup on ordinary
 failure. PATH setup occurs after promotion, uses separate temporary files, and
 warns on failure instead of rolling back the install. See the detailed
-[staging review](installer-staging.md), [PATH review](installer-path-review.md),
+[staging review](installer-staging.md), [PATH update steps](installer-path-update-steps.md),
 and [copy comparison](installer-copy-comparison.md) for behavior and limits.
 The web copy is tied to separately reviewed release evidence; this map does
 not authorize replacing it with the repository copy.
