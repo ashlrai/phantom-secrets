@@ -204,11 +204,6 @@ pub fn by_name(name: &str) -> Option<&'static Algorithm> {
     ALGORITHMS.iter().find(|a| a.name == name)
 }
 
-/// Look up an algorithm by its `PHMB` header algorithm id.
-pub fn by_blob_alg_id(id: u8) -> Option<&'static Algorithm> {
-    ALGORITHMS.iter().find(|a| a.blob_alg_id == Some(id))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +224,10 @@ mod tests {
     #[test]
     fn blob_header_matches_the_registry() {
         let header = crate::blob_format::header();
-        let alg = by_blob_alg_id(header[5]).expect("header alg id is registered");
+        let alg = ALGORITHMS
+            .iter()
+            .find(|a| a.blob_alg_id == Some(header[5]))
+            .expect("header alg id is registered");
         assert_eq!(alg.name, "chacha20-poly1305");
         let tag = FORMAT_TAGS.iter().find(|t| t.name == "blob-v2").unwrap();
         assert_eq!(tag.version, header[4]);
@@ -237,8 +235,8 @@ mod tests {
             tag.magic,
             Some([header[0], header[1], header[2], header[3]])
         );
-        assert!(by_blob_alg_id(0).is_none());
-        assert!(by_blob_alg_id(0xff).is_none());
+        assert!(ALGORITHMS.iter().all(|a| a.blob_alg_id != Some(0)));
+        assert!(ALGORITHMS.iter().all(|a| a.blob_alg_id != Some(0xff)));
     }
 
     #[test]

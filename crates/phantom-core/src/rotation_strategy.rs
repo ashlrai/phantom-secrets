@@ -377,14 +377,6 @@ pub enum RotationEnforcementStatus {
 }
 
 impl RotationEnforcementStatus {
-    /// Returns `true` when access must be refused.
-    pub fn is_blocked(&self) -> bool {
-        !matches!(
-            self,
-            RotationEnforcementStatus::Disabled | RotationEnforcementStatus::Ok
-        )
-    }
-
     /// Build the message shown when access is refused. It names the secret
     /// and the fix, and never contains a secret value.
     pub fn error_message(&self, secret_name: &str) -> Option<String> {
@@ -548,12 +540,6 @@ pub fn check_expiry(expires_at: u64, grace_days: u64, now_secs: u64) -> ExpirySt
     } else {
         ExpiryStatus::Valid { days_remaining }
     }
-}
-
-/// Compute a new `expires_at` timestamp that is `rotation_window_days` from
-/// `now_secs`. Used by `phantom expiry rotate` to reset the expiry timer.
-pub fn compute_new_expires_at(rotation_window_days: u64, now_secs: u64) -> u64 {
-    now_secs + rotation_window_days * 86_400
 }
 
 /// Compute the next scheduled rotation time after `now_secs`.
@@ -989,7 +975,7 @@ mod tests {
             Some(now - 95 * DAY_SECS),
             now,
         );
-        assert!(status.is_blocked(), "got {status:?}");
+        assert!(status.error_message("API_KEY").is_some(), "got {status:?}");
         let committed_future = interval(90, Some(u64::MAX));
         assert!(check_rotation_enforcement(
             true,
@@ -997,7 +983,8 @@ mod tests {
             Some(now - 95 * DAY_SECS),
             now
         )
-        .is_blocked());
+        .error_message("API_KEY")
+        .is_some());
     }
 
     #[test]
@@ -1024,7 +1011,10 @@ mod tests {
             ),
         ] {
             assert_eq!(status, expected);
-            assert!(status.is_blocked(), "{expected:?} must block");
+            assert!(
+                status.error_message("API_KEY").is_some(),
+                "{expected:?} must block"
+            );
         }
     }
 
@@ -1035,7 +1025,6 @@ mod tests {
         for anchor in [None, Some(0), Some(now + 60)] {
             let status = check_rotation_enforcement(false, Some(&sched), anchor, now);
             assert_eq!(status, RotationEnforcementStatus::Disabled);
-            assert!(!status.is_blocked());
             assert!(status.error_message("API_KEY").is_none());
         }
         assert_eq!(
@@ -1055,7 +1044,8 @@ mod tests {
         );
         assert!(
             check_rotation_enforcement(true, Some(&weekly), Some(now - 7 * DAY_SECS), now)
-                .is_blocked()
+                .error_message("API_KEY")
+                .is_some()
         );
     }
 

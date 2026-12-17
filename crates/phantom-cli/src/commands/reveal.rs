@@ -24,7 +24,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     let config = crate::util::load_project_config(&project_dir)?;
 
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-        anyhow::bail!("Refusing to reveal a secret without attached stdin and stderr terminals");
+        anyhow::bail!("Refusing to reveal a secret without attached stdin and stderr terminals. Run `phantom reveal <NAME>` from an interactive terminal you control.");
     }
 
     eprintln!(
@@ -37,7 +37,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     let mut confirmation = String::new();
     std::io::stdin().read_line(&mut confirmation)?;
     if confirmation.trim() != format!("reveal {name}") {
-        anyhow::bail!("Secret reveal cancelled: typed confirmation did not match");
+        anyhow::bail!("Secret reveal cancelled: typed confirmation did not match, so nothing was shown. Run `phantom reveal {name}` again and type the confirmation exactly as printed.");
     }
 
     let vault = phantom_vault::try_create_vault(config.local_project_id())?;
@@ -45,7 +45,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
         &config,
         vault.as_ref(),
         name,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     phantom_core::audit::log_result("vault.reveal", Some(name))

@@ -4,16 +4,9 @@
 mod common;
 
 use assert_cmd::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use phantom_core::clock::now_unix;
 
 const SECRET: &str = "HOTSPOT_FIXTURE_KEY";
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
-        .as_secs()
-}
 
 /// Unsigned audit lines are enough: hotspot detection reads only `ts` and `name`.
 /// Seven quiet days set a baseline of 1/day; 30 accesses in the last hour is
@@ -21,7 +14,7 @@ fn now_secs() -> u64 {
 fn write_spike_log(home: &std::path::Path) {
     let dir = home.join(".phantom");
     std::fs::create_dir_all(&dir).unwrap();
-    let now = now_secs();
+    let now = now_unix();
     let mut lines = Vec::new();
     for day in 1u64..=7 {
         lines.push(format!(
@@ -42,7 +35,7 @@ fn write_spike_log(home: &std::path::Path) {
 fn write_ack(home: &std::path::Path, status: &str) {
     let line = format!(
         r#"{{"secret_name":"{SECRET}","ack_ts":{},"status":"{status}","snooze_until_ts":0}}"#,
-        now_secs()
+        now_unix()
     );
     std::fs::write(
         home.join(".phantom").join("hotspot-alerts.jsonl"),

@@ -24,6 +24,8 @@ use rand::RngCore;
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(windows)]
+use super::windows_file_information;
+#[cfg(windows)]
 use std::sync::Arc;
 
 #[cfg(unix)]
@@ -1234,7 +1236,7 @@ fn open_anchor_directory(path: &Path, private: bool) -> io::Result<std::fs::File
     // removed while this capability is live.
     options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
     let file = options.open(path)?;
-    let information = windows_file_information_std(&file)?;
+    let information = windows_file_information(&file)?;
     if !file.metadata()?.is_dir()
         || information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
     {
@@ -1655,7 +1657,7 @@ fn windows_reopen_with_access(file: &std::fs::File, access: u32) -> io::Result<s
     };
 
     let before = std_file_identity(file)?;
-    let information = windows_file_information_std(file)?;
+    let information = windows_file_information(file)?;
     if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::other(
             "refusing Windows ACL operation on a reparse point",
@@ -1819,7 +1821,7 @@ pub(crate) fn std_file_identity(file: &std::fs::File) -> io::Result<FileIdentity
 
 #[cfg(windows)]
 pub(crate) fn std_file_identity(file: &std::fs::File) -> io::Result<FileIdentity> {
-    let information = windows_file_information_std(file)?;
+    let information = windows_file_information(file)?;
     Ok(FileIdentity {
         volume: u64::from(information.dwVolumeSerialNumber),
         object: u128::from(
@@ -1853,40 +1855,6 @@ fn file_link_count(_file: &File) -> io::Result<u64> {
         io::ErrorKind::Unsupported,
         "hard-link validation requires Unix or Windows",
     ))
-}
-
-#[cfg(windows)]
-fn windows_file_information(
-    file: &File,
-) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-    windows_file_information_for_handle(file.as_raw_handle())
-}
-
-#[cfg(windows)]
-fn windows_file_information_std(
-    file: &std::fs::File,
-) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-    windows_file_information_for_handle(file.as_raw_handle())
-}
-
-#[cfg(windows)]
-fn windows_file_information_for_handle(
-    handle: std::os::windows::io::RawHandle,
-) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    let mut information = unsafe { std::mem::zeroed() };
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-            handle,
-            &mut information,
-        )
-    };
-    if result == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(information)
-    }
 }
 
 #[cfg(test)]

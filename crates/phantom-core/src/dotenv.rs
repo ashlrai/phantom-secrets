@@ -4,7 +4,6 @@ use crate::token::{PhantomToken, TokenMap};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
-use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
 const UTF8_BOM: &str = "\u{feff}";
@@ -121,38 +120,6 @@ impl Drop for DotenvFile {
 }
 
 impl DotenvFile {
-    /// Parse a .env file from a path.
-    ///
-    /// The file is read only as a regular, non-symlink file (see
-    /// [`crate::fs::read_regular_file`]): a `.env` symlink planted in a project
-    /// may point outside it, so it is refused rather than followed, and a
-    /// dangling one is refused rather than reported as missing. Nothing at
-    /// `path` is [`PhantomError::DotenvNotFound`].
-    pub fn parse_file(path: &Path) -> Result<Self> {
-        let shown = path.display().to_string();
-        let bytes = crate::fs::read_regular_file(path).map_err(|error| {
-            if error.to_string().contains(&shown) {
-                PhantomError::Io(error)
-            } else {
-                PhantomError::Io(std::io::Error::new(
-                    error.kind(),
-                    format!("cannot read .env file {shown}: {error}"),
-                ))
-            }
-        })?;
-        let Some(bytes) = bytes else {
-            return Err(PhantomError::DotenvNotFound(shown));
-        };
-        let content = Zeroizing::new(String::from_utf8(bytes).map_err(|error| {
-            error.into_bytes().zeroize();
-            PhantomError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(".env file is not valid UTF-8: {shown}"),
-            ))
-        })?);
-        Ok(Self::parse_str(&content))
-    }
-
     /// Parse a .env file from a string.
     ///
     /// Supports multi-line double-quoted values (audit F12), which is how
@@ -462,14 +429,6 @@ impl DotenvFile {
             .into_iter()
             .filter(|e| !e.is_phantom)
             .map(|e| (e, classify(e)))
-            .collect()
-    }
-
-    /// Get entries that are framework public keys (NEXT_PUBLIC_*, VITE_*, etc.)
-    pub fn public_key_entries(&self) -> Vec<&EnvEntry> {
-        self.entries()
-            .into_iter()
-            .filter(|e| !e.is_phantom && classify(e) == SecretClassification::PublicKey)
             .collect()
     }
 
@@ -791,7 +750,7 @@ impl DotenvFile {
 /// Canonical portable environment-variable name accepted for newly appended
 /// mappings and provider-returned secret names.
 /// Prefix dotenvx 1.x writes in front of every value it encrypts in place.
-const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
+pub(crate) const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
 
 /// Key (or key prefix, for `DOTENV_PUBLIC_KEY_<ENV>`) of the header dotenvx
 /// 1.x writes into every `.env` it encrypts in place.
@@ -2235,16 +2194,6 @@ KEY3=unquoted
         );
     }
 
-    #[test]
-    fn test_public_key_entries() {
-        let content = "NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co\nSUPABASE_SERVICE_ROLE_KEY=eyJ\nNODE_ENV=production\nEXPO_PUBLIC_KEY=abc123\n";
-        let dotenv = DotenvFile::parse_str(content);
-        let public = dotenv.public_key_entries();
-        assert_eq!(public.len(), 2);
-        assert_eq!(public[0].key, "NEXT_PUBLIC_SUPABASE_URL");
-        assert_eq!(public[1].key, "EXPO_PUBLIC_KEY");
-    }
-
     fn classify_kv(key: &str, value: &str) -> SecretClassification {
         classify(&EnvEntry {
             key: key.into(),
@@ -2390,7 +2339,6 @@ KEY3=unquoted
             .map(|entry| entry.key.as_str())
             .collect();
         assert_eq!(names, ["VITE_DATABASE_URL", "NEXT_PUBLIC_SIGNER"]);
-        assert!(dotenv.public_key_entries().is_empty());
     }
 
     #[test]
@@ -3623,72 +3571,6 @@ NEXT=ok
                 "{key} is ordinary config"
             );
         }
-    }
-
-    /// A `.env` symlink planted in a project points outside it. Parsing must
-    /// refuse it, naming the path, instead of reading the target. Fails on
-    /// main, where `parse_file` followed the link and returned the target's
-    /// entries.
-    #[cfg(unix)]
-    #[test]
-    fn parse_file_refuses_a_symlinked_env() {
-        let project = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("elsewhere.env");
-        std::fs::write(&target, "OUTSIDE_ONLY=1\n").unwrap();
-        let env_path = project.path().join(".env");
-        std::os::unix::fs::symlink(&target, &env_path).unwrap();
-
-        let outcome = DotenvFile::parse_file(&env_path);
-        let Err(error) = outcome else {
-            panic!("a symlinked .env was read");
-        };
-        let rendered = error.to_string();
-        assert!(rendered.contains(&env_path.display().to_string()));
-        assert!(!rendered.contains("OUTSIDE_ONLY"));
-    }
-
-    /// A dangling `.env` symlink is refused too, not reported as a missing
-    /// file (which callers treat as "nothing to import").
-    #[cfg(unix)]
-    #[test]
-    fn parse_file_refuses_a_dangling_env_symlink() {
-        let project = tempfile::tempdir().unwrap();
-        let env_path = project.path().join(".env");
-        std::os::unix::fs::symlink(project.path().join("absent.env"), &env_path).unwrap();
-
-        let outcome = DotenvFile::parse_file(&env_path);
-        assert!(matches!(outcome, Err(PhantomError::Io(_))));
-    }
-
-    /// A directory named `.env` is refused with an error naming the path.
-    #[test]
-    fn parse_file_refuses_a_directory_env() {
-        let project = tempfile::tempdir().unwrap();
-        let env_path = project.path().join(".env");
-        std::fs::create_dir(&env_path).unwrap();
-
-        let outcome = DotenvFile::parse_file(&env_path);
-        let Err(error) = outcome else {
-            panic!("a directory .env was parsed");
-        };
-        assert!(error.to_string().contains(&env_path.display().to_string()));
-    }
-
-    /// A missing `.env` keeps its `DotenvNotFound` error, and a regular file
-    /// still parses.
-    #[test]
-    fn parse_file_keeps_missing_and_regular_behaviour() {
-        let project = tempfile::tempdir().unwrap();
-        let env_path = project.path().join(".env");
-        assert!(matches!(
-            DotenvFile::parse_file(&env_path),
-            Err(PhantomError::DotenvNotFound(_))
-        ));
-
-        std::fs::write(&env_path, "NODE_ENV=development\n").unwrap();
-        let parsed = DotenvFile::parse_file(&env_path).unwrap();
-        assert_eq!(parsed.entries().len(), 1);
     }
 
     #[test]

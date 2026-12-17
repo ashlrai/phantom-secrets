@@ -31,99 +31,14 @@ pub fn run_anomalies(
         None
     };
 
-    /// Emit one result line to stdout.
-    fn emit(r: &phantom_core::analytics::WindowedAnomalyResult, json_output: bool) {
-        if json_output {
-            let v = serde_json::json!({
-                "name": r.name,
-                "anomaly_score": r.anomaly_score,
-                "alert": r.alert,
-                "reason": r.reason,
-                "accesses_last_hour": r.accesses_last_hour,
-                "max_quiet_gap_days": r.max_quiet_gap_days,
-            });
-            println!("{}", v);
-        } else {
-            let score_str = if r.anomaly_score >= 0.7 {
-                format!("{:.2}", r.anomaly_score).red().bold().to_string()
-            } else if r.anomaly_score >= 0.5 {
-                format!("{:.2}", r.anomaly_score).yellow().to_string()
-            } else {
-                format!("{:.2}", r.anomaly_score).dimmed().to_string()
-            };
-
-            let alert_tag = if r.alert {
-                " [ALERT]".red().bold().to_string()
-            } else {
-                String::new()
-            };
-
-            println!(
-                "{}  {}  score={}  per_hour={}  quiet_gap={}d  {}{}",
-                "->".blue().bold(),
-                r.name.bold(),
-                score_str,
-                r.accesses_last_hour,
-                r.max_quiet_gap_days,
-                r.reason.dimmed(),
-                alert_tag,
-            );
-        }
-    }
-
     if !realtime {
-        // One-shot mode.
-        let results = compute_windowed_anomalies(name_filter, thresholds.as_ref(), threshold)
-            .map_err(|e| anyhow::anyhow!("Failed to compute anomalies: {e}"))?;
-
-        if results.is_empty() {
-            if !json_output {
-                println!(
-                    "{}  No anomalies detected (threshold={:.2}). Set {} to generate audit events.",
-                    "->".blue().bold(),
-                    threshold,
-                    "PHANTOM_AUDIT=1".cyan()
-                );
-            } else {
-                println!("[]");
-            }
-            return Ok(());
-        }
-
-        if json_output {
-            let out: Vec<serde_json::Value> = results
-                .iter()
-                .filter(|r| r.anomaly_score >= threshold)
-                .map(|r| {
-                    serde_json::json!({
-                        "name": r.name,
-                        "anomaly_score": r.anomaly_score,
-                        "alert": r.alert,
-                        "reason": r.reason,
-                        "accesses_last_hour": r.accesses_last_hour,
-                        "max_quiet_gap_days": r.max_quiet_gap_days,
-                    })
-                })
-                .collect();
-            println!("{}", serde_json::to_string_pretty(&out)?);
-        } else {
-            let flagged: Vec<_> = results
-                .iter()
-                .filter(|r| r.anomaly_score >= threshold)
-                .collect();
-            if flagged.is_empty() {
-                println!(
-                    "{}  No secrets exceed threshold {:.2}.",
-                    "->".blue().bold(),
-                    threshold
-                );
-                return Ok(());
-            }
-            for r in &flagged {
-                emit(r, false);
-            }
-        }
-        return Ok(());
+        return write_anomalies_once(
+            name_filter,
+            thresholds.as_ref(),
+            threshold,
+            json_output,
+            &mut std::io::stdout(),
+        );
     }
 
     // Real-time tail mode.
@@ -177,9 +92,100 @@ pub fn run_anomalies(
             .unwrap_or_default();
 
         for r in results.iter().filter(|r| r.anomaly_score >= threshold) {
-            emit(r, json_output);
+            write_anomaly(&mut std::io::stdout(), r, json_output)?;
         }
     }
+}
+
+/// The JSON form of one anomaly result, shared by one-shot and realtime output.
+fn anomaly_json(r: &phantom_core::analytics::WindowedAnomalyResult) -> Value {
+    serde_json::json!({
+        "name": r.name,
+        "anomaly_score": r.anomaly_score,
+        "alert": r.alert,
+        "reason": r.reason,
+        "accesses_last_hour": r.accesses_last_hour,
+        "max_quiet_gap_days": r.max_quiet_gap_days,
+    })
+}
+
+/// Write one anomaly result as a line: a JSON object, or the human row.
+fn write_anomaly(
+    out: &mut dyn Write,
+    r: &phantom_core::analytics::WindowedAnomalyResult,
+    json_output: bool,
+) -> Result<()> {
+    if json_output {
+        writeln!(out, "{}", anomaly_json(r))?;
+        return Ok(());
+    }
+    let score_str = if r.anomaly_score >= 0.7 {
+        format!("{:.2}", r.anomaly_score).red().bold().to_string()
+    } else if r.anomaly_score >= 0.5 {
+        format!("{:.2}", r.anomaly_score).yellow().to_string()
+    } else {
+        format!("{:.2}", r.anomaly_score).dimmed().to_string()
+    };
+    let alert_tag = if r.alert {
+        " [ALERT]".red().bold().to_string()
+    } else {
+        String::new()
+    };
+    writeln!(
+        out,
+        "{}  {}  score={}  per_hour={}  quiet_gap={}d  {}{}",
+        "->".blue().bold(),
+        r.name.bold(),
+        score_str,
+        r.accesses_last_hour,
+        r.max_quiet_gap_days,
+        r.reason.dimmed(),
+        alert_tag,
+    )?;
+    Ok(())
+}
+
+/// One-shot `phantom audit anomalies`: the secrets whose windowed score meets
+/// `threshold`, highest first. With `--json`, `out` is always one JSON array.
+pub(super) fn write_anomalies_once(
+    name_filter: Option<&str>,
+    thresholds: Option<&phantom_core::analytics::AuditThresholdConfig>,
+    threshold: f64,
+    json_output: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let results =
+        phantom_core::analytics::compute_windowed_anomalies(name_filter, thresholds, threshold)
+            .map_err(|e| anyhow::anyhow!("Failed to compute anomalies: {e}"))?;
+    let flagged: Vec<_> = results
+        .iter()
+        .filter(|r| r.anomaly_score >= threshold)
+        .collect();
+
+    if json_output {
+        let listed: Vec<Value> = flagged.iter().map(|r| anomaly_json(r)).collect();
+        writeln!(out, "{}", serde_json::to_string_pretty(&listed)?)?;
+    } else if results.is_empty() {
+        writeln!(
+            out,
+            "{}  No anomalies detected (threshold={:.2}). Set {} to generate audit events.",
+            "->".blue().bold(),
+            threshold,
+            "PHANTOM_AUDIT=1".cyan()
+        )?;
+    } else if flagged.is_empty() {
+        writeln!(
+            out,
+            "{}  No secrets exceed threshold {:.2}.",
+            "->".blue().bold(),
+            threshold
+        )?;
+    } else {
+        for r in flagged {
+            write_anomaly(out, r, false)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn run_incidents(min_confidence: f64, json: bool, auto_rotate_on_high: bool) -> Result<()> {
@@ -319,13 +325,22 @@ pub fn run_incidents(min_confidence: f64, json: bool, auto_rotate_on_high: bool)
 /// With `--backfill`, re-runs the correlation engine against the audit log first
 /// and emits any new alerts via configured backends before listing.
 pub fn run_alerts(last: usize, backfill: bool, json: bool) -> Result<()> {
+    write_alerts(last, backfill, json, &mut std::io::stdout().lock())
+}
+
+/// `phantom audit alerts`, writing stdout to `out`.
+pub(super) fn write_alerts(
+    last: usize,
+    backfill: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
     use phantom_core::leak_correlation::{
         AlertingConfig, HttpAlertDispatch, LeakCorrelationEngine, LeakIncidentAlerter,
     };
 
     // Resolve home dir for the alerts file.
-    let home = phantom_core::home::home_dir()
-        .map_err(|_| anyhow::anyhow!("Cannot resolve home directory"))?;
+    let home = phantom_core::home::home_dir().map_err(|_| home_dir_error(None))?;
     let alerts_path = home.join(".phantom").join("leak-alerts.jsonl");
 
     if backfill {
@@ -376,11 +391,12 @@ pub fn run_alerts(last: usize, backfill: bool, json: bool) -> Result<()> {
                 .process_incidents(&incidents)
                 .map_err(|e| anyhow::anyhow!("Alert dispatch failed: {e}"))?;
             if !new_alerts.is_empty() && !json {
-                println!(
+                writeln!(
+                    out,
                     "{}  Emitted {} new alert(s) via configured backends.",
                     "->".blue().bold(),
                     new_alerts.len().to_string().green().bold()
-                );
+                )?;
             }
         }
     }
@@ -400,8 +416,7 @@ pub fn run_alerts(last: usize, backfill: bool, json: bool) -> Result<()> {
     let recent = alerter
         .scan_recent_alerts(last)
         .map_err(|e| anyhow::anyhow!("Failed to read alerts: {e}"))?;
-    write_alert_list(&mut std::io::stdout().lock(), recent, json)?;
-    Ok(())
+    write_alert_list(out, recent, json)
 }
 
 /// Print the listed alerts as JSON or text. The header counts every alert in

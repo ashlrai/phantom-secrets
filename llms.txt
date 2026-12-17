@@ -25,7 +25,7 @@ phantom list --json
 phantom check --log agent-transcript.jsonl --json
 ```
 
-On macOS, check the archive with `shasum -a 256 -c "$archive.sha256"`. The Homebrew formula still serves `v0.7.9`, whose `phantom check` has no `--log` or `--json` and which lacks `phantom agent doctor --json` and `--client gemini`. The limits of each package channel are in [docs/distribution-status.md](docs/distribution-status.md).
+On macOS, check the archive with `shasum -a 256 -c "$archive.sha256"`. As of 2026-12-16 the Homebrew formula serves `v0.8.13`; installs from the older `v0.7.9` formula lack `phantom check --log`, `--json`, `phantom agent doctor --json`, and `--client gemini`. The limits of each package channel are in [docs/distribution-status.md](docs/distribution-status.md).
 
 `phantom status --json`, `phantom list --json`, and `phantom check --log` are value-free. The log scan reports the file, the line, and the credential shape. The same scan is MCP `phantom_check` with `log_path`.
 

@@ -6,6 +6,7 @@ pub mod audit_export;
 pub mod auth;
 pub mod blob_format;
 pub mod checkout_identity;
+pub mod clock;
 pub mod cloud;
 mod cloud_http;
 pub mod config;
@@ -26,7 +27,6 @@ pub mod locus;
 pub mod managed_dotenv;
 pub mod mcp_approval;
 pub mod package_scripts;
-pub mod posture;
 pub mod precommit_hook;
 mod provider_http;
 pub mod redact;
@@ -34,6 +34,7 @@ pub mod report;
 pub mod rotation_provider;
 pub mod rotation_strategy;
 pub mod secret_detector;
+pub mod secret_json;
 pub mod secret_ref;
 pub mod sync;
 pub mod team_crypto;
@@ -150,6 +151,88 @@ pub static PROCESS_ENV_LOCK: ProcessEnvMutex = ProcessEnvMutex::new();
 #[cfg(test)]
 pub(crate) mod test_support {
     pub(crate) use crate::PROCESS_ENV_LOCK as ENV_LOCK;
+
+    use std::path::Path;
+    use tempfile::TempDir;
+
+    /// Run `test` with `HOME` pointed at a fresh temporary directory,
+    /// serialized under [`ENV_LOCK`]. The prior `HOME` (present or absent) is
+    /// restored before the guard is released, and the directory lives for the
+    /// call so `test` can build state paths inside it.
+    pub(crate) fn with_temp_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&TempDir) -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = TempDir::new().unwrap();
+        let previous = std::env::var_os("HOME");
+        std::env::set_var("HOME", home.path());
+        let result = test(&home);
+        match previous {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        result
+    }
+
+    /// Run `test` with `HOME` pointed at a fresh temporary directory and
+    /// `PHANTOM_AUDIT=1`, serialized under [`ENV_LOCK`] and restoring both
+    /// variables afterwards. `test` receives the temporary home's path.
+    pub(crate) fn with_audit_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&Path) -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let home = TempDir::new().unwrap();
+        let previous_home = std::env::var_os("HOME");
+        let previous_audit = std::env::var_os("PHANTOM_AUDIT");
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("PHANTOM_AUDIT", "1");
+        let result = test(home.path());
+        match previous_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        match previous_audit {
+            Some(value) => std::env::set_var("PHANTOM_AUDIT", value),
+            None => std::env::remove_var("PHANTOM_AUDIT"),
+        }
+        result
+    }
+
+    /// Run `test` with `PHANTOM_AUDIT` cleared, serialized under [`ENV_LOCK`]
+    /// and restoring it afterwards.
+    pub(crate) fn with_audit_disabled<F, T>(test: F) -> T
+    where
+        F: FnOnce() -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let previous = std::env::var_os("PHANTOM_AUDIT");
+        std::env::remove_var("PHANTOM_AUDIT");
+        let result = test();
+        match previous {
+            Some(value) => std::env::set_var("PHANTOM_AUDIT", value),
+            None => std::env::remove_var("PHANTOM_AUDIT"),
+        }
+        result
+    }
+
+    /// Run `test` with env var `name` set to `value`, serialized under
+    /// [`ENV_LOCK`] and restoring the prior value afterwards.
+    pub(crate) fn with_env_var<F, T>(name: &str, value: &str, test: F) -> T
+    where
+        F: FnOnce() -> T,
+    {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let previous = std::env::var_os(name);
+        std::env::set_var(name, value);
+        let result = test();
+        match previous {
+            Some(saved) => std::env::set_var(name, saved),
+            None => std::env::remove_var(name),
+        }
+        result
+    }
 }
 
 #[cfg(test)]

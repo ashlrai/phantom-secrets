@@ -34,9 +34,9 @@ it, and put both release executables (`phantom` and `phantom-mcp`) on PATH. The
 root [llms.txt](../llms.txt) has a copy-paste Linux x86_64 version of these
 steps.
 
-The Homebrew formula still serves `v0.7.9`, whose `phantom check` has no
-`--log` or `--json` and which lacks `phantom agent doctor --json` and
-`--client gemini`:
+As of 2026-12-16 the Homebrew formula serves `v0.8.13`; installs from the
+older `v0.7.9` formula lack `phantom check --log`, `--json`, `phantom agent
+doctor --json`, and `--client gemini`:
 ```
 brew tap ashlrai/phantom
 brew trust --formula ashlrai/phantom/phantom
@@ -135,7 +135,7 @@ does not start checkout or collect payment.
 - Personal cloud backup — client-encrypted restore on the same keychain machine; cloud-key transfer and recovery are not shipped, and deployed service and account configuration remain separate gates
 - Multi-project scanner — `phantom init --all <DIR>` processes eligible repos found within five levels, stops below the first matching repo, and supports `--dry-run` plus `--jobs N`
 - Multi-IDE setup — `phantom setup --client claude|cursor|windsurf|codex|gemini` writes the right MCP config for each AI tool
-- Tamper-evident audit log — `PHANTOM_AUDIT=1` writes vault events as JSONL to `~/.phantom/audit.log` (secret name only). HMAC-SHA256 chain; `phantom audit verify` detects tampering. `phantom audit show/tail/path` for access.
+- Tamper-evident audit log — `PHANTOM_AUDIT=1` writes vault events as JSONL to `~/.phantom/audit.log` (secret name only). HMAC-SHA256 chain; `phantom audit verify` detects tampering. `phantom audit show`, `phantom audit tail` and `phantom audit path` for access.
 - Competitor import — from an attached terminal outside agent authority, `phantom import --from doppler|infisical|dotenvx|1password|env --file <path>` displays an exact value-blind source/target/name plan and requires its fresh typed challenge before storage; `--force` never bypasses consent
 - Encrypted recovery — export requires attached stdin/stdout/stderr, an exact value-blind challenge, and a hidden terminal passphrase; export passphrase files, plaintext, and argv passphrases are disabled. Import has the same terminal ceremony; only non-Windows import may additionally read a bounded private passphrase file.
 - Enriched diagnostics — `phantom doctor` reports install source, vault backend, audit-log status, Argon2 params, MCP wiring per client

@@ -1,4 +1,5 @@
 use super::*;
+use phantom_core::clock::now_unix;
 
 #[derive(Debug, serde::Serialize)]
 struct CliProviderStages {
@@ -121,14 +122,6 @@ pub(super) fn persist_provider_rotation_metadata(
                 "Provider issued and Phantom stored a new credential for '{name}', but rotation metadata could not be persisted; provider cleanup and deployment sync were not attempted"
             )
         })
-}
-
-/// Current Unix timestamp in seconds.
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 /// Format a Unix timestamp as an ISO-8601 UTC string for display.
@@ -645,10 +638,7 @@ pub fn run_batch(
         return Ok(());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = now_unix();
 
     // Build the scan input: (name, expires_at, provider_config)
     let mut scan_input: Vec<(

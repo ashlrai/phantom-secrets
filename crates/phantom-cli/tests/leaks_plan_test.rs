@@ -4,15 +4,9 @@
 mod common;
 
 use assert_cmd::Command;
+use phantom_core::clock::now_unix;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {

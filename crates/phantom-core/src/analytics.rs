@@ -21,6 +21,7 @@
 //! that names a secret and falls within the requested period). The caller
 //! drives CSV or JSON serialisation.
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
@@ -687,13 +688,6 @@ struct RawEvent {
     process: String,
 }
 
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Format a Unix epoch (seconds) as `YYYY-MM-DDTHH:MM:SSZ`.
 pub fn unix_to_iso8601(secs: u64) -> String {
     let days = secs / 86400;
@@ -731,7 +725,7 @@ fn days_to_ymd(days: u64) -> (u32, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::ENV_LOCK;
+    use crate::test_support::with_audit_home;
 
     #[test]
     fn daily_average_counts_calendar_days_like_the_buckets() {
@@ -746,28 +740,6 @@ mod tests {
 
         let one_day = compute_secret_analytics("K".into(), &[100, 200, 300]);
         assert_eq!(one_day.daily_avg, 3.0);
-    }
-
-    fn with_audit_home<F: FnOnce(&std::path::Path)>(f: F) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempfile::tempdir().unwrap();
-        let prev_home = std::env::var("HOME").ok();
-        let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("PHANTOM_AUDIT", "1");
-        }
-        f(tmp.path());
-        unsafe {
-            match prev_home {
-                Some(p) => std::env::set_var("HOME", p),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_audit {
-                Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
     }
 
     /// Write synthetic audit log entries directly to the log file.

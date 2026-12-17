@@ -1,5 +1,5 @@
 //! Local executable discovery. Setup never downloads a runtime.
-use super::{home_dir, McpCommand};
+use super::McpCommand;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -25,7 +25,7 @@ fn resolve_mcp_command(
     standalone: Option<&Path>,
 ) -> Result<McpCommand> {
     // (1) Prefer the bundled subcommand in the current binary.
-    if let Some(exe) = current_exe.filter(|path| is_runnable_file(path)) {
+    if let Some(exe) = current_exe.filter(|path| phantom_core::fs::is_runnable_file(path)) {
         return Ok(McpCommand {
             command: exe.to_string_lossy().into_owned(),
             args: vec!["mcp".to_string(), "serve".to_string()],
@@ -33,7 +33,7 @@ fn resolve_mcp_command(
     }
 
     // (2) Fall back to a separate phantom-mcp binary on disk / PATH.
-    if let Some(path) = standalone.filter(|path| is_runnable_file(path)) {
+    if let Some(path) = standalone.filter(|path| phantom_core::fs::is_runnable_file(path)) {
         return Ok(McpCommand {
             command: path.to_string_lossy().into_owned(),
             args: vec![],
@@ -52,7 +52,9 @@ fn resolve_mcp_command(
 
 fn find_mcp_binary(current_exe: Option<&Path>) -> Option<PathBuf> {
     let path_match = which::which("phantom-mcp").ok();
-    let cargo_bin = home_dir().ok().map(|home| home.join(".cargo").join("bin"));
+    let cargo_bin = phantom_core::home::home_dir_with_platform_fallback()
+        .ok()
+        .map(|home| home.join(".cargo").join("bin"));
     find_mcp_binary_from(current_exe, path_match, cargo_bin.as_deref())
 }
 
@@ -68,27 +70,7 @@ fn find_mcp_binary_from(
     [path_match, sibling, cargo_candidate]
         .into_iter()
         .flatten()
-        .find(|path| is_runnable_file(path))
-}
-
-fn is_runnable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-
-    #[cfg(not(unix))]
-    {
-        true
-    }
+        .find(|path| phantom_core::fs::is_runnable_file(path))
 }
 
 #[cfg(test)]

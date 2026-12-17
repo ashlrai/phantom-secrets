@@ -329,7 +329,7 @@ fn prepare_add_plan(
     let resolved =
         phantom_core::managed_dotenv::resolve_dotenv(project_dir, &config, &vault_names)?;
     let env_path = resolved.path;
-    let env_before = snapshot_regular_file(&env_path)?;
+    let env_before = crate::util::snapshot_regular_file(&env_path)?;
     let env_after = rewrite_dotenv(env_before.as_deref(), name)?;
     let before = snapshot_secret(vault, name)?;
     if before.is_some() {
@@ -366,10 +366,7 @@ fn prepare_add_plan(
 }
 
 pub(super) fn validate_secret_name(name: &str) -> Result<()> {
-    let mut bytes = name.bytes();
-    if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !phantom_core::dotenv::is_canonical_env_name(name) {
         anyhow::bail!(
             "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
         );
@@ -392,15 +389,12 @@ impl std::error::Error for NotInitialized {}
 /// The config at `path` and its exact bytes, read only as a regular,
 /// non-symlink file (see [`crate::util::load_config_if_present`]).
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
-    let before = crate::util::read_config_if_present(path)
+    let (config, before) = PhantomConfig::read_regular(path)
+        .map_err(phantom_core::error::PhantomError::from)
         .context("Failed to load .phantom.toml")?
         .ok_or(NotInitialized)?;
-    let config =
-        PhantomConfig::load_from_bytes(path, &before).context("Failed to load .phantom.toml")?;
-    if crate::util::read_config_if_present(path)
+    if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
-        .as_deref()
-        != Some(before.as_slice())
     {
         anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored");
     }
@@ -417,22 +411,6 @@ pub(super) fn snapshot_secret(
         Err(error) => Err(anyhow::anyhow!(
             "Failed to snapshot destination secret '{name}': {error}"
         )),
-    }
-}
-
-pub(super) fn snapshot_regular_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-            anyhow::bail!(
-                "Refusing {}: target must be a regular, non-symlink file or absent",
-                path.display()
-            )
-        }
-        Ok(_) => Ok(Some(std::fs::read(path).with_context(|| {
-            format!("Failed to snapshot {}", path.display())
-        })?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("Failed to inspect {}", path.display())),
     }
 }
 

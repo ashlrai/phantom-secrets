@@ -12,6 +12,19 @@ pub enum ReadinessStatus {
     ComplianceReady,
 }
 
+impl ReadinessStatus {
+    /// The label used in JSON output and the docs (`team-ready`, not `TeamReady`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unsafe => "unsafe",
+            Self::Protected => "protected",
+            Self::Verified => "verified",
+            Self::TeamReady => "team-ready",
+            Self::ComplianceReady => "compliance-ready",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskLevel {
@@ -20,6 +33,19 @@ pub enum RiskLevel {
     Medium,
     Low,
     None,
+}
+
+impl RiskLevel {
+    /// The label used in JSON output (`high`, not `High`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Critical => "critical",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+            Self::None => "none",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +117,26 @@ struct Signals {
 }
 
 pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, None)
+}
+
+/// [`build_report`] with the vault probe resolved lazily: `probe` runs only
+/// when every discovered dotenv parsed, so a malformed dotenv never spends
+/// the vault unlock — and the report needs no throwaway first pass to gate
+/// it. An explicit `options.vault` result still wins.
+pub fn build_report_with_vault_probe<'a>(
+    project_dir: &'a Path,
+    options: AgentReadinessOptions,
+    probe: impl FnOnce() -> Option<VaultProbe> + 'a,
+) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, Some(Box::new(probe)))
+}
+
+fn build_report_inner<'a>(
+    project_dir: &'a Path,
+    mut options: AgentReadinessOptions,
+    probe: Option<Box<dyn FnOnce() -> Option<VaultProbe> + 'a>>,
+) -> AgentReadinessReport {
     let mut files = Vec::new();
     let mut findings = Vec::new();
     let mut fixes = Vec::new();
@@ -194,6 +240,15 @@ pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> Agent
     let package_json = project_dir.join("package.json");
     if package_json.exists() {
         files.push(rel(project_dir, &package_json));
+    }
+
+    // A lazy probe resolves only after every dotenv parsed — a malformed
+    // file means env-parse-error findings already and no vault open at all,
+    // which is the same vault-None report a caller-built base report gives.
+    if options.vault.is_none() && malformed_dotenvs.is_empty() && unreadable_dotenvs.is_empty() {
+        if let Some(probe) = probe {
+            options.vault = probe();
+        }
     }
 
     let (has_precommit, precommit_error) = match crate::precommit_hook::inspect(project_dir) {
@@ -715,7 +770,7 @@ fn toml_mcp_command(entry: toml::Value) -> Option<(String, Vec<String>)> {
 
 fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
     let command_path = Path::new(command);
-    if !command_path.is_absolute() || !is_runnable_file(command_path) {
+    if !command_path.is_absolute() || !crate::fs::is_runnable_file(command_path) {
         return false;
     }
 
@@ -733,24 +788,6 @@ fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
         .and_then(|name| name.to_str())
         .is_some_and(|name| name == expected_name)
         && args.is_empty()
-}
-
-fn is_runnable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
 }
 
 /// Whether `phantom wrap`, with its default selection, would wrap at least
@@ -775,6 +812,30 @@ fn package_has_scripts_to_wrap(path: &Path) -> bool {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The human `phantom agent doctor` view prints `as_str()`; the docs and
+    /// JSON use the serde spelling. Keep them identical.
+    #[test]
+    fn human_labels_match_the_json_spelling() {
+        for status in [
+            ReadinessStatus::Unsafe,
+            ReadinessStatus::Protected,
+            ReadinessStatus::Verified,
+            ReadinessStatus::TeamReady,
+            ReadinessStatus::ComplianceReady,
+        ] {
+            assert_eq!(serde_json::json!(status), status.as_str());
+        }
+        for risk in [
+            RiskLevel::Critical,
+            RiskLevel::High,
+            RiskLevel::Medium,
+            RiskLevel::Low,
+            RiskLevel::None,
+        ] {
+            assert_eq!(serde_json::json!(risk), risk.as_str());
+        }
+    }
 
     #[test]
     fn claude_wiring_requires_the_supported_project_registration_file() {
@@ -968,9 +1029,12 @@ mod tests {
         std::fs::write(dir.path().join(".env"), "OPENAI_API_KEY=phm_test\n").unwrap();
         std::fs::write(dir.path().join(".env.example"), "OPENAI_API_KEY=<secret>\n").unwrap();
         std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
+        let plan = crate::precommit_hook::prepare_install_plan(dir.path())
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            crate::precommit_hook::install(dir.path()).unwrap(),
-            Some(crate::precommit_hook::HookChange::Installed)
+            crate::precommit_hook::commit_prepared_install(dir.path(), &plan, None).unwrap(),
+            crate::precommit_hook::HookChange::Installed
         );
         std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
         let current_exe = std::env::current_exe().unwrap();

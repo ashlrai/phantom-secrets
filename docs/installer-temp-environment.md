@@ -19,7 +19,7 @@ binaries. The command then runs the installer, which has its own staging paths
 below. The displayed Unix version checks use `$HOME/.phantom-secrets/bin`
 even if `PHANTOM_INSTALL_DIR` changes the actual destination; check both
 binaries at the custom destination in that case. See the linked commands above
-and [install destination selection](../scripts/install.sh#L23).
+and the `INSTALL_DIR` default in [`scripts/install.sh`](../scripts/install.sh).
 
 ## Unix installer: installation and PATH paths
 
@@ -27,15 +27,15 @@ and [install destination selection](../scripts/install.sh#L23).
 restricted-character `PHANTOM_INSTALL_DIR` overrides it. An explicitly empty
 override is rejected. The installer creates and resolves the parent to its
 physical path, then derives the installation name from the destination basename.
-See [selection](../scripts/install.sh#L23), [override validation](../scripts/install.sh#L58-L66),
-and [parent resolution](../scripts/install.sh#L408-L435).
+See `INSTALL_DIR` and `validate_install_dir_override` in
+[`scripts/install.sh`](../scripts/install.sh), and [parent resolution](installer-copy-source-map.md).
 
 | Temporary location | Derived from and purpose | Source |
 | --- | --- | --- |
-| `<install-parent>/.<install-name>.install.XXXXXX` | A private `mktemp` staging directory beside the destination. Its `download` holds the archive and checksum; `candidate` holds the extracted binaries and receipt before promotion. These explicit paths use the install parent, not `TMPDIR`. | [Staging and downloads](../scripts/install.sh#L437-L457), [extraction and receipt](../scripts/install.sh#L485-L498) |
-| `<install-parent>/.<install-name>.backup.<stage-suffix>` | Sibling backup of the previous installation during promotion; the suffix comes from the staging directory. After successful validation it is moved into the stage as `previous-live`. On a failed promotion, `failed-live` may also be placed in the stage during rollback. | [Promotion](../scripts/install.sh#L501-L525), [rollback](../scripts/install.sh#L119-L130) |
-| `<install-parent>/.<install-name>.install.lock`, with `owner` | Sibling coordination directory and owner file. A stale lock may be renamed to `.<install-name>.install.lock.stale.<lock-token>` in the same parent and removed. | [Lock acquisition and stale handling](../scripts/install.sh#L218-L303) |
-| `<rc-parent>/.phantom-path.before.XXXXXX` and `<rc-parent>/.phantom-path.candidate.XXXXXX` | If the installed directory is absent from `PATH`, the installer selects a startup file from `$HOME` and the basename of `$SHELL`: `.zshrc` for zsh, `.config/fish/config.fish` for fish, otherwise `.bashrc`. It resolves the startup file's parent physically and creates a snapshot and proposed replacement there. Existing-file copies preserve attributes and may contain the user's shell configuration. | [Selection and temporary files](../scripts/install.sh#L305-L350), [PATH condition](../scripts/install.sh#L529-L531) |
+| `<install-parent>/.<install-name>.install.XXXXXX` | A private `mktemp` staging directory beside the destination. Its `download` holds the archive and checksum; `candidate` holds the extracted binaries and receipt before promotion. These explicit paths use the install parent, not `TMPDIR`. | [Staging and downloads](installer-copy-source-map.md), [extraction and receipt](installer-copy-source-map.md) |
+| `<install-parent>/.<install-name>.backup.<stage-suffix>` | Sibling backup of the previous installation during promotion; the suffix comes from the staging directory. After successful validation it is moved into the stage as `previous-live`. On a failed promotion, `failed-live` may also be placed in the stage during rollback. | [Promotion](installer-copy-source-map.md), [rollback](installer-copy-source-map.md) |
+| `<install-parent>/.<install-name>.install.lock`, with `owner` | Sibling coordination directory and owner file. A stale lock may be renamed to `.<install-name>.install.lock.stale.<lock-token>` in the same parent and removed. | [Lock acquisition and stale handling](installer-copy-source-map.md) |
+| `<rc-parent>/.phantom-path.before.XXXXXX` and `<rc-parent>/.phantom-path.candidate.XXXXXX` | If the installed directory is absent from `PATH`, the installer selects a startup file from `$HOME` and the basename of `$SHELL`: `.zshrc` for zsh, `.config/fish/config.fish` for fish, otherwise `.bashrc`. It resolves the startup file's parent physically and creates a snapshot and proposed replacement there. Existing-file copies preserve attributes and may contain the user's shell configuration. | [Selection and temporary files](installer-copy-source-map.md), [PATH condition](installer-copy-source-map.md) |
 
 The installer sets `umask 077` and makes the stage and its two subdirectories
 mode 700. Its EXIT trap attempts rollback on failure only while it still owns
@@ -44,6 +44,6 @@ exit through that trap. A cleanup error can interrupt later cleanup, and an
 uncatchable termination, lost ownership, or filesystem failure can leave a
 stage, backup, or lock. PATH-file cleanup is separate; interruption can leave
 those files too. Inspect leftovers and the live installation before recovery,
-and do not remove an active installer's lock. See [cleanup](../scripts/install.sh#L90-L139),
-[PATH replacement](../scripts/install.sh#L373-L402), and the detailed
-[staging](installer-staging.md) and [PATH](installer-path-review.md) reviews.
+and do not remove an active installer's lock. See [cleanup](installer-copy-source-map.md),
+[PATH replacement](installer-copy-source-map.md), and the detailed
+[staging](installer-staging.md) and [PATH](installer-path-update-steps.md) reviews.

@@ -69,6 +69,9 @@ Options:
   -v, --verbose
           Enable verbose/debug logging
 
+      --debug
+          Enable verbose logging and print a stack backtrace with command failures
+
   -q, --quiet
           Suppress progress output from exec, wrap, and unwrap (errors and warnings still print; other commands ignore it)
 

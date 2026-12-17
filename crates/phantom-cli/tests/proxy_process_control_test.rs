@@ -79,7 +79,9 @@ fn detached_start_and_headless_legacy_stop_fail_closed_without_touching_state() 
         .output()
         .unwrap();
     assert!(!stop.status.success());
-    assert!(String::from_utf8_lossy(&stop.stderr).contains("trusted-terminal diagnostic"));
+    let stop_stderr = String::from_utf8_lossy(&stop.stderr);
+    assert!(stop_stderr.contains("trusted-terminal diagnostic"));
+    assert!(stop_stderr.contains("Ctrl-C"), "{stop_stderr}");
     assert_eq!(
         fs::read(&legacy_pid).unwrap(),
         b"legacy-state-must-not-be-unlinked"

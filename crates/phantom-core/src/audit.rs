@@ -50,9 +50,9 @@
 //! `phantom audit verify --with-context` to decrypt and display the stored
 //! context metadata.
 
+use crate::clock::now_unix;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fs2::FileExt;
-use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -60,9 +60,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-type HmacSha256 = Hmac<Sha256>;
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Encryption types
@@ -978,7 +975,7 @@ fn compute_hmac_for_event(event: &AuditEvent, key: &[u8]) -> String {
     }
 
     let canonical = serde_json::to_string(&map).expect("BTreeMap serialization is infallible");
-    hmac_sha256(key, canonical.as_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 /// Compute HMAC from a `serde_json::Value` (the recorded line, `hmac` field
@@ -1009,13 +1006,7 @@ fn compute_hmac_for_line(v: &serde_json::Value, key: &[u8]) -> String {
         .or_insert_with(|| "GENESIS".to_string());
 
     let canonical = serde_json::to_string(&map).expect("BTreeMap serialization is infallible");
-    hmac_sha256(key, canonical.as_bytes())
-}
-
-fn hmac_sha256(key: &[u8], data: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
-    mac.update(data);
-    hex::encode(mac.finalize().into_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 fn compute_hmac_for_head(version: u8, last_seq: u64, last_hmac: &str, key: &[u8]) -> String {
@@ -1024,7 +1015,7 @@ fn compute_hmac_for_head(version: u8, last_seq: u64, last_hmac: &str, key: &[u8]
     map.insert("last_seq", last_seq.to_string());
     map.insert("version", version.to_string());
     let canonical = serde_json::to_string(&map).expect("BTreeMap serialization is infallible");
-    hmac_sha256(key, canonical.as_bytes())
+    crate::digest::hmac_sha256_hex(key, canonical.as_bytes())
 }
 
 fn write_head(log_path: &Path, last_seq: u64, last_hmac: &str, key: &[u8]) -> std::io::Result<()> {
@@ -1707,7 +1698,7 @@ pub fn read_recent_lines(path: &Path, max_bytes: u64) -> std::io::Result<RecentL
 }
 
 pub fn log_path() -> std::io::Result<PathBuf> {
-    if let Some(home) = dirs_home_dir() {
+    if let Ok(home) = crate::home::home_dir() {
         Ok(home.join(".phantom").join("audit.log"))
     } else {
         Err(std::io::Error::new(
@@ -1723,17 +1714,6 @@ pub fn log_path() -> std::io::Result<PathBuf> {
 /// started.
 pub fn head_checkpoint_path() -> std::io::Result<PathBuf> {
     Ok(head_path(&log_path()?))
-}
-
-fn dirs_home_dir() -> Option<PathBuf> {
-    crate::home::home_dir().ok()
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn process_name() -> String {
@@ -1944,7 +1924,7 @@ struct HotspotAckRecord {
 
 /// Compute the path to the hotspot-alert acks file.
 fn hotspot_acks_path() -> std::io::Result<PathBuf> {
-    if let Some(home) = dirs_home_dir() {
+    if let Ok(home) = crate::home::home_dir() {
         Ok(home.join(".phantom").join("hotspot-alerts.jsonl"))
     } else {
         Err(std::io::Error::new(
@@ -2296,7 +2276,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::test_support::ENV_LOCK;
+    use crate::test_support::{with_audit_home, with_env_var, ENV_LOCK};
     use serde_json::Value;
     use std::sync::{Arc, Barrier};
     use tempfile::tempdir;
@@ -2306,45 +2286,6 @@ mod tests {
         // Grover margin: generated HMAC key and derived AES key are 32 bytes.
         assert_eq!(generate_key().len() * 8, 256);
         assert_eq!(derive_encryption_key(&generate_key()).len() * 8, 256);
-    }
-
-    fn with_temp_home<F: FnOnce()>(env: &str, val: &str, f: F) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var(env).ok();
-        // SAFETY: env mutation is serialized via ENV_LOCK above.
-        unsafe {
-            std::env::set_var(env, val);
-        }
-        f();
-        unsafe {
-            match prev {
-                Some(p) => std::env::set_var(env, p),
-                None => std::env::remove_var(env),
-            }
-        }
-    }
-
-    // Helper: run a closure with HOME=tmp_dir and PHANTOM_AUDIT=1, then restore.
-    fn with_audit_env<F: FnOnce(&std::path::Path)>(f: F) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempdir().unwrap();
-        let prev_home = std::env::var("HOME").ok();
-        let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("PHANTOM_AUDIT", "1");
-        }
-        f(tmp.path());
-        unsafe {
-            match prev_home {
-                Some(p) => std::env::set_var("HOME", p),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_audit {
-                Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
     }
 
     // ── existing tests (must still pass) ────────────────────────────────────
@@ -2405,21 +2346,21 @@ mod tests {
 
     #[test]
     fn disabled_by_default() {
-        with_temp_home("PHANTOM_AUDIT", "", || {
+        with_env_var("PHANTOM_AUDIT", "", || {
             assert!(!enabled());
         });
     }
 
     #[test]
     fn enabled_when_env_set_to_one() {
-        with_temp_home("PHANTOM_AUDIT", "1", || {
+        with_env_var("PHANTOM_AUDIT", "1", || {
             assert!(enabled());
         });
     }
 
     #[test]
     fn required_mode_enabled() {
-        with_temp_home("PHANTOM_AUDIT", "required", || {
+        with_env_var("PHANTOM_AUDIT", "required", || {
             assert_eq!(mode(), AuditMode::Required);
             assert!(enabled());
         });
@@ -2458,7 +2399,7 @@ mod tests {
 
     #[test]
     fn writes_jsonl_line_when_enabled() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("OPENAI_API_KEY"));
             log("cloud.push", None);
 
@@ -2541,7 +2482,7 @@ mod tests {
     /// Round-trip: write 3 events, verify all OK.
     #[test]
     fn hmac_chain_round_trip() {
-        with_audit_env(|_tmp| {
+        with_audit_home(|_tmp| {
             log("vault.store", Some("KEY_A"));
             log("vault.retrieve", Some("KEY_A"));
             log("cloud.push", None);
@@ -2557,7 +2498,7 @@ mod tests {
 
     #[test]
     fn hmac_chain_writes_monotonic_sequence_numbers() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
             log("vault.retrieve", Some("KEY_A"));
 
@@ -2575,7 +2516,7 @@ mod tests {
 
     #[test]
     fn hmac_chain_concurrent_writes_verify_clean() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let workers = 32;
             let barrier = Arc::new(Barrier::new(workers));
             let mut handles = Vec::new();
@@ -2612,7 +2553,7 @@ mod tests {
     /// Tamper: write 3 events, hand-edit line 2's op, verify reports TAMPERED.
     #[test]
     fn hmac_chain_detects_tamper() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
             log("vault.retrieve", Some("KEY_A"));
             log("cloud.push", None);
@@ -2657,7 +2598,7 @@ mod tests {
 
     #[test]
     fn hmac_chain_detects_malformed_line() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -2693,7 +2634,7 @@ mod tests {
     /// verification isolates the damage to the fragment itself.
     #[test]
     fn append_after_torn_tail_starts_a_new_line_and_keeps_the_chain() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
             log("vault.retrieve", Some("KEY_A"));
 
@@ -2742,7 +2683,7 @@ mod tests {
     /// "tampered" verdict on a genuine event.
     #[test]
     fn append_after_malformed_last_line_chains_to_last_signed_event() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -2813,7 +2754,7 @@ mod tests {
 
     #[test]
     fn hmac_chain_detects_sequence_gap() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
             log("vault.retrieve", Some("KEY_A"));
 
@@ -2859,7 +2800,7 @@ mod tests {
     /// valid, but the signed head checkpoint should catch the missing tail.
     #[test]
     fn hmac_chain_detects_tail_truncation_with_head_checkpoint() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
             log("vault.retrieve", Some("KEY_B"));
             log("cloud.push", None);
@@ -2883,7 +2824,7 @@ mod tests {
 
     #[test]
     fn hmac_chain_requires_head_checkpoint_for_sequenced_events() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -2897,7 +2838,7 @@ mod tests {
 
     #[test]
     fn hmac_chain_detects_tampered_head_checkpoint() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY_A"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -2918,7 +2859,7 @@ mod tests {
 
     #[test]
     fn stats_empty_when_no_log() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             // Don't write any events — just check stats on a fresh dir.
             let log_p = tmp.join(".phantom").join("audit.log");
             // File doesn't exist yet.
@@ -2934,7 +2875,7 @@ mod tests {
 
     #[test]
     fn stats_counts_ops_correctly() {
-        with_audit_env(|_tmp| {
+        with_audit_home(|_tmp| {
             log("vault.store", Some("OPENAI_API_KEY"));
             log("vault.retrieve", Some("OPENAI_API_KEY"));
             log("vault.retrieve", Some("OPENAI_API_KEY"));
@@ -2963,7 +2904,7 @@ mod tests {
 
     #[test]
     fn stats_delete_counted() {
-        with_audit_env(|_tmp| {
+        with_audit_home(|_tmp| {
             log("vault.store", Some("MY_KEY"));
             log("vault.delete", Some("MY_KEY"));
 
@@ -2976,7 +2917,7 @@ mod tests {
 
     #[test]
     fn stats_timestamps_tracked() {
-        with_audit_env(|_tmp| {
+        with_audit_home(|_tmp| {
             log("vault.store", Some("K"));
             log("vault.retrieve", Some("K"));
 
@@ -2993,7 +2934,7 @@ mod tests {
 
     #[test]
     fn stats_sorted_by_total_desc_then_alpha() {
-        with_audit_env(|_tmp| {
+        with_audit_home(|_tmp| {
             log("vault.retrieve", Some("Z_KEY"));
             log("vault.retrieve", Some("A_KEY"));
             log("vault.retrieve", Some("A_KEY"));
@@ -3006,7 +2947,7 @@ mod tests {
 
     #[test]
     fn stats_skips_marker_and_malformed_lines() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("KEY"));
 
             // Manually append a malformed line.
@@ -3026,7 +2967,7 @@ mod tests {
     /// Legacy: pre-write unsigned lines, then enable chain; verify reports legacy + verified.
     #[test]
     fn hmac_chain_legacy_lines_reported() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             std::fs::create_dir_all(log_p.parent().unwrap()).unwrap();
 
@@ -3047,7 +2988,7 @@ mod tests {
 
     #[test]
     fn unsigned_append_after_signed_chain_fails_verification_and_stats() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("SIGNED_KEY"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -3073,7 +3014,7 @@ mod tests {
 
     #[test]
     fn unsigned_record_immediately_after_marker_is_tampering() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("SIGNED_KEY"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -3098,7 +3039,7 @@ mod tests {
 
     #[test]
     fn removing_marker_does_not_reclassify_unsigned_prefix_as_legacy() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("SIGNED_KEY"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -3123,7 +3064,7 @@ mod tests {
 
     #[test]
     fn authenticated_head_rejects_erased_or_replaced_log() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log("vault.store", Some("SIGNED_KEY"));
 
             let log_p = tmp.join(".phantom").join("audit.log");
@@ -3168,7 +3109,7 @@ mod tests {
 
     #[test]
     fn legacy_only_log_without_head_remains_compatible() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             std::fs::create_dir_all(log_p.parent().unwrap()).unwrap();
             std::fs::write(
@@ -3210,7 +3151,7 @@ mod tests {
 
     #[test]
     fn hotspot_no_alert_for_steady_access() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             // 7-day baseline: 5 accesses/day → baseline_velocity = 5.0
             // Current 24h: 6 accesses → 6 < 5×5 = 25, no spike; peak 5m ≪ 100
@@ -3237,7 +3178,7 @@ mod tests {
 
     #[test]
     fn hotspot_5x_spike_triggers_alert() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             // 7-day baseline: 2 accesses/day × 7 days = 14 → baseline = 2.0
             // Current 24h: 25 accesses → 25 > 5×2 = 10 → spike fires
@@ -3295,7 +3236,7 @@ mod tests {
 
     #[test]
     fn hotspot_burst_100_in_5min_triggers_alert() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             // No baseline → spike rule won't fire; but burst rule fires at 100+ in 5 min
             let now: u64 = 1_701_000_000;
@@ -3320,7 +3261,7 @@ mod tests {
 
     #[test]
     fn hotspot_burst_below_100_no_alert_without_spike() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             // 99 accesses in 5 minutes — just below the burst threshold.
             // No baseline either, so spike rule won't fire.
@@ -3341,7 +3282,7 @@ mod tests {
 
     #[test]
     fn hotspot_ack_marks_alert_acked() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             let now: u64 = 1_703_000_000;
             // Create a spike so we get an alert.
@@ -3375,7 +3316,7 @@ mod tests {
 
     #[test]
     fn hotspot_snooze_suppresses_until_expiry() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             let now: u64 = 1_704_000_000;
             // Spike alert.
@@ -3409,7 +3350,7 @@ mod tests {
 
     #[test]
     fn read_hotspot_alerts_does_not_append_audit_events() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             let now: u64 = 1_706_000_000;
             let mut entries: Vec<(u64, &str, &str)> = Vec::new();
@@ -3478,7 +3419,7 @@ mod tests {
 
     #[test]
     fn hotspot_alert_never_contains_secret_value() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let log_p = tmp.join(".phantom").join("audit.log");
             let now: u64 = 1_705_000_000;
             let mut entries: Vec<(u64, &str, &str)> = Vec::new();
@@ -3594,7 +3535,7 @@ mod tests {
     /// character is cut on a character boundary instead of panicking.
     #[test]
     fn batch_item_failed_truncates_reason_on_a_char_boundary() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             // One ASCII byte, then two-byte characters: byte 120 is mid-char.
             let reason = format!("x{}", "\u{e9}".repeat(200));
             let outcome = std::panic::catch_unwind(|| {
@@ -3620,7 +3561,7 @@ mod tests {
     /// An ASCII reason keeps the existing 120-character cap.
     #[test]
     fn batch_item_failed_keeps_the_ascii_reason_cap() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let reason = "r".repeat(300);
             log_batch_item_failed("batch-2", "SOME_NAME", &reason);
             let path = tmp.join(".phantom").join("audit.log");
@@ -3699,7 +3640,7 @@ mod tests {
     /// it is published, and a new key is durable before any log line uses it.
     #[test]
     fn log_line_is_durable_before_the_head_checkpoint() {
-        with_audit_env(|_| {
+        with_audit_home(|_| {
             take_durability_trace();
             log_result("vault.store", Some("FIRST_NAME")).unwrap();
             let first = take_durability_trace();
@@ -3729,11 +3670,11 @@ mod tests {
 
     // ── audit file hardening: owner-only, no symlink following ──────────────
 
-    /// Switch the enclosing `with_audit_env` to fail-closed mode so a refused
-    /// write surfaces as an error. `with_audit_env` restores the variable.
+    /// Switch the enclosing `with_audit_home` to fail-closed mode so a refused
+    /// write surfaces as an error. `with_audit_home` restores the variable.
     #[cfg(unix)]
     fn set_required_audit() {
-        // SAFETY: called only inside `with_audit_env`, which holds ENV_LOCK.
+        // SAFETY: called only inside `with_audit_home`, which holds ENV_LOCK.
         unsafe {
             std::env::set_var("PHANTOM_AUDIT", "required");
         }
@@ -3754,7 +3695,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn new_audit_log_and_lock_are_owner_only() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log_result("vault.store", Some("KEY_A")).unwrap();
             let dir = tmp.join(".phantom");
             assert_eq!(file_mode(&dir.join("audit.log")), 0o600);
@@ -3768,7 +3709,7 @@ mod tests {
     #[test]
     fn existing_world_readable_audit_log_is_tightened_on_append() {
         use std::os::unix::fs::PermissionsExt;
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(&dir).unwrap();
             let log_p = dir.join("audit.log");
@@ -3790,7 +3731,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_audit_log_is_refused_and_target_untouched() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(&dir).unwrap();
             let target = tmp.join("elsewhere.txt");
@@ -3812,7 +3753,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_audit_lock_is_refused() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(&dir).unwrap();
             let target = tmp.join("lock-target");
@@ -3830,7 +3771,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn non_regular_audit_log_is_refused() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(dir.join("audit.log")).unwrap();
             set_required_audit();
@@ -3858,7 +3799,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn audit_writer_creates_phantom_dir_owner_only() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log_result("vault.store", Some("KEY_A")).unwrap();
             assert_eq!(file_mode(&tmp.join(".phantom")), 0o700);
         });
@@ -3870,7 +3811,7 @@ mod tests {
     #[test]
     fn audit_writer_tightens_existing_phantom_dir() {
         use std::os::unix::fs::PermissionsExt;
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -3883,7 +3824,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn audit_writer_refuses_symlinked_phantom_dir() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let elsewhere = tmp.join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
             std::os::unix::fs::symlink(&elsewhere, tmp.join(".phantom")).unwrap();
@@ -3898,7 +3839,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hotspot_acks_dir_and_file_are_owner_only() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             acknowledge_hotspot_alert_at("ACK_KEY", 0, 1_704_000_000).unwrap();
             let dir = tmp.join(".phantom");
             assert_eq!(file_mode(&dir), 0o700);
@@ -3912,7 +3853,7 @@ mod tests {
     #[test]
     fn existing_world_readable_hotspot_acks_file_is_tightened() {
         use std::os::unix::fs::PermissionsExt;
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(&dir).unwrap();
             let acks = dir.join("hotspot-alerts.jsonl");
@@ -3928,7 +3869,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_hotspot_acks_file_is_refused_and_target_untouched() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let dir = tmp.join(".phantom");
             std::fs::create_dir_all(&dir).unwrap();
             let target = tmp.join("elsewhere.txt");
@@ -3945,7 +3886,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_hotspot_acks_file_is_not_read() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             let now: u64 = 1_704_000_000;
             let dir = tmp.join(".phantom");
             write_spike_log(&dir.join("audit.log"), now, "LINKED_KEY");
@@ -3980,7 +3921,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn audit_readers_refuse_symlinked_log() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log_result("vault.store", Some("KEY_A")).unwrap();
             let log_p = tmp.join(".phantom").join("audit.log");
             replace_with_symlink(&log_p, &tmp.join("aside.log"));
@@ -3997,7 +3938,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn verify_refuses_dangling_symlinked_log() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log_result("vault.store", Some("KEY_A")).unwrap();
             let log_p = tmp.join(".phantom").join("audit.log");
             std::fs::remove_file(&log_p).unwrap();
@@ -4010,7 +3951,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn verify_refuses_symlinked_hmac_key() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log_result("vault.store", Some("KEY_A")).unwrap();
             let key_p = tmp.join(".phantom").join("audit-hmac-key");
             replace_with_symlink(&key_p, &tmp.join("aside-key"));
@@ -4022,7 +3963,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn verify_refuses_symlinked_head_checkpoint() {
-        with_audit_env(|tmp| {
+        with_audit_home(|tmp| {
             log_result("vault.store", Some("KEY_A")).unwrap();
             let head_p = tmp.join(".phantom").join("audit-head.json");
             replace_with_symlink(&head_p, &tmp.join("aside-head.json"));

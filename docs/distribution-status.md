@@ -12,6 +12,16 @@ release rows are bound to that immutable release by
 No npm, Homebrew, crates.io, or MCP Registry receipt for `0.8.11` is recorded
 here; the package-channel records below are older and keep their dates.
 
+On December 16, 2026, the newest published GitHub release was `v0.8.24`; the
+`v0.8.23`, `v0.8.22`, `v0.8.21`, `v0.8.20`, and `v0.8.18` git tags exist but
+have no published release. `v0.8.11` remains
+the last fully verified receipt above. The public npm dist-tag endpoints
+returned `latest: 0.8.24` and `release-candidate: 0.7.4` for both
+`phantom-secrets` and `phantom-secrets-mcp`, and the trusted Homebrew
+formula's URLs pointed at the `v0.8.13` release archives. This recheck
+confirms channel version tags, not asset counts, attestations, or native
+acceptance for the newer releases.
+
 On November 6, 2026, the exact
 [v0.8.7 release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.7)
 was published at 18:17:06 UTC and qualified from source

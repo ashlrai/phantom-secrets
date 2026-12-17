@@ -11,23 +11,17 @@
 
 mod common;
 
+use phantom_core::clock::now_unix;
 use phantom_core::config::ValidationScheduleConfig;
 use phantom_core::validator::{
-    run_validation_pipeline, SecretValidator, ValidationMetadata, ValidationResult,
-    ValidationStatus,
+    run_validation_pipeline, SecretValidator, ValidationEntry, ValidationMetadata,
+    ValidationResult, ValidationStatus,
 };
 use phantom_vault::VaultBackend;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 fn zs(s: &str) -> zeroize::Zeroizing<String> {
     zeroize::Zeroizing::new(s.to_string())
@@ -122,7 +116,11 @@ fn validate_all_mixed_results_report_counts_and_exit_signal() {
     assert_eq!(report.unreachable, 1, "only GITHUB should be unreachable");
     assert_eq!(report.not_checked, 1, "NO_VALIDATOR_KEY has no validator");
 
-    let invalid_entries = report.invalid_entries();
+    let invalid_entries: Vec<&ValidationEntry> = report
+        .entries
+        .iter()
+        .filter(|e| e.status == ValidationStatus::Invalid)
+        .collect();
     assert_eq!(invalid_entries.len(), 1);
     assert_eq!(invalid_entries[0].name, "STRIPE_SECRET_KEY");
     assert!(
@@ -134,7 +132,11 @@ fn validate_all_mixed_results_report_counts_and_exit_signal() {
         "reason should mention 401"
     );
 
-    let unreachable_entries = report.unreachable_entries();
+    let unreachable_entries: Vec<&ValidationEntry> = report
+        .entries
+        .iter()
+        .filter(|e| e.status == ValidationStatus::Unreachable)
+        .collect();
     assert_eq!(unreachable_entries.len(), 1);
     assert_eq!(unreachable_entries[0].name, "GITHUB_TOKEN");
 
@@ -239,7 +241,7 @@ fn watch_mode_detects_fresh_invalid_secret_and_updates_report() {
     // Write the WatchReport JSON to disk (mirrors the watch-loop file write).
     let report_file = dir.path().join("validation-report.json");
     let watch_report = WatchReport {
-        updated_at: now_secs(),
+        updated_at: now_unix(),
         has_invalid: report.invalid > 0,
         invalid_count: report.invalid,
         valid_count: report.valid,
@@ -283,21 +285,21 @@ fn per_secret_schedule_daily_not_rechecked_if_fresh() {
     );
 
     // Checked 23 h 59 m ago — NOT due (< 24 h elapsed).
-    let almost_day_ago = now_secs().saturating_sub(23 * 3600 + 59 * 60);
+    let almost_day_ago = now_unix().saturating_sub(23 * 3600 + 59 * 60);
     assert!(
         !daily_cfg.is_due(almost_day_ago),
         "secret checked < 24h ago should not be due on daily schedule"
     );
 
     // Checked exactly 24 h ago — due.
-    let exactly_day_ago = now_secs().saturating_sub(86_400);
+    let exactly_day_ago = now_unix().saturating_sub(86_400);
     assert!(
         daily_cfg.is_due(exactly_day_ago),
         "secret checked exactly 24h ago should be due on daily schedule"
     );
 
     // Checked 2 days ago — definitely due.
-    let two_days_ago = now_secs().saturating_sub(2 * 86_400);
+    let two_days_ago = now_unix().saturating_sub(2 * 86_400);
     assert!(
         daily_cfg.is_due(two_days_ago),
         "secret checked 2 days ago should be due on daily schedule"
@@ -310,14 +312,14 @@ fn per_secret_schedule_daily_not_rechecked_if_fresh() {
         timeout_secs: 30,
         ..Default::default()
     };
-    let six_days_ago = now_secs().saturating_sub(6 * 86_400);
+    let six_days_ago = now_unix().saturating_sub(6 * 86_400);
     assert!(
         !weekly_cfg.is_due(six_days_ago),
         "secret checked 6 days ago should not be due on weekly schedule"
     );
 
     // Weekly schedule: 7-day-old check IS due.
-    let seven_days_ago = now_secs().saturating_sub(7 * 86_400);
+    let seven_days_ago = now_unix().saturating_sub(7 * 86_400);
     assert!(
         weekly_cfg.is_due(seven_days_ago),
         "secret checked 7 days ago should be due on weekly schedule"

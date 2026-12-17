@@ -6,7 +6,7 @@ use phantom_core::audit::HotspotAckStatus;
 /// audit log. Acknowledging or snoozing stays on the approval-gated MCP path.
 pub fn run_hotspots(name: Option<&str>, include_acked: bool, json: bool) -> Result<()> {
     let alerts = phantom_core::audit::read_hotspot_alerts()
-        .map_err(|e| anyhow::anyhow!("Failed to read audit log: {e}"))?;
+        .map_err(|e| audit_log_error("read audit log", e, "phantom audit hotspots"))?;
     render_hotspots(alerts, name, include_acked, json, &mut std::io::stdout())
 }
 
@@ -28,10 +28,7 @@ fn render_hotspots(
     }
 
     if json {
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::clock::now_unix();
         let envelope = serde_json::json!({
             "generated_at": phantom_core::analytics::unix_to_iso8601(now_ts),
             "total_alerts": alerts.len(),

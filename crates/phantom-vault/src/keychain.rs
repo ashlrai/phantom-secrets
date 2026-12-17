@@ -13,6 +13,18 @@ use zeroize::Zeroizing;
 
 const SERVICE_PREFIX: &str = "phantom-secrets";
 const PROCESS_LOCK_SHARDS: usize = 64;
+
+/// The likely fix for an OS credential-store refusal, appended to access
+/// errors (`VaultError` already adds the value-free `phantom doctor` step).
+/// A locked keychain is the common case; a headless host with no credential
+/// service should use the encrypted-file vault.
+const OS_CREDENTIAL_STEP: &str = "Unlock the OS credential store and retry; a non-interactive agent cannot complete a keychain prompt, so on macOS run `phantom` once from a terminal. On headless Linux or CI, set PHANTOM_VAULT_PASSPHRASE to use the encrypted-file vault";
+
+/// A keychain access failure with its next step attached.
+fn credential_store_error(context: &str, error: impl std::fmt::Display) -> PhantomError {
+    PhantomError::VaultError(format!("{context}: {error}. {OS_CREDENTIAL_STEP}"))
+}
+
 #[cfg(any(target_os = "linux", test))]
 const LINUX_BACKEND_MARKER_VERSION: u8 = 1;
 #[cfg(any(target_os = "linux", test))]
@@ -301,7 +313,7 @@ fn open_configured_app_data_anchor(target: &Path) -> Result<TrustedAnchor> {
     // directory capability. Only the final Phantom directory is chmod-repaired.
     std::fs::create_dir_all(target).map_err(|error| {
         PhantomError::VaultError(format!(
-            "Cannot create Phantom app-data directory {}: {error}",
+            "Cannot create Phantom app-data directory {}: {error}. Check the parent directory is writable and owned by you, then retry",
             target.display()
         ))
     })?;
@@ -512,12 +524,12 @@ impl KeychainSidecars {
         // sanitized sidecars.
         let stable_file = self.stable_lock.acquire_exclusive_lock().map_err(|error| {
             PhantomError::VaultError(format!(
-                "Cannot acquire stable per-project keychain lock: {error}"
+                "Cannot acquire stable per-project keychain lock: {error}. Another Phantom process may hold it: let that finish and retry; otherwise check permissions on the app-data lock directory"
             ))
         })?;
         let legacy_file = self.legacy_lock.acquire_exclusive_lock().map_err(|error| {
             PhantomError::VaultError(format!(
-                "Cannot acquire legacy compatibility keychain lock: {error}"
+                "Cannot acquire legacy compatibility keychain lock: {error}. Another Phantom process may hold it: let that finish and retry; otherwise check permissions on the app-data lock directory"
             ))
         })?;
         Ok(ProjectLock {
@@ -739,18 +751,20 @@ fn read_credential(entry: &keyring_core::Entry, label: &str) -> Result<Option<Ze
     match entry.get_password() {
         Ok(value) => Ok(Some(Zeroizing::new(value))),
         Err(keyring_core::Error::NoEntry) => Ok(None),
-        Err(error) => Err(PhantomError::VaultError(format!(
-            "Failed to read {label}: {error}"
-        ))),
+        Err(error) => Err(credential_store_error(
+            &format!("Failed to read {label}"),
+            error,
+        )),
     }
 }
 
 fn remove_credential(entry: &keyring_core::Entry, label: &str) -> Result<()> {
     match entry.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-        Err(error) => Err(PhantomError::VaultError(format!(
-            "Failed to delete {label}: {error}"
-        ))),
+        Err(error) => Err(credential_store_error(
+            &format!("Failed to delete {label}"),
+            error,
+        )),
     }
 }
 
@@ -760,9 +774,9 @@ fn restore_credential(
     label: &str,
 ) -> Result<()> {
     match value {
-        Some(value) => entry.set_password(value.as_str()).map_err(|error| {
-            PhantomError::VaultError(format!("Failed to restore {label}: {error}"))
-        }),
+        Some(value) => entry
+            .set_password(value.as_str())
+            .map_err(|error| credential_store_error(&format!("Failed to restore {label}"), error)),
         None => remove_credential(entry, label),
     }
 }
@@ -979,7 +993,7 @@ impl KeychainVault {
 
         // Test that keychain is accessible by trying a no-op
         let test_entry = credential_entry(store, SERVICE_PREFIX, "__phantom_test__")
-            .map_err(|e| PhantomError::VaultError(format!("Keychain not available: {e}")))
+            .map_err(|e| credential_store_error("Keychain not available", e))
             .map_err(|error| classify_keychain_probe_error(store, error))?;
 
         // Try to access it (will fail with NotFound, which is fine)
@@ -988,7 +1002,7 @@ impl KeychainVault {
             Err(e) => {
                 return Err(classify_keychain_probe_error(
                     store,
-                    PhantomError::VaultError(format!("Keychain not accessible: {e}")),
+                    credential_store_error("Keychain not accessible", e),
                 ));
             }
         }
@@ -1058,7 +1072,7 @@ impl KeychainVault {
         // want neither to leak the plaintext name.
         let account = self.hash_name(name);
         credential_entry(self.store, &self.entry_key(name), &account)
-            .map_err(|e| PhantomError::VaultError(format!("Keychain error: {e}")))
+            .map_err(|e| credential_store_error("Keychain error", e))
     }
 
     fn legacy_entry_for(&self, name: &str) -> Option<keyring_core::Entry> {
@@ -1081,7 +1095,7 @@ impl KeychainVault {
             &format!("{SERVICE_PREFIX}:{}", self.project_id),
             &self.index_key,
         )
-        .map_err(|e| PhantomError::VaultError(format!("Keychain error: {e}")))?;
+        .map_err(|e| credential_store_error("Keychain error", e))?;
 
         match entry.get_password() {
             Ok(data) => serde_json::from_str(&data).map_err(|e| {
@@ -1091,9 +1105,7 @@ impl KeychainVault {
                 ))
             }),
             Err(keyring_core::Error::NoEntry) => Ok(Vec::new()),
-            Err(e) => Err(PhantomError::VaultError(format!(
-                "Failed to read index: {e}"
-            ))),
+            Err(e) => Err(credential_store_error("Failed to read index", e)),
         }
     }
 
@@ -1104,12 +1116,12 @@ impl KeychainVault {
             &format!("{SERVICE_PREFIX}:{}", self.project_id),
             &self.index_key,
         )
-        .map_err(|e| PhantomError::VaultError(format!("Keychain error: {e}")))?;
+        .map_err(|e| credential_store_error("Keychain error", e))?;
         let data = serde_json::to_string(names)
             .map_err(|e| PhantomError::VaultError(format!("Serialize error: {e}")))?;
         entry
             .set_password(&data)
-            .map_err(|e| PhantomError::VaultError(format!("Failed to save index: {e}")))?;
+            .map_err(|e| credential_store_error("Failed to save index", e))?;
         Ok(())
     }
 
@@ -1149,9 +1161,9 @@ impl KeychainVault {
             }
         }
 
-        entry.set_password(value).map_err(|error| {
-            PhantomError::VaultError(format!("Failed to store secret: {error}"))
-        })?;
+        entry
+            .set_password(value)
+            .map_err(|error| credential_store_error("Failed to store secret", error))?;
         let commit = (|| {
             if after_index != before_index {
                 self.save_index(&after_index)?;
@@ -1599,9 +1611,7 @@ impl VaultBackend for KeychainVault {
                 phantom_core::audit::log("vault.retrieve", Some(name));
                 Ok(value)
             }
-            Err(e) => Err(PhantomError::VaultError(format!(
-                "Failed to retrieve secret: {e}"
-            ))),
+            Err(e) => Err(credential_store_error("Failed to retrieve secret", e)),
         }
     }
 
@@ -1614,6 +1624,27 @@ impl VaultBackend for KeychainVault {
             .ok_or_else(|| PhantomError::SecretNotFound(name.to_string()))?;
         phantom_core::audit::log("vault.retrieve_for_injection", Some(name));
         Ok(value)
+    }
+
+    fn retrieve_many_for_injection(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<Result<zeroize::Zeroizing<String>>>> {
+        // One project lock, one legacy reconcile, and one metadata parse for
+        // the whole batch; only the credential reads stay per name.
+        let _lock = self.lock_sidecars()?;
+        let metadata = self.load_meta_map()?;
+        Ok(names
+            .iter()
+            .map(|name| {
+                crate::traits::ensure_secret_injectable(name, metadata.get(*name))?;
+                let value = self
+                    .current_value_locked(name)?
+                    .ok_or_else(|| PhantomError::SecretNotFound((*name).to_string()))?;
+                phantom_core::audit::log("vault.retrieve_for_injection", Some(name));
+                Ok(value)
+            })
+            .collect())
     }
 
     fn delete(&self, name: &str) -> Result<()> {
@@ -1815,6 +1846,25 @@ mod tests {
 
     const MIGRATION_NAME: &str = "API_KEY";
     const MIGRATION_VALUE: &str = "test-legacy-value";
+
+    /// Credential-store access errors must name what failed, the raw OS
+    /// reason, and the fix: unlock the store, run once from a terminal, or
+    /// fall back to the encrypted-file vault on headless hosts.
+    #[test]
+    fn credential_store_errors_carry_the_os_credential_step() {
+        let error = credential_store_error("Failed to read index", "entry locked");
+        let message = error.to_string();
+        assert!(
+            message.starts_with("Vault error: Failed to read index: entry locked. "),
+            "{message}"
+        );
+        assert!(
+            message.contains("Unlock the OS credential store"),
+            "{message}"
+        );
+        assert!(message.contains("PHANTOM_VAULT_PASSPHRASE"), "{message}");
+        assert!(message.contains("`phantom doctor`"), "{message}");
+    }
 
     #[test]
     fn backend_label_never_claims_secret_service_for_linux_keyutils() {

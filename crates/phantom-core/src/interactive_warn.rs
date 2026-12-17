@@ -14,7 +14,6 @@ thread_local! {
 
 /// Suppresses [`emit`] on this thread until dropped.
 pub struct SuppressGuard {
-    armed: bool,
     _thread: PhantomData<*const ()>,
 }
 
@@ -22,7 +21,6 @@ impl SuppressGuard {
     pub fn arm() -> Self {
         SUPPRESS_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
         Self {
-            armed: true,
             _thread: PhantomData,
         }
     }
@@ -30,9 +28,7 @@ impl SuppressGuard {
 
 impl Drop for SuppressGuard {
     fn drop(&mut self) {
-        if self.armed {
-            SUPPRESS_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-        }
+        SUPPRESS_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
 }
 
@@ -65,5 +61,28 @@ mod tests {
             assert!(!suppressed());
         }
         assert!(!suppressed());
+    }
+
+    #[test]
+    fn suppression_is_per_thread() {
+        let _guard = SuppressGuard::arm();
+        assert!(suppressed());
+        std::thread::spawn(|| assert!(!suppressed()))
+            .join()
+            .unwrap();
+        assert!(suppressed());
+    }
+
+    #[test]
+    fn dropping_in_any_order_never_underflows() {
+        let a = SuppressGuard::arm();
+        let b = SuppressGuard::arm();
+        drop(a);
+        assert!(suppressed());
+        drop(b);
+        assert!(!suppressed());
+        // A fresh arm after full release suppresses again.
+        let _c = SuppressGuard::arm();
+        assert!(suppressed());
     }
 }

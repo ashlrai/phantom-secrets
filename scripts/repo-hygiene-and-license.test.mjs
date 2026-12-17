@@ -10,7 +10,9 @@ const read = (rel) => readFileSync(join(root, rel), "utf8");
 
 const FORBIDDEN_TRACKED = [
   { pattern: /^\.bridge-evidence\//, reason: "internal fleet evidence must not be committed" },
-  { pattern: /^(?:RESULT|BRIDGE_NOTES|notes|task_plan)\.md$/, reason: "root scratch/evidence notes must not be committed" },
+  { pattern: /^RESULT\.md$|^BRIDGE_NOTES\.md$|^notes\.md$|^task_plan\.md$/, reason: "root scratch/evidence notes must not be committed" },
+  { pattern: /^DESIGN-[^/]+\.md$/, reason: "design proposals belong under docs/design/, not the repository root" },
+  { pattern: /^CODEOWNERS$/, reason: "inactive root CODEOWNERS duplicates .github/CODEOWNERS" },
   { pattern: /^RQ-[^/]+\.patch$/, reason: "unapplied fleet patches must not be committed" },
   { pattern: /^pr-clear-[^/]+\.tsv$/, reason: "fleet queue scratch files must not be committed" },
   { pattern: /(?:^|\/)\.DS_Store$/, reason: "macOS Finder metadata must not be committed" },
@@ -73,6 +75,35 @@ test("workspace crates, npm packages, and citation metadata consistently declare
   }
 
   assert.match(read("CITATION.cff"), /^license:\s*MIT\s*$/m);
+
+  for (const docPath of ["README.md", "CONTRIBUTING.md", "npm/README.md", "npm-mcp/README.md", "mcp-registry/README.md"]) {
+    assert.match(read(docPath), /\bMIT\b/, `${docPath} must reference the MIT license`);
+  }
+});
+
+test(".gitignore ignores Python virtual environments and bytecode", () => {
+  const gitignore = read(".gitignore");
+  assert.match(gitignore, /^\.venv\/$/m);
+  assert.match(gitignore, /^__pycache__\/$/m);
+});
+
+test("CONTRIBUTING.md pull-request job table covers every job CI Gate selects on pull_request", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const gate = ci.slice(ci.indexOf("\n  gate:\n"), ci.indexOf("\n  fixup-queue:\n"));
+  const listFor = (name) => {
+    const match = gate.match(new RegExp(`const ${name} = \\[([^\\]]+)\\]`));
+    assert.ok(match, `CI Gate is missing ${name} list`);
+    return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  };
+  const prJobs = [...listFor("always"), ...listFor("rustJobs"), "affected-tests"];
+  const contributing = read("CONTRIBUTING.md");
+  const section = contributing.split("### Reproduce the pull request jobs locally")[1]?.split("\n### ")[0];
+  assert.ok(section, "CONTRIBUTING.md is missing '### Reproduce the pull request jobs locally'");
+  for (const jobId of prJobs) {
+    assert.ok(section.includes(`(\`${jobId}\`)`), `CONTRIBUTING.md PR job table omits (${jobId})`);
+  }
+  assert.ok(section.includes("scripts/ci/affected-filterset.sh"), "CONTRIBUTING.md affected-tests row must name affected-filterset.sh");
+  assert.ok(section.includes("scripts/ci/fork-pr-cache.test.mjs"), "CONTRIBUTING.md dependency-policy row must name fork-pr-cache.test.mjs");
 });
 
 test("no stale root notes, fleet evidence, or build outputs are tracked", () => {
@@ -86,6 +117,8 @@ test("forbidden-path guard catches stale notes and build outputs while allowing 
     "BRIDGE_NOTES.md",
     "notes.md",
     "task_plan.md",
+    "DESIGN-example.md",
+    "CODEOWNERS",
     "RQ-123.patch",
     "pr-clear-1.tsv",
     "docs/.DS_Store",
@@ -101,6 +134,8 @@ test("forbidden-path guard catches stale notes and build outputs while allowing 
     "LICENSE",
     "CONTRIBUTING.md",
     "GEMINI.md",
+    ".github/CODEOWNERS",
+    "docs/design/connector-packs.md",
     "docs/internal/notes.md",
     "apps/web/src/app/api/v1/billing/checkout/route.ts",
     "scripts/repo-hygiene-and-license.test.mjs",

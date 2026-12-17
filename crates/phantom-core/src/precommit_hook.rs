@@ -251,38 +251,53 @@ fn resolve_location_with_git(
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(project_dir)
     };
-    let inside = Command::new(git_program)
-        .arg("-C")
-        .arg(&absolute_project)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .map_err(|source| HookError::GitUnavailable {
-            project: absolute_project.clone(),
-            source,
-        })?;
-    if !inside.status.success() {
-        return Ok(None);
-    }
-    if trim_ascii(&inside.stdout) != b"true" {
-        return Ok(None);
-    }
-
+    // One `rev-parse` answers all three questions (work-tree membership, the
+    // effective hook path, the absolute common directory) instead of one
+    // spawn each: a git spawn costs ~7 ms on macOS, and `doctor`, `agent
+    // status`, the MCP status/doctor tools and hook install all resolve here.
+    // `--path-format` applies only to options after it, so the hook path
+    // keeps git's default form exactly as a standalone `--git-path` printed
+    // it. rev-parse prints each answer as it goes, so stdout without a
+    // leading `true` (not a repository, or a bare one) means no work tree,
+    // while a failure after `true` (say, a git too old for `--path-format`)
+    // is a resolution error, as when the later calls were separate.
     let output = Command::new(git_program)
         .arg("-C")
         .arg(&absolute_project)
-        .args(["rev-parse", "--git-path", "hooks/pre-commit"])
+        .args([
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--git-path",
+            "hooks/pre-commit",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
         .output()
         .map_err(|source| HookError::GitUnavailable {
             project: absolute_project.clone(),
             source,
         })?;
+    let mut lines = output.stdout.split_inclusive(|byte| *byte == b'\n');
+    if lines.next().map(trim_ascii) != Some(b"true".as_slice()) {
+        return Ok(None);
+    }
     if !output.status.success() {
         return Err(HookError::GitResolution {
             project: absolute_project,
             message: stderr_message(&output.stderr),
         });
     }
-    let raw = trim_git_line(&output.stdout).ok_or_else(|| HookError::InvalidPath {
+    // Exactly one line per path: a line break inside either path yields an
+    // extra line, which fails here as it failed the single-path parse.
+    let (Some(hook_line), Some(common_line), None) = (lines.next(), lines.next(), lines.next())
+    else {
+        return Err(HookError::InvalidPath {
+            project: absolute_project,
+            reason: "path output contained multiple lines or no trailing line terminator"
+                .to_string(),
+        });
+    };
+    let raw = trim_git_line(hook_line).ok_or_else(|| HookError::InvalidPath {
         project: absolute_project.clone(),
         reason: "path output contained multiple lines or no trailing line terminator".to_string(),
     })?;
@@ -330,26 +345,10 @@ fn resolve_location_with_git(
                 project: absolute_project.clone(),
                 reason: format!("could not canonicalize project root: {source}"),
             })?;
-    let common_output = Command::new(git_program)
-        .arg("-C")
-        .arg(&absolute_project)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .output()
-        .map_err(|source| HookError::GitUnavailable {
-            project: absolute_project.clone(),
-            source,
-        })?;
-    if !common_output.status.success() {
-        return Err(HookError::GitResolution {
-            project: absolute_project,
-            message: stderr_message(&common_output.stderr),
-        });
-    }
-    let common_raw =
-        trim_git_line(&common_output.stdout).ok_or_else(|| HookError::InvalidPath {
-            project: absolute_project.clone(),
-            reason: "Git returned an invalid common-directory path".to_string(),
-        })?;
+    let common_raw = trim_git_line(common_line).ok_or_else(|| HookError::InvalidPath {
+        project: absolute_project.clone(),
+        reason: "Git returned an invalid common-directory path".to_string(),
+    })?;
     let common_text = std::str::from_utf8(common_raw).map_err(|_| HookError::InvalidPath {
         project: absolute_project.clone(),
         reason: "Git common-directory path was not valid UTF-8".to_string(),
@@ -659,23 +658,6 @@ fn inspect_with_git(project_dir: &Path, git_program: &OsStr) -> Result<HookState
         return Ok(HookState::NotRepository);
     };
     inspect_location(location)
-}
-
-/// Install or repair the canonical hook at Git's effective path.
-pub fn install(project_dir: &Path) -> Result<Option<HookChange>, HookError> {
-    install_with_authorization(project_dir, None)
-}
-
-/// Install using a trusted-terminal authorization bound to one external
-/// global/system `core.hooksPath`. Project/common paths ignore the token.
-pub fn install_with_authorization(
-    project_dir: &Path,
-    authorization: Option<&ExternalHookAuthorization>,
-) -> Result<Option<HookChange>, HookError> {
-    let Some(plan) = prepare_install_plan(project_dir)? else {
-        return Ok(None);
-    };
-    commit_prepared_install(project_dir, &plan, authorization).map(Some)
 }
 
 /// Snapshot the exact effective hook state and intended canonical update
@@ -1279,7 +1261,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(resolve_path(project.path()).unwrap(), Some(hook.clone()));
-        assert_eq!(install(project.path()).unwrap(), Some(HookChange::Repaired));
+        assert_eq!(
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap(),
+            Some(HookChange::Repaired)
+        );
         let content = std::fs::read_to_string(hook).unwrap();
         assert!(is_current(&content));
         assert!(content.find(HOOK_BLOCK).unwrap() < content.find("exit 0").unwrap());
@@ -1352,7 +1337,7 @@ mod tests {
         let original = b"#!/bin/sh\necho user-hook\n\xff\n";
         std::fs::write(&hook, original).unwrap();
 
-        let error = install(project.path()).unwrap_err();
+        let error = install_with_git(project.path(), OsStr::new("git"), None).unwrap_err();
         assert!(matches!(error, HookError::NonUtf8Content { .. }));
         assert_eq!(std::fs::read(hook).unwrap(), original);
     }
@@ -1365,7 +1350,7 @@ mod tests {
         std::fs::create_dir_all(&hook).unwrap();
 
         assert!(matches!(
-            install(project.path()).unwrap_err(),
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap_err(),
             HookError::UnsafeTarget { .. }
         ));
         assert!(hook.is_dir());
@@ -1423,7 +1408,7 @@ mod tests {
         );
 
         assert!(matches!(
-            install(project.path()).unwrap_err(),
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap_err(),
             HookError::CreateDirectory { .. }
         ));
         assert!(!outside.path().join("pre-commit").exists());
@@ -1446,7 +1431,7 @@ mod tests {
         );
 
         assert!(matches!(
-            install(project.path()).unwrap_err(),
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap_err(),
             HookError::CreateDirectory { .. }
         ));
         assert!(!outside.path().join("hooks/pre-commit").exists());
@@ -1464,7 +1449,7 @@ mod tests {
             inspect(project.path()).unwrap_err(),
             HookError::ExternalWriteDenied { .. }
         ));
-        let error = install(project.path()).unwrap_err();
+        let error = install_with_git(project.path(), OsStr::new("git"), None).unwrap_err();
 
         assert!(matches!(error, HookError::ExternalWriteDenied { .. }));
         assert!(!outside.path().join("pre-commit").exists());
@@ -1487,7 +1472,7 @@ mod tests {
         std::fs::write(
             &fake_git,
             format!(
-                "#!/bin/sh\ncase \"$*\" in\n  *--is-inside-work-tree*) printf 'true\\n' ;;\n  *'--git-path hooks/pre-commit'*) printf '%s\\n' '{}' ;;\n  *--git-common-dir*) printf '%s\\n' '{}' ;;\n  *'config --null'*) printf 'global\\000file:{}\\000{}\\000' ;;\n  *) exit 2 ;;\nesac\n",
+                "#!/bin/sh\ncase \"$*\" in\n  *'rev-parse --is-inside-work-tree --git-path hooks/pre-commit --path-format=absolute --git-common-dir'*) printf 'true\\n%s\\n%s\\n' '{}' '{}' ;;\n  *'config --null'*) printf 'global\\000file:{}\\000{}\\000' ;;\n  *) exit 2 ;;\nesac\n",
                 hook.display(),
                 common.display(),
                 origin.display(),
@@ -1538,7 +1523,7 @@ mod tests {
             &["config", "core.hooksPath", "missing-hooks"],
         );
 
-        let error = install(project.path()).unwrap_err();
+        let error = install_with_git(project.path(), OsStr::new("git"), None).unwrap_err();
 
         assert!(matches!(error, HookError::CreateDirectory { .. }));
         assert!(!project.path().join("missing-hooks").exists());
@@ -1598,7 +1583,10 @@ mod tests {
         std::fs::write(&hook, ensure("").content).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        assert_eq!(install(project.path()).unwrap(), Some(HookChange::Repaired));
+        assert_eq!(
+            install_with_git(project.path(), OsStr::new("git"), None).unwrap(),
+            Some(HookChange::Repaired)
+        );
         assert!(matches!(
             inspect(project.path()).unwrap(),
             HookState::Present { content, executable: true, .. } if is_ready(&content, true)
@@ -1618,7 +1606,7 @@ mod tests {
         std::fs::write(&hook, original).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let result = install(project.path());
+        let result = install_with_git(project.path(), OsStr::new("git"), None);
 
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(matches!(result.unwrap_err(), HookError::Read { .. }));
@@ -1634,7 +1622,7 @@ mod tests {
         let fake_git = project.path().join("fake-git");
         std::fs::write(
             &fake_git,
-            "#!/bin/sh\ncase \"$*\" in\n  *--is-inside-work-tree*) printf 'true\\n' ;;\n  *) printf '\\377\\n' ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in\n  *--is-inside-work-tree*) printf 'true\\n\\377\\n/\\n' ;;\n  *) exit 2 ;;\nesac\n",
         )
         .unwrap();
         std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1643,6 +1631,127 @@ mod tests {
         let error = resolve_path_with_git(project.path(), fake_git.as_os_str()).unwrap_err();
         assert!(matches!(error, HookError::InvalidPath { .. }));
         assert!(error.to_string().contains("not valid UTF-8"));
+    }
+
+    /// Write an executable `/bin/sh` script at `dir/name`.
+    #[cfg(unix)]
+    fn shell_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&path);
+        path
+    }
+
+    /// Resolution is one git process, in a repository and outside one: each
+    /// spawn costs milliseconds on every `doctor`, `agent status` and hook
+    /// install, and it used to be three.
+    #[cfg(unix)]
+    #[test]
+    fn hook_resolution_spawns_git_once() {
+        let container = tempfile::tempdir().unwrap();
+        let log = container.path().join("spawns.log");
+        let counting_git = shell_script(
+            container.path(),
+            "counting-git",
+            &format!(
+                "echo spawn >> '{}'\nGIT_CONFIG_GLOBAL=/dev/null exec git \"$@\"\n",
+                log.display()
+            ),
+        );
+        let spawns = || {
+            let count = std::fs::read_to_string(&log)
+                .map(|text| text.lines().count())
+                .unwrap_or(0);
+            std::fs::remove_file(&log).ok();
+            count
+        };
+
+        let repo = container.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        init_git(&repo);
+        let repo = repo.canonicalize().unwrap();
+        spawns();
+        let resolved = resolve_path_with_git(&repo, counting_git.as_os_str())
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved, repo.join(".git/hooks/pre-commit"));
+        assert_eq!(spawns(), 1);
+
+        let outside = container.path().join("not-a-repo");
+        std::fs::create_dir(&outside).unwrap();
+        assert!(resolve_path_with_git(&outside, counting_git.as_os_str())
+            .unwrap()
+            .is_none());
+        assert_eq!(spawns(), 1);
+    }
+
+    /// A work tree whose path resolution then fails is an error, never "not
+    /// a repository": rev-parse printed `true` before it died.
+    #[cfg(unix)]
+    #[test]
+    fn resolution_failure_after_work_tree_answer_is_an_error() {
+        let project = tempfile::tempdir().unwrap();
+        let fake_git = shell_script(
+            project.path(),
+            "fake-git",
+            "printf 'true\\n'\necho 'fatal: unsupported option' >&2\nexit 128\n",
+        );
+        let error = resolve_path_with_git(project.path(), fake_git.as_os_str()).unwrap_err();
+        assert!(
+            matches!(&error, HookError::GitResolution { message, .. } if message.contains("unsupported option")),
+            "{error}"
+        );
+    }
+
+    /// Outside a work tree (no output, or `false` in a bare repository)
+    /// nothing else is read, whatever follows.
+    #[cfg(unix)]
+    #[test]
+    fn non_work_tree_answers_resolve_to_no_repository() {
+        let project = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            (
+                "no-repo-git",
+                "echo 'fatal: not a git repository' >&2\nexit 128\n",
+            ),
+            ("bare-git", "printf 'false\\nhooks/pre-commit\\n/\\n'\n"),
+        ] {
+            let fake_git = shell_script(project.path(), name, body);
+            assert!(
+                resolve_path_with_git(project.path(), fake_git.as_os_str())
+                    .unwrap()
+                    .is_none(),
+                "{name}"
+            );
+        }
+    }
+
+    /// A line break inside a path shows up as an extra output line, and a
+    /// missing answer as too few; both fail closed.
+    #[cfg(unix)]
+    #[test]
+    fn wrong_resolution_line_count_is_rejected() {
+        let project = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            (
+                "split-git",
+                "printf 'true\\nhooks/pre\\ncommit\\n/common\\n'\n",
+            ),
+            ("short-git", "printf 'true\\n.git/hooks/pre-commit\\n'\n"),
+            (
+                "unterminated-git",
+                "printf 'true\\n.git/hooks/pre-commit\\n/common'\n",
+            ),
+        ] {
+            let fake_git = shell_script(project.path(), name, body);
+            let error = resolve_path_with_git(project.path(), fake_git.as_os_str()).unwrap_err();
+            assert!(
+                matches!(error, HookError::InvalidPath { .. }),
+                "{name}: {error}"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -6,9 +6,8 @@ use phantom_vault::{InitFile, InitSecret, SecretMetadata};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::add::{
-    load_config_exact, rewrite_dotenv, snapshot_regular_file, snapshot_secret, validate_secret_name,
-};
+use super::add::{load_config_exact, rewrite_dotenv, snapshot_secret, validate_secret_name};
+use crate::util::snapshot_regular_file;
 
 struct CopyTargetPlan {
     mutation: InitSecret,
@@ -109,7 +108,7 @@ pub fn run(
         source_vault.as_ref(),
         [name],
         "copy",
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     // Consent is bound to the exact canonical path, names, and machine-local
@@ -126,7 +125,7 @@ pub fn run(
         &source_config,
         source_vault.as_ref(),
         name,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let plan = prepare_target_plan(
         &target_dir,

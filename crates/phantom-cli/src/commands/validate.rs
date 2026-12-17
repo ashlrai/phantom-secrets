@@ -18,7 +18,6 @@ use phantom_core::validator::{
     ValidationStatus,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -45,7 +44,7 @@ fn gate_validation(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> ValidationGate {
-    let now = super::rotation_gate::now_secs();
+    let now = phantom_core::clock::now_unix();
     let mut gate = ValidationGate::default();
     for name in names {
         match super::rotation_gate::enforce_lifecycle_on_propagation(
@@ -120,8 +119,7 @@ fn retrieve_validation_values(
 
 /// Path to the validation report file written by `--watch`.
 pub fn watch_report_path() -> PathBuf {
-    let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join(".phantom").join("validation-report.json")
+    phantom_core::home::phantom_dir().join("validation-report.json")
 }
 
 /// The validation report written to disk by `--watch` (and readable by MCP tools).
@@ -242,7 +240,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
         }
 
         let validators = default_validators();
-        validated_from = (sending > 0).then(phantom_vault::metadata::now_secs);
+        validated_from = (sending > 0).then(phantom_core::clock::now_unix);
         let report = run_validation_pipeline(secrets, &validators, n_jobs, timeout);
         persist_validation_metadata(vault.as_ref(), &report, &metadata_before)?;
         report
@@ -412,10 +410,7 @@ fn run_watch_loop(
             // demoted mid-watch ends the watch instead of being sent.
             gate_validation(config, vault.as_ref(), &due_names).require_all()?;
             let due_secrets = retrieve_validation_values(vault.as_ref(), &due_names)?;
-            let now_ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+            let now_ts = phantom_core::clock::now_unix();
 
             let timeout = Duration::from_secs(watch_timeout_secs);
             let validators = default_validators();
@@ -528,17 +523,16 @@ fn require_trusted_terminal_validation(
             "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made"
         );
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-validation-authority-v1\0");
-    digest.update(config_before);
+    let jobs_le = jobs.to_le_bytes();
+    let timeout_le = timeout_secs.to_le_bytes();
+    let watch_flag = [u8::from(watch)];
+    let mut parts: Vec<&[u8]> = vec![b"phantom-validation-authority-v1\0", config_before];
     for name in names {
-        digest.update(b"\0");
-        digest.update(name.as_bytes());
+        parts.push(b"\0");
+        parts.push(name.as_bytes());
     }
-    digest.update(jobs.to_le_bytes());
-    digest.update(timeout_secs.to_le_bytes());
-    digest.update([u8::from(watch)]);
-    let digest = hex::encode(digest.finalize());
+    parts.extend([&jobs_le[..], &timeout_le[..], &watch_flag[..]]);
+    let digest = phantom_core::digest::sha256_hex_parts(&parts);
     let mode = if watch { "WATCH" } else { "ONCE" };
     let challenge = format!(
         "VALIDATE {mode} {} SECRETS IN {} ID {} JOBS {} TIMEOUT {} DIGEST {}",
@@ -579,12 +573,7 @@ fn validate_consent_names(names: &[String]) -> Result<()> {
         anyhow::bail!("validation name set is too large to authorize safely");
     }
     for name in names {
-        let mut bytes = name.bytes();
-        if name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
+        if name.len() > MAX_NAME_BYTES || !phantom_core::dotenv::is_canonical_env_name(name) {
             anyhow::bail!(
                 "vault contains a name that cannot be represented safely in validation authority"
             );
@@ -669,10 +658,7 @@ fn print_report_human(report: &ValidationReport) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn format_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let secs = phantom_core::clock::now_unix();
     // Simple relative formatting — good enough for a watch-mode status line.
     format!("t={secs}")
 }

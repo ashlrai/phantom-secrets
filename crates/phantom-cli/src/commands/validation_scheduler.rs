@@ -9,7 +9,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
-use sha2::{Digest, Sha256};
 use std::io::Write;
 
 /// Run `phantom validate schedule [interval] [--status] [--disable]`.
@@ -100,19 +99,18 @@ fn require_trusted_terminal_schedule(
     if !crate::util::terminals_attached() {
         anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written");
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-validation-schedule-v1\0");
-    digest.update(config_before);
-    if let Some(before) = state_before {
-        digest.update(before);
-    }
+    let digest = phantom_core::digest::sha256_hex_parts(&[
+        b"phantom-validation-schedule-v1\0",
+        config_before,
+        state_before.unwrap_or(b""),
+    ]);
     let challenge = format!(
         "SET VALIDATION SCHEDULE {} IN {} ID {} STATE {} DIGEST {}",
         schedule.description(),
         project_dir.display(),
         project_id,
         state_path.display(),
-        hex::encode(digest.finalize())
+        digest
     );
     eprintln!("This changes persistent validation scheduler policy.\nType this exact challenge to continue:\n{challenge}");
     eprint!("> ");
@@ -264,10 +262,7 @@ fn print_schedule_status(state: &SchedulerState, json: bool) -> Result<()> {
 
 fn format_timestamp(ts: u64) -> String {
     // Minimal formatting: show relative time.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = phantom_core::clock::now_unix();
     let age = now.saturating_sub(ts);
 
     if age < 60 {

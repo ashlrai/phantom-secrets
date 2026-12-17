@@ -41,6 +41,7 @@
 //! (RFC 9700), the loopback is `127.0.0.1`-only, and the CSRF `state` is checked
 //! before any exchange.
 
+use crate::clock::now_unix;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -330,12 +331,6 @@ pub fn pack_seed(client_id: &str, client_secret: &str) -> Zeroizing<String> {
     Zeroizing::new(format!("{client_id}\x00{client_secret}"))
 }
 
-/// Split a packed seed back into `(client_id, client_secret)`. Returns `None`
-/// when the NUL separator is absent (a malformed / legacy value).
-pub fn unpack_seed(seed: &str) -> Option<(&str, &str)> {
-    seed.split_once('\x00')
-}
-
 // ── URL helpers ───────────────────────────────────────────────────────────────
 
 /// The installation authorization endpoint for `installation_id` under `origin`.
@@ -367,14 +362,6 @@ fn build_install_url(origin: &str, slug: &str, params: &[(&str, &str)]) -> Strin
         return base;
     }
     format!("{base}?{query}")
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -497,9 +484,10 @@ mod tests {
             .find(|m| m.phm_name == SENTRY_APP_JWT_SEED_NAME)
             .expect("seed material");
         assert!(seed.sensitive);
-        let (cid, csec) = unpack_seed(seed.value.as_str()).unwrap();
-        assert_eq!(cid, "phantom_sentry_client");
-        assert_eq!(csec, "sentry_client_secret_MOCK");
+        assert_eq!(
+            seed.value.as_str(),
+            "phantom_sentry_client\x00sentry_client_secret_MOCK"
+        );
 
         // client id vaulted separately, non-sensitive.
         let idm = outcome
@@ -658,13 +646,6 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(payload["iss"], "phantom_client");
         assert!(!jwt.contains("shhh_secret"));
-    }
-
-    #[test]
-    fn seed_round_trips() {
-        let seed = pack_seed("cid", "csecret");
-        assert_eq!(unpack_seed(seed.as_str()), Some(("cid", "csecret")));
-        assert_eq!(unpack_seed("no-separator"), None);
     }
 
     #[test]

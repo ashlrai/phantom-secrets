@@ -13,7 +13,8 @@ phantom exec -- claude     # run Claude Code through the local proxy
 ```
 
 The archives cover macOS, Linux, and Windows. The Homebrew formula was last
-observed at `v0.7.9`, whose `agent doctor` does not accept `--json`. See [distribution status](distribution-status.md) for dated npm, Homebrew, crates.io, and MCP Registry evidence. A timed Linux walk-through is in [First run](FIRST-RUN.md).
+observed at `v0.8.13` on 2026-12-16; installs from the older `v0.7.9`
+formula's `agent doctor` does not accept `--json`. See [distribution status](distribution-status.md) for dated npm, Homebrew, crates.io, and MCP Registry evidence. A timed Linux walk-through is in [First run](FIRST-RUN.md).
 
 That's the local setup. Keep agent dotenv reads denied and launch supported API
 work through `phantom exec`; Phantom reduces credential exposure, but it does
@@ -91,7 +92,7 @@ phantom-mcp --version
 Use the ARM64 archive name from the table on ARM64 Linux. The same steps on
 the measurement VM are recorded in [First run](FIRST-RUN.md).
 
-### Homebrew (macOS; last observed formula v0.7.9)
+### Homebrew (macOS; last observed formula v0.8.13)
 
 ```bash
 brew tap ashlrai/phantom
@@ -99,10 +100,11 @@ brew trust --formula ashlrai/phantom/phantom
 brew install ashlrai/phantom/phantom
 ```
 
-The formula was last observed installing both `phantom` and `phantom-mcp` from the
-immutable [`v0.7.9` release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.7.9),
-not `v0.8.11`. That version's `phantom agent doctor` does not accept `--json`;
-use the archives above for the current release.
+The formula was last observed (2026-12-16) installing both `phantom` and
+`phantom-mcp` from the immutable
+[`v0.8.13` release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.13).
+The earlier `v0.7.9` formula's `phantom agent doctor` does not accept `--json`;
+use the archives above for the last fully verified release.
 Installs from the former `v0.7.8` formula registered Claude Code MCP in the
 legacy location; after `brew upgrade`, rerun `phantom setup --client claude`
 to migrate, or see the [Claude Code guide](./claude-code.md) for the manual
@@ -130,8 +132,8 @@ phantom-mcp --version
 ```
 <!-- fresh:end -->
 
-The last dated Homebrew observation recorded `0.7.9`; see the distribution
-status for channel observations. The exact GitHub assets above are `0.8.11`.
+The last dated Homebrew observation (2026-12-16) recorded `v0.8.13`; see the
+distribution status for channel observations. The exact GitHub assets above are `0.8.11`.
 
 ---
 
@@ -440,7 +442,7 @@ phantom agent setup --dry-run # preview safe setup changes
 phantom agent setup --apply   # initialize safe defaults
 ```
 
-`phantom agent setup` prints a human dry run or applies changes; it does not support `--json`.
+`phantom agent setup` prints a human dry run or applies changes. `--json` is accepted only to refuse with an explicit error; run the command without `--json`.
 
 `phantom agent doctor --json --strict` uses the same exit table as
 `phantom doctor --strict`: exit 0 when the verdict is `ready`, exit 2 when it

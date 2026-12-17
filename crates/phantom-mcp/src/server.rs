@@ -78,13 +78,30 @@ fn commit_mcp_precommit_repair(project_dir: &Path) -> Result<Option<HookChange>,
 }
 // ── MCP Server ───────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PhantomMcpServer {
     // rmcp's #[tool_router] / #[tool_handler] macros consume this field via
     // generated code that clippy's dead-code pass can't see through.
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
     project_dir: PathBuf,
+    /// One backend handle per local project id for the server's lifetime, so
+    /// repeat tool calls skip backend selection and — for the encrypted-file
+    /// vault — re-running the KDF the passphrase already paid once.
+    vaults: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Arc<dyn phantom_vault::VaultBackend>>,
+        >,
+    >,
+}
+
+// `dyn VaultBackend` has no Debug, so derive cannot cover the vault map.
+impl std::fmt::Debug for PhantomMcpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PhantomMcpServer")
+            .field("project_dir", &self.project_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +153,7 @@ impl PhantomMcpServer {
         Ok(Self {
             tool_router: Self::tool_router(),
             project_dir,
+            vaults: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         })
     }
 
@@ -145,6 +163,7 @@ impl PhantomMcpServer {
         Self {
             tool_router: Self::tool_router(),
             project_dir,
+            vaults: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -222,8 +241,8 @@ impl PhantomMcpServer {
     /// it through [`read_project_config`] and refuses it.
     fn config_present(&self) -> bool {
         !matches!(
-            std::fs::symlink_metadata(self.config_path()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            phantom_core::config::config_presence(&self.config_path()),
+            phantom_core::config::ConfigPresence::Absent
         )
     }
 
@@ -521,12 +540,39 @@ impl PhantomMcpServer {
     fn open_project_vault(
         &self,
         config: &PhantomConfig,
-    ) -> Result<Box<dyn phantom_vault::VaultBackend>, McpError> {
+    ) -> Result<std::sync::Arc<dyn phantom_vault::VaultBackend>, McpError> {
+        self.session_vault(config.local_project_id())
+    }
+
+    /// One backend handle per local project id for the server's lifetime.
+    /// Backend selection — which resolves the passphrase and arms the
+    /// encrypted-file vault's per-instance unlock cache — runs once per
+    /// session instead of once per tool call, so a session's second vault
+    /// call does not re-derive the key. Every operation still re-locks,
+    /// re-reads, and re-authenticates the current ciphertext, so external
+    /// writes and a stale passphrase surface exactly as on a fresh open.
+    /// Tests serve a per-call stub with `TestVault`; it never enters the
+    /// cache, so a test can swap stubs mid-scenario.
+    fn session_vault(
+        &self,
+        project_id: &str,
+    ) -> Result<std::sync::Arc<dyn phantom_vault::VaultBackend>, McpError> {
         #[cfg(test)]
         if let Some(make) = TEST_VAULT.with(std::cell::Cell::get) {
-            return Ok(make());
+            return Ok(std::sync::Arc::from(make()));
         }
-        phantom_vault::try_create_vault(config.local_project_id()).map_err(vault_init_err)
+        let mut vaults = self
+            .vaults
+            .lock()
+            .map_err(|_| internal_err("Session vault lock poisoned"))?;
+        if let Some(vault) = vaults.get(project_id) {
+            return Ok(std::sync::Arc::clone(vault));
+        }
+        let vault: std::sync::Arc<dyn phantom_vault::VaultBackend> = std::sync::Arc::from(
+            phantom_vault::try_create_vault(project_id).map_err(vault_init_err)?,
+        );
+        vaults.insert(project_id.to_string(), std::sync::Arc::clone(&vault));
+        Ok(vault)
     }
 
     /// Reject a malformed managed dotenv before approval consumption, vault
@@ -551,7 +597,13 @@ impl PhantomMcpServer {
 
     fn load_config_and_vault(
         &self,
-    ) -> Result<(PhantomConfig, Box<dyn phantom_vault::VaultBackend>), McpError> {
+    ) -> Result<
+        (
+            PhantomConfig,
+            std::sync::Arc<dyn phantom_vault::VaultBackend>,
+        ),
+        McpError,
+    > {
         let config = self.require_config()?;
         let vault = self.open_project_vault(&config)?;
         Ok((config, vault))
@@ -596,7 +648,7 @@ impl PhantomMcpServer {
         (
             phantom_vault::ProjectTransactionLock,
             PhantomConfig,
-            Box<dyn phantom_vault::VaultBackend>,
+            std::sync::Arc<dyn phantom_vault::VaultBackend>,
         ),
         McpError,
     > {
@@ -610,27 +662,24 @@ impl PhantomMcpServer {
         (
             phantom_vault::ProjectTransactionLock,
             PhantomConfig,
-            Box<dyn phantom_vault::VaultBackend>,
+            std::sync::Arc<dyn phantom_vault::VaultBackend>,
         ),
         McpError,
     > {
         // Vault construction may take PROCESS_ENV_LOCK while resolving the
         // backend. Finish that process-global work before the per-project lock
         // so no caller can invert the shared lock order.
-        let reviewed_project_root = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve canonical project root: {error}"))
-        })?;
-        let reviewed_project = TrustedAnchor::open(&reviewed_project_root).map_err(|error| {
-            internal_err(format!("Failed to retain reviewed project root: {error}"))
-        })?;
+        let reviewed_project_root = self.project_dir.canonicalize().map_err(project_dir_err)?;
+        let reviewed_project = TrustedAnchor::open(&reviewed_project_root)
+            .map_err(|error| project_file_err("the project root", error))?;
         let reviewed_local_project_id = PhantomConfig::project_id_from_path(&reviewed_project_root);
         let config_path = reviewed_project_root.join(".phantom.toml");
         let reviewed_config_target = reviewed_project
             .target(".phantom.toml")
-            .map_err(|error| internal_err(format!("Failed to retain Phantom config: {error}")))?;
+            .map_err(|error| project_file_err(".phantom.toml", error))?;
         let reviewed_config = reviewed_config_target
             .read_regular()
-            .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, reviewed_config.bytes())
             .map_err(config_invalid_err)?;
@@ -640,21 +689,12 @@ impl PhantomMcpServer {
             ));
         }
         // Tests serve a stub with `TestVault`, as `open_project_vault` does.
-        #[cfg(test)]
-        let test_vault = TEST_VAULT.with(std::cell::Cell::get).map(|make| make());
-        #[cfg(not(test))]
-        let test_vault: Option<Box<dyn phantom_vault::VaultBackend>> = None;
-        let vault = match test_vault {
-            Some(vault) => vault,
-            None => phantom_vault::try_create_vault(&reviewed_local_project_id)
-                .map_err(vault_init_err)?,
-        };
+        let vault = self.session_vault(&reviewed_local_project_id)?;
 
         before_project_lock();
-        let transaction_lock = phantom_vault::acquire_project_transaction_lock(
-            &reviewed_project_root,
-        )
-        .map_err(|error| internal_err(format!("Failed to acquire project lock: {error}")))?;
+        let transaction_lock =
+            phantom_vault::acquire_project_transaction_lock(&reviewed_project_root)
+                .map_err(project_lock_err)?;
         if transaction_lock.project_root_at_acquisition() != reviewed_project_root {
             return Err(internal_err(
                 "Project root changed while acquiring the project lock; no retained project payload was used.",
@@ -668,10 +708,10 @@ impl PhantomMcpServer {
 
         let config_target = transaction_lock
             .target(&config_path)
-            .map_err(|error| internal_err(format!("Failed to retain Phantom config: {error}")))?;
+            .map_err(|error| project_file_err(".phantom.toml", error))?;
         let retained_config = config_target
             .read_regular()
-            .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         if retained_config.identity() != reviewed_config.identity()
             || retained_config.bytes() != reviewed_config.bytes()
@@ -1198,8 +1238,8 @@ impl PhantomMcpServer {
         }
 
         let config_path = self.config_path();
-        let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?;
+        let config_before =
+            phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
         let project_id = PhantomConfig::project_id_from_path(&self.project_dir);
         let mut config = if config_before.is_some() {
             let config = PhantomConfig::load_from_bytes(
@@ -1208,7 +1248,7 @@ impl PhantomMcpServer {
             )
             .map_err(|e| internal_err(format!("Config error: {e}")))?;
             if phantom_core::fs::read_regular_file(&config_path)
-                .map_err(|error| internal_err(format!("Failed to recheck config: {error}")))?
+                .map_err(config_read_err)?
                 .as_deref()
                 != config_before.as_deref()
             {
@@ -1310,12 +1350,9 @@ impl PhantomMcpServer {
         )?;
         if params.generate {
             self.preflight_managed_dotenv_strict()?;
-            let project = self
-                .project_dir
-                .canonicalize()
-                .map_err(|_| internal_err("Failed to resolve project directory"))?;
+            let project = self.project_dir.canonicalize().map_err(project_dir_err)?;
             let before = phantom_core::fs::read_regular_file(&project.join(".phantom.toml"))
-                .map_err(|_| internal_err("Failed to read config safely"))?
+                .map_err(config_read_err)?
                 .ok_or_else(not_initialized_err)?;
             let config = PhantomConfig::load_from_bytes(&project.join(".phantom.toml"), &before)
                 .map_err(config_invalid_err)?;
@@ -1368,25 +1405,14 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         require_confirm("phantom_remove_secret", params.confirm)?;
         self.preflight_managed_dotenv_strict()?;
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
-        // Tests serve a stub with `TestVault`, as `open_project_vault` does.
-        #[cfg(test)]
-        let test_vault = TEST_VAULT.with(std::cell::Cell::get).map(|make| make());
-        #[cfg(not(test))]
-        let test_vault: Option<Box<dyn phantom_vault::VaultBackend>> = None;
-        let vault = match test_vault {
-            Some(vault) => vault,
-            None => phantom_vault::try_create_vault(config.local_project_id())
-                .map_err(|error| internal_err(format!("Failed to open vault: {error}")))?,
-        };
+        let vault = self.session_vault(config.local_project_id())?;
         let plan = phantom_vault::ManagedRemovePlan::prepare(
             &canonical_project,
             config_before,
@@ -1707,10 +1733,7 @@ impl PhantomMcpServer {
 
                 // Persist rotation metadata (rotated_at + recomputed
                 // expires_at). GitHub App installation tokens expire in 1 h.
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
+                let now = phantom_core::clock::now_unix();
                 let expires_override = if effective_provider.eq_ignore_ascii_case("github") {
                     Some(now + phantom_core::rotation_provider::GITHUB_INSTALLATION_TOKEN_TTL_SECS)
                 } else {
@@ -1849,7 +1872,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             CLOUD_PUSH_ACTION,
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         // A pulled copy is stored read-write: a secret demoted to read-only
         // must not reach the cloud snapshot either.
@@ -1894,7 +1917,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             CLOUD_PUSH_ACTION,
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         crate::tools::helpers::refuse_read_only_entries(
             vault.as_ref(),
@@ -2096,11 +2119,7 @@ impl PhantomMcpServer {
                 target_dir_raw.display()
             ))
         })?;
-        let source_dir = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!(
-                "Failed to resolve source project directory: {error}"
-            ))
-        })?;
+        let source_dir = self.project_dir.canonicalize().map_err(project_dir_err)?;
         if source_dir == target_dir {
             return Err(invalid_params_err(
                 "Source and target resolve to the same project; copy refuses ambiguous self-overwrite.",
@@ -2143,7 +2162,7 @@ impl PhantomMcpServer {
         )?;
         let target_vault_names = target_vault
             .list()
-            .map_err(|error| internal_err(format!("Failed to list target vault: {error}")))?;
+            .map_err(|error| vault_read_err("Failed to list target vault", error))?;
         if retrieve_optional_secret(target_vault.as_ref(), target_name, "copy destination")?
             .is_some()
         {
@@ -2161,9 +2180,9 @@ impl PhantomMcpServer {
             &target_config,
             &target_vault_names,
         )
-        .map_err(|error| internal_err(format!("Failed to resolve target dotenv: {error}")))?;
+        .map_err(|error| project_file_err("the target managed dotenv", error))?;
         let target_env_before = phantom_core::fs::read_regular_file(&target_env.path)
-            .map_err(|error| internal_err(format!("Failed to snapshot target dotenv: {error}")))?
+            .map_err(|error| project_file_err("the target managed dotenv", error))?
             .map(zeroize::Zeroizing::new);
         if mcp_dotenv_has_key(
             target_env_before.as_ref().map(|bytes| bytes.as_slice()),
@@ -2188,7 +2207,7 @@ impl PhantomMcpServer {
                 source_vault.as_ref(),
                 [params.name.as_str()],
                 "copy",
-                phantom_vault::rotation_gate::now_secs(),
+                phantom_core::clock::now_unix(),
             )?;
         }
 
@@ -2222,7 +2241,7 @@ impl PhantomMcpServer {
             source_vault.as_ref(),
             [params.name.as_str()],
             "copy",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         // Read before the value, so the rotation anchor the destination
         // inherits is never newer than the copied value.
@@ -2288,8 +2307,8 @@ impl PhantomMcpServer {
         let mut hook_changed = false;
 
         let config_path = self.config_path();
-        let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?;
+        let config_before =
+            phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
         let config_exists = config_before.is_some();
 
         // ── Check 1: .phantom.toml ──────────────────────────────────────
@@ -2327,7 +2346,7 @@ impl PhantomMcpServer {
                 self.project_dir.join(".env")
             };
             let preflight_env_before = phantom_core::fs::read_regular_file(&preflight_env_path)
-                .map_err(|error| internal_err(format!("Failed to read managed dotenv: {error}")))?
+                .map_err(|error| project_file_err("the managed dotenv", error))?
                 .map(zeroize::Zeroizing::new);
             if let Some(bytes) = preflight_env_before.as_deref() {
                 let text = std::str::from_utf8(bytes)
@@ -2380,9 +2399,7 @@ impl PhantomMcpServer {
         // ── Check 3: .env file ──────────────────────────────────────────
         if let Some(env_path) = env_path.as_ref() {
             let env_before = phantom_core::fs::read_regular_file(env_path)
-                .map_err(|error| {
-                    internal_err(format!("Failed to read managed dotenv safely: {error}"))
-                })?
+                .map_err(|error| project_file_err("the managed dotenv", error))?
                 .map(zeroize::Zeroizing::new);
             let file_label = env_path
                 .file_name()
@@ -2455,7 +2472,7 @@ impl PhantomMcpServer {
         // ── Check 4: .gitignore includes .env ───────────────────────────
         let gitignore_path = self.project_dir.join(".gitignore");
         let gitignore_before = phantom_core::fs::read_regular_file(&gitignore_path)
-            .map_err(|error| internal_err(format!("Failed to read .gitignore safely: {error}")))?;
+            .map_err(|error| project_file_err(".gitignore", error))?;
         if let Some(before) = gitignore_before {
             let content = String::from_utf8(before.clone())
                 .map_err(|_| internal_err("Refusing to repair a non-UTF-8 .gitignore"))?;
@@ -2510,20 +2527,16 @@ impl PhantomMcpServer {
 
         // ── Check 5: .env.example exists ────────────────────────────────
         let example_path = self.project_dir.join(".env.example");
-        let example_before =
-            phantom_core::fs::read_regular_file(&example_path).map_err(|error| {
-                internal_err(format!("Failed to inspect .env.example safely: {error}"))
-            })?;
+        let example_before = phantom_core::fs::read_regular_file(&example_path)
+            .map_err(|error| project_file_err(".env.example", error))?;
         if example_before.is_some() {
             log.pass(".env.example found (team onboarding ready)");
         } else {
             log.warn("No .env.example — team onboarding may be difficult");
             if params.fix && env_path.is_some() {
                 if let Some(env_path) = env_path.as_ref() {
-                    if let Some(env_bytes) =
-                        phantom_core::fs::read_regular_file(env_path).map_err(|error| {
-                            internal_err(format!("Failed to read managed dotenv safely: {error}"))
-                        })?
+                    if let Some(env_bytes) = phantom_core::fs::read_regular_file(env_path)
+                        .map_err(|error| project_file_err("the managed dotenv", error))?
                     {
                         let env_bytes = zeroize::Zeroizing::new(env_bytes);
                         let env_content = std::str::from_utf8(&env_bytes).map_err(|_| {
@@ -2682,9 +2695,7 @@ impl PhantomMcpServer {
             Some(config) => {
                 let resolved =
                     phantom_core::managed_dotenv::resolve_dotenv(&self.project_dir, config, &[])
-                        .map_err(|error| {
-                            internal_err(format!("Failed to resolve managed dotenv: {error}"))
-                        })?;
+                        .map_err(|error| project_file_err("the managed dotenv", error))?;
                 (resolved.path, resolved.file)
             }
             None => {
@@ -2842,12 +2853,10 @@ impl PhantomMcpServer {
         )?;
         let pkg_path = self.project_dir.join("package.json");
         let transaction_lock = phantom_vault::acquire_project_transaction_lock(&self.project_dir)
-            .map_err(|error| {
-            internal_err(format!("Failed to acquire project lock: {error}"))
-        })?;
+            .map_err(project_lock_err)?;
         let pkg_target = transaction_lock
             .target(&pkg_path)
-            .map_err(|error| internal_err(format!("Failed to retain package.json: {error}")))?;
+            .map_err(|error| project_file_err("package.json", error))?;
         let (mut pkg, before) = read_package_scripts_anchored(&pkg_target)?;
         let (wrapped, unwrapped) = wrap_package_scripts(&mut pkg, &params.only, &params.skip)
             .map_err(invalid_params_err)?;
@@ -2897,12 +2906,10 @@ impl PhantomMcpServer {
         )?;
         let pkg_path = self.project_dir.join("package.json");
         let transaction_lock = phantom_vault::acquire_project_transaction_lock(&self.project_dir)
-            .map_err(|error| {
-            internal_err(format!("Failed to acquire project lock: {error}"))
-        })?;
+            .map_err(project_lock_err)?;
         let pkg_target = transaction_lock
             .target(&pkg_path)
-            .map_err(|error| internal_err(format!("Failed to retain package.json: {error}")))?;
+            .map_err(|error| project_file_err("package.json", error))?;
         let (mut pkg, before) = read_package_scripts_anchored(&pkg_target)?;
         let restored = unwrap_package_scripts(&mut pkg);
         if restored.is_empty() {
@@ -3246,10 +3253,10 @@ impl PhantomMcpServer {
             resolve_env_path_anchored(&transaction_lock, project_root, &config, &vault_names)?;
         let env_target = transaction_lock
             .target(&env_path)
-            .map_err(|error| internal_err(format!("Failed to retain managed dotenv: {error}")))?;
+            .map_err(|error| project_file_err("the managed dotenv", error))?;
         let env_before = env_target
             .read_regular()
-            .map_err(|error| internal_err(format!("Failed to safely read .env: {error}")))?
+            .map_err(|error| project_file_err(".env", error))?
             .ok_or_else(|| {
                 internal_err(format!(
                     "Managed dotenv does not exist: {}",
@@ -3377,7 +3384,7 @@ impl PhantomMcpServer {
             selections
                 .iter()
                 .flat_map(|(selected, _)| selected.iter().map(String::as_str)),
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         );
         let target_reports: Vec<serde_json::Value> = targets
             .iter()
@@ -3765,7 +3772,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             "push the team vault",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         // A secret demoted to read-only is not handed to team members either.
         crate::tools::helpers::refuse_read_only_entries(
@@ -3808,7 +3815,7 @@ impl PhantomMcpServer {
             vault.as_ref(),
             names.iter().map(String::as_str),
             "push the team vault",
-            phantom_vault::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
         crate::tools::helpers::refuse_read_only_entries(
             vault.as_ref(),
@@ -4275,10 +4282,7 @@ impl PhantomMcpServer {
             })
             .collect();
 
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::clock::now_unix();
 
         // Already highest score first: the cut keeps the strongest findings.
         let base = serde_json::json!({
@@ -4373,10 +4377,7 @@ impl PhantomMcpServer {
             alerts.retain(|a| a.ack_status == HotspotAckStatus::Unacked);
         }
 
-        let now_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_ts = phantom_core::clock::now_unix();
 
         let alert_records: Vec<serde_json::Value> = alerts.iter().map(|a| a.to_json()).collect();
 
@@ -4434,10 +4435,7 @@ impl PhantomMcpServer {
 
         // One read of the log against one clock reading, so the summary and
         // the records describe the same events.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
         let export = export_analytics(period, min_anomaly_score, now)
             .map_err(|e| internal_err(format!("Failed to compute analytics: {e}")))?;
 
@@ -4682,8 +4680,8 @@ impl PhantomMcpServer {
             let locus_binding = self.require_locus_binding()?;
             Self::refuse_locus_ambient_identity(&locus_binding)?;
             let config_path = self.config_path();
-            let config_before = phantom_core::fs::read_regular_file(&config_path)
-                .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?;
+            let config_before =
+                phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
             let alerting_config = match config_before.as_deref() {
                 Some(bytes) => {
                     PhantomConfig::load_from_bytes(&config_path, bytes)
@@ -4726,8 +4724,8 @@ impl PhantomMcpServer {
                 &self.project_id(),
             )?;
             self.recheck_locus_binding(&locus_binding)?;
-            let current_config = phantom_core::fs::read_regular_file(&config_path)
-                .map_err(|error| internal_err(format!("Failed to recheck config: {error}")))?;
+            let current_config =
+                phantom_core::fs::read_regular_file(&config_path).map_err(config_read_err)?;
             if current_config != config_before {
                 return Err(internal_err(
                     ".phantom.toml changed after alert backfill approval; no correlation or notification effect was attempted",
@@ -5306,12 +5304,10 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         require_confirm("phantom_validate_all", params.confirm)?;
         let locus_binding = self.require_locus_binding()?;
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
@@ -5405,7 +5401,7 @@ impl PhantomMcpServer {
         let timeout = std::time::Duration::from_secs(timeout_secs);
         let validators = phantom_core::validator::default_validators();
 
-        let started_at = phantom_vault::metadata::now_secs();
+        let started_at = phantom_core::clock::now_unix();
         let mut report =
             phantom_core::validator::run_validation_pipeline(secrets, &validators, jobs, timeout);
 
@@ -5495,18 +5491,16 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState};
 
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
         let state_path = state_file_path(config.local_project_id());
         let (mut state, before) = SchedulerState::load_exact(&state_path)
-            .map_err(|e| internal_err(format!("Failed to read scheduler state safely: {e}")))?;
+            .map_err(|e| project_file_err("the validation scheduler state", e))?;
 
         // If an interval was provided, update the schedule.
         if let Some(ref interval_str) = params.interval {
@@ -5570,18 +5564,16 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         use phantom_core::validation_scheduler::{state_file_path, SchedulerState, MAX_HISTORY};
 
-        let canonical_project = self.project_dir.canonicalize().map_err(|error| {
-            internal_err(format!("Failed to resolve project directory: {error}"))
-        })?;
+        let canonical_project = self.project_dir.canonicalize().map_err(project_dir_err)?;
         let config_path = canonical_project.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)
-            .map_err(|error| internal_err(format!("Failed to read config safely: {error}")))?
+            .map_err(config_read_err)?
             .ok_or_else(not_initialized_err)?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
             .map_err(config_invalid_err)?;
         let state_path = state_file_path(config.local_project_id());
         let state = SchedulerState::load(&state_path)
-            .map_err(|error| internal_err(format!("Failed to read scheduler state: {error}")))?;
+            .map_err(|error| project_file_err("the validation scheduler state", error))?;
 
         let limit = params.limit.min(MAX_HISTORY);
         let entries: Vec<_> = state.history.iter().rev().take(limit).collect();
@@ -5761,7 +5753,7 @@ impl PhantomMcpServer {
         let entries = vault
             .list_with_metadata()
             .map_err(|e| vault_read_err("Failed to read vault lifecycle metadata", e))?;
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         // One builder for this tool and `phantom expiry enforce --json`.
         let report =
             phantom_vault::metadata::expiry_enforce_report(&entries, params.fail_closed, now);
@@ -5809,7 +5801,7 @@ impl PhantomMcpServer {
             ));
         }
 
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
 
         let mut schedule = config
             .get_rotation_schedule(&params.name)
@@ -5874,7 +5866,7 @@ impl PhantomMcpServer {
         use phantom_vault::metadata::VaultMode;
 
         let (config, vault) = self.load_config_and_vault()?;
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
 
         let entries = vault
             .list_with_metadata()
@@ -6010,7 +6002,7 @@ fn read_package_scripts_anchored(
 ) -> Result<(serde_json::Value, AnchoredRead), McpError> {
     let before = target
         .read_regular()
-        .map_err(|error| internal_err(format!("Failed to safely read package.json: {error}")))?
+        .map_err(|error| project_file_err("package.json", error))?
         .ok_or_else(|| internal_err("No package.json found in project directory."))?;
     let package = serde_json::from_slice(before.bytes())
         .map_err(|error| internal_err(format!("Failed to parse package.json: {error}")))?;
@@ -6115,36 +6107,13 @@ fn unwrap_package_scripts(pkg: &mut serde_json::Value) -> Vec<String> {
 
 struct SensitiveSecretMap(std::collections::BTreeMap<String, zeroize::Zeroizing<String>>);
 
-#[derive(serde::Deserialize)]
-struct ParsedSensitiveSecret(String);
-
-impl ParsedSensitiveSecret {
-    fn into_zeroizing(mut self) -> zeroize::Zeroizing<String> {
-        zeroize::Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedSensitiveSecret {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.0.zeroize();
-    }
-}
-
 impl SensitiveSecretMap {
     fn new(values: std::collections::BTreeMap<String, zeroize::Zeroizing<String>>) -> Self {
         Self(values)
     }
 
     fn parse_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        let parsed: std::collections::BTreeMap<String, ParsedSensitiveSecret> =
-            serde_json::from_slice(bytes)?;
-        Ok(Self::new(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes).map(Self::new)
     }
 }
 
@@ -6224,7 +6193,7 @@ fn ensure_doctor_dotenv_unchanged(
         return Ok(());
     };
     let current = phantom_core::fs::read_regular_file(path)
-        .map_err(|error| internal_err(format!("Failed to re-read managed dotenv: {error}")))?;
+        .map_err(|error| project_file_err("the managed dotenv", error))?;
     let matches = match (expected.as_deref(), current.as_deref()) {
         (Some(expected), Some(current)) => expected.as_slice() == current,
         (None, None) => true,
@@ -6252,7 +6221,7 @@ fn gate_validation_mcp(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> (Vec<String>, Vec<(String, String)>) {
-    let now = phantom_vault::rotation_gate::now_secs();
+    let now = phantom_core::clock::now_unix();
     let mut allowed = Vec::new();
     let mut refused = Vec::new();
     for name in names {
@@ -6492,10 +6461,7 @@ fn validate_mcp_secret_name(name: &str) -> Result<(), McpError> {
             "Secret names must be at most {MAX_MCP_SECRET_NAME_BYTES} bytes"
         )));
     }
-    let mut bytes = name.bytes();
-    if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !phantom_core::dotenv::is_canonical_env_name(name) {
         return Err(invalid_params_err(
             "Secret names must match [A-Za-z_][A-Za-z0-9_]*",
         ));
@@ -6503,25 +6469,75 @@ fn validate_mcp_secret_name(name: &str) -> Result<(), McpError> {
     Ok(())
 }
 
-/// `.phantom.toml` that is not a readable regular, non-symlink file. The text
-/// is fixed so a refusal never names an absolute or outside path.
-const UNSAFE_CONFIG_REFUSAL: &str =
-    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
-
-/// Why [`read_project_config`] refused `.phantom.toml`.
-enum ProjectConfigError {
-    /// A symlink (dangling or not), FIFO, device, directory or unreadable file.
-    Unsafe,
-    /// A regular file that does not parse as a Phantom config.
-    Invalid(phantom_core::error::PhantomError),
+/// The project directory could not be resolved or retained under the
+/// review checks: user-fixable project state (INVALID_REQUEST), so the
+/// reply names what to check and to retry.
+fn project_dir_err(error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to resolve the project directory: {error}. Check the directory exists and is \
+         readable, then retry the call."
+    ))
 }
 
-impl std::fmt::Display for ProjectConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unsafe => f.write_str(UNSAFE_CONFIG_REFUSAL),
-            Self::Invalid(error) => error.fmt(f),
-        }
+/// `.phantom.toml` could not be read or rechecked: user-fixable project
+/// state naming the file and the doctor command that shows the failing check.
+fn config_read_err(error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to safely read .phantom.toml: {error}. Run `phantom doctor` in a trusted terminal \
+         to see the failing check, fix the file, then retry the call."
+    ))
+}
+
+/// The per-project transaction lock could not be acquired: almost always a
+/// concurrent phantom write the caller waits out, then retries.
+fn project_lock_err(error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to acquire the project lock: {error}. Another phantom command may be writing to \
+         this project; wait for it to finish, then retry the call."
+    ))
+}
+
+/// A named project file could not be retained or read under the
+/// review-and-lock checks: user-fixable project state naming the path.
+fn project_file_err(what: &str, error: impl std::fmt::Display) -> McpError {
+    state_err(format!(
+        "Failed to safely access {what}: {error}. Check the path exists and is readable in the \
+         project, then retry the call."
+    ))
+}
+
+#[cfg(test)]
+mod project_state_err_tests {
+    use super::*;
+
+    /// Project-state failures answer as INVALID_REQUEST (the caller can fix
+    /// them) and each message names the file to check, the command to run,
+    /// or the writer to wait out.
+    #[test]
+    fn project_state_errors_name_the_fix() {
+        let io = || std::io::Error::from(std::io::ErrorKind::NotFound);
+
+        let dir = project_dir_err(io());
+        assert_eq!(dir.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(dir.message.contains("exists and is readable"), "{dir}");
+
+        let config = config_read_err(io());
+        assert_eq!(config.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(config.message.contains(".phantom.toml"), "{config}");
+        assert!(config.message.contains("`phantom doctor`"), "{config}");
+
+        let lock = project_lock_err(io());
+        assert_eq!(lock.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(
+            lock.message
+                .contains("Another phantom command may be writing"),
+            "{lock}"
+        );
+
+        let file = project_file_err("package.json", io());
+        assert_eq!(file.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(file.message.contains("package.json"), "{file}");
+        assert!(file.message.contains("readable"), "{file}");
     }
 }
 
@@ -6530,29 +6546,27 @@ impl std::fmt::Display for ProjectConfigError {
 /// and never followed (its target may lie outside the project and would choose
 /// what is scanned or which dotenv is used); a FIFO or device is refused
 /// before it is opened, so it cannot hang the tool.
-fn read_project_config(path: &Path) -> Result<Option<PhantomConfig>, ProjectConfigError> {
-    let Some(bytes) =
-        phantom_core::fs::read_regular_file(path).map_err(|_| ProjectConfigError::Unsafe)?
-    else {
-        return Ok(None);
-    };
-    PhantomConfig::load_from_bytes(path, &bytes)
-        .map(Some)
-        .map_err(ProjectConfigError::Invalid)
+fn read_project_config(
+    path: &Path,
+) -> Result<Option<PhantomConfig>, phantom_core::config::ConfigReadError> {
+    PhantomConfig::read_regular(path).map(|found| found.map(|(config, _)| config))
 }
 
 fn load_mcp_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>), McpError> {
-    let before = phantom_core::fs::read_regular_file(path)
-        .map_err(|error| internal_err(format!("Failed to safely read config: {error}")))?
-        .ok_or_else(|| invalid_params_err("Target .phantom.toml does not exist"))?;
-    let config = PhantomConfig::load_from_bytes(path, &before).map_err(config_invalid_err)?;
-    Ok((config, before))
+    PhantomConfig::read_regular(path)
+        .map_err(|error| match error {
+            phantom_core::config::ConfigReadError::NotRegular => config_read_err(error),
+            phantom_core::config::ConfigReadError::Invalid(error) => config_invalid_err(error),
+        })?
+        .ok_or_else(|| {
+            invalid_params_err(
+                "Target .phantom.toml does not exist; run `phantom init` in the target project first",
+            )
+        })
 }
 
 fn require_exact_config_before_effect(path: &Path, expected: &[u8]) -> Result<(), McpError> {
-    let current = phantom_core::fs::read_regular_file(path)
-        .map_err(|error| internal_err(format!("Failed to recheck project config: {error}")))?;
-    if current.as_deref() != Some(expected) {
+    if !phantom_core::fs::file_unchanged(path, Some(expected)).map_err(config_read_err)? {
         return Err(internal_err(
             ".phantom.toml changed after approval; no secret value or network effect was attempted",
         ));
@@ -6572,13 +6586,10 @@ fn bounded_name_digest(names: &[String]) -> Result<String, McpError> {
             "vault name set is too large or contains unsafe approval identifiers",
         ));
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-cloud-vault-names-v1\0");
-    for name in names {
-        digest.update((name.len() as u64).to_be_bytes());
-        digest.update(name.as_bytes());
-    }
-    Ok(hex::encode(digest.finalize()))
+    Ok(phantom_core::digest::names_digest(
+        b"phantom-cloud-vault-names-v1\0",
+        names,
+    ))
 }
 
 fn team_push_approval_params_json(
@@ -6726,8 +6737,8 @@ fn realtime_incident_summaries(
                 "secret_name":    inc.secret_name,
                 "location_label": inc.location_label,
                 "confidence":     inc.confidence,
-                "first_seen":     iso8601(inc.first_seen_ts),
-                "last_seen":      iso8601(inc.last_seen_ts),
+                "first_seen":     phantom_core::analytics::unix_to_iso8601(inc.first_seen_ts),
+                "last_seen":      phantom_core::analytics::unix_to_iso8601(inc.last_seen_ts),
                 "event_count":    inc.event_count,
                 "remediation":    inc.remediation,
             })
@@ -6812,11 +6823,8 @@ fn bounded_validation_name_plan(names: &[String]) -> Result<(String, Vec<String>
     digest.update(b"phantom-validation-names-v1\0");
     let mut previous: Option<&str> = None;
     for name in names {
-        let mut bytes = name.bytes();
-        if name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        if name.len() > MAX_NAME_BYTES
+            || !phantom_core::dotenv::is_canonical_env_name(name)
             || previous == Some(name.as_str())
         {
             return Err(invalid_params_err(
@@ -6963,7 +6971,7 @@ fn apply_team_vault_pull_transaction(
         vault,
         changed,
         TEAM_PULL_ACTION,
-        phantom_vault::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let written = mutations.len();
     let config_guard = phantom_vault::InitFile::replace_if_unchanged(
@@ -7172,7 +7180,7 @@ fn apply_cloud_pull_transaction(
         vault,
         written,
         CLOUD_PULL_ACTION,
-        phantom_vault::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     update_cloud_reconciliation_mcp(&mut config, remote_version, skipped);
@@ -7278,6 +7286,10 @@ fn sync_target_selection(names: &[String], only: &[String]) -> (Vec<String>, Vec
     (selected.into_keys().collect(), skipped)
 }
 
+/// What the MCP managed-dotenv resolver refuses when the protected file
+/// cannot be found.
+const UNPROTECTED_OPERATION: &str = "an unprotected operation";
+
 fn resolve_env_path_anchored(
     transaction_lock: &phantom_vault::ProjectTransactionLock,
     project_dir: &Path,
@@ -7289,23 +7301,23 @@ fn resolve_env_path_anchored(
         path: &Path,
     ) -> Result<Option<DotenvFile>, McpError> {
         let target = transaction_lock.target(path).map_err(|error| {
-            internal_err(format!(
-                "Failed to retain managed dotenv candidate {}: {error}",
-                path.display()
-            ))
+            project_file_err(
+                &format!("managed dotenv candidate {}", path.display()),
+                error,
+            )
         })?;
         let Some(read) = target.read_regular().map_err(|error| {
-            internal_err(format!(
-                "Failed to safely read managed dotenv candidate {}: {error}",
-                path.display()
-            ))
+            project_file_err(
+                &format!("managed dotenv candidate {}", path.display()),
+                error,
+            )
         })?
         else {
             return Ok(None);
         };
         let text = std::str::from_utf8(read.bytes()).map_err(|_| {
-            internal_err(format!(
-                "Managed dotenv candidate {} is not valid UTF-8",
+            state_err(format!(
+                "Managed dotenv candidate {} is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
                 path.display()
             ))
         })?;
@@ -7318,20 +7330,21 @@ fn resolve_env_path_anchored(
 
     let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
     if let Some(configured) = config.phantom.dotenv_path.as_deref() {
+        // A bad config or a missing/unprotected dotenv is project state the
+        // user fixes, not a server fault: `state_err` (-32600) with the fix.
         let basename = phantom_core::managed_dotenv::validate_dotenv_basename(configured)
-            .map_err(|error| internal_err(error.to_string()))?;
-        let path = project_dir.join(basename);
+            .map_err(|error| state_err(error.to_string()))?;
+        let path = project_dir.join(&basename);
         let dotenv = read_candidate(transaction_lock, &path)?.ok_or_else(|| {
-            internal_err(format!(
-                "Configured protected dotenv does not exist: {}",
-                path.display()
-            ))
+            state_err(phantom_core::managed_dotenv::missing_configured_dotenv_message(&basename))
         })?;
         if protected_state && !has_tokens(&dotenv) {
-            return Err(internal_err(format!(
-                "Protected vault/config state exists, but {} contains no phantom tokens; refusing an unprotected operation",
-                path.display()
-            )));
+            return Err(state_err(
+                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
+                    &basename,
+                    UNPROTECTED_OPERATION,
+                ),
+            ));
         }
         return Ok(path);
     }
@@ -7355,15 +7368,17 @@ fn resolve_env_path_anchored(
     match token_bearing.len() {
         1 => return Ok(token_bearing.pop().expect("length checked")),
         count if count > 1 => {
-            return Err(internal_err(format!(
-                "Legacy config has {count} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename"
-            )));
+            return Err(state_err(
+                phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(count),
+            ));
         }
         _ => {}
     }
     if protected_state {
-        return Err(internal_err(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing an unprotected operation. Rerun `phantom init --from <file>` to persist the protected filename",
+        return Err(state_err(
+            phantom_core::managed_dotenv::unresolved_protected_dotenv_message(
+                UNPROTECTED_OPERATION,
+            ),
         ));
     }
     Ok(existing
@@ -7382,12 +7397,7 @@ fn remap_phantom_tokens_with(
     before_commit: impl FnOnce(),
 ) -> Result<(), McpError> {
     let transaction_lock =
-        phantom_vault::acquire_project_transaction_lock(project_dir).map_err(|error| {
-            internal_err(format!(
-                "Failed to acquire transaction lock for {}: {error}",
-                project_dir.display()
-            ))
-        })?;
+        phantom_vault::acquire_project_transaction_lock(project_dir).map_err(project_lock_err)?;
     remap_phantom_tokens_locked_with(&transaction_lock, env_path, names, before_commit)
 }
 
@@ -7404,18 +7414,12 @@ fn validate_mcp_dotenv_for_mutation(
     env_path: &Path,
 ) -> Result<(), McpError> {
     let target = transaction_lock.target(env_path).map_err(|error| {
-        internal_err(format!(
-            "Failed to retain managed dotenv {}: {error}",
-            env_path.display()
-        ))
+        project_file_err(&format!("managed dotenv {}", env_path.display()), error)
     })?;
     let before = target
         .read_regular()
         .map_err(|error| {
-            internal_err(format!(
-                "Failed to read managed dotenv {}: {error}",
-                env_path.display()
-            ))
+            project_file_err(&format!("managed dotenv {}", env_path.display()), error)
         })?
         .ok_or_else(|| {
             invalid_params_err(format!(
@@ -7423,8 +7427,11 @@ fn validate_mcp_dotenv_for_mutation(
                 env_path.display()
             ))
         })?;
-    let text = std::str::from_utf8(before.bytes())
-        .map_err(|_| internal_err("Managed dotenv is not valid UTF-8"))?;
+    let text = std::str::from_utf8(before.bytes()).map_err(|_| {
+        state_err(
+            "Managed dotenv is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
+        )
+    })?;
     DotenvFile::parse_str(text)
         .validate_for_mutation()
         .map_err(|error| invalid_params_err(error.to_string()))
@@ -7437,18 +7444,12 @@ fn remap_phantom_tokens_locked_with(
     before_commit: impl FnOnce(),
 ) -> Result<(), McpError> {
     let target = transaction_lock.target(env_path).map_err(|error| {
-        internal_err(format!(
-            "Failed to retain managed dotenv {}: {error}",
-            env_path.display()
-        ))
+        project_file_err(&format!("managed dotenv {}", env_path.display()), error)
     })?;
     let before = target
         .read_regular()
         .map_err(|error| {
-            internal_err(format!(
-                "Failed to snapshot {} through the retained project root: {error}",
-                env_path.display()
-            ))
+            project_file_err(&format!("managed dotenv {}", env_path.display()), error)
         })?
         .ok_or_else(|| {
             invalid_params_err(format!(
@@ -7457,8 +7458,8 @@ fn remap_phantom_tokens_locked_with(
             ))
         })?;
     let env_text = std::str::from_utf8(before.bytes()).map_err(|_| {
-        internal_err(format!(
-            "Failed to parse {}: managed dotenv is not valid UTF-8",
+        state_err(format!(
+            "Managed dotenv {} is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
             env_path.display()
         ))
     })?;
@@ -7519,27 +7520,6 @@ fn remap_phantom_tokens_locked_with(
             env_path.display()
         ))),
     }
-}
-
-/// Convert a Unix timestamp to a minimal ISO-8601 string (UTC, no external deps).
-fn iso8601(secs: u64) -> String {
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-
-    let z = days as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, hh, mm, ss)
 }
 
 /// The identity clients display and log for this server. rmcp's default is
@@ -8032,9 +8012,8 @@ mod tests {
     #[test]
     fn anchored_loader_rejects_project_replacement_during_vault_open() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
+        let _home = TestHome::new();
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -8084,7 +8063,7 @@ mod tests {
             .next()
             .unwrap();
         let anchor = loader.find("TrustedAnchor::open").unwrap();
-        let vault = loader.find("try_create_vault").unwrap();
+        let vault = loader.find("session_vault").unwrap();
         let project_lock = loader.find("acquire_project_transaction_lock").unwrap();
         let identity = loader.find("project_identity_at_acquisition").unwrap();
         let config_read = identity + loader[identity..].find("read_regular").unwrap();
@@ -8615,9 +8594,7 @@ mod tests {
     #[test]
     fn mcp_copy_approval_binding_changes_with_target_identity_or_config() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
-        let previous_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
         let first = TempDir::new().unwrap();
         let second = TempDir::new().unwrap();
         let first_env = first.path().join(".env");
@@ -8692,13 +8669,6 @@ mod tests {
             "source-project",
         )
         .unwrap();
-
-        unsafe {
-            match previous_home {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-        }
     }
 
     #[test]
@@ -9143,6 +9113,39 @@ mod tests {
             std::fs::read(project.join(".env")).unwrap(),
             b"TARGET=decoy-owner\n"
         );
+    }
+
+    /// A missing or token-free managed dotenv is project state the user fixes,
+    /// so MCP returns -32600 with the same fix the CLI gives, not -32603.
+    #[test]
+    fn mcp_unresolvable_managed_dotenv_is_a_fixable_state_error() {
+        let container = canonical_temp_dir();
+        let project = container.path().to_path_buf();
+        let names = ["TARGET".to_string()];
+        let mut config = PhantomConfig::new_with_defaults("a".repeat(64));
+        let transaction_lock = phantom_vault::acquire_project_transaction_lock(&project).unwrap();
+
+        let error =
+            resolve_env_path_anchored(&transaction_lock, &project, &config, &names).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(error.message.contains("refusing an unprotected operation"));
+        assert!(error.message.contains("`phantom init --from <file>`"));
+
+        config.phantom.dotenv_path = Some(".env".to_string());
+        let error =
+            resolve_env_path_anchored(&transaction_lock, &project, &config, &names).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(error
+            .message
+            .starts_with("Configured protected dotenv does not exist: .env."));
+        assert!(!error.message.contains(&project.display().to_string()));
+
+        std::fs::write(project.join(".env"), b"TARGET=plaintext\n").unwrap();
+        let error =
+            resolve_env_path_anchored(&transaction_lock, &project, &config, &names).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert!(error.message.contains(".env contains no phantom tokens"));
+        assert!(error.message.contains("`phantom init --from .env`"));
     }
 
     #[cfg(unix)]
@@ -9793,6 +9796,10 @@ mod tests {
                 _dir: dir,
                 previous,
             }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            self._dir.path()
         }
     }
 
@@ -10501,7 +10508,8 @@ mod tests {
 
         // The MCP report and `phantom why --json` stay the same shape.
         let config = PhantomConfig::load(&dir.path().join(".phantom.toml")).unwrap();
-        let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+        let dotenv =
+            DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
         for key in ["OPENAI_API_KEY", "GROQ_API_KEY", "NODE_ENV", "NOPE"] {
             assert_eq!(
                 structured_report(&why(key)),
@@ -10543,7 +10551,8 @@ mod tests {
         assert_no_value_leak(&unprotected, &[value]);
 
         // Same report as `phantom why --json` in an uninitialized project.
-        let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+        let dotenv =
+            DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
         for key in ["STRIPE_SECRET_KEY", "NODE_ENV", "NOPE"] {
             assert_eq!(
                 structured_report(&why(key).unwrap()),
@@ -10638,7 +10647,8 @@ mod tests {
             assert!(text.contains("vault/dotenv drift"), "{text}");
             assert!(text.contains("phantom_doctor"), "{text}");
             // The JSON shape is unchanged.
-            let dotenv = DotenvFile::parse_file(&dir.path().join(".env")).unwrap();
+            let dotenv =
+                DotenvFile::parse_str(&std::fs::read_to_string(dir.path().join(".env")).unwrap());
             let config = PhantomConfig::load(&config_path).unwrap();
             assert_eq!(
                 structured_report(&result),
@@ -10975,6 +10985,70 @@ mod tests {
         assert_state_error(error, "PHANTOM_VAULT_PASSPHRASE");
         let error = server.phantom_list_secrets().unwrap_err();
         assert_state_error(error, "restart the MCP server");
+    }
+
+    /// Repeat tool calls in one session reuse the same backend handle: the
+    /// encrypted-file vault's key derivation runs once per session, not once
+    /// per call. The handle is no frozen snapshot — each op re-reads the
+    /// current ciphertext, so a write from another instance is visible
+    /// through the cached one.
+    #[test]
+    fn session_vault_reuses_one_backend_and_sees_external_writes() {
+        let _environment = TestEnvironment::new();
+        let _home = TestHome::new();
+        let (server, dir) = setup_initialized_project();
+        let project = dir.path().canonicalize().unwrap();
+        let config = PhantomConfig::load(&project.join(".phantom.toml")).unwrap();
+
+        let first = server.open_project_vault(&config).unwrap();
+        let second = server.open_project_vault(&config).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+
+        phantom_vault::try_create_vault(config.local_project_id())
+            .unwrap()
+            .store("SESSION_EXTERNAL_KEY", "written-outside-the-session")
+            .unwrap();
+        assert!(first
+            .list()
+            .unwrap()
+            .iter()
+            .any(|name| name == "SESSION_EXTERNAL_KEY"));
+    }
+
+    /// A `TestVault` stub is served per call and never cached: tests swap
+    /// stubs between calls on one server, and a stub wins even after a real
+    /// backend was cached for the same project.
+    #[test]
+    fn session_vault_serves_test_stubs_per_call_not_from_the_cache() {
+        let _environment = TestEnvironment::new();
+        let _home = TestHome::new();
+        let (server, dir) = setup_initialized_project();
+        let project = dir.path().canonicalize().unwrap();
+        let config = PhantomConfig::load(&project.join(".phantom.toml")).unwrap();
+
+        // First open caches the real backend for the session.
+        assert_eq!(
+            server.open_project_vault(&config).unwrap().backend_name(),
+            "encrypted-file"
+        );
+
+        {
+            let _vault = TestVault::serve(|| Box::new(EmptyKeychain));
+            let vault = server.open_project_vault(&config).unwrap();
+            assert_eq!(vault.backend_name(), "keychain");
+            assert!(vault.list().unwrap().is_empty());
+        }
+        {
+            let _vault = TestVault::serve(|| Box::new(KeychainWithOne));
+            let vault = server.open_project_vault(&config).unwrap();
+            assert_eq!(vault.list().unwrap().len(), 1);
+        }
+
+        // Stub dropped: the cached real backend is served again.
+        assert_eq!(
+            server.open_project_vault(&config).unwrap().backend_name(),
+            "encrypted-file"
+        );
     }
 
     /// An empty backend that is not the encrypted-file vault, as the OS
@@ -11507,10 +11581,7 @@ mod tests {
         );
         config.save(&config_path).unwrap();
         let vault = phantom_vault::try_create_vault(config.local_project_id()).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         let created_at = now - age_days * 86_400;
         let mut stamped = 0;
         for entry in vault.list().unwrap() {
@@ -11630,7 +11701,7 @@ mod tests {
                 ..phantom_core::config::SecretOverride::default()
             },
         );
-        let in_two_days = phantom_vault::rotation_gate::now_secs() + 2 * 86_400;
+        let in_two_days = phantom_core::clock::now_unix() + 2 * 86_400;
         let refusals = phantom_vault::rotation_gate::rotation_refusals(
             &target_config,
             target_vault.as_ref(),
@@ -11660,7 +11731,7 @@ mod tests {
         let source_config = PhantomConfig::load(&source_dir.path().join(".phantom.toml")).unwrap();
         let source_vault =
             phantom_vault::try_create_vault(source_config.local_project_id()).unwrap();
-        let now = phantom_vault::rotation_gate::now_secs();
+        let now = phantom_core::clock::now_unix();
         let protected = phantom_vault::SecretMetadata {
             created_at: Some(now - 40 * 86_400),
             rotated_at: Some(now - 35 * 86_400),
@@ -11855,7 +11926,7 @@ mod tests {
         let _home = TestHome::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let read_only = |rotated_at: u64, expires_at: u64| phantom_vault::SecretMetadata {
             created_at: Some(1_000),
             rotated_at: Some(rotated_at),
@@ -11903,7 +11974,7 @@ mod tests {
         let _home = TestHome::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let with_expiry = |expires_at: u64| phantom_vault::SecretMetadata {
             created_at: Some(1_000),
             expires_at: Some(expires_at),
@@ -12856,13 +12927,12 @@ mod tests {
         confirm: bool,
     ) -> (
         Vec<(&'static str, Result<CallToolResult, McpError>)>,
-        [TempDir; 3],
+        (TestHome, TempDir, TempDir),
     ) {
-        let home = canonical_temp_dir();
+        let home = TestHome::new();
         let project = TempDir::new().unwrap();
         let target = TempDir::new().unwrap();
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -12921,7 +12991,7 @@ mod tests {
             ("phantom_secrets_auto_rotate", server.phantom_secrets_auto_rotate(p(serde_json::json!({"confirm": confirm, "name": "OPENAI_API_KEY"})))),
             ("phantom_apply_expiry_policy", server.phantom_apply_expiry_policy(p(c()))),
         ];
-        (calls, [home, project, target])
+        (calls, (home, project, target))
     }
 
     /// Removing the approval gate from any of these tools kept every MCP test
@@ -12978,10 +13048,9 @@ mod tests {
     #[test]
     fn effectful_tools_stop_at_out_of_band_approval_without_a_token() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
+        let _home = TestHome::new();
         let project = TempDir::new().unwrap();
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -13050,16 +13119,10 @@ mod tests {
     #[test]
     fn test_init_requires_real_mcp_approval_and_rejects_replay() {
         let _environment = TestEnvironment::new();
-        let home = canonical_temp_dir();
+        let _home = TestHome::new();
         let project = TempDir::new().unwrap();
 
-        let prev_home = std::env::var("HOME").ok();
-        let prev_passphrase = std::env::var("PHANTOM_VAULT_PASSPHRASE").ok();
-        let prev_skip = std::env::var("PHANTOM_MCP_SKIP_APPROVAL").ok();
-        let prev_effects = std::env::var("PHANTOM_MCP_EFFECTS").ok();
-
         unsafe {
-            std::env::set_var("HOME", home.path());
             std::env::set_var(
                 "PHANTOM_VAULT_PASSPHRASE",
                 "test-passphrase-do-not-use-in-prod",
@@ -13135,25 +13198,6 @@ mod tests {
         assert!(
             replay_err.message.contains("consumed") || replay_err.message.contains("not found")
         );
-
-        unsafe {
-            match prev_home {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_passphrase {
-                Some(value) => std::env::set_var("PHANTOM_VAULT_PASSPHRASE", value),
-                None => std::env::remove_var("PHANTOM_VAULT_PASSPHRASE"),
-            }
-            match prev_skip {
-                Some(value) => std::env::set_var("PHANTOM_MCP_SKIP_APPROVAL", value),
-                None => std::env::remove_var("PHANTOM_MCP_SKIP_APPROVAL"),
-            }
-            match prev_effects {
-                Some(value) => std::env::set_var("PHANTOM_MCP_EFFECTS", value),
-                None => std::env::remove_var("PHANTOM_MCP_EFFECTS"),
-            }
-        }
     }
 
     #[test]
@@ -14990,9 +15034,7 @@ mod tests {
     fn test_audit_recent_returns_events_key() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15032,8 +15074,7 @@ mod tests {
     fn test_audit_recent_refuses_dangling_symlinked_log() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let dir = home.path().join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink(home.path().join("missing.log"), dir.join("audit.log")).unwrap();
@@ -15052,8 +15093,7 @@ mod tests {
     fn test_audit_recent_refuses_log_in_symlinked_phantom_dir() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let elsewhere = home.path().join("elsewhere");
         write_synthetic_audit_log(
             &elsewhere,
@@ -15074,9 +15114,7 @@ mod tests {
     fn test_audit_recent_never_exposes_secret_values() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(home.path(), &[(now, "vault.store", Some("OPENAI_API_KEY"))]);
 
@@ -15107,9 +15145,7 @@ mod tests {
     fn test_audit_recent_op_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15138,9 +15174,7 @@ mod tests {
     fn test_audit_recent_name_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15168,9 +15202,7 @@ mod tests {
     fn test_audit_recent_n_limit() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         let entries: Vec<(u64, &str, Option<&str>)> = (0..20_u64)
             .map(|i| (now - i * 10, "vault.retrieve", Some("OPENAI_API_KEY")))
@@ -15195,9 +15227,7 @@ mod tests {
     fn test_audit_recent_no_log_returns_empty_with_note() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let empty_home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", empty_home.path()) };
+        let _empty_home = TestHome::new();
 
         let result = server
             .phantom_audit_recent(Parameters(AuditRecentParams {
@@ -15217,9 +15247,7 @@ mod tests {
     fn test_audit_recent_event_has_no_value_field() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(home.path(), &[(now, "vault.store", Some("OPENAI_API_KEY"))]);
 
@@ -15244,8 +15272,7 @@ mod tests {
     fn test_audit_recent_counts_unparsable_lines_without_echoing_them() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15333,9 +15360,7 @@ mod tests {
     fn test_audit_anomalies_returns_findings_array() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         let result = server
             .phantom_audit_anomalies(Parameters(AuditAnomaliesParams {
@@ -15362,9 +15387,7 @@ mod tests {
     fn test_audit_anomalies_detects_spike() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let base_day = 1_700_000_000_u64 / 86400 * 86400;
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -15401,9 +15424,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         // Use a separate isolated HOME so this test sees only its own audit events.
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let t0 = 1_700_000_000_u64;
         // Two accesses separated by 10 days: only quiet-period rule fires (score 0.5).
@@ -15447,9 +15468,7 @@ mod tests {
     fn test_audit_anomalies_finding_schema_no_value() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let t0 = 1_700_000_000_u64;
         write_synthetic_audit_log(
@@ -15496,9 +15515,7 @@ mod tests {
     fn test_audit_anomalies_min_score_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        let _prev_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         // Use uniform pattern (10 daily accesses + 8-day gap) that only triggers dormant (0.5)
         let t0 = 1_700_000_000_u64;
@@ -15548,8 +15565,7 @@ mod tests {
     fn test_hotspot_alerts_returns_required_schema() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         let result = server
             .phantom_audit_hotspot_alerts(Parameters(AuditHotspotAlertsParams {
@@ -15584,15 +15600,11 @@ mod tests {
     fn test_hotspot_alerts_detects_velocity_spike() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         // Build a spike: 2 accesses/day baseline × 7 days, then 30 in the last 24h.
         // 30 > 5 × 2 = 10 → velocity spike fires.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
@@ -15662,13 +15674,9 @@ mod tests {
     fn test_hotspot_alerts_ack_clears_alert() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
 
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
@@ -15705,13 +15713,9 @@ mod tests {
     fn test_hotspot_alerts_secret_name_filter() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
 
         // Two spiking keys.
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -15752,13 +15756,9 @@ mod tests {
     fn test_hotspot_alerts_never_exposes_value_field() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = phantom_core::clock::now_unix();
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
         for day in 1u64..=7 {
             entries.push((now - day * 86400, "vault.retrieve", Some("OPENAI_API_KEY")));
@@ -15804,8 +15804,7 @@ mod tests {
     fn test_audit_analytics_returns_required_keys() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15846,12 +15845,8 @@ mod tests {
     fn test_audit_analytics_window_days_is_the_exact_lookback() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let home = TestHome::new();
+        let now = phantom_core::clock::now_unix();
         let day = 86_400_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -15949,12 +15944,8 @@ mod tests {
     fn test_audit_analytics_returns_only_the_newest_max_records() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let home = TestHome::new();
+        let now = phantom_core::clock::now_unix();
         let entries: Vec<(u64, &str, Option<&str>)> = (0..30_u64)
             .map(|i| (now - 1000 + i, "vault.retrieve", Some("CAPPED_ENTRY")))
             .collect();
@@ -16027,12 +16018,8 @@ mod tests {
     fn test_audit_analytics_response_fits_the_byte_ceiling() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let home = TestHome::new();
+        let now = phantom_core::clock::now_unix();
         let long_name = format!("LONG_ENTRY_{}", "X".repeat(240));
         let entries: Vec<(u64, &str, Option<&str>)> = (0..6000_u64)
             .map(|i| (now - 7000 + i, "vault.retrieve", Some(long_name.as_str())))
@@ -16073,12 +16060,8 @@ mod tests {
     fn test_audit_score_thresholds_are_clamped_and_nan_is_refused() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let home = TestHome::new();
+        let now = phantom_core::clock::now_unix();
         write_synthetic_audit_log(
             home.path(),
             &[(now - 100, "vault.retrieve", Some("SCORED_ENTRY"))],
@@ -16157,8 +16140,7 @@ mod tests {
     fn test_audit_analytics_spike_exceeds_threshold() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
 
         let base_day = 1_700_000_000_u64 / 86400 * 86400;
         let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
@@ -16205,8 +16187,7 @@ mod tests {
     fn test_audit_analytics_csv_format() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -16247,8 +16228,7 @@ mod tests {
     fn test_audit_formats_are_case_insensitive_and_reject_unknown() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let now = 1_700_000_000_u64;
         write_synthetic_audit_log(
             home.path(),
@@ -16307,8 +16287,7 @@ mod tests {
     fn test_audit_export_report_rejects_bad_dates() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_synthetic_audit_log(
             home.path(),
             &[(1_700_000_000, "vault.retrieve", Some("DATE_KEY"))],
@@ -16372,8 +16351,7 @@ mod tests {
     fn test_audit_export_empty_match_is_valid_output_for_the_format() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_synthetic_audit_log(
             home.path(),
             &[(1_700_000_000, "vault.retrieve", Some("EMPTY_MATCH_ENTRY"))],
@@ -16419,8 +16397,7 @@ mod tests {
     fn test_audit_export_returns_only_the_newest_max_records() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let base = 1_700_000_000_u64;
         let entries: Vec<(u64, &str, Option<&str>)> = (0..30_u64)
             .map(|i| (base + i, "vault.retrieve", Some("CAPPED_EXPORT_ENTRY")))
@@ -16473,8 +16450,7 @@ mod tests {
     fn test_audit_export_response_fits_the_byte_ceiling() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let long_name = format!("LONG_EXPORT_ENTRY_{}", "X".repeat(240));
         let entries: Vec<(u64, &str, Option<&str>)> = (0..6000_u64)
             .map(|i| {
@@ -16574,8 +16550,7 @@ mod tests {
     fn test_audit_report_lists_are_capped_with_exact_totals() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_report_fixture(home.path());
 
         let result = server
@@ -16645,8 +16620,7 @@ mod tests {
     fn test_audit_report_response_fits_the_byte_ceiling() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let names: Vec<String> = (0..4000)
             .map(|i| format!("LONG_REPORT_ENTRY_{i:04}_{}", "X".repeat(240)))
             .collect();
@@ -16686,8 +16660,7 @@ mod tests {
     fn test_audit_report_save_keeps_the_file_complete() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         unsafe { std::env::set_var("PHANTOM_MCP_SKIP_APPROVAL", "1") };
         write_report_fixture(home.path());
 
@@ -16717,8 +16690,7 @@ mod tests {
     fn test_incident_tools_reject_out_of_range_min_confidence() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         for bad in [5.0, 1.01, -0.1, f64::NAN] {
             let err = server
@@ -16762,7 +16734,7 @@ mod tests {
     fn write_leak_events(home: &std::path::Path, names: &[&str]) {
         let dir = home.join(".phantom");
         std::fs::create_dir_all(&dir).unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let mut lines = String::new();
         for (offset, name) in names.iter().enumerate() {
             lines.push_str(&format!(
@@ -16781,8 +16753,7 @@ mod tests {
     fn test_incident_tools_report_leak_events_no_backfill_persisted() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         write_leak_events(home.path(), &["OPENAI_API_KEY", "OPENAI_API_KEY"]);
 
         let result = server
@@ -16845,8 +16816,7 @@ mod tests {
     fn test_incident_tools_without_audit_log_say_leaks_are_unobservable() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
 
         for json in [
             parse_result_json(
@@ -16882,8 +16852,7 @@ mod tests {
     fn test_incident_tools_cap_lists_and_keep_exact_counts() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let home = TestHome::new();
         let names: Vec<String> = (0..5).map(|i| format!("LEAKED_NAME_{i}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         write_leak_events(home.path(), &names);
@@ -17025,8 +16994,7 @@ mod tests {
     fn test_audit_analytics_no_log_returns_empty() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let home = canonical_temp_dir();
-        unsafe { std::env::set_var("HOME", home.path()) };
+        let _home = TestHome::new();
         // No audit log written.
 
         let result = server
@@ -17515,7 +17483,7 @@ mod tests {
         let (server, dir) = setup_initialized_project();
         set_rotate_every(&dir, "OPENAI_API_KEY", "90d", false);
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let next = |rotated_at: u64| {
             let mut metadata = vault
                 .get_metadata("OPENAI_API_KEY")
@@ -17716,7 +17684,7 @@ mod tests {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
         let (_config, vault) = server.load_config_and_vault().unwrap();
-        let expires_at = phantom_vault::metadata::now_secs() + 30 * 86_400;
+        let expires_at = phantom_core::clock::now_unix() + 30 * 86_400;
         for entry_name in vault.list().unwrap() {
             vault
                 .set_metadata(
@@ -17838,7 +17806,7 @@ mod tests {
     fn test_rotation_due_classifies_expiry_without_rotation_policy() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17869,7 +17837,7 @@ mod tests {
     fn test_rotation_due_warns_on_expiry_without_rotation_policy() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17898,7 +17866,7 @@ mod tests {
     fn test_expiry_check_recently_expired_is_negative_and_flagged() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {
@@ -17927,7 +17895,7 @@ mod tests {
     fn test_expiry_check_zero_days_omits_secret_expiring_later_today() {
         let _environment = TestEnvironment::new();
         let (server, _dir) = setup_initialized_project();
-        let now = phantom_vault::metadata::now_secs();
+        let now = phantom_core::clock::now_unix();
         let entry_name = pin_first_entry_metadata(
             &server,
             phantom_vault::SecretMetadata {

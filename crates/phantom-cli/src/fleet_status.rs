@@ -15,11 +15,12 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use serde::Serialize;
 
+use phantom_core::clock::now_unix;
 use phantom_core::config::PhantomConfig;
 use phantom_core::env_scope::{split_key, DEFAULT_ENV};
 use phantom_core::rotation_strategy::strategy_period_secs;
 use phantom_core::validator::{ValidationMetadata, DEFAULT_STALE_SECS};
-use phantom_vault::metadata::{now_secs, SecretMetadata, Timestamp};
+use phantom_vault::metadata::{SecretMetadata, Timestamp};
 use phantom_vault::rotation_gate::rotation_anchor;
 
 use crate::commands::report_json::{with_schema_pretty, FLEET_STATUS_SCHEMA, STRICT_ISSUES_FOUND};
@@ -151,9 +152,9 @@ pub(crate) fn run(expiring_within_days: u64, strict: bool, json: bool) -> Result
     let config = crate::util::load_project_config(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
 
-    let entries = vault
-        .list_with_metadata()
-        .context("Failed to read vault metadata")?;
+    let entries = vault.list_with_metadata().context(
+        "Failed to read vault metadata; check the vault backend with `phantom doctor`, then retry",
+    )?;
 
     // A locked file vault beside an empty keychain would otherwise read as an
     // empty — and therefore healthy — fleet.
@@ -161,9 +162,9 @@ pub(crate) fn run(expiring_within_days: u64, strict: bool, json: bool) -> Result
         crate::util::inventory_guard(vault.as_ref(), config.local_project_id(), entries.len())?;
     crate::util::warn_inventory_note(note.as_deref());
 
-    let mut validations = vault
-        .list_validation_metadata()
-        .context("Failed to read validation metadata")?;
+    let mut validations = vault.list_validation_metadata().context(
+        "Failed to read validation metadata; check the vault backend with `phantom doctor`, then retry",
+    )?;
     let rows: Vec<_> = entries
         .into_iter()
         .map(|(name, metadata)| {
@@ -178,7 +179,7 @@ pub(crate) fn run(expiring_within_days: u64, strict: bool, json: bool) -> Result
         expiring_within_days,
         note.is_some(),
         vault.backend_name(),
-        now_secs(),
+        now_unix(),
     );
 
     if json {
@@ -767,6 +768,102 @@ mod tests {
                 "fleet_status.rs must not read or write secret values ({forbidden})"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod vault_error_tests {
+    use phantom_vault::VaultBackend;
+
+    /// A backend whose metadata listing fails.
+    struct ListingFails;
+
+    impl VaultBackend for ListingFails {
+        fn store(&self, _: &str, _: &str) -> phantom_core::error::Result<()> {
+            unreachable!()
+        }
+        fn retrieve(&self, _: &str) -> phantom_core::error::Result<zeroize::Zeroizing<String>> {
+            unreachable!()
+        }
+        fn delete(&self, _: &str) -> phantom_core::error::Result<()> {
+            unreachable!()
+        }
+        fn list(&self) -> phantom_core::error::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn list_with_metadata(
+            &self,
+        ) -> phantom_core::error::Result<
+            Vec<(String, Option<phantom_vault::metadata::SecretMetadata>)>,
+        > {
+            Err(phantom_core::error::PhantomError::VaultError(
+                "backend offline".into(),
+            ))
+        }
+        fn backend_name(&self) -> &str {
+            "keychain"
+        }
+    }
+
+    /// A backend whose stored validation records cannot be listed.
+    struct ValidationFails;
+
+    impl VaultBackend for ValidationFails {
+        fn store(&self, _: &str, _: &str) -> phantom_core::error::Result<()> {
+            unreachable!()
+        }
+        fn retrieve(&self, _: &str) -> phantom_core::error::Result<zeroize::Zeroizing<String>> {
+            unreachable!()
+        }
+        fn delete(&self, _: &str) -> phantom_core::error::Result<()> {
+            unreachable!()
+        }
+        fn list(&self) -> phantom_core::error::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn list_validation_metadata(
+            &self,
+        ) -> phantom_core::error::Result<
+            std::collections::BTreeMap<String, phantom_core::validator::ValidationMetadata>,
+        > {
+            Err(phantom_core::error::PhantomError::VaultError(
+                "backend offline".into(),
+            ))
+        }
+        fn backend_name(&self) -> &str {
+            "keychain"
+        }
+    }
+
+    fn listing_fails() -> Box<dyn VaultBackend> {
+        Box::new(ListingFails)
+    }
+
+    fn validation_fails() -> Box<dyn VaultBackend> {
+        Box::new(ValidationFails)
+    }
+
+    /// Each vault read failure must name the check that diagnoses the backend
+    /// (`phantom doctor`) and the retry, instead of a bare "Failed to read".
+    #[test]
+    fn vault_metadata_failures_name_the_check_and_retry() {
+        let _project = crate::util::test_seam::SeamProject::new(listing_fails);
+        let error = super::run(7, false, true).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.starts_with("Failed to read vault metadata"),
+            "{message}"
+        );
+        assert!(message.contains("`phantom doctor`"), "{message}");
+
+        let _project = crate::util::test_seam::SeamProject::new(validation_fails);
+        let error = super::run(7, false, true).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.starts_with("Failed to read validation metadata"),
+            "{message}"
+        );
+        assert!(message.contains("`phantom doctor`"), "{message}");
     }
 }
 

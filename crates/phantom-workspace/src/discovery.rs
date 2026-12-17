@@ -121,8 +121,10 @@ pub fn inspect_workspace(root: impl AsRef<Path>) -> Result<WorkspaceInspection> 
         workspace_fingerprint,
         // Regular file only, never followed: the CLI's config reader refuses
         // a symlinked or non-regular `.phantom.toml`, so it is not "initialized".
-        phantom_initialized: std::fs::symlink_metadata(canonical_root.join(".phantom.toml"))
-            .is_ok_and(|metadata| metadata.file_type().is_file()),
+        phantom_initialized: matches!(
+            phantom_core::config::config_presence(&canonical_root.join(".phantom.toml")),
+            phantom_core::config::ConfigPresence::Regular
+        ),
         // Never followed: any object holding the name (a regular file, a
         // symlink to a shared contract, even a dangling link or a directory)
         // counts as present, so setup never plans a write the transaction's

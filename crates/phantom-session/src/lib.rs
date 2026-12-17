@@ -13,7 +13,7 @@ use hmac::{Hmac, Mac};
 use phantom_authority::{canonical_json_v1, SessionId, Sha256Digest};
 use phantom_core::fs::PrivateStateDir;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -578,15 +578,15 @@ fn transition_digest(
     genesis: &GenesisBinding,
     transition: &Transition,
 ) -> Result<Sha256Digest, SessionError> {
-    let mut hasher = Sha256::new();
-    hasher.update(b"phantom.session.transition.v3\0");
-    hasher.update(canonical_json_v1(&TransitionIdentity {
-        genesis,
-        transition,
-    })?);
-    hex::encode(hasher.finalize())
-        .parse()
-        .map_err(|_| SessionError::Tampered)
+    phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.session.transition.v3\0",
+        &canonical_json_v1(&TransitionIdentity {
+            genesis,
+            transition,
+        })?,
+    ])
+    .parse()
+    .map_err(|_| SessionError::Tampered)
 }
 
 #[derive(Serialize)]
@@ -602,16 +602,16 @@ fn completion_digest(
     transition_id: &Sha256Digest,
     completion: &StepCompletion,
 ) -> Result<Sha256Digest, SessionError> {
-    let mut hasher = Sha256::new();
-    hasher.update(b"phantom.session.completion.v1\0");
-    hasher.update(canonical_json_v1(&CompletionIdentity {
-        genesis,
-        transition_id,
-        completion,
-    })?);
-    hex::encode(hasher.finalize())
-        .parse()
-        .map_err(|_| SessionError::Tampered)
+    phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.session.completion.v1\0",
+        &canonical_json_v1(&CompletionIdentity {
+            genesis,
+            transition_id,
+            completion,
+        })?,
+    ])
+    .parse()
+    .map_err(|_| SessionError::Tampered)
 }
 
 fn validate_state_bindings(body: &StateBody) -> Result<(), SessionError> {

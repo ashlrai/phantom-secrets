@@ -203,14 +203,6 @@ impl fmt::Debug for IssuanceOutcome {
     }
 }
 
-impl IssuanceOutcome {
-    /// The vaulted secret names, in order — the ONLY material identifiers ever
-    /// emitted in `--json` (`vaulted: [...]`). Values are never included.
-    pub fn vaulted_names(&self) -> Vec<String> {
-        self.materials.iter().map(|m| m.phm_name.clone()).collect()
-    }
-}
-
 // ── Error ───────────────────────────────────────────────────────────────────
 
 /// Errors during a consent/issuance flow. No variant carries a secret value:
@@ -538,36 +530,5 @@ mod tests {
         );
         // Non-secret metadata (the name) is still visible for diagnostics.
         assert!(rendered.contains("GITHUB_APP_PEM"));
-    }
-
-    #[test]
-    fn vaulted_names_lists_only_names() {
-        let outcome = IssuanceOutcome {
-            provider: "github".to_string(),
-            grant_type: GrantType::AppIdentity,
-            materials: vec![
-                IssuedMaterial {
-                    phm_name: "GITHUB_APP_PEM".to_string(),
-                    value: Zeroizing::new("x".to_string()),
-                    kind: MaterialKind::Pem,
-                    sensitive: true,
-                },
-                IssuedMaterial {
-                    phm_name: "GITHUB_APP_CLIENT_ID".to_string(),
-                    value: Zeroizing::new("y".to_string()),
-                    kind: MaterialKind::ClientId,
-                    sensitive: false,
-                },
-            ],
-            rotation_config: RotationProviderConfig::default(),
-            metadata: IssuanceMetadata::default(),
-        };
-        assert_eq!(
-            outcome.vaulted_names(),
-            vec![
-                "GITHUB_APP_PEM".to_string(),
-                "GITHUB_APP_CLIENT_ID".to_string()
-            ]
-        );
     }
 }
