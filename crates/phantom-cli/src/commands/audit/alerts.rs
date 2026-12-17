@@ -524,4 +524,42 @@ mod consolidation_tests {
 
         assert!(listed(RecentAlerts::default()).contains("No leak alerts found"));
     }
+
+    /// `phantom audit incidents` is a read-only command: it may correlate
+    /// unpersisted leak events in memory but must never write
+    /// `leak-incidents.jsonl`. Correlation + persistence is the gated
+    /// `audit alerts --backfill` effect, so any write here would bypass the
+    /// trusted-terminal ceremony.
+    #[test]
+    fn incidents_reports_without_persisting_incidents() {
+        crate::test_support::with_audit_home(|home| {
+            std::fs::create_dir_all(home.join(".phantom")).unwrap();
+            // One fresh, high-confidence leak event in the audit log.
+            let event = serde_json::json!({
+                "ts": phantom_core::clock::now_unix(),
+                "op": "proxy.response_leak",
+                "name": "STRIPE_KEY",
+                "location": "body",
+            });
+            std::fs::write(home.join(".phantom/audit.log"), event.to_string()).unwrap();
+
+            for json in [false, true] {
+                run_incidents(0.5, json, false).unwrap();
+            }
+            // The command must not create or modify the incident store — it
+            // reports the same leak events again next run rather than
+            // persisting them as incidents.
+            assert!(!home.join(".phantom/leak-incidents.jsonl").exists());
+        });
+    }
+
+    #[test]
+    fn incidents_is_ok_on_a_fresh_home_with_no_audit_log() {
+        crate::test_support::with_audit_home(|home| {
+            run_incidents(0.7, true, false).unwrap();
+            run_incidents(0.7, false, false).unwrap();
+            assert!(!home.join(".phantom/leak-incidents.jsonl").exists());
+            assert!(!home.join(".phantom/audit.log").exists());
+        });
+    }
 }
