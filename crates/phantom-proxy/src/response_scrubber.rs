@@ -169,9 +169,9 @@ impl Drop for StreamingScrubState {
     }
 }
 
-/// Real-time response scrubber.  Build once per proxy request from the active
-/// vault mapping; call [`scrub_buffered`] or the streaming helpers as chunks
-/// arrive.
+/// Real-time response scrubber.  Build once per proxy session from the active
+/// vault mapping and share it across requests; call [`scrub_buffered`] or the
+/// streaming helpers as chunks arrive.
 pub struct ResponseScrubber {
     analyzer: ResponseLeakAnalyzer,
 }
@@ -179,21 +179,15 @@ pub struct ResponseScrubber {
 impl ResponseScrubber {
     /// Build from the token→secret mapping used by [`Interceptor::new`].
     pub fn from_token_map(token_to_secret: &HashMap<String, String>) -> Self {
-        Self::from_token_secret_pairs(
-            token_to_secret
-                .iter()
-                .map(|(token, secret)| (token.as_str(), secret.as_str())),
-        )
+        Self {
+            analyzer: ResponseLeakAnalyzer::from_token_map(token_to_secret),
+        }
     }
 
-    pub(crate) fn from_token_secret_pairs<'a>(
-        pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Self {
-        // Collect borrowed pairs so max-length calculation and analyzer
-        // construction share one view without another plaintext owner.
-        let pairs = pairs.into_iter().collect::<Vec<_>>();
+    /// This scrubber plus one more managed `value`, reported as `name`.
+    pub(crate) fn with_value(&self, name: &str, value: &str) -> Self {
         Self {
-            analyzer: ResponseLeakAnalyzer::from_token_secret_pairs(pairs.iter().copied()),
+            analyzer: self.analyzer.with_value(name, value),
         }
     }
 
