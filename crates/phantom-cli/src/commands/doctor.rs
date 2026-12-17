@@ -290,6 +290,16 @@ pub fn collect_report(fix: bool, check_expiry: bool) -> Result<DoctorReport> {
 
 fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     let project_dir = crate::util::project_dir()?;
+    // The OS keychain read behind the "Cloud" line is the slowest check
+    // (tens of milliseconds on macOS). Start it first so it overlaps the file
+    // checks below; its result is only reported at check 7.
+    let cloud_login_probe = std::thread::spawn(|| phantom_core::auth::load_token().is_some());
+    // The hook inspection is read-only and independent of the dotenv work, so
+    // outside `--fix` (which repairs in order) it runs alongside it too.
+    let hook_prefetch = (!fix).then(|| {
+        let dir = project_dir.clone();
+        std::thread::spawn(move || precommit_hook::inspect(&dir))
+    });
     let config_path = project_dir.join(".phantom.toml");
     // A managed dotenv that cannot be resolved (missing, a symlink, two
     // token-bearing candidates) is a finding for diagnosis. Repairs need a
@@ -622,18 +632,21 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     }
 
     // Check 7: Cloud auth
-    match phantom_core::auth::load_token() {
-        Some(_) => {
-            check_pass("Cloud: logged in (token stored in keychain)");
-        }
-        None => {
-            check_info("Cloud: not logged in — run `phantom login` for cloud sync");
-        }
+    if cloud_login_probe.join().unwrap_or(false) {
+        check_pass("Cloud: logged in (token stored in keychain)");
+    } else {
+        check_info("Cloud: not logged in — run `phantom login` for cloud sync");
     }
 
     // Check 8: Pre-commit hook. This is the last gated repair, so its branches
     // need not set `mutation_applied`; a repair added after it must do so.
-    match precommit_hook::inspect(&project_dir)? {
+    let hook_state = match hook_prefetch {
+        Some(prefetch) => prefetch
+            .join()
+            .map_err(|_| anyhow::anyhow!("pre-commit hook inspection panicked"))?,
+        None => precommit_hook::inspect(&project_dir),
+    }?;
+    match hook_state {
         precommit_hook::HookState::Present {
             content,
             executable,
