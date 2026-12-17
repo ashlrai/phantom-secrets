@@ -14,7 +14,7 @@ export const webCopy = "apps/web/public/install.sh";
 // bound to the independently verified release.
 export const approvedDifferences = [{
   name: "candidate and verified public release tags",
-  minus: ['CANDIDATE_TAG="v0.8.24"'],
+  minus: ['CANDIDATE_TAG="v0.8.25"'],
   plus: ['CANDIDATE_TAG="v0.8.11"'],
 }];
 // Latin-1 is a reversible byte mapping here, not a text encoding assumption:

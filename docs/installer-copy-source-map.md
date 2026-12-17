@@ -18,7 +18,7 @@ here instead of citing line numbers, so this is the only map to update.
 | PATH startup-file update function | [lines 305–428](../scripts/install.sh#L305-L428) | [lines 305–428](../apps/web/public/install.sh#L305-L428) |
 | PATH check and update call | [lines 554–556](../scripts/install.sh#L554-L556) | [lines 554–556](../apps/web/public/install.sh#L554-L556) |
 
-The complete files match except the candidate tag: the source installer pins `CANDIDATE_TAG="v0.8.24"` and the public copy pins `CANDIDATE_TAG="v0.8.11"`
+The complete files match except the candidate tag: the source installer pins `CANDIDATE_TAG="v0.8.25"` and the public copy pins `CANDIDATE_TAG="v0.8.11"`
 for the evidenced release. Both copies extract the
 release archive with `tar --no-same-owner` and carry the same explanatory
 comment, so a root-run install never keeps the release runner's uid on the

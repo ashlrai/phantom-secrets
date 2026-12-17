@@ -1,6 +1,0 @@
-### Changed (workspace, vault, and keychain errors name the fix; stack traces move behind `--debug`)
-
-- Every `phantom workspace plan|apply|status` failure (bad root, unreadable path, plan drift after approval, unsafe target, participant failure, incomplete or drifted rollback, invalid or mismatched recovery journal, unsupported platform) now says what happened, why nothing or only part was applied, and the exact command to run next (`phantom workspace plan`, `phantom workspace apply`, `phantom doctor`).
-- OS credential-store refusals (keychain probe, index read/write, secret store/retrieve/delete/restore, project locks, app-data directory) now end with the fix: unlock the OS credential store and retry — a non-interactive agent cannot answer a keychain prompt — or set `PHANTOM_VAULT_PASSPHRASE` on headless Linux/CI to use the encrypted-file vault.
-- An invalid `project_id` for the encrypted-file vault or proxy locking now states the accepted shape and where to fix it (`.phantom.toml` or `phantom init`).
-- Added a global `--debug` flag: the default `Error:`/`Caused by:` output stays unchanged, while `--debug` enables verbose logging and prints anyhow's numbered causes plus a stack backtrace. `--debug` after `--` still belongs to the wrapped command.
