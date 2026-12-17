@@ -1004,4 +1004,187 @@ mod tests {
         assert!(!s.confirm);
         assert!(serde_json::from_value::<SetupWorkspaceParams>(json!({"phase": "apply"})).is_err());
     }
+
+    /// Every tool that can mutate state or spend an approval defaults to
+    /// `confirm: false` and `approval_token: None` — the dual-gate contract the
+    /// module doc promises. A struct that ever let a mutating call through
+    /// unconfirmed would silently disable the prompt-injection defense.
+    #[test]
+    fn every_mutating_tool_defaults_to_unconfirmed_and_unapproved() {
+        let pull: CloudPullParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!pull.confirm && !pull.force && pull.approval_token.is_none());
+        let copy: CopySecretParams =
+            serde_json::from_value(json!({"name": "K", "target_dir": "/tmp/x"})).unwrap();
+        assert!(!copy.confirm && copy.approval_token.is_none() && copy.rename.is_none());
+        let doc: DoctorParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!doc.confirm && !doc.fix && doc.approval_token.is_none());
+        let wrap: WrapParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!wrap.confirm && wrap.approval_token.is_none());
+        let unwrap: UnwrapParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!unwrap.confirm && unwrap.approval_token.is_none());
+        let env: EnvParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!env.confirm && env.approval_token.is_none());
+        let team: TeamCreateParams = serde_json::from_value(json!({"name": "t"})).unwrap();
+        assert!(!team.confirm && team.approval_token.is_none());
+        let tid: TeamIdParams = serde_json::from_value(json!({"team_id": "t"})).unwrap();
+        assert!(!tid.confirm && tid.approval_token.is_none());
+        let invite: TeamInviteParams =
+            serde_json::from_value(json!({"team_id": "t", "github_login": "u"})).unwrap();
+        assert!(!invite.confirm && invite.approval_token.is_none());
+        let tv: TeamVaultParams = serde_json::from_value(json!({"team_id": "t"})).unwrap();
+        assert!(!tv.confirm && tv.approval_token.is_none());
+        let expiry: ApplyExpiryPolicyParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!expiry.confirm && expiry.approval_token.is_none());
+        let auto: AutoRotateParams = serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!auto.confirm && !auto.sync && auto.approval_token.is_none());
+        let rp: RotateProviderParams = serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!rp.confirm && rp.approval_token.is_none() && rp.provider.is_none());
+        let shadow: RotateWithCandidateParams =
+            serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!shadow.confirm
+            && shadow.approval_token.is_none()
+            && shadow.auto_promote_ttl_secs.is_none());
+        let promote: RotatePromoteParams = serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!promote.confirm && promote.approval_token.is_none());
+        let alerts: AuditAlertsParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!alerts.confirm && !alerts.backfill && alerts.approval_token.is_none());
+        let export: AuditExportReportParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!export.confirm && !export.save && export.approval_token.is_none());
+        let hot: AuditHotspotAlertsParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!hot.confirm && !hot.ack && hot.approval_token.is_none());
+        let sched: ValidationScheduleParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!sched.confirm && sched.approval_token.is_none() && sched.interval.is_none());
+        let ws: SetupWorkspaceParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!ws.confirm && ws.approval_token.is_none());
+        let rex: RotateWithExpiryParams =
+            serde_json::from_value(json!({"days_ttl": 30})).unwrap();
+        assert!(!rex.confirm && rex.approval_token.is_none());
+        // add_secret_interactive declares confirm for compatibility but ignores it.
+        let asi: AddSecretInteractiveParams =
+            serde_json::from_value(json!({"name": "K"})).unwrap();
+        assert!(!asi.confirm);
+    }
+
+    /// The remaining `deny_unknown_fields` schemas: an agent must not be able
+    /// to smuggle an undeclared field (a value, a path, an extra flag) into
+    /// these tools at all.
+    #[test]
+    fn remaining_strict_schemas_reject_unknown_fields() {
+        assert!(
+            serde_json::from_value::<TeamIdParams>(json!({"team_id": "t", "x": 1})).is_err()
+        );
+        assert!(serde_json::from_value::<LeakIncidentsRealtimeParams>(
+            json!({"bogus": 1})
+        )
+        .is_err());
+        assert!(serde_json::from_value::<AuditAlertsParams>(json!({"bogus": 1})).is_err());
+        assert!(serde_json::from_value::<AuditExportReportParams>(json!({"bogus": 1})).is_err());
+        assert!(
+            serde_json::from_value::<AuditHotspotAlertsParams>(json!({"bogus": 1})).is_err()
+        );
+        assert!(
+            serde_json::from_value::<ValidationScheduleParams>(json!({"bogus": 1})).is_err()
+        );
+    }
+
+    /// Documented defaults the tool descriptions publish: an agent that omits
+    /// a field must get exactly the value the schema text states.
+    #[test]
+    fn remaining_defaults_are_the_documented_ones() {
+        let recent: AuditRecentParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(recent.n, 20);
+        let anomalies: AuditAnomaliesParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!((anomalies.period.as_str(), anomalies.min_score, anomalies.max_records), ("30d", 0.4, 1_000));
+        let rt: AuditAnomaliesRealtimeParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!((rt.threshold, rt.max_records), (0.5, 1_000));
+        assert!(rt.name.is_none() && rt.max_accesses_per_hour.is_none() && rt.max_consecutive_quiet_days.is_none());
+        let inc: AuditIncidentsParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!((inc.min_confidence, inc.max_records), (0.7, 1_000));
+        let lrt: LeakIncidentsRealtimeParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!((lrt.min_confidence, lrt.max_records), (0.5, 1_000));
+        let alerts: AuditAlertsParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(alerts.last, 50);
+        let export: AuditExportReportParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            (export.action.as_str(), export.format.as_str(), export.max_records),
+            ("report", "json", 1_000)
+        );
+        assert!(export.from.is_none() && export.to.is_none() && export.secret_name.is_none() && export.operation.is_none());
+        let hot: AuditHotspotAlertsParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(hot.snooze_seconds, 0);
+        assert!(!hot.include_acked && hot.secret_name.is_none());
+        let hist: ValidationHistoryParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(hist.limit, 20);
+        let due: RotationDueParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(due.warn_days, 7);
+        let check: ExpiryCheckParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(check.days, 7);
+        let enforce: PhantomExpiryEnforceParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!enforce.fail_closed);
+        let expiry: ApplyExpiryPolicyParams = serde_json::from_value(json!({})).unwrap();
+        assert!(expiry.also_promote_rotated);
+        let sync: SyncParams = serde_json::from_value(json!({})).unwrap();
+        assert!(sync.platform.is_none() && sync.project_id.is_none());
+        let chk: CheckParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!chk.runtime && chk.log_path.is_none());
+        let stats: AuditStatsParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(stats.period, "all");
+    }
+
+    /// `TeamInviteRole` is the wire enum for hosted invites: it serializes
+    /// lowercase and `as_str` matches the serde representation exactly.
+    #[test]
+    fn team_invite_role_serializes_lowercase_and_defaults_to_member() {
+        assert_eq!(serde_json::to_value(TeamInviteRole::Member).unwrap(), json!("member"));
+        assert_eq!(serde_json::to_value(TeamInviteRole::Admin).unwrap(), json!("admin"));
+        assert_eq!(TeamInviteRole::Member.as_str(), "member");
+        assert_eq!(TeamInviteRole::Admin.as_str(), "admin");
+        assert!(matches!(TeamInviteRole::default(), TeamInviteRole::Member));
+        let invite: TeamInviteParams = serde_json::from_value(
+            json!({"team_id": "t", "github_login": "u", "role": "admin"}),
+        )
+        .unwrap();
+        assert!(matches!(invite.role, TeamInviteRole::Admin));
+        // Omitted role is member; an undeclared role string is rejected.
+        let invite: TeamInviteParams =
+            serde_json::from_value(json!({"team_id": "t", "github_login": "u"})).unwrap();
+        assert!(matches!(invite.role, TeamInviteRole::Member));
+        assert!(serde_json::from_value::<TeamInviteParams>(
+            json!({"team_id": "t", "github_login": "u", "role": "owner"})
+        )
+        .is_err());
+    }
+
+    /// The setup-workspace phase enum round-trips its snake_case wire names;
+    /// `status` is a real phase and an unknown phase name is rejected.
+    #[test]
+    fn setup_workspace_phase_uses_snake_case_wire_names() {
+        let s: SetupWorkspaceParams =
+            serde_json::from_value(json!({"phase": "request_apply"})).unwrap();
+        assert!(matches!(s.phase, SetupWorkspacePhase::RequestApply));
+        let s: SetupWorkspaceParams = serde_json::from_value(json!({"phase": "status"})).unwrap();
+        assert!(matches!(s.phase, SetupWorkspacePhase::Status));
+        assert_eq!(
+            serde_json::to_value(SetupWorkspacePhase::RequestApply).unwrap(),
+            json!("request_apply")
+        );
+    }
+
+    /// Engineering action accepts only the closed snake_case action names;
+    /// `execute` deserializes but is hard-denied downstream, while an
+    /// arbitrary shell string can never be represented as a phase.
+    #[test]
+    fn engineering_do_params_only_model_closed_actions() {
+        let p: EngineeringDoParams =
+            serde_json::from_value(json!({"action": "cargo_check"})).unwrap();
+        assert!(matches!(p.phase, EngineeringDoPhase::Propose));
+        let p: EngineeringDoParams =
+            serde_json::from_value(json!({"action": "cargo_test", "phase": "execute"})).unwrap();
+        assert!(matches!(p.phase, EngineeringDoPhase::Execute));
+        // A phase name outside the enum is refused at the schema boundary.
+        assert!(serde_json::from_value::<EngineeringDoParams>(
+            json!({"action": "cargo_check", "phase": "rm -rf /"})
+        )
+        .is_err());
+    }
 }

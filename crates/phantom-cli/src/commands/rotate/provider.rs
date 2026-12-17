@@ -841,3 +841,254 @@ mod consolidation_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod provider_stage_tests {
+    //! Behavior contract of the provider-rotation stage helpers. Each helper
+    //! is the only writer of one stage field; a stage that silently recorded
+    //! the wrong outcome would make a partially-failed rotation look like a
+    //! clean one to the operator reconciling it afterwards.
+    use super::*;
+    use phantom_vault::{MetadataCas, SecretMetadata};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use zeroize::Zeroizing;
+
+    /// Vault with real compare-and-swap plus knobs to fail each edge.
+    #[derive(Default)]
+    struct CasVault {
+        values: Mutex<BTreeMap<String, String>>,
+        metadata: Mutex<BTreeMap<String, SecretMetadata>>,
+        /// Force `compare_and_swap` to return `Ok(false)` (lost race).
+        lose_value_race: bool,
+        /// Force `compare_and_swap` to return an error.
+        fail_cas: bool,
+        /// Force `retrieve` to fail (used to simulate a vault that accepts the
+        /// CAS but cannot be re-read).
+        fail_retrieve: AtomicBool,
+        /// Force the metadata CAS to report a concurrent modification.
+        lose_metadata_race: bool,
+    }
+
+    impl VaultBackend for CasVault {
+        fn store(&self, name: &str, value: &str) -> phantom_vault::Result<()> {
+            self.values
+                .lock()
+                .unwrap()
+                .insert(name.to_string(), value.to_string());
+            Ok(())
+        }
+        fn retrieve(&self, name: &str) -> phantom_vault::Result<Zeroizing<String>> {
+            if self.fail_retrieve.load(Ordering::SeqCst) {
+                return Err(phantom_core::error::PhantomError::VaultError(
+                    "backend read failure".to_string(),
+                ));
+            }
+            self.values
+                .lock()
+                .unwrap()
+                .get(name)
+                .map(|v| Zeroizing::new(v.clone()))
+                .ok_or_else(|| {
+                    phantom_core::error::PhantomError::SecretNotFound(name.to_string())
+                })
+        }
+        fn delete(&self, name: &str) -> phantom_vault::Result<()> {
+            self.values.lock().unwrap().remove(name);
+            Ok(())
+        }
+        fn list(&self) -> phantom_vault::Result<Vec<String>> {
+            Ok(self.values.lock().unwrap().keys().cloned().collect())
+        }
+        fn backend_name(&self) -> &str {
+            "cas-vault"
+        }
+        fn compare_and_swap(
+            &self,
+            name: &str,
+            expected: Option<&str>,
+            replacement: Option<&str>,
+        ) -> phantom_vault::Result<bool> {
+            if self.fail_cas {
+                return Err(phantom_core::error::PhantomError::VaultError(
+                    "backend CAS failure".to_string(),
+                ));
+            }
+            if self.lose_value_race {
+                return Ok(false);
+            }
+            let mut values = self.values.lock().unwrap();
+            if values.get(name).map(String::as_str) != expected {
+                return Ok(false);
+            }
+            match replacement {
+                Some(v) => {
+                    values.insert(name.to_string(), v.to_string());
+                }
+                None => {
+                    values.remove(name);
+                }
+            }
+            Ok(true)
+        }
+        fn get_metadata(&self, name: &str) -> phantom_vault::Result<Option<SecretMetadata>> {
+            Ok(self.metadata.lock().unwrap().get(name).cloned())
+        }
+        fn compare_and_swap_metadata_batch(
+            &self,
+            changes: &[MetadataCas],
+        ) -> phantom_vault::Result<bool> {
+            if self.lose_metadata_race {
+                return Ok(false);
+            }
+            let mut metadata = self.metadata.lock().unwrap();
+            for change in changes {
+                if metadata.get(&change.name).cloned().as_ref() != change.expected.as_ref() {
+                    return Ok(false);
+                }
+            }
+            for change in changes {
+                match &change.replacement {
+                    Some(m) => {
+                        metadata.insert(change.name.clone(), m.clone());
+                    }
+                    None => {
+                        metadata.remove(&change.name);
+                    }
+                }
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn stage_receipt_serializes_vault_committed_as_a_string() {
+        let mut stages = CliProviderStages::default();
+        stages.provider_issued = true;
+        let json = serde_json::to_value(&stages).unwrap();
+        // `vault_committed` is a tri-state string, not a bool: "false" while
+        // uncommitted, "true" after a verified commit, "unknown" when the
+        // backend could not tell. Operators diffing receipts need the field.
+        assert_eq!(json["vault_committed"], serde_json::json!("false"));
+        assert_eq!(json["provider_issued"], serde_json::json!(true));
+        assert_eq!(json["token_remapped"], serde_json::json!(false));
+        assert_eq!(json["metadata_committed"], serde_json::json!(false));
+        assert_eq!(json["old_cleanup_attempted"], serde_json::json!(false));
+        assert_eq!(json["old_cleanup_succeeded"], serde_json::json!(false));
+        assert_eq!(json["cleanup_outcome"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn persist_marks_vault_committed_true_only_after_verify() {
+        let vault = CasVault::default();
+        vault.store("K", "before").unwrap();
+        let mut stages = CliProviderStages::default();
+        let before = vault.retrieve("K").unwrap();
+        persist_cli_provider_value(&vault, "K", Some(&before), "issued", &mut stages).unwrap();
+        assert_eq!(stages.vault_committed, "true");
+        assert_eq!(vault.retrieve("K").unwrap().as_str(), "issued");
+    }
+
+    #[test]
+    fn persist_refuses_when_before_image_changed() {
+        let vault = CasVault {
+            lose_value_race: true,
+            ..CasVault::default()
+        };
+        let mut stages = CliProviderStages::default();
+        let error =
+            persist_cli_provider_value(&vault, "K", None, "issued", &mut stages).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("vault exact-before persistence"), "{text}");
+        assert!(text.contains("partially succeeded"), "{text}");
+        assert!(text.contains("stage_receipt"), "{text}");
+        // The CAS reported a lost race, so nothing was persisted: the receipt
+        // must not claim a commit.
+        assert_eq!(stages.vault_committed, "false");
+    }
+
+    #[test]
+    fn persist_marks_vault_committed_unknown_on_backend_error() {
+        let vault = CasVault {
+            fail_cas: true,
+            ..CasVault::default()
+        };
+        let mut stages = CliProviderStages::default();
+        let error =
+            persist_cli_provider_value(&vault, "K", None, "issued", &mut stages).unwrap_err();
+        assert!(error.to_string().contains("vault persistence"));
+        // A backend failure leaves the commit state genuinely unknown — the
+        // value may or may not have landed; the receipt must not say "false".
+        assert_eq!(stages.vault_committed, "unknown");
+    }
+
+    #[test]
+    fn verify_marks_vault_committed_false_when_value_differs() {
+        let vault = CasVault::default();
+        vault.store("K", "stale").unwrap();
+        let mut stages = CliProviderStages {
+            vault_committed: "true",
+            ..CliProviderStages::default()
+        };
+        let error =
+            verify_cli_provider_value(&vault, "K", "issued", "post-write verify", &mut stages)
+                .unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("post-write verify"), "{text}");
+        // The vault deterministically does not hold the issued value.
+        assert_eq!(stages.vault_committed, "false");
+    }
+
+    #[test]
+    fn verify_marks_vault_committed_unknown_when_read_fails() {
+        let vault = CasVault {
+            fail_retrieve: AtomicBool::new(true),
+            ..CasVault::default()
+        };
+        let mut stages = CliProviderStages::default();
+        let error =
+            verify_cli_provider_value(&vault, "K", "issued", "post-write verify", &mut stages)
+                .unwrap_err();
+        assert!(error.to_string().contains("post-write verify"));
+        // A read failure cannot disprove the commit; only "unknown" is honest.
+        assert_eq!(stages.vault_committed, "unknown");
+    }
+
+    #[test]
+    fn read_expiry_metadata_returns_stored_expiry() {
+        let vault = CasVault::default();
+        assert_eq!(read_expiry_metadata(&vault, "K").unwrap(), None);
+        vault
+            .metadata
+            .lock()
+            .unwrap()
+            .insert("K".to_string(), SecretMetadata::with_expiry(30));
+        let expiry = read_expiry_metadata(&vault, "K").unwrap();
+        assert!(expiry.is_some());
+    }
+
+    #[test]
+    fn persist_metadata_honours_the_github_expires_override() {
+        let vault = CasVault::default();
+        let override_ts = phantom_core::clock::now_unix() + 3_600;
+        let expires =
+            persist_provider_rotation_metadata(&vault, "K", Some(override_ts)).unwrap();
+        assert_eq!(expires, Some(override_ts));
+        let stored = vault.get_metadata("K").unwrap().unwrap();
+        assert_eq!(stored.expires_at, Some(override_ts));
+        assert!(stored.rotated_at.is_some());
+    }
+
+    #[test]
+    fn persist_metadata_refuses_a_lost_metadata_race() {
+        let vault = CasVault {
+            lose_metadata_race: true,
+            ..CasVault::default()
+        };
+        let error =
+            persist_provider_rotation_metadata(&vault, "K", None).unwrap_err().to_string();
+        assert!(error.contains("rotation metadata could not be persisted"), "{error}");
+        assert!(error.contains("were not attempted"), "{error}");
+    }
+}
