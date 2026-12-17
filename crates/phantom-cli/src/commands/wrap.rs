@@ -404,6 +404,7 @@ mod tests {
         [format!("{wrap:#}"), format!("{unwrap:#}")]
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_missing_package_json_says_where_to_run_the_command() {
         let [wrap, unwrap] = refusals(None);
@@ -417,6 +418,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn invalid_json_names_the_position_and_never_the_content() {
         let [wrap, unwrap] = refusals(Some(b"{\"scripts\": {\"dev\": \"next dev\",}\n"));
@@ -430,6 +432,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn non_utf8_package_json_says_to_save_it_as_utf8() {
         let [wrap, unwrap] = refusals(Some(b"{\"scripts\": {\"dev\": \"next \xff dev\"}}\n"));
