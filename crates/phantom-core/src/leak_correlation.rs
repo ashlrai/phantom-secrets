@@ -117,7 +117,7 @@ const INCIDENT_WINDOW_SECS: u64 = 24 * 3600;
 /// bounded by the window's leak events plus one entry per stored name; no
 /// other line is retained.
 #[derive(Debug, Default)]
-pub struct AuditLeakScan {
+struct AuditLeakScan {
     now: u64,
     events: Vec<RawLeakEvent>,
     rotation_ts: HashMap<String, u64>,
@@ -207,18 +207,13 @@ impl LeakCorrelationEngine {
         Ok(new_incidents)
     }
 
-    /// Return all incidents stored in `~/.phantom/leak-incidents.jsonl` whose
+    /// The active-incident list [`Self::incident_view`] returns as `persisted`,
+    /// against an audit log already parsed by [`Self::scan_audit_log`]:
+    /// incidents stored in `~/.phantom/leak-incidents.jsonl` whose
     /// `first_seen_ts` is within the last 24 h and whose secret has not been
     /// rotated (no `vault.store` event newer than the incident's `last_seen_ts`
     /// exists in the audit log).
-    pub fn active_incidents(&self, min_confidence: f64) -> std::io::Result<Vec<LeakIncident>> {
-        let scan = self.scan_audit_log()?;
-        self.active_incidents_in(&scan, min_confidence)
-    }
-
-    /// [`Self::active_incidents`] against an audit log already parsed by
-    /// [`Self::scan_audit_log`].
-    pub fn active_incidents_in(
+    fn active_incidents_in(
         &self,
         scan: &AuditLeakScan,
         min_confidence: f64,
@@ -238,10 +233,12 @@ impl LeakCorrelationEngine {
             .collect())
     }
 
-    /// Correlate the last 24 h of `proxy.response_leak` audit events in
-    /// memory and return the incidents that [`Self::run`] would persist but
-    /// that are not in the incident store yet, filtered exactly like
-    /// [`Self::active_incidents`].
+    /// The not-yet-persisted list [`Self::incident_view`] returns as
+    /// `uncorrelated`, against an audit log already parsed by
+    /// [`Self::scan_audit_log`]: correlate the last 24 h of
+    /// `proxy.response_leak` audit events in memory and return the incidents
+    /// that [`Self::run`] would persist but that are not in the incident
+    /// store yet, filtered exactly like [`Self::active_incidents_in`].
     ///
     /// The proxy only appends `proxy.response_leak` audit events; incidents
     /// are persisted by an explicit, approval-gated backfill. Without this, a
@@ -249,17 +246,7 @@ impl LeakCorrelationEngine {
     /// events sit in the audit log. Read-only: it never writes the incident
     /// store and never prints. An incident already persisted whose hour
     /// bucket gained more events since is not reported again here.
-    pub fn uncorrelated_incidents(
-        &self,
-        min_confidence: f64,
-    ) -> std::io::Result<Vec<LeakIncident>> {
-        let scan = self.scan_audit_log()?;
-        self.uncorrelated_incidents_in(&scan, min_confidence)
-    }
-
-    /// [`Self::uncorrelated_incidents`] against an audit log already parsed
-    /// by [`Self::scan_audit_log`].
-    pub fn uncorrelated_incidents_in(
+    fn uncorrelated_incidents_in(
         &self,
         scan: &AuditLeakScan,
         min_confidence: f64,
@@ -297,7 +284,7 @@ impl LeakCorrelationEngine {
     /// Parse the audit log once, keeping only the last 24 h of
     /// `proxy.response_leak` events and each secret's latest `vault.store`
     /// time. A missing log is an empty scan.
-    pub fn scan_audit_log(&self) -> std::io::Result<AuditLeakScan> {
+    fn scan_audit_log(&self) -> std::io::Result<AuditLeakScan> {
         let now = now_unix();
         let mut scan = AuditLeakScan {
             now,
@@ -1275,7 +1262,7 @@ mod tests {
         );
 
         // active_incidents should return it.
-        let active = engine.active_incidents(0.0).unwrap();
+        let active = engine.incident_view(0.0).unwrap().persisted;
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].secret_name, "OPENAI_API_KEY");
     }
@@ -1373,7 +1360,7 @@ mod tests {
         };
         engine.append_incident(&recent_inc).unwrap();
 
-        let active = engine.active_incidents(0.0).unwrap();
+        let active = engine.incident_view(0.0).unwrap().persisted;
         assert_eq!(active.len(), 1, "only the recent incident should be active");
         assert_eq!(active[0].secret_name, "RECENT_KEY");
     }
@@ -1406,7 +1393,7 @@ mod tests {
             &[(now - 100, "vault.store", Some("SECRET_KEY"))],
         );
 
-        let active = engine.active_incidents(0.0).unwrap();
+        let active = engine.incident_view(0.0).unwrap().persisted;
         assert!(
             active.is_empty(),
             "after rotation, incident should be cleared"
@@ -1439,9 +1426,9 @@ mod tests {
         );
 
         // Nothing persisted yet: the read-only query sees no incident...
-        assert!(engine.active_incidents(0.0).unwrap().is_empty());
+        assert!(engine.incident_view(0.0).unwrap().persisted.is_empty());
         // ...but the uncorrelated view does, and writes nothing.
-        let pending = engine.uncorrelated_incidents(0.0).unwrap();
+        let pending = engine.incident_view(0.0).unwrap().uncorrelated;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].secret_name, "OPENAI_API_KEY");
         assert_eq!(pending[0].event_count, 2);
@@ -1451,12 +1438,12 @@ mod tests {
         );
 
         // The same min_confidence filter as active_incidents applies.
-        assert!(engine.uncorrelated_incidents(0.9).unwrap().is_empty());
+        assert!(engine.incident_view(0.9).unwrap().uncorrelated.is_empty());
 
         // After a backfill persists it, it is active and no longer pending.
         engine.run().unwrap();
-        assert_eq!(engine.active_incidents(0.0).unwrap().len(), 1);
-        assert!(engine.uncorrelated_incidents(0.0).unwrap().is_empty());
+        assert_eq!(engine.incident_view(0.0).unwrap().persisted.len(), 1);
+        assert!(engine.incident_view(0.0).unwrap().uncorrelated.is_empty());
     }
 
     #[test]
@@ -1479,7 +1466,7 @@ mod tests {
             ],
         );
 
-        let pending = engine.uncorrelated_incidents(0.0).unwrap();
+        let pending = engine.incident_view(0.0).unwrap().uncorrelated;
         let names: Vec<&str> = pending.iter().map(|i| i.secret_name.as_str()).collect();
         assert_eq!(names, vec!["LIVE_KEY"]);
     }
@@ -1525,10 +1512,10 @@ mod tests {
             "one query, one audit-log parse"
         );
         assert!(view.audit_log_present);
-        assert_eq!(view.persisted, engine.active_incidents(0.0).unwrap());
+        assert_eq!(view.persisted, engine.incident_view(0.0).unwrap().persisted);
         assert_eq!(
             view.uncorrelated,
-            engine.uncorrelated_incidents(0.0).unwrap()
+            engine.incident_view(0.0).unwrap().uncorrelated
         );
         let persisted: Vec<&str> = view
             .persisted
@@ -1549,7 +1536,7 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempdir().unwrap();
         let engine = make_engine(tmp.path());
-        assert!(engine.uncorrelated_incidents(0.0).unwrap().is_empty());
+        assert!(engine.incident_view(0.0).unwrap().uncorrelated.is_empty());
         assert!(!engine.incidents_path.exists());
     }
 
@@ -2172,7 +2159,7 @@ mod tests {
             })
             .unwrap();
 
-        let filtered = engine.active_incidents(0.7).unwrap();
+        let filtered = engine.incident_view(0.7).unwrap().persisted;
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].secret_name, "HIGH_KEY");
     }
