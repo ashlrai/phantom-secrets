@@ -48,7 +48,12 @@ fn phantom(home: &std::path::Path, args: &[&str]) -> std::process::Output {
 fn lines(out: &std::process::Output) -> Vec<serde_json::Value> {
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not JSON ({e}): {l}")))
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l)
+                .unwrap_or_else(|e| panic!("not JSON ({e}): {l}"))
+        })
+        // The HMAC chain header ({"hmac_chain_started_at", "key_id"}) is not an event.
+        .filter(|v| v.get("op").is_some())
         .collect()
 }
 
