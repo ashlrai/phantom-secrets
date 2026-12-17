@@ -1,6 +1,6 @@
-// Desktop app downloads for the Phantom workbench, read from GitHub Releases.
-// Every link is either an uploaded asset of the newest stable release or the
-// releases/latest page, so a platform without a published build never 404s.
+// Desktop and cross-platform downloads for the Phantom workbench, read from GitHub Releases.
+// Every link is either an uploaded asset of the newest stable release or a verified
+// repository URL, so a platform without a published native wrapper never 404s.
 
 export type DesktopPlatform = "macos" | "windows" | "linux";
 
@@ -16,11 +16,19 @@ export type DesktopDownloads = {
   releaseUrl: string;
   publishedAt: string;
   platforms: Record<DesktopPlatform, DesktopAsset[]>;
+  cliPackage: DesktopAsset | null;
+  cliSignatureUrl: string | null;
+  manifestUrl: string | null;
 };
 
 export const DESKTOP_RELEASES_LATEST = "https://github.com/ashlrai/phantom/releases/latest";
+export const WINDOWS_INSTALL_SCRIPT = "https://github.com/ashlrai/phantom/blob/master/install.ps1";
+export const UNIX_INSTALL_SCRIPT = "https://github.com/ashlrai/phantom/blob/master/install.sh";
+
 const RELEASES = "https://api.github.com/repos/ashlrai/phantom/releases?per_page=30";
 const STABLE_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const CLI_TARBALL = /^ashlr-phantom-(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.tgz$/i;
+const CLI_TARBALL_SIG = /^ashlr-phantom-(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.tgz\.sig$/i;
 
 type Rule = { platform: DesktopPlatform; test: RegExp; label: string; detail: (name: string) => string; rank: number };
 
@@ -41,7 +49,7 @@ function emptyPlatforms(): Record<DesktopPlatform, DesktopAsset[]> {
   return { macos: [], windows: [], linux: [] };
 }
 
-/** Turns an untrusted GitHub Releases payload into desktop downloads for the newest stable release. */
+/** Turns an untrusted GitHub Releases payload into verified downloads for the newest stable release. */
 export function parseDesktopDownloads(input: unknown): DesktopDownloads | null {
   if (!Array.isArray(input)) return null;
   const candidates: { tag: string; publishedAt: string; assets: unknown[] }[] = [];
@@ -61,6 +69,10 @@ export function parseDesktopDownloads(input: unknown): DesktopDownloads | null {
 
   const prefix = "https://github.com/ashlrai/phantom/releases/download/" + latest.tag + "/";
   const ranked: Record<DesktopPlatform, (DesktopAsset & { rank: number })[]> = { macos: [], windows: [], linux: [] };
+  let cliPackage: DesktopAsset | null = null;
+  let cliSignatureUrl: string | null = null;
+  let manifestUrl: string | null = null;
+
   for (const raw of latest.assets) {
     if (!raw || typeof raw !== "object") continue;
     const asset = raw as Record<string, unknown>;
@@ -68,16 +80,39 @@ export function parseDesktopDownloads(input: unknown): DesktopDownloads | null {
     const url = asset.browser_download_url;
     if (asset.state !== "uploaded" || typeof name !== "string" || typeof url !== "string") continue;
     if (url !== prefix + encodeURIComponent(name).replace(/%2B/g, "+") && url !== prefix + name) continue;
+    const size = typeof asset.size === "number" ? asset.size : 0;
+
+    if (name === "manifest.json") {
+      manifestUrl = url;
+      continue;
+    }
+    if (CLI_TARBALL_SIG.test(name)) {
+      cliSignatureUrl = url;
+      continue;
+    }
+    if (CLI_TARBALL.test(name)) {
+      cliPackage = { label: "Download .tgz", detail: "CLI + web workbench · signed package", url, size };
+      continue;
+    }
     if (/\.(sig|sha256|asc|json)$/i.test(name)) continue;
     const rule = RULES.find((candidate) => candidate.test.test(name));
     if (!rule) continue;
-    ranked[rule.platform].push({ label: rule.label, detail: rule.detail(name), url, size: typeof asset.size === "number" ? asset.size : 0, rank: rule.rank });
+    ranked[rule.platform].push({ label: rule.label, detail: rule.detail(name), url, size, rank: rule.rank });
   }
+
   const platforms = emptyPlatforms();
   for (const key of Object.keys(ranked) as DesktopPlatform[]) {
     platforms[key] = ranked[key].sort((a, b) => a.rank - b.rank).map(({ label, detail, url, size }) => ({ label, detail, url, size }));
   }
-  return { version: latest.tag.slice(1), releaseUrl: "https://github.com/ashlrai/phantom/releases/tag/" + latest.tag, publishedAt: latest.publishedAt, platforms };
+  return {
+    version: latest.tag.slice(1),
+    releaseUrl: "https://github.com/ashlrai/phantom/releases/tag/" + latest.tag,
+    publishedAt: latest.publishedAt,
+    platforms,
+    cliPackage,
+    cliSignatureUrl,
+    manifestUrl,
+  };
 }
 
 export async function getDesktopDownloads(): Promise<DesktopDownloads | null> {

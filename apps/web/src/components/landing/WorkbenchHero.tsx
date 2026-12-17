@@ -59,7 +59,7 @@ export function WorkbenchHero({ release, downloads = null, children }: { release
       <div className="phantom-workbench__installation">
         <p>
           The workbench is distributed as <code>{release ? `@ashlr/phantom@${release.version}` : '@ashlr/phantom'}</code> with the <code>phm</code> CLI.
-          {release && <> <a href={release.releaseUrl}>Published release</a> · <a href={release.registryUrl}>npm package</a>{release.macDownloadUrl && <> · <a href={release.macDownloadUrl}>signed macOS archive</a></>}.</>}{" "}
+          {release && <> <a href={release.releaseUrl}>Published release</a> · <a href={release.registryUrl}>npm package</a>{release.macDownloadUrl && <> · <a href={release.macDownloadUrl}>signed macOS archive</a></>}{downloads?.cliPackage && <> · <a href={downloads.cliPackage.url}>signed CLI package (.tgz)</a></>}.</>}{" "}
           The <code>ashlr</code> alias remains compatible. <code>@ashlr/hub</code> is the legacy package.
         </p>
         <p>Start by installing Phantom on your machine, then connect and configure your tools. A fleet is ready after local setup and permissions are in place.</p>
