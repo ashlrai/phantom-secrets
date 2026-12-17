@@ -3,10 +3,10 @@ const segments = 72;
 
 export const rings = [
   // Nested, untilted ellipses never cross, so two resources cannot collide.
-  { width: 0.27, height: 0.2, tilt: 0, speed: 0.3 },
-  { width: 0.42, height: 0.4, tilt: 0, speed: -0.2 },
+  { width: 0.17, height: 0.17, tilt: 0, speed: 0.3 },
+  { width: 0.315, height: 0.315, tilt: 0, speed: -0.2 },
   // Outer ring: the MCP servers, CLIs and providers Phantom connects to.
-  { width: 0.475, height: 0.465, tilt: 0, speed: 0.06 },
+  { width: 0.445, height: 0.445, tilt: 0, speed: 0.06 },
 ];
 
 const ringColors: [number, number, number][] = [[0.56, 0.62, 1], [0.27, 0.83, 0.8], [0.66, 0.55, 0.98]];

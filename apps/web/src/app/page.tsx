@@ -5,6 +5,7 @@ import { WorkbenchHero } from "@/components/landing/WorkbenchHero";
 import { PhantomWorldScene } from "@/components/landing/PhantomWorldScene";
 import { EcosystemStars } from "@/components/landing/EcosystemStars";
 import { WorkbenchIntegrations } from "@/components/landing/WorkbenchIntegrations";
+import { OpenSourceFactory } from "@/components/landing/OpenSourceFactory";
 import { WorkbenchStructuredData } from "@/components/landing/WorkbenchStructuredData";
 import { getWorkbenchRelease } from "@/lib/workbench-release";
 import { getDesktopDownloads } from "@/lib/desktop-downloads";
@@ -13,7 +14,7 @@ export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: { absolute: "Phantom — Engineering agents, together" },
-  description: "Phantom by AshlrAI brings interactive engineering sessions, autonomous fleet workflows and a local credential boundary into one ecosystem. Explore the workbench and Phantom Secrets.",
+  description: "Phantom by AshlrAI is the open-source software factory: connect coding-agent subscriptions, separately billed APIs, local models and your own machines into one system that plans, builds, verifies and reviews software.",
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
@@ -39,6 +40,7 @@ export default async function Home() {
   return <><Nav showStars={false} /><WorkbenchStructuredData release={release} /><main id="main-content" tabIndex={-1} className="phantom-workbench-surface">
     <WorkbenchHero release={release} downloads={downloads}><EcosystemStars /></WorkbenchHero>
     <div className="phantom-home-content">
+      <OpenSourceFactory />
       <PhantomWorldScene />
       <WorkbenchIntegrations />
       <section id="phantom-secrets" className="phantom-secrets-bridge" aria-labelledby="secrets-bridge-title">

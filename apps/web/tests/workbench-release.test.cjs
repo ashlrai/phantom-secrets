@@ -17,6 +17,7 @@ test('published workbench record drives version, install links and SEO independe
   assert.match(hero, /release\.version/);
   assert.match(hero, /release\?\.installCommand/);
   assert.match(hero, /href=\{release\.macDownloadUrl\}/);
+  assert.doesNotMatch(hero, /Download for Mac/);
   assert.match(schema, /softwareVersion: release\.version/);
   assert.doesNotMatch(hero, /@ashlr\/phantom@\d+\.\d+\.\d+/);
   const secrets = fs.readFileSync(path.join(root, 'src/lib/public-release.ts'), 'utf8');
