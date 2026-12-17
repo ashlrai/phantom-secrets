@@ -6107,36 +6107,13 @@ fn unwrap_package_scripts(pkg: &mut serde_json::Value) -> Vec<String> {
 
 struct SensitiveSecretMap(std::collections::BTreeMap<String, zeroize::Zeroizing<String>>);
 
-#[derive(serde::Deserialize)]
-struct ParsedSensitiveSecret(String);
-
-impl ParsedSensitiveSecret {
-    fn into_zeroizing(mut self) -> zeroize::Zeroizing<String> {
-        zeroize::Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedSensitiveSecret {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.0.zeroize();
-    }
-}
-
 impl SensitiveSecretMap {
     fn new(values: std::collections::BTreeMap<String, zeroize::Zeroizing<String>>) -> Self {
         Self(values)
     }
 
     fn parse_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        let parsed: std::collections::BTreeMap<String, ParsedSensitiveSecret> =
-            serde_json::from_slice(bytes)?;
-        Ok(Self::new(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes).map(Self::new)
     }
 }
 
