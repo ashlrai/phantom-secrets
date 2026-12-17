@@ -102,7 +102,7 @@ fn require_clipboard_copy(copied: bool) -> Result<()> {
     if copied {
         Ok(())
     } else {
-        anyhow::bail!("Clipboard access failed; refusing to fall back to plaintext stdout")
+        anyhow::bail!("Clipboard access failed, so Phantom is refusing to fall back to printing the value. Check that a clipboard tool is available (pbcopy, wl-copy, xclip or xsel), or run the command in a desktop session, then retry")
     }
 }
 
@@ -463,7 +463,9 @@ mod tests {
     #[test]
     fn clipboard_failure_never_falls_back_to_stdout() {
         let error = require_clipboard_copy(false).unwrap_err();
-        assert!(error.to_string().contains("refusing to fall back"));
+        let text = error.to_string();
+        assert!(text.contains("refusing to fall back"));
+        assert!(text.contains("pbcopy"), "names a fix: {text}");
     }
 
     #[test]

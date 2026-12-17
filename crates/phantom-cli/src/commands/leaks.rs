@@ -125,14 +125,14 @@ fn provider_name_for(secret_name: &str) -> Option<String> {
 fn load_policy() -> Result<OnLeak> {
     let path = crate::util::project_dir()?.join(".phantom.toml");
     let Some(config) = crate::util::load_config_if_present(&path)
-        .map_err(|e| anyhow::anyhow!("Cannot read .phantom.toml: {e}"))?
+        .map_err(|e| anyhow::anyhow!("Cannot read .phantom.toml: {e}. Fix the position it names, then run `phantom doctor` to re-check it."))?
     else {
         return Ok(OnLeak::default());
     };
     config
         .leak_response
         .effective()
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .map_err(|e| anyhow::anyhow!("Invalid [leak_response] policy in .phantom.toml: {e}. Fix that section, then re-run `phantom leaks plan`."))
 }
 
 /// Run `phantom leaks plan`. Reads incidents only; writes nothing.

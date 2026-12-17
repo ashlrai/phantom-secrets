@@ -153,11 +153,11 @@ pub(crate) fn run() -> anyhow::Result<()> {
                 commands::rotate::run_batch(rotation_window_days, sync, cli.json)
             } else if shadow {
                 let secret_name =
-                    name.ok_or_else(|| anyhow::anyhow!("--shadow requires --name <NAME>"))?;
+                    name.ok_or_else(|| anyhow::anyhow!("--shadow needs the secret to rotate. Run `phantom rotate --shadow --name <NAME>` (see `phantom list` for names)"))?;
                 commands::rotate::run_shadow(&secret_name).map(|_| ())
             } else if provider.is_some() || name.is_some() {
                 let secret_name =
-                    name.ok_or_else(|| anyhow::anyhow!("--provider requires --name <NAME>"))?;
+                    name.ok_or_else(|| anyhow::anyhow!("--provider needs the secret to rotate. Run `phantom rotate --provider <PROVIDER> --name <NAME>` (see `phantom list` for names)"))?;
                 commands::rotate::run_with_provider(
                     provider.as_deref(),
                     &secret_name,
@@ -315,7 +315,7 @@ pub(crate) fn run() -> anyhow::Result<()> {
             if let Some(source) = from {
                 commands::export_cmd::reject_legacy_passphrase(passphrase)?;
                 if passphrase_file.is_some() {
-                    anyhow::bail!("--passphrase-file is only valid for encrypted Phantom backups");
+                    anyhow::bail!("--passphrase-file only applies to encrypted Phantom backups, and `--from` imports another tool's export. Drop --passphrase-file, or restore a Phantom backup with `phantom import <FILE> --passphrase-file <PATH>` (no --from)");
                 }
                 let fp = file_path.as_deref().unwrap_or("");
                 commands::import_cmd::run_from(&source, fp, force)
