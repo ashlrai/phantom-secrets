@@ -17,42 +17,56 @@ function load(relativePath, localRequire = require) {
   return exports;
 }
 
-test("aggregate star count sums live repository totals and refuses a partial result", () => {
-  const { aggregateStarCount } = load("src/lib/github-stars.ts");
-  assert.equal(aggregateStarCount([4, 6]), 10);
-  assert.equal(aggregateStarCount([0, 0]), 0);
-  assert.equal(aggregateStarCount([4, null]), null);
-  assert.equal(aggregateStarCount([1.5, 2]), null);
-  assert.equal(aggregateStarCount([-1, 2]), null);
-  assert.equal(aggregateStarCount([4]), null);
+function publicRepo(name, count) {
+  return { name, stargazers_count: count, private: false, visibility: "public" };
+}
+
+function getRoute() {
+  const helper = load("src/lib/github-stars.ts", (name) => {
+    if (name === "./stars") return require("../src/lib/stars.js");
+    if (name === "../../ecosystem-repos.json") return require("../ecosystem-repos.json");
+    return require(name);
+  });
+  return load("src/app/api/github-stars/route.ts", (name) =>
+    name === "@/lib/github-stars" ? helper : require(name));
+}
+
+test("the nav count includes newly listed public repositories across GitHub pages", async (t) => {
+  const secondPage = "https://api.github.com/orgs/ashlrai/repos?page=2";
+  const urls = [];
+  t.mock.method(global, "fetch", async (url) => {
+    urls.push(url);
+    if (url === secondPage) {
+      return Response.json([publicRepo("new-tool", 8), { ...publicRepo("internal", 20), private: true }]);
+    }
+    assert.equal(url, "https://api.github.com/orgs/ashlrai/repos?per_page=100&type=public");
+    return Response.json([publicRepo("phantom", 5), publicRepo("phantom-secrets", 7)], {
+      headers: { link: `<${secondPage}>; rel="next"` },
+    });
+  });
+  const ok = await getRoute().GET();
+  assert.equal(ok.status, 200);
+  assert.equal(urls.length, 2);
+  assert.deepEqual(await ok.json(), {
+    ok: true, stars: 20, repositories: ["ashlrai/new-tool", "ashlrai/phantom-secrets", "ashlrai/phantom"],
+  });
 });
 
-test("the stars route returns the live sum and no invented fallback", async () => {
-  const helper = load("src/lib/github-stars.ts");
-  const counts = { "ashlrai/phantom": 5, "ashlrai/phantom-secrets": 7 };
-  const previousFetch = global.fetch;
-  global.fetch = async (url) => {
-    const repo = Object.keys(counts).find((name) => String(url).endsWith(`/repos/${name}`));
-    if (!repo) return { ok: false, json: async () => ({}) };
-    return { ok: true, json: async () => ({ stargazers_count: counts[repo] }) };
-  };
-  try {
-    const route = load("src/app/api/github-stars/route.ts", (name) => (
-      name === "@/lib/github-stars" ? helper : require(name)
-    ));
-    const ok = await route.GET();
-    assert.equal(ok.status, 200);
-    assert.deepEqual(await ok.json(), {
-      ok: true,
-      stars: 12,
-      repositories: ["ashlrai/phantom", "ashlrai/phantom-secrets"],
-    });
-
-    global.fetch = async () => ({ ok: false, json: async () => ({ stargazers_count: 99 }) });
-    const failed = await route.GET();
-    assert.equal(failed.status, 502);
-    assert.deepEqual(await failed.json(), { ok: false });
-  } finally {
-    global.fetch = previousFetch;
+test("the nav can report a real zero but refuses partial, invalid and unavailable totals", async (t) => {
+  const route = getRoute();
+  const mocked = t.mock.method(global, "fetch", async () => Response.json([publicRepo("new-tool", 0)]));
+  assert.deepEqual(await (await route.GET()).json(), { ok: true, stars: 0, repositories: ["ashlrai/new-tool"] });
+  for (const count of [null, 1.5, -1]) {
+    mocked.mock.mockImplementation(async () => Response.json([publicRepo("one", 4), publicRepo("two", count)]));
+    const bad = await route.GET();
+    assert.equal(bad.status, 502);
+    assert.deepEqual(await bad.json(), { ok: false });
   }
+  mocked.mock.mockImplementation(async (url) => String(url).endsWith("page=2")
+    ? new Response(null, { status: 503 })
+    : Response.json([publicRepo("one", 4)], { headers: { link: '<https://api.github.com/orgs/ashlrai/repos?page=2>; rel="next"' } }));
+  const failed = await route.GET();
+  assert.equal(failed.status, 502);
+  assert.equal(failed.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await failed.json(), { ok: false });
 });

@@ -276,11 +276,17 @@ async function fetchOrgRepos(owner, fetchImpl, token) {
       return { ok: false, reason: "github-shape" };
     }
     if (!Array.isArray(body)) return { ok: false, reason: "github-shape" };
+    // An invalid public row would silently undercount the org. Explicitly private rows
+    // remain excluded even if GitHub returns one on a public listing.
+    if (body.some((row) => !(isRecord(row) && row.private === true) && !isPublicGithubRepo(row))) {
+      return { ok: false, reason: "github-shape" };
+    }
     repos.push(...body);
     const link = typeof response.headers?.get === "function" ? response.headers.get("link") : null;
     url = nextGithubPage(link);
+    if (!url && link?.includes('rel="next"')) return { ok: false, reason: "incomplete" };
   }
-  return { ok: true, repos };
+  return url ? { ok: false, reason: "incomplete" } : { ok: true, repos };
 }
 
 /** @param {{ config: unknown; fetchImpl: typeof fetch; token: string; now?: Date }} input @returns {Promise<LiveStars | StarsFailure>} */

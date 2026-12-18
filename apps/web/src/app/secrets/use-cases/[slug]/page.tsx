@@ -25,6 +25,7 @@ export async function generateMetadata({ params }: UseCasePageProps): Promise<Me
     title: { absolute: title },
     description: guide.description,
     alternates: { canonical },
+    icons: { icon: [{ url: "/secrets-ghost.svg", type: "image/svg+xml" }] },
     openGraph: {
       type: "article", siteName: "Phantom", url: canonical, title,
       description: guide.description,
@@ -95,7 +96,7 @@ export default async function UseCasePage({ params }: UseCasePageProps) {
           </aside>
         </div>
       </main>
-      <SiteFooter />
+      <SiteFooter secrets />
     </>
   );
 }

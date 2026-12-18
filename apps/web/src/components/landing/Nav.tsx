@@ -21,7 +21,7 @@ const navigation = [
 ] as const;
 
 const navLinkClass =
-  "rounded-md px-2 py-2 text-[0.84rem] font-medium text-t2 no-underline transition-colors hover:text-t1 focus-visible:text-t1";
+  "whitespace-nowrap rounded-md px-2 py-2 text-[0.84rem] font-medium text-t2 no-underline transition-colors hover:text-t1 focus-visible:text-t1";
 
 function secretsSectionHref(pathname: string, section: string) {
   return pathname === "/secrets" ? `#${section}` : `/secrets#${section}`;
@@ -89,6 +89,7 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
     return () => window.removeEventListener("hashchange", preserveSecretsBookmark);
   }, [pathname]);
 
+  const isSecretsHome = pathname === "/secrets" || pathname.startsWith("/secrets/");
   const isWorkbenchHome = pathname === "/" || pathname === "/docs" || pathname === "/docs/workbench" || pathname.startsWith("/docs/workbench-");
   const installHref = isWorkbenchHome ? "/docs/workbench-setup" : secretsSectionHref(pathname, "install");
   const githubHref = isWorkbenchHome ? "https://github.com/ashlrai/phantom" : "https://github.com/ashlrai/phantom-secrets";
@@ -98,11 +99,11 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
       aria-label="Primary navigation"
       className={[
         "sticky top-0 z-50 w-full",
-        "",
+        "backdrop-blur-md",
         "transition-[border-color,background-color] duration-300",
         scrolled || menuOpen
           ? "border-b border-border/60 bg-bg/95"
-          : "border-b border-transparent bg-bg/80",
+          : "border-b border-border bg-bg/80",
       ].join(" ")}
     >
       {/* Dashboard main targets are owned by the authenticated application shell. */}
@@ -114,28 +115,28 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
           Skip to main content
         </a>
       )}
-      <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-7">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-3 min-[360px]:gap-4 min-[360px]:px-5 sm:px-7">
         <Link
-          href="/"
-          aria-label="Phantom home"
-          className="flex shrink-0 items-center gap-2.5 text-t1 no-underline"
+          href={isSecretsHome ? "/secrets" : "/"}
+          aria-label={isSecretsHome ? "Phantom Secrets home" : "Phantom home"}
+          className="flex shrink-0 items-center gap-1.5 min-[360px]:gap-2.5 text-t1 no-underline"
           onClick={() => setMenuOpen(false)}
         >
-          {pathname.startsWith("/secrets") ? (
-            <Image src="/secrets-ghost.svg" alt="" width={22} height={22} priority />
+          {isSecretsHome ? (
+            <Image src="/secrets-ghost.svg" alt="" width={28} height={28} priority />
           ) : (
             <Image
               src="/favicon.svg"
               alt=""
-              width={22}
-              height={22}
+              width={28}
+              height={28}
               priority
             />
           )}
-          <span className="font-bold text-[0.95rem] tracking-tight">{pathname.startsWith("/secrets") ? "Phantom Secrets" : "Phantom"}</span>
+          <span className="font-bold text-[0.82rem] tracking-tight min-[360px]:text-[0.95rem]">{isSecretsHome ? "Phantom Secrets" : "Phantom"}</span>
         </Link>
 
-        <div className="hidden items-center gap-1 lg:flex">
+        <div className="hidden items-center gap-1 xl:flex">
           {navigation.map((item) => {
             const href = "section" in item
               ? secretsSectionHref(pathname, item.section)
@@ -160,15 +161,15 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
           <a
             href={githubHref}
             aria-label={isWorkbenchHome ? "View on GitHub — Phantom workbench source" : "View on GitHub — Phantom Secrets source"}
-            className="hidden min-h-10 items-center justify-center gap-2 rounded-md border border-border bg-s2 px-3.5 py-2 text-[0.82rem] font-semibold text-t2 no-underline transition-colors hover:border-blue hover:text-t1 sm:inline-flex"
+            className="hidden min-h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-border bg-s2 px-3.5 py-2 text-[0.82rem] font-semibold text-t2 no-underline transition-colors hover:border-blue hover:text-t1 sm:inline-flex"
           >
             <Github aria-hidden className="h-3.5 w-3.5" />
-            View on GitHub
+            <span className="hidden min-[1440px]:inline">View on GitHub</span>
           </a>
           {showStars && starTotal !== null && (
             <a
-              href="https://github.com/ashlrai/phantom-secrets"
-              aria-label={`${starTotal.toLocaleString("en-US")} stars across Phantom repositories on GitHub`}
+              href="https://github.com/ashlrai"
+              aria-label={`${starTotal.toLocaleString("en-US")} stars across all public Ashlr repositories on GitHub`}
               className="hidden min-h-10 items-center rounded-md px-2 text-[0.82rem] font-semibold text-t2 no-underline transition-colors hover:text-t1 sm:inline-flex"
             >
               {starTotal.toLocaleString("en-US")} stars
@@ -182,7 +183,7 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
               setMenuOpen(false);
               void capturePostHog("nav_get_started_clicked");
             }}
-            className="inline-flex min-h-10 items-center rounded-md bg-blue-action px-3.5 py-2 text-[0.82rem] font-semibold text-white no-underline transition-all duration-200 hover:-translate-y-px hover:bg-blue-action-d hover:shadow-[0_4px_18px_rgba(59,130,246,0.4)] sm:px-4"
+            className="inline-flex min-h-10 items-center whitespace-nowrap rounded-md bg-blue-action px-2.5 py-2 min-[360px]:px-3.5 text-[0.82rem] font-semibold text-white no-underline transition-all duration-200 hover:bg-blue-action-d sm:px-4"
           >
             {isWorkbenchHome ? "Get Phantom" : "Install Secrets"}
           </Link>
@@ -194,7 +195,7 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
             aria-expanded={menuOpen}
             aria-controls="mobile-navigation"
             onClick={() => setMenuOpen((open) => !open)}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-border bg-s2 text-t1 transition-colors hover:border-blue lg:hidden"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-border bg-s2 text-t1 transition-colors hover:border-blue xl:hidden"
           >
             <svg
               aria-hidden="true"
@@ -218,7 +219,7 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
       <div
         id="mobile-navigation"
         hidden={!menuOpen}
-        className="border-t border-border/70 bg-bg/98 px-5 py-4 shadow-2xl lg:hidden sm:px-7"
+        className="border-t border-border/70 bg-bg/98 px-5 py-4 shadow-2xl xl:hidden sm:px-7"
       >
         <div className="mx-auto grid max-w-[1200px] gap-1">
           {navigation.map((item) => {
