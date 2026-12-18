@@ -482,11 +482,13 @@ pub(crate) fn run() -> anyhow::Result<()> {
                 roots,
                 paths_file,
                 max_depth,
+                names_file,
             } => commands::vault_hygiene::run_doctor(
                 &commands::vault_hygiene::Scope {
                     roots,
                     paths_file,
                     max_depth,
+                    names_file,
                 },
                 cli.json,
             ),
@@ -496,16 +498,20 @@ pub(crate) fn run() -> anyhow::Result<()> {
                 max_depth,
                 apply,
                 include_unmapped,
+                include_superseded,
+                names_file,
                 manifest,
             } => commands::vault_hygiene::run_gc(
                 &commands::vault_hygiene::Scope {
                     roots,
                     paths_file,
                     max_depth,
+                    names_file,
                 },
                 &commands::vault_hygiene::GcOptions {
                     apply,
                     include_unmapped,
+                    include_superseded,
                     manifest,
                 },
                 cli.json,

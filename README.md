@@ -415,7 +415,7 @@ dashboard is designed to show team memberships and member lists.
 | `phantom workspace apply --request <ID>` | Recompute and claim the exact request in an attached trusted terminal, require typed confirmation, then apply transactionally with rollback on failure |
 | `phantom workspace status --request <ID> [--json]` | Read authenticated, value-free request state |
 | `phantom vault doctor` | Count Phantom keychain items by metadata only (no values, no prompts): live, orphaned and unmapped namespaces, and secret names duplicated across projects. See docs/vault-hygiene.md |
-| `phantom vault gc` | Delete orphaned Phantom keychain items by service and account. Dry run unless `--apply`; `--manifest` records deleted service names, never values |
+| `phantom vault gc` | Delete orphaned Phantom keychain items by service and account. Dry run unless `--apply`; `--include-superseded` also retires older copies of live checkouts that the shared namespace covers; `--manifest` records each delete's outcome and service name, never values |
 | `phantom vault migrate-linux` | From an attached trusted terminal on a headed Linux desktop, copy and exactly verify this project's keyutils credentials in Secret Service, retain the source entries, and publish the private backend marker last |
 | `phantom check` | Scan for unprotected secrets (pre-commit hook, `--staged`, `--runtime`, `--log PATH`) |
 | `phantom redact --stream` | Scrub known credential shapes from stdin to stdout, flushing each line; no vault access. Rejects lines over 1 MiB; shape detection cannot cover arbitrary or encoded secrets. |

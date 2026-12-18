@@ -63,10 +63,13 @@ mod macos {
             assert!(report["total_items"].is_u64(), "{report}");
             assert!(report["foreign_items_untouched"].is_u64(), "{report}");
             assert!(report["projects"].is_u64(), "{report}");
-            for group in ["live", "orphaned", "unmapped"] {
+            for group in ["live", "orphaned", "unmapped", "superseded"] {
                 assert!(report[group]["projects"].is_u64(), "{report}");
                 assert!(report[group]["items"].is_u64(), "{report}");
             }
+            assert!(report["superseded"]["retirable_items"].is_u64(), "{report}");
+            assert!(report["superseded"]["kept_projects"].is_u64(), "{report}");
+            assert!(report["stale_layout_items"].is_u64(), "{report}");
             assert!(
                 report["plaintext_names_duplicated_across_projects"].is_object(),
                 "{report}"
@@ -94,6 +97,8 @@ mod macos {
             "live checkouts:",
             "orphaned:",
             "unmapped:",
+            "superseded:",
+            "stale layouts:",
             "phantom vault gc",
         ] {
             assert!(stdout.contains(fragment), "{fragment:?} missing:\n{stdout}");
@@ -174,6 +179,8 @@ mod other_platforms {
             &["vault", "doctor", "--json"][..],
             &["vault", "gc"][..],
             &["vault", "gc", "--apply"][..],
+            &["vault", "gc", "--apply", "--include-superseded"][..],
+            &["vault", "doctor", "--names-file", "names.txt"][..],
         ] {
             let output = phantom(&dir, args);
             assert!(!output.status.success(), "{args:?} unexpectedly passed");
