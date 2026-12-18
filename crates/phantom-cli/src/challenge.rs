@@ -54,3 +54,99 @@ pub fn read_challenge_response(
     reader.read_line(&mut response)?;
     Ok(response)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Serialize;
+
+    #[derive(Serialize)]
+    struct Plan {
+        action: &'static str,
+        name: &'static str,
+    }
+
+    #[test]
+    fn plan_challenge_returns_pretty_json_and_its_sha256() {
+        let plan = Plan {
+            action: "logout",
+            name: "default",
+        };
+        let (json, challenge) = plan_challenge(&plan, "logout", "nonce-1").unwrap();
+
+        // The plan the operator reads is pretty-printed.
+        assert!(json.contains("\n"));
+        assert!(json.contains("  \"action\": \"logout\""));
+
+        // The challenge the operator must retype binds the exact plan bytes.
+        let digest = phantom_core::digest::sha256_hex(json.as_bytes());
+        assert_eq!(challenge, format!("logout nonce-1 {digest}"));
+
+        // Deterministic for the same plan; the nonce separates ceremonies.
+        assert_eq!(
+            plan_challenge(&plan, "logout", "nonce-1").unwrap().1,
+            challenge
+        );
+        assert_ne!(
+            plan_challenge(&plan, "logout", "nonce-2").unwrap().1,
+            challenge
+        );
+    }
+
+    #[test]
+    fn read_challenge_response_writes_the_prompt_then_returns_the_raw_line() {
+        let mut input = b"  typed response  \nsecond line\n".as_slice();
+        let mut prompt = Vec::new();
+        let response =
+            read_challenge_response(&mut input, &mut prompt, "Type X to continue: ").unwrap();
+
+        // The prompt bytes reach the operator before any input is consumed,
+        // and the line is returned verbatim — trimming is the caller's choice.
+        assert_eq!(prompt, b"Type X to continue: ");
+        assert_eq!(response, "  typed response  \n");
+
+        // The next read continues after the consumed line; EOF yields "".
+        let response = read_challenge_response(&mut input, &mut prompt, "> ").unwrap();
+        assert_eq!(response, "second line\n");
+        let response = read_challenge_response(&mut input, &mut prompt, "> ").unwrap();
+        assert_eq!(response, "");
+    }
+
+    #[test]
+    fn read_challenge_response_surfaces_read_errors() {
+        struct Failing;
+        impl std::io::Read for Failing {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "reader unavailable",
+                ))
+            }
+        }
+        impl std::io::BufRead for Failing {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "reader unavailable",
+                ))
+            }
+            fn consume(&mut self, _amt: usize) {}
+        }
+
+        let mut prompt = Vec::new();
+        let error = read_challenge_response(&mut Failing, &mut prompt, "> ").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn with_terminal_handles_forwards_the_closures_result() {
+        let value = with_terminal_handles(|_reader, _prompt, _diagnostic| Ok(42)).unwrap();
+        assert_eq!(value, 42);
+
+        let error = with_terminal_handles::<()>(|_reader, _prompt, _diagnostic| {
+            anyhow::bail!("ceremony refused")
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "ceremony refused");
+    }
+}
