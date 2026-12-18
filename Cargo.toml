@@ -10,7 +10,6 @@ members = [
     "crates/phantom-broker",
     "crates/phantom-runtime",
     "crates/phantom-evidence",
-    "crates/phantom-session",
     "crates/phantom-workspace",
 ]
 resolver = "2"

@@ -1981,7 +1981,7 @@ mod tests {
 
     #[test]
     fn workspace_path_and_process_sentinels_never_enter_evidence() {
-        const SENTINEL: &str = "sk-secret-raw-argv-env-url-body-SENTINEL";
+        const SENTINEL: &str = "sentinel-raw-argv-env-url-body-SENTINEL";
         let home = TempDir::new().unwrap();
         let workspace_parent = TempDir::new().unwrap();
         let workspace = workspace_parent.path().join(SENTINEL);

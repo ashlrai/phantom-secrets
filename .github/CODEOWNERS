@@ -7,7 +7,6 @@
 /crates/phantom-proxy/ @masonwyatt23
 /crates/phantom-broker/ @masonwyatt23
 /crates/phantom-authority/ @masonwyatt23
-/crates/phantom-session/ @masonwyatt23
 /apps/web/src/app/api/ @masonwyatt23
 /apps/web/src/lib/auth.ts @masonwyatt23
 /apps/web/src/lib/supabase-server.ts @masonwyatt23

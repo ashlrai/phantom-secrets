@@ -556,7 +556,6 @@ jobs:
             phantom-secrets-evidence
             phantom-secrets-locus-contract
             phantom-secrets-proxy
-            phantom-secrets-session
             phantom-secrets-vault
             phantom-secrets-workspace
             phantom-secrets-runtime
