@@ -41,9 +41,6 @@ argon2 = { version = "0.5", features = ["zeroize"] }
 # Advisory file locking (cross-platform)
 fs2 = "0.4"
 
-# Secret-name hashing so keychain metadata doesn't leak names (audit F13)
-sha2 = "0.10"
-
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Direct use: SecKeychain::disable_user_interaction (prompt-free agent reads).

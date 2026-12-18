@@ -21,13 +21,14 @@ use crate::lease::{LeaseBinding, LeaseBindingError};
 use crate::replay_storage::ReplaceFault;
 use crate::replay_storage::{InstanceLock, ReplayStorage, ReplayStorageError};
 use hmac::{Hmac, Mac};
+use phantom_authority::digest::{hmac_sha256_hex_parts, sha256_hex};
 use phantom_authority::{
     canonical_json_v1, ActionId, AuthorityConstraints, CanonicalJsonError, GrantId, LeaseId,
     Operation, Sha256Digest, UseCapacity, WorkspaceId,
 };
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{
@@ -418,7 +419,7 @@ impl DurableReplayStore {
         binding: &LeaseBinding,
     ) -> Result<ReplayReservation, ReplayStoreError> {
         binding.validate()?;
-        validate_idempotency_key(idempotency_key)?;
+        validate_bounded_id(idempotency_key, ReplayStoreError::InvalidReservationKey)?;
 
         let nonce = grant_nonce_sha256.to_string();
         let idempotency_digest = sha256_hex(idempotency_key.as_bytes());
@@ -498,7 +499,7 @@ impl DurableReplayStore {
         operation_id: &str,
         now_unix: u64,
     ) -> Result<ReplayUseReservation, ReplayStoreError> {
-        validate_operation_id(operation_id)?;
+        validate_bounded_id(operation_id, ReplayStoreError::InvalidOperationId)?;
         let lease_id = lease_id.to_string();
         let operation_digest = sha256_hex(operation_id.as_bytes());
         let store_binding = self.store_binding()?;
@@ -662,7 +663,7 @@ impl DurableReplayStore {
         terminal_record_sha256: &Sha256Digest,
         disposition: TerminalDisposition,
     ) -> Result<ReplayCompletionReservation, ReplayStoreError> {
-        validate_operation_id(operation_id)?;
+        validate_bounded_id(operation_id, ReplayStoreError::InvalidOperationId)?;
         let lease_key = lease_id.to_string();
         let operation_sha256 = sha256_hex(operation_id.as_bytes());
         let store_binding = self.store_binding()?;
@@ -808,13 +809,13 @@ impl DurableReplayStore {
             operation_sha256: &'a str,
             disposition: TerminalDisposition,
         }
-        let digest = hex::encode(Sha256::digest(canonical_json_v1(&LegacyTerminal {
+        let digest = sha256_hex(&canonical_json_v1(&LegacyTerminal {
             version: 1,
             store_id: &self.store_id,
             lease_id: &permit.lease_id,
             operation_sha256: &permit.operation_sha256,
             disposition,
-        })?))
+        })?)
         .parse()
         .map_err(|_| ReplayStoreError::InvalidState)?;
         let reservation = match self.begin_completion(permit, &digest, disposition) {
@@ -838,11 +839,13 @@ impl DurableReplayStore {
     }
 
     fn store_binding(&self) -> Result<String, ReplayStoreError> {
-        let mut mac = HmacSha256::new_from_slice(self.key.as_ref())
-            .map_err(|_| ReplayStoreError::InvalidKey)?;
-        mac.update(b"phantom.broker.replay-store-binding.v2\0");
-        mac.update(self.store_id.as_bytes());
-        Ok(hex::encode(mac.finalize().into_bytes()))
+        Ok(hmac_sha256_hex_parts(
+            self.key.as_ref(),
+            &[
+                b"phantom.broker.replay-store-binding.v2\0",
+                self.store_id.as_bytes(),
+            ],
+        ))
     }
 
     pub fn revoke(&self, lease_id: &LeaseId) -> Result<(), ReplayStoreError> {
@@ -1155,42 +1158,29 @@ fn recovery_terminal_digest(
         subject: &'a str,
         reason: &'a str,
     }
-    hex::encode(Sha256::digest(canonical_json_v1(&RecoveryTerminal {
+    sha256_hex(&canonical_json_v1(&RecoveryTerminal {
         version: 1,
         store_id,
         subject,
         reason,
-    })?))
+    })?)
     .parse()
     .map_err(|_| ReplayStoreError::InvalidState)
 }
 
-fn validate_idempotency_key(value: &str) -> Result<(), ReplayStoreError> {
+/// Idempotency keys and operation ids share one bounded-identifier shape:
+/// 1–128 bytes of ASCII alphanumeric plus `_`, `-`, `.`. The caller picks the
+/// refusal each role reports.
+fn validate_bounded_id(value: &str, error: ReplayStoreError) -> Result<(), ReplayStoreError> {
     if value.is_empty()
         || value.len() > 128
         || !value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
     {
-        return Err(ReplayStoreError::InvalidReservationKey);
+        return Err(error);
     }
     Ok(())
-}
-
-fn validate_operation_id(value: &str) -> Result<(), ReplayStoreError> {
-    if value.is_empty()
-        || value.len() > 128
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-    {
-        return Err(ReplayStoreError::InvalidOperationId);
-    }
-    Ok(())
-}
-
-fn sha256_hex(value: &[u8]) -> String {
-    hex::encode(Sha256::digest(value))
 }
 
 #[derive(Debug, thiserror::Error)]

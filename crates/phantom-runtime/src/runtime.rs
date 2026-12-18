@@ -4,7 +4,6 @@ use phantom_authority::{
 };
 use phantom_broker::{DurableReplayStore, ExecutionPermit};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -85,7 +84,7 @@ impl ExecutionPolicy {
 
     fn digest(&self) -> Result<Sha256Digest, ExecutionError> {
         let bytes = canonical_json_v1(&self.manifest).map_err(|_| ExecutionError::InvalidPolicy)?;
-        hex::encode(Sha256::digest(bytes))
+        phantom_authority::digest::sha256_hex(&bytes)
             .parse()
             .map_err(|_| ExecutionError::InvalidPolicy)
     }

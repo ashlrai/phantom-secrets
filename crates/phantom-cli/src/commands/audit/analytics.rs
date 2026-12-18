@@ -127,7 +127,7 @@ pub(super) fn write_stats(
 
     for s in secrets {
         let age = if s.last_seen_ts > 0 {
-            human_age(now.saturating_sub(s.last_seen_ts))
+            crate::util::human_age(now.saturating_sub(s.last_seen_ts))
         } else {
             "unknown".to_string()
         };

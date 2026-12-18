@@ -1,5 +1,6 @@
 mod audit_feed;
 mod broken_pipe;
+mod challenge;
 mod cli_actions;
 mod cli_json;
 mod commands;

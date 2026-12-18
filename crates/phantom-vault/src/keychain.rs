@@ -1,10 +1,9 @@
 use crate::metadata::SecretMetadata;
 use crate::traits::{MetadataCas, ValidationMetadataCas, VaultBackend};
-use phantom_core::digest::sha256_hex;
+use phantom_core::digest::{sha256_hex, sha256_hex_parts};
 use phantom_core::error::{PhantomError, Result};
 use phantom_core::fs::{AnchoredEffect, AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::validator::ValidationMetadata;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -222,12 +221,7 @@ fn legacy_lock_path(project_id: &str) -> PathBuf {
 /// entries (audit F13). 64 bits is ample collision resistance for a
 /// per-project keyspace while keeping the metadata string short.
 pub(crate) fn hash_secret_name(project_id: &str, name: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(project_id.as_bytes());
-    h.update(b":");
-    h.update(name.as_bytes());
-    let out = h.finalize();
-    hex::encode(&out[..8])
+    sha256_hex_parts(&[project_id.as_bytes(), b":", name.as_bytes()])[..16].to_string()
 }
 
 /// Vault backend that uses the platform credential store selected by `keyring`.

@@ -1072,11 +1072,7 @@ fn compute_mac(
     domain: &[u8],
     payload: &[u8],
 ) -> Result<Sha256Digest, EvidenceError> {
-    let mut mac =
-        HmacSha256::new_from_slice(key.0.as_ref()).map_err(|_| EvidenceError::InvalidKey)?;
-    mac.update(domain);
-    mac.update(payload);
-    hex::encode(mac.finalize().into_bytes())
+    phantom_authority::digest::hmac_sha256_hex_parts(key.0.as_ref(), &[domain, payload])
         .parse()
         .map_err(|_| EvidenceError::InvalidDigest)
 }

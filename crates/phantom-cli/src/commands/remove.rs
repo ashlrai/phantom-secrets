@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use std::io::Write;
 
 pub fn run(name: &str, dry_run: bool) -> Result<()> {
     super::add::validate_secret_name(name)?;
@@ -133,12 +132,12 @@ fn require_trusted_terminal_remove(plan: &phantom_vault::ManagedRemovePlan) -> R
         plan.dotenv_path().display(),
         challenge
     );
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin()
-        .read_line(&mut response)
-        .context("Failed to read trusted-terminal removal confirmation")?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )
+    .context("Failed to read trusted-terminal removal confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command and type the challenge exactly as shown."

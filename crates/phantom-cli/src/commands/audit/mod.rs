@@ -371,10 +371,11 @@ fn confirm_audit_effect(
     );
     writeln!(writer, "Audit effect plan:\n{plan_json}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    write!(writer, "Type `{challenge}` to continue: ")?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{challenge}` to continue: "),
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Audit effect cancelled: typed confirmation did not match. {}",
@@ -400,19 +401,6 @@ impl phantom_core::leak_correlation::AlertDispatch for NullDispatch {
         _payload: &serde_json::Value,
     ) -> std::io::Result<()> {
         Ok(())
-    }
-}
-
-/// Format a duration in seconds as a human-readable "X ago" string.
-fn human_age(secs: u64) -> String {
-    if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86400)
     }
 }
 

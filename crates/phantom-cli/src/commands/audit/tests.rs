@@ -673,22 +673,6 @@ fn show_text_writes_events_into_out() {
 }
 
 #[test]
-fn human_age_picks_the_largest_whole_unit() {
-    for (secs, want) in [
-        (0, "0s ago"),
-        (59, "59s ago"),
-        (60, "1m ago"),
-        (3599, "59m ago"),
-        (3600, "1h ago"),
-        (86_399, "23h ago"),
-        (86_400, "1d ago"),
-        (86_400 * 400, "400d ago"),
-    ] {
-        assert_eq!(human_age(secs), want);
-    }
-}
-
-#[test]
 fn calendar_conversion_handles_epoch_leap_days_and_year_ends() {
     assert_eq!(format_unix_ts(0), "1970-01-01 00:00:00");
     assert_eq!(format_unix_ts(86_399), "1970-01-01 23:59:59");

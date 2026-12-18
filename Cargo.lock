@@ -2523,8 +2523,11 @@ dependencies = [
 name = "phantom-secrets-authority"
 version = "0.8.25"
 dependencies = [
+ "hex",
+ "hmac",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
 ]
 
@@ -2614,7 +2617,6 @@ dependencies = [
  "phantom-secrets-authority",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror 2.0.18",
 ]
 
@@ -2675,14 +2677,12 @@ dependencies = [
 name = "phantom-secrets-runtime"
 version = "0.8.25"
 dependencies = [
- "hex",
  "libc",
  "phantom-secrets-authority",
  "phantom-secrets-broker",
  "schemars",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -2694,14 +2694,12 @@ version = "0.8.25"
 dependencies = [
  "fs2",
  "hex",
- "hmac",
  "libc",
  "phantom-secrets-authority",
  "phantom-secrets-core",
  "rand 0.8.6",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
  "zeroize",
@@ -2726,7 +2724,6 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
  "toml",
@@ -2741,6 +2738,7 @@ dependencies = [
  "chacha20poly1305",
  "fs2",
  "hex",
+ "hmac",
  "libc",
  "phantom-secrets-core",
  "rand 0.8.6",

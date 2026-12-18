@@ -337,11 +337,7 @@ fn run_pull_confirmation(
         diagnostic,
         "Type this exact challenge to continue:\n{expected}"
     )?;
-    write!(diagnostic, "> ")?;
-    diagnostic.flush()?;
-    let mut response = String::new();
-    input
-        .read_line(&mut response)
+    let response = crate::challenge::read_challenge_response(input, diagnostic, "> ")
         .context("Failed to read trusted-terminal pull confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(

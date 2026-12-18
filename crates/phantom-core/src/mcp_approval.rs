@@ -103,13 +103,7 @@ fn approval_home() -> std::io::Result<PathBuf> {
 /// A refused (symlinked or non-directory) component keeps reporting
 /// `ErrorKind::InvalidData`, as this store always has.
 fn ensure_private_approval_home(path: &Path) -> std::io::Result<()> {
-    crate::fs::ensure_private_dir(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::Other {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-        } else {
-            error
-        }
-    })
+    crate::fs::ensure_private_dir_strict(path)
 }
 
 fn require_regular_file_if_present(path: &Path, label: &str) -> std::io::Result<()> {

@@ -19,8 +19,6 @@ phantom-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-hmac = "0.12"
-sha2 = "0.10"
 hex = { workspace = true }
 fs2 = "0.4"
 rand = { workspace = true }

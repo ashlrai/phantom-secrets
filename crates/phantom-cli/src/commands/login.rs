@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use indicatif::{ProgressBar, ProgressStyle};
 use phantom_core::auth;
+#[cfg(test)]
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
 use std::io::{BufRead, IsTerminal, Write};
@@ -259,11 +260,9 @@ fn validate_device_flow(flow: &auth::DeviceFlowResponse) -> Result<PollSchedule>
 
 fn require_trusted_terminal_login(plan: &impl Serialize, phase: &str) -> Result<()> {
     let nonce = crate::util::fresh_confirmation_nonce();
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    prompt_login(plan, phase, &nonce, &mut reader, &mut stdout, &mut stderr)
+    crate::challenge::with_terminal_handles(|reader, prompt, diagnostic| {
+        prompt_login(plan, phase, &nonce, reader, prompt, diagnostic)
+    })
 }
 
 fn prompt_login(
@@ -274,17 +273,13 @@ fn prompt_login(
     prompt: &mut dyn Write,
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
-    let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = sha256_hex(plan_json.as_bytes());
-    let expected = format!("login {phase} {nonce} {digest}");
+    let (plan_json, expected) =
+        crate::challenge::plan_challenge(plan, &format!("login {phase}"), nonce)?;
     writeln!(
         diagnostic,
         "Phantom login opens an external verification page, polls Phantom Cloud, and can persist an approved bearer in the OS keychain. Terminal attachment does not prove that an AI agent is absent; continue only from a terminal you exclusively control.\nExact login plan:\n{plan_json}\nType this exact challenge to continue:\n{expected}"
     )?;
-    write!(prompt, "> ")?;
-    prompt.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(reader, prompt, "> ")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!("Login cancelled: the fresh exact challenge did not match, so nothing was stored. Run `phantom login` again and type the challenge exactly as printed.");
     }

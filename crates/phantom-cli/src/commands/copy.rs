@@ -3,7 +3,6 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_vault::{InitFile, InitSecret, SecretMetadata};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::add::{load_config_exact, rewrite_dotenv, snapshot_secret, validate_secret_name};
@@ -282,12 +281,12 @@ fn require_trusted_terminal_copy(
         target_name,
         challenge
     );
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin()
-        .read_line(&mut response)
-        .context("Failed to read trusted-terminal copy confirmation")?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )
+    .context("Failed to read trusted-terminal copy confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}",

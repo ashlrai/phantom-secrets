@@ -53,6 +53,19 @@ pub fn challenge_retry(command: &str) -> String {
     format!("Re-run `{command}` and type the challenge exactly.")
 }
 
+/// Format a duration in seconds as a human-readable "X ago" string.
+pub fn human_age(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86400)
+    }
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
@@ -1324,5 +1337,26 @@ mod challenge_retry_tests {
             challenge_retry("phantom open <TARGET>"),
             "Re-run `phantom open <TARGET>` and type the challenge exactly."
         );
+    }
+}
+
+#[cfg(test)]
+mod human_age_tests {
+    use super::*;
+
+    #[test]
+    fn human_age_picks_the_largest_whole_unit() {
+        for (secs, want) in [
+            (0, "0s ago"),
+            (59, "59s ago"),
+            (60, "1m ago"),
+            (3599, "59m ago"),
+            (3600, "1h ago"),
+            (86_399, "23h ago"),
+            (86_400, "1d ago"),
+            (86_400 * 400, "400d ago"),
+        ] {
+            assert_eq!(human_age(secs), want);
+        }
     }
 }
