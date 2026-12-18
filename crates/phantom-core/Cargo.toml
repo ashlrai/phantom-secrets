@@ -88,7 +88,6 @@ pq-hybrid = ["dep:x-wing"]
 
 [dev-dependencies]
 # Generate a throwaway RSA keypair at test runtime so the issuance/JWT tests
-# stay hermetic and offline WITHOUT committing any private-key material. See the
-# `[profile.dev.package.*]` opt-level overrides in the workspace Cargo.toml that
-# keep keygen fast in the debug/test profile.
-rsa = "0.9"
+# stay hermetic and offline WITHOUT committing any private-key material. Reuses
+# the `aws-lc-rs` backend already pulled in by `jsonwebtoken`.
+aws-lc-rs = "1"
