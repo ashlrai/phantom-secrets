@@ -1,5 +1,5 @@
 //! Guard: nothing in this repository may read Phantom keychain items by
-//! shelling out to `security`. Phantom is the only reader of its own items (see
+//! shelling out to `security` (the `find-*` commands, or `dump-keychain -d`). Phantom is the only reader of its own items (see
 //! `docs/vault-hygiene.md`); a direct `security find-generic-password -w`
 //! raises a Keychain dialog on the owner's screen whenever the caller is not on
 //! the item's access list, and agents that retry it produce endless prompts.
@@ -38,6 +38,51 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Whether `text` runs `dump-keychain` with `-d` (dump decrypted data), the
+/// one form of that command that reads values. Metadata-only `dump-keychain`
+/// (no `-d`), as `phantom vault doctor` uses, stays allowed. Flags may be
+/// spread across quoted arguments: `args(["dump-keychain", "-d"])`.
+fn reads_keychain_data(text: &str) -> bool {
+    text.match_indices("dump-keychain").any(|(at, word)| {
+        let rest = &text[at + word.len()..];
+        let mut tokens = rest
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ','))
+            .filter(|token| !token.is_empty());
+        // Successive flag tokens right after the command: -d, -rd, -a -d ...
+        tokens
+            .by_ref()
+            .take_while(|token| token.starts_with('-') && token.len() > 1)
+            .any(|flag| {
+                !flag.starts_with("--")
+                    && flag[1..].chars().all(|c| c.is_ascii_alphabetic())
+                    && flag.contains('d')
+            })
+    })
+}
+
+#[test]
+fn value_dumps_are_told_apart_from_metadata_dumps() {
+    for reads in [
+        r#"Command::new("security").args(["dump-keychain", "-d"])"#,
+        "security dump-keychain -d login.keychain-db",
+        "security dump-keychain -r -d",
+        "security dump-keychain -rd",
+        "subprocess.run(['security', 'dump-keychain', '-d'])",
+    ] {
+        assert!(reads_keychain_data(reads), "missed: {reads}");
+    }
+    for metadata in [
+        r#".arg("dump-keychain")
+            .stdin(std::process::Stdio::null())"#,
+        "security dump-keychain login.keychain-db",
+        "security dump-keychain -r",
+        "//! `security dump-keychain` **without** `-d` (attributes only",
+        "/// Parse `security dump-keychain` (no `-d`) output",
+    ] {
+        assert!(!reads_keychain_data(metadata), "false alarm: {metadata}");
+    }
+}
+
 #[test]
 fn no_source_file_calls_security_find_commands() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -55,10 +100,36 @@ fn no_source_file_calls_security_find_commands() {
         };
         if let Some(word) = FORBIDDEN.iter().find(|w| text.contains(**w)) {
             offenders.push(format!("{} ({word})", file.display()));
+        } else if reads_keychain_data(&text) {
+            offenders.push(format!("{} (dump-keychain -d)", file.display()));
         }
     }
     assert!(
         offenders.is_empty(),
         "direct Keychain reads are forbidden; go through phantom (docs/vault-hygiene.md): {offenders:#?}"
     );
+}
+
+/// Keychain UI is turned off at process start, not only when a vault opens:
+/// the cloud token and lease-key readers reach the keychain without one.
+/// Each entrypoint must call `enforce()` before it dispatches any work.
+#[test]
+fn process_entrypoints_disable_keychain_ui_before_any_work() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (file, before) in [
+        ("crates/phantom-cli/src/main.rs", ".spawn(dispatch::run)"),
+        (
+            "crates/phantom-mcp/src/lib.rs",
+            "server::PhantomMcpServer::new()",
+        ),
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let enforce = text
+            .find("phantom_vault::noninteractive::enforce();")
+            .unwrap_or_else(|| panic!("{file} never disables Keychain UI"));
+        let work = text
+            .find(before)
+            .unwrap_or_else(|| panic!("{file} no longer contains {before}"));
+        assert!(enforce < work, "{file} disables Keychain UI too late");
+    }
 }
