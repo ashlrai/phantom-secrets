@@ -675,20 +675,16 @@ mod tests {
         let source = "\u{feff}# keep\r\nexport UPDATED = \"old\"  # tail";
         let dotenv = parse_pull_dotenv(Some(source.as_bytes())).unwrap();
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "UPDATED".to_string(),
-            phantom_core::token::PhantomToken::parse("phm_updated").unwrap(),
-        );
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            phantom_core::token::PhantomToken::parse("phm_new").unwrap(),
-        );
+        let updated = tokens.insert("UPDATED".to_string());
+        let new_key = tokens.insert("NEW_KEY".to_string());
 
         let rewritten = rewrite_pull_dotenv(&dotenv, &tokens).unwrap();
 
         assert_eq!(
             std::str::from_utf8(&rewritten).unwrap(),
-            "\u{feff}# keep\r\nexport UPDATED = \"phm_updated\"  # tail\r\nNEW_KEY=phm_new"
+            format!(
+                "\u{feff}# keep\r\nexport UPDATED = \"{updated}\"  # tail\r\nNEW_KEY={new_key}"
+            )
         );
     }
 

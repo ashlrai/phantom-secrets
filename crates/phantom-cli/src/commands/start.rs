@@ -605,8 +605,8 @@ mod shell_tests {
         fn project(active_env: Option<&str>) -> tempfile::TempDir {
             let dir = tempfile::tempdir().unwrap();
             if let Some(env) = active_env {
-                phantom_core::env_scope::write_active_env_if_unchanged(dir.path(), None, env)
-                    .unwrap();
+                std::fs::create_dir_all(dir.path().join(".phantom")).unwrap();
+                std::fs::write(dir.path().join(".phantom/env"), format!("{env}\n")).unwrap();
             }
             dir
         }

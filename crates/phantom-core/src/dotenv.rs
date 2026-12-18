@@ -2854,56 +2854,42 @@ KEY3=unquoted
     /// Format preservation: when a value gets a phantom token, the surrounding
     /// quotes/whitespace/`export` prefix on the same line should survive.
     /// Verifies the splice path rather than the canonical reformat path.
-    fn assert_rewrite(key: &str, token: &str, input: &str, expected: &str) {
+    /// `{PHM}` in `expected` stands for the generated token.
+    fn assert_rewrite(key: &str, input: &str, expected: &str) {
         let mut tm = TokenMap::new();
-        tm.insert_with_token(
-            key.to_string(),
-            PhantomToken::parse(token).expect("test token must start with phm_"),
-        );
+        let token = tm.insert(key.to_string());
         let (out, _) = DotenvFile::parse_str(input)
             .rewrite_with_phantoms(&tm)
             .unwrap();
-        assert_eq!(out, expected);
+        assert_eq!(out, expected.replace("{PHM}", token.as_str()));
     }
 
     #[test]
     fn rewrite_preserves_double_quotes() {
         assert_rewrite(
             "API_KEY",
-            "phm_aaaa",
             "API_KEY=\"sk-real-test\"\n",
-            "API_KEY=\"phm_aaaa\"\n",
+            "API_KEY=\"{PHM}\"\n",
         );
     }
 
     #[test]
     fn rewrite_preserves_single_quotes() {
-        assert_rewrite(
-            "API_KEY",
-            "phm_bbbb",
-            "API_KEY='sk-real-test'\n",
-            "API_KEY='phm_bbbb'\n",
-        );
+        assert_rewrite("API_KEY", "API_KEY='sk-real-test'\n", "API_KEY='{PHM}'\n");
     }
 
     #[test]
     fn rewrite_preserves_export_prefix() {
         assert_rewrite(
             "API_KEY",
-            "phm_cccc",
             "export API_KEY=sk-real-test\n",
-            "export API_KEY=phm_cccc\n",
+            "export API_KEY={PHM}\n",
         );
     }
 
     #[test]
     fn rewrite_preserves_leading_indentation() {
-        assert_rewrite(
-            "API_KEY",
-            "phm_dddd",
-            "  API_KEY=sk-real-test\n",
-            "  API_KEY=phm_dddd\n",
-        );
+        assert_rewrite("API_KEY", "  API_KEY=sk-real-test\n", "  API_KEY={PHM}\n");
     }
 
     #[test]
@@ -2923,9 +2909,8 @@ KEY3=unquoted
         // physical newline after the record remain byte-for-byte intact.
         assert_rewrite(
             "PRIVATE_KEY",
-            "phm_eeee",
             "PRIVATE_KEY=\"line1\nline2\"\n",
-            "PRIVATE_KEY=\"phm_eeee\"\n",
+            "PRIVATE_KEY=\"{PHM}\"\n",
         );
     }
 
@@ -2935,9 +2920,8 @@ KEY3=unquoted
         // for mutation, so quote style still survives.
         assert_rewrite(
             "MULTILINE_KEY",
-            "phm_ffff",
             "MULTILINE_KEY=\"a\\nb\"\n",
-            "MULTILINE_KEY=\"phm_ffff\"\n",
+            "MULTILINE_KEY=\"{PHM}\"\n",
         );
     }
 
@@ -2970,9 +2954,8 @@ KEY3=unquoted
         // front of it without disturbing the comment.
         assert_rewrite(
             "API_KEY",
-            "phm_gggg",
             "API_KEY=sk-real-test  # production key\n",
-            "API_KEY=phm_gggg  # production key\n",
+            "API_KEY={PHM}  # production key\n",
         );
     }
 
@@ -3001,16 +2984,15 @@ KEY3=unquoted
     fn mapped_multiline_crlf_value_changes_only_its_inner_span() {
         let content = "# keep\r\n  export PRIVATE_KEY = \"line1\r\nline2\\nline3\"  # keep too\r\nPLAIN='untouched'\r\n";
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "PRIVATE_KEY".to_string(),
-            PhantomToken::parse("phm_crlf").unwrap(),
-        );
+        let token = tokens.insert("PRIVATE_KEY".to_string());
         let (rewritten, originals) = DotenvFile::parse_str(content)
             .rewrite_with_phantoms(&tokens)
             .unwrap();
         assert_eq!(
             rewritten,
-            "# keep\r\n  export PRIVATE_KEY = \"phm_crlf\"  # keep too\r\nPLAIN='untouched'\r\n"
+            format!(
+                "# keep\r\n  export PRIVATE_KEY = \"{token}\"  # keep too\r\nPLAIN='untouched'\r\n"
+            )
         );
         assert_eq!(originals["PRIVATE_KEY"], "line1\nline2\nline3");
     }
@@ -3057,14 +3039,8 @@ NEXT=ok
     fn strict_upsert_preserves_bom_crlf_format_and_no_final_newline() {
         let source = "\u{feff}# keep\r\nexport EXISTING = \"old\"  # tail";
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "EXISTING".to_string(),
-            PhantomToken::parse("phm_existing").unwrap(),
-        );
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            PhantomToken::parse("phm_new").unwrap(),
-        );
+        let existing = tokens.insert("EXISTING".to_string());
+        let new_key = tokens.insert("NEW_KEY".to_string());
 
         let (rewritten, originals) = DotenvFile::parse_str(source)
             .upsert_with_phantoms(&tokens)
@@ -3072,7 +3048,9 @@ NEXT=ok
 
         assert_eq!(
             rewritten,
-            "\u{feff}# keep\r\nexport EXISTING = \"phm_existing\"  # tail\r\nNEW_KEY=phm_new"
+            format!(
+                "\u{feff}# keep\r\nexport EXISTING = \"{existing}\"  # tail\r\nNEW_KEY={new_key}"
+            )
         );
         assert_eq!(originals["EXISTING"], "old");
     }
@@ -3081,28 +3059,25 @@ NEXT=ok
     fn strict_upsert_preserves_lone_cr_and_terminal_newline_shape() {
         let source = "# keep\rA=one\r";
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token("B".to_string(), PhantomToken::parse("phm_b").unwrap());
+        let token = tokens.insert("B".to_string());
         let (rewritten, _) = DotenvFile::parse_str(source)
             .upsert_with_phantoms(&tokens)
             .unwrap();
-        assert_eq!(rewritten, "# keep\rA=one\rB=phm_b\r");
+        assert_eq!(rewritten, format!("# keep\rA=one\rB={token}\r"));
     }
 
     #[test]
     fn strict_upsert_handles_empty_and_bom_only_sources_without_leading_newline() {
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            PhantomToken::parse("phm_new").unwrap(),
-        );
+        let token = tokens.insert("NEW_KEY".to_string());
         let (empty, _) = DotenvFile::parse_str("")
             .upsert_with_phantoms(&tokens)
             .unwrap();
         let (bom, _) = DotenvFile::parse_str(UTF8_BOM)
             .upsert_with_phantoms(&tokens)
             .unwrap();
-        assert_eq!(empty, "NEW_KEY=phm_new");
-        assert_eq!(bom, "\u{feff}NEW_KEY=phm_new");
+        assert_eq!(empty, format!("NEW_KEY={token}"));
+        assert_eq!(bom, format!("\u{feff}NEW_KEY={token}"));
     }
 
     #[test]
@@ -3213,9 +3188,8 @@ NEXT=ok
     fn mapped_empty_value_preserves_lf_inline_comment_boundary() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=  # explanatory comment\nNEXT=ok\n",
-            "API_KEY=  phm_sep # explanatory comment\nNEXT=ok\n",
+            "API_KEY=  {PHM} # explanatory comment\nNEXT=ok\n",
         );
     }
 
@@ -3223,9 +3197,8 @@ NEXT=ok
     fn mapped_empty_value_preserves_crlf_inline_comment_boundary() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=\t # explanatory comment\r\nNEXT=ok\r\n",
-            "API_KEY=\t phm_sep # explanatory comment\r\nNEXT=ok\r\n",
+            "API_KEY=\t {PHM} # explanatory comment\r\nNEXT=ok\r\n",
         );
     }
 
@@ -3233,9 +3206,8 @@ NEXT=ok
     fn mapped_whitespace_only_value_without_comment_needs_no_separator() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=  \t\r\nNEXT=ok\r\n",
-            "API_KEY=  \tphm_sep\r\nNEXT=ok\r\n",
+            "API_KEY=  \t{PHM}\r\nNEXT=ok\r\n",
         );
     }
 
@@ -3243,26 +3215,19 @@ NEXT=ok
     fn mapped_empty_quoted_value_keeps_comment_outside_quotes() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=\"\" # explanatory comment\n",
-            "API_KEY=\"phm_sep\" # explanatory comment\n",
+            "API_KEY=\"{PHM}\" # explanatory comment\n",
         );
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=''# explanatory comment\r\n",
-            "API_KEY='phm_sep'# explanatory comment\r\n",
+            "API_KEY='{PHM}'# explanatory comment\r\n",
         );
     }
 
     #[test]
     fn mapped_empty_unquoted_value_without_comment_has_no_extra_space() {
-        assert_rewrite(
-            "API_KEY",
-            "phm_sep",
-            "API_KEY=\nNEXT=ok\n",
-            "API_KEY=phm_sep\nNEXT=ok\n",
-        );
+        assert_rewrite("API_KEY", "API_KEY=\nNEXT=ok\n", "API_KEY={PHM}\nNEXT=ok\n");
     }
 
     #[test]
@@ -3299,7 +3264,7 @@ NEXT=ok
 
     #[test]
     fn mapped_cr_only_assignment_cannot_consume_following_record() {
-        assert_rewrite("A", "phm_cr", "A=one\rB=two\r", "A=phm_cr\rB=two\r");
+        assert_rewrite("A", "A=one\rB=two\r", "A={PHM}\rB=two\r");
     }
 
     #[test]
@@ -3343,9 +3308,8 @@ NEXT=ok
     fn mapped_first_record_preserves_byte_order_mark_preamble() {
         assert_rewrite(
             "API_KEY",
-            "phm_bom",
             "\u{feff}API_KEY=one\nNEXT=two\n",
-            "\u{feff}API_KEY=phm_bom\nNEXT=two\n",
+            "\u{feff}API_KEY={PHM}\nNEXT=two\n",
         );
     }
 
