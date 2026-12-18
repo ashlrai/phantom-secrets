@@ -142,8 +142,8 @@ async fn run_async(
         .context("Failed to load .phantom.toml")?
     else {
         anyhow::bail!(
-            "No .phantom.toml found. Run {} first.\n  {}",
-            "phantom init".cyan().bold(),
+            "{}\n  {}",
+            crate::util::missing_config_error(&project_dir),
             crate::util::docs_url("sync")
         );
     };

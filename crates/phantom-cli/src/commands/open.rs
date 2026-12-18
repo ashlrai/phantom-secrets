@@ -29,7 +29,7 @@ fn resolve_target(target: &str) -> Result<&'static str> {
             )
         }
         _ => anyhow::bail!(
-            "Unknown browser alias. Use one of: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home)"
+            "Unknown browser alias: `phantom open` only opens a fixed set of reviewed Phantom pages. Use one of: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home)"
         ),
     }
 }

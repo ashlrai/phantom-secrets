@@ -80,7 +80,8 @@ async fn run_async(
 
     let config_before = crate::util::snapshot_regular_file(&config_path)?.ok_or_else(|| {
         anyhow::anyhow!(
-            "No safe .phantom.toml found. Run `phantom init --empty` before provider pull."
+            "No .phantom.toml found in {}; `phantom pull` needs an initialized project. Run `phantom init --empty` here first, then retry.",
+            project_dir.display()
         )
     })?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)

@@ -24,8 +24,9 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
             println!("not initialized");
         } else {
             println!(
-                "{} Not initialized. Run {} to get started.",
+                "{} Not initialized: no .phantom.toml in {}. Run {} to protect this project, or cd into a project that already has one.",
                 "!".yellow().bold(),
+                project_dir.display(),
                 "phantom init".cyan().bold()
             );
         }

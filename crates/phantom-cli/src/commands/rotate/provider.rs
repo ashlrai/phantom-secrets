@@ -259,7 +259,7 @@ pub fn run_with_provider(
                 vault.as_ref(),
                 &reviewed_local_project_id,
                 name,
-                format!("Secret '{name}' not found in vault."),
+                format!("Secret '{name}' not found in vault. Run `phantom list` for the exact stored names (case-sensitive), then retry"),
             ));
         }
     }

@@ -483,9 +483,10 @@ fn add_and_remove_dry_run_with_passphrase_unset_create_no_app_data() {
         "remove dry run must refuse a name with no phantom mapping"
     );
     assert!(
-        stderr.contains("expected exactly one managed mapping"),
+        stderr.contains("has no Phantom mapping in the managed dotenv"),
         "{stderr}"
     );
+    assert!(stderr.contains("phantom list"), "{stderr}");
     assert!(!stderr.contains("OS keychain"), "{stderr}");
     assert_values_absent(&stdout, &stderr);
     assert_unchanged(&before, &snapshot(dir.path()));

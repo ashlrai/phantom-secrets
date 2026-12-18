@@ -39,7 +39,10 @@ pub fn why_report_for(
     let mut report = build_report(key, dotenv, config);
     if surface == Surface::Cli {
         if let Some(step) = report["next_step"].as_str() {
-            report["next_step"] = step.replace("phantom_status", "`phantom status`").into();
+            report["next_step"] = step
+                .replace("phantom_status", "`phantom status`")
+                .replace("phantom_list_secrets", "`phantom list`")
+                .into();
         }
     }
     report
@@ -65,7 +68,7 @@ fn build_report(key: &str, dotenv: Option<&DotenvFile>, config: Option<&PhantomC
     };
     let Some(entry) = dotenv.entries().into_iter().find(|e| e.key == key) else {
         report["next_step"] =
-            "Check the exact key spelling (case-sensitive); `phantom status` (MCP: phantom_status) lists dotenv counts."
+            "Check the exact key spelling (case-sensitive); run phantom_list_secrets for the stored names."
                 .into();
         return report;
     };
@@ -243,18 +246,18 @@ mod tests {
     }
 
     #[test]
-    fn cli_next_steps_name_the_cli_status_command() {
+    fn cli_next_steps_name_the_cli_list_command() {
         let dotenv = parse("NODE_ENV=production\n");
         let mcp = why_report("NOPE", Some(&dotenv), None);
         assert!(mcp["next_step"]
             .as_str()
             .unwrap()
-            .contains("phantom_status"));
+            .contains("phantom_list_secrets"));
 
         let cli = why_report_for(Surface::Cli, "NOPE", Some(&dotenv), None);
         let step = cli["next_step"].as_str().unwrap();
-        assert!(step.contains("`phantom status`"), "{step}");
-        assert!(!step.contains("phantom_status"), "{step}");
+        assert!(step.contains("`phantom list`"), "{step}");
+        assert!(!step.contains("phantom_list_secrets"), "{step}");
         assert_eq!(cli["found"], false);
     }
 

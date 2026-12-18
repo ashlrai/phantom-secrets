@@ -239,8 +239,8 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
                 ""
             };
             anyhow::bail!(
-                "{key} not found in the dotenv{public}.\n  Key names are case-sensitive; run {} to list the protected keys.",
-                "phantom status".cyan().bold()
+                "{key} not found in the dotenv{public}.\n  Key names are case-sensitive; run {} for the exact stored names. To protect it, run `phantom add {key}` from a trusted terminal.",
+                "phantom list".cyan().bold()
             );
         }
     }
@@ -299,7 +299,7 @@ mod tests {
         let dotenv = DotenvFile::parse_str("NODE_ENV=production\n");
         let report = phantom_core::why::why_report("MISSING_KEY", Some(&dotenv), None);
         let step = report["next_step"].as_str().unwrap();
-        assert!(step.contains("`phantom status`"), "{step}");
+        assert!(step.contains("phantom_list_secrets"), "{step}");
     }
 
     #[test]

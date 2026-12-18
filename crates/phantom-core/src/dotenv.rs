@@ -388,9 +388,14 @@ impl DotenvFile {
             .iter()
             .filter(|record| record.entry.key == name)
             .count();
-        if matches != 1 {
-            return Err(PhantomError::DotenvParseError(format!(
-                "expected exactly one managed mapping for '{name}', found {matches}"
+        if matches == 0 {
+            return Err(PhantomError::Other(format!(
+                "'{name}' has no Phantom mapping in the managed dotenv; nothing was removed. Run `phantom list` for the managed names, or `phantom doctor` if the vault should hold it"
+            )));
+        }
+        if matches > 1 {
+            return Err(PhantomError::Other(format!(
+                "'{name}' appears {matches} times in the managed dotenv; `phantom remove` only rewrites a file where the key has exactly one Phantom mapping. Remove the duplicate {name}= lines by hand, then retry"
             )));
         }
         let record = self
@@ -398,13 +403,13 @@ impl DotenvFile {
             .iter()
             .find(|record| record.entry.key == name)
             .ok_or_else(|| {
-                PhantomError::DotenvParseError(format!(
-                    "expected exactly one managed mapping for '{name}', found 0"
+                PhantomError::Other(format!(
+                    "'{name}' has no Phantom mapping in the managed dotenv; nothing was removed. Run `phantom list` for the managed names"
                 ))
             })?;
         if !record.entry.is_phantom {
-            return Err(PhantomError::DotenvParseError(format!(
-                "refusing to remove plaintext or non-Phantom mapping '{name}'"
+            return Err(PhantomError::Other(format!(
+                "'{name}' in the managed dotenv holds a plaintext value, not a Phantom mapping; `phantom remove` only removes Phantom-managed entries, so nothing was removed. Delete the line yourself (rotate it at the provider if it is a live credential), or run `phantom init` to put it under Phantom management"
             )));
         }
         Ok(splice_source(
