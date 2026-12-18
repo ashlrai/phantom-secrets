@@ -234,7 +234,7 @@ test("release defaults and lockfiles are part of the exact version parity contra
       [join(repoRoot, "scripts/release/check-version-parity.mjs"), `v${sourceVersion}`],
       { cwd: repoRoot, encoding: "utf8" }
     ).trim(),
-    `release version parity passed: ${sourceVersion} across 21 surfaces and 11 crates`
+    `release version parity passed: ${sourceVersion} across 21 surfaces and 10 crates`
   );
 });
 
