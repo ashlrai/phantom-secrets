@@ -198,10 +198,7 @@ fn get_or_create_cloud_passphrase_in(entry: &keyring_core::Entry) -> Result<Stri
     }
 
     // Generate new passphrase
-    use rand::RngCore;
-    let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    let passphrase = hex::encode(bytes);
+    let passphrase = crate::digest::random_hex::<32>();
 
     entry
         .set_password(&passphrase)
