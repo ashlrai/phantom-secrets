@@ -15,13 +15,14 @@ pub fn effective_env(project_dir: &std::path::Path, flag: Option<&str>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phantom_core::env_scope::{write_active_env_if_unchanged, DEFAULT_ENV};
+    use phantom_core::env_scope::DEFAULT_ENV;
 
     #[test]
     fn effective_env_follows_the_selector_and_defaults_when_absent_or_blank() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(effective_env(dir.path(), None).unwrap(), DEFAULT_ENV);
-        write_active_env_if_unchanged(dir.path(), None, "staging").unwrap();
+        std::fs::create_dir_all(dir.path().join(".phantom")).unwrap();
+        std::fs::write(dir.path().join(".phantom/env"), "staging\n").unwrap();
         assert_eq!(effective_env(dir.path(), None).unwrap(), "staging");
         assert_eq!(effective_env(dir.path(), Some("prod")).unwrap(), "prod");
         std::fs::write(dir.path().join(".phantom/env"), " \n").unwrap();
