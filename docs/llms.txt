@@ -181,7 +181,7 @@ does not start checkout or collect payment.
   tags; no-bypass immutability ruleset `21903888` was separate from creation
   ruleset `21997435` with Mason-only bypass. The immutable release record is
   https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11.
-- Locus, broker, runtime, session, and externally trusted evidence remain
+- Locus, broker, runtime, and externally trusted evidence remain
   inactive and fail closed. Enterprise packaging is planned/commissioned only
   through separate written and acceptance evidence.
 - Rama upstream main snapshot

@@ -242,7 +242,7 @@ publication tiers are:
 1. `phantom-secrets-authority` and `phantom-secrets-core`;
 2. `phantom-secrets-broker`, `phantom-secrets-evidence`,
    `phantom-secrets-locus-contract`, `phantom-secrets-proxy`,
-   `phantom-secrets-session`, `phantom-secrets-vault`, and
+   `phantom-secrets-vault`, and
    `phantom-secrets-workspace`;
 3. `phantom-secrets-runtime`;
 4. `phantom-secrets-mcp`; and
