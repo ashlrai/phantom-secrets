@@ -12,10 +12,16 @@
 //! * v0.1: service `phantom-secrets:<id>`, account = secret NAME (plaintext)
 //! * v0.2: service `phantom-secrets:<id>:<NAME>`, account = NAME
 //! * F13:  service `phantom-secrets:<id>:h-<hash>`, account = `<hash>`
-//! * index: service `phantom-secrets`, account `phantom-secrets:<id>:__index__`
+//! * index: account `phantom-secrets:<id>:__index__`, under service
+//!   `phantom-secrets:<id>` (current) or the bare `phantom-secrets` (older)
 //!
 //! `<id>` is the machine-local project namespace: a 16-hex legacy path hash
-//! (before v0.7.1) or a 64-hex SHA-256 of the checkout path (now).
+//! (before v0.7.1) or a 64-hex SHA-256 of the checkout path (now). Since linked
+//! worktrees share their main checkout's namespace, a live checkout can still
+//! own namespaces the current release never reads: its legacy 16-hex ID and,
+//! for a linked worktree, the 64-hex ID of the worktree path itself. Those are
+//! [`Verdict::Superseded`] duplicates. `gc` retires one only when every name
+//! it holds is also in the current namespace (see [`superseded_coverage`]).
 
 use phantom_core::config::PhantomConfig;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -56,7 +62,7 @@ impl ItemMeta {
 
     /// The plaintext secret NAME for pre-F13 items (never for hashed ones).
     pub fn plaintext_name(&self) -> Option<&str> {
-        if self.service == SERVICE_PREFIX {
+        if self.service == SERVICE_PREFIX || self.is_index() {
             return None;
         }
         let rest = self.service.strip_prefix("phantom-secrets:")?;
@@ -65,6 +71,32 @@ impl ItemMeta {
             Some(_) => None,
             None => Some(self.account.as_str()),
         }
+    }
+
+    /// Whether this is a project's name index (holds names, never a secret).
+    pub fn is_index(&self) -> bool {
+        let Some(id) = self.project_id() else {
+            return false;
+        };
+        self.account == format!("{SERVICE_PREFIX}:{id}:__index__")
+            && (self.service == SERVICE_PREFIX || self.service == format!("{SERVICE_PREFIX}:{id}"))
+    }
+
+    /// The `<hash>` of an F13 item (`phantom-secrets:<id>:h-<hash>`).
+    pub fn name_hash(&self) -> Option<&str> {
+        let rest = self.service.strip_prefix("phantom-secrets:")?;
+        let (_, hash) = rest.split_once(':')?;
+        let hash = hash.strip_prefix("h-")?;
+        (!hash.is_empty() && self.account == hash).then_some(hash)
+    }
+
+    /// Whether this is the v0.2 per-name layout `phantom-secrets:<id>:<NAME>`.
+    fn is_v02_layout(&self) -> bool {
+        let Some(rest) = self.service.strip_prefix("phantom-secrets:") else {
+            return false;
+        };
+        matches!(rest.split_once(':'), Some((_, name))
+            if !name.starts_with("h-") && name != "__index__" && name == self.account)
     }
 }
 
@@ -123,6 +155,11 @@ pub enum Verdict {
     Unverified(PathBuf),
     /// No known checkout hashes to this namespace. Not provably orphaned.
     Unmapped,
+    /// The namespace maps to a checkout that still exists, but the current
+    /// release reads that checkout's secrets from `current` instead (a legacy
+    /// 16-hex ID, or a linked worktree's own pre-sharing 64-hex ID). Its items
+    /// are a duplicate copy nothing reads any more.
+    Superseded { path: PathBuf, current: String },
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +195,9 @@ impl Report {
     pub fn is_unmapped(v: &Verdict) -> bool {
         matches!(v, Verdict::Unmapped)
     }
+    pub fn is_superseded(v: &Verdict) -> bool {
+        matches!(v, Verdict::Superseded { .. })
+    }
 }
 
 /// Associate each namespace with the path that was hashed to create it.
@@ -173,6 +213,11 @@ pub fn known_namespaces<'a>(paths: impl IntoIterator<Item = &'a Path>) -> HashMa
             );
         }
         if owner != canonical {
+            // A scan rooted at a worktree may never visit its verified owner.
+            known.insert(
+                PhantomConfig::legacy_project_id_from_path(&owner),
+                owner.clone(),
+            );
             // Older releases hashed the linked worktree itself.
             known.insert(
                 PhantomConfig::project_id_from_checkout_root(&canonical),
@@ -186,6 +231,16 @@ pub fn known_namespaces<'a>(paths: impl IntoIterator<Item = &'a Path>) -> HashMa
 
 /// Directories under `roots` (bounded depth) that contain a `.phantom.toml`.
 pub fn scan_project_dirs(roots: &[PathBuf], max_depth: usize) -> Vec<PathBuf> {
+    scan_project_dirs_with_errors(roots, max_depth, |_, _| {})
+}
+
+/// As [`scan_project_dirs`], reporting each unreadable directory or entry so
+/// callers that act on *absence* can reject an incomplete scan.
+pub fn scan_project_dirs_with_errors(
+    roots: &[PathBuf],
+    max_depth: usize,
+    mut on_error: impl FnMut(&Path, std::io::Error),
+) -> Vec<PathBuf> {
     const SKIP: [&str; 6] = [
         "node_modules",
         "target",
@@ -197,12 +252,20 @@ pub fn scan_project_dirs(roots: &[PathBuf], max_depth: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = roots.iter().map(|r| (r.clone(), 0)).collect();
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                on_error(&dir, error);
                 continue;
+            }
+        };
+        for entry in entries {
+            let (entry, kind) = match entry.and_then(|e| e.file_type().map(|kind| (e, kind))) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    on_error(&dir, error);
+                    continue;
+                }
             };
             let name = entry.file_name();
             if kind.is_file() && name == ".phantom.toml" {
@@ -242,7 +305,19 @@ pub fn classify(items: Vec<ItemMeta>, known: &HashMap<String, PathBuf>) -> Repor
         }
         let verdict = match known.get(&id) {
             Some(path) => match path.try_exists() {
-                Ok(true) => Verdict::Live(path.clone()),
+                Ok(true) => {
+                    // What this live checkout reads today. Anything else that
+                    // hashes to it is a copy left by an older release.
+                    let current = PhantomConfig::project_id_from_path(path);
+                    if current == id {
+                        Verdict::Live(path.clone())
+                    } else {
+                        Verdict::Superseded {
+                            path: path.clone(),
+                            current,
+                        }
+                    }
+                }
                 Ok(false) => Verdict::Orphan(path.clone()),
                 Err(_) => Verdict::Unverified(path.clone()),
             },
@@ -260,6 +335,7 @@ pub fn classify(items: Vec<ItemMeta>, known: &HashMap<String, PathBuf>) -> Repor
 
 /// Items safe to delete for a given policy: provable orphans always; unmapped
 /// namespaces only when the caller opted in.
+/// Superseded duplicates are never in this set; see [`retirable`].
 pub fn deletable(report: &Report, include_unmapped: bool) -> Vec<&ItemMeta> {
     report
         .projects
@@ -267,10 +343,133 @@ pub fn deletable(report: &Report, include_unmapped: bool) -> Vec<&ItemMeta> {
         .filter(|p| match p.verdict {
             Verdict::Orphan(_) => true,
             Verdict::Unmapped => include_unmapped,
-            Verdict::Live(_) | Verdict::Unverified(_) => false,
+            Verdict::Live(_) | Verdict::Unverified(_) | Verdict::Superseded { .. } => false,
         })
         .flat_map(|p| p.items.iter())
         .collect()
+}
+
+/// Whether a superseded namespace's names are all held by the current one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Coverage {
+    /// Every item is the index or a name the current namespace also holds.
+    Covered,
+    /// The current namespace has no items at all: nothing to compare against.
+    CurrentMissing,
+    /// This many items hold a name that is missing from the current
+    /// namespace, or whose hashed name could not be matched to a known name.
+    Uncovered(usize),
+}
+
+/// Secret names the current namespace `id` holds, judged from metadata only:
+/// plaintext-layout items by their name, F13 items by matching the hash of a
+/// candidate name. A hashed name no candidate matches is simply not counted.
+fn names_held(items: &[ItemMeta], id: &str, candidates: &BTreeSet<String>) -> BTreeSet<String> {
+    let hashes: BTreeSet<&str> = items.iter().filter_map(ItemMeta::name_hash).collect();
+    let mut held: BTreeSet<String> = items
+        .iter()
+        .filter_map(ItemMeta::plaintext_name)
+        .map(str::to_string)
+        .collect();
+    held.extend(
+        candidates
+            .iter()
+            .filter(|name| hashes.contains(crate::keychain::hash_secret_name(id, name).as_str()))
+            .cloned(),
+    );
+    held
+}
+
+/// Every plaintext name in the inventory plus `extra` (for example names the
+/// operator listed with `--names-file`). Used to recognise hashed items.
+pub fn candidate_names(report: &Report, extra: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut names = extra.clone();
+    names.extend(report.copies_by_name.keys().cloned());
+    names
+}
+
+/// Whether the superseded namespace `project` duplicates its current one.
+///
+/// Conservative by construction: an item counts as covered only when its name
+/// is known and the current namespace holds that same name. Values are never
+/// read or compared; the superseded copy is unreachable either way, because
+/// the current release reads only the current namespace.
+pub fn superseded_coverage(
+    report: &Report,
+    project: &ProjectReport,
+    candidates: &BTreeSet<String>,
+) -> Coverage {
+    let Verdict::Superseded { current, .. } = &project.verdict else {
+        return Coverage::Uncovered(project.items.len());
+    };
+    let Some(current_items) = report
+        .projects
+        .iter()
+        .find(|p| &p.project_id == current)
+        .map(|p| p.items.as_slice())
+        .filter(|items| !items.is_empty())
+    else {
+        return Coverage::CurrentMissing;
+    };
+    let held = names_held(current_items, current, candidates);
+    let uncovered = project
+        .items
+        .iter()
+        .filter(|item| {
+            if item.is_index() {
+                return false;
+            }
+            let name = match (item.plaintext_name(), item.name_hash()) {
+                (Some(name), _) => Some(name.to_string()),
+                (None, Some(hash)) => candidates
+                    .iter()
+                    .find(|name| {
+                        crate::keychain::hash_secret_name(&project.project_id, name) == hash
+                    })
+                    .cloned(),
+                (None, None) => None,
+            };
+            !name.is_some_and(|name| held.contains(&name))
+        })
+        .count();
+    if uncovered == 0 {
+        Coverage::Covered
+    } else {
+        Coverage::Uncovered(uncovered)
+    }
+}
+
+/// v0.2 plaintext-layout items in a live namespace whose F13 hashed item for
+/// the same name also exists there. The current release reads the hashed item
+/// first, so the plaintext copy is dead weight that also exposes the name.
+pub fn stale_layouts(report: &Report) -> Vec<&ItemMeta> {
+    report
+        .projects
+        .iter()
+        .filter(|p| matches!(p.verdict, Verdict::Live(_)))
+        .flat_map(|p| {
+            let hashes: BTreeSet<&str> = p.items.iter().filter_map(ItemMeta::name_hash).collect();
+            p.items.iter().filter(move |item| {
+                item.is_v02_layout()
+                    && hashes.contains(
+                        crate::keychain::hash_secret_name(&p.project_id, &item.account).as_str(),
+                    )
+            })
+        })
+        .collect()
+}
+
+/// Duplicates `gc --include-superseded` may retire: every superseded namespace
+/// whose names the current namespace fully covers, plus stale v0.2 layouts.
+pub fn retirable<'a>(report: &'a Report, candidates: &BTreeSet<String>) -> Vec<&'a ItemMeta> {
+    let mut out: Vec<&ItemMeta> = report
+        .projects
+        .iter()
+        .filter(|p| superseded_coverage(report, p, candidates) == Coverage::Covered)
+        .flat_map(|p| p.items.iter())
+        .collect();
+    out.extend(stale_layouts(report));
+    out
 }
 
 #[cfg(target_os = "macos")]
@@ -530,10 +729,12 @@ attributes:
             item(&format!("phantom-secrets:{id}"), "K"),
             item(&format!("phantom-secrets:{historical_id}"), "K"),
         ];
-        assert_eq!(
-            classify(items.clone(), &known).count(Report::is_live),
-            (2, 2)
-        );
+        // While the worktree exists its own pre-sharing namespace is a
+        // superseded duplicate: reported, but never in the orphan set.
+        let report = classify(items.clone(), &known);
+        assert_eq!(report.count(Report::is_live), (1, 1));
+        assert_eq!(report.count(Report::is_superseded), (1, 1));
+        assert!(deletable(&report, true).is_empty());
         std::fs::remove_dir_all(&linked).unwrap();
         let report = classify(items, &known);
         assert_eq!(report.count(Report::is_live), (1, 1));
@@ -594,5 +795,172 @@ attributes:
             scan_project_dirs(&[tmp.path().to_path_buf()], 3),
             vec![deep]
         );
+    }
+
+    use crate::keychain::hash_secret_name;
+
+    /// A main checkout and one verified linked worktree. Returns
+    /// (main, linked, current shared ID, the worktree's pre-sharing ID).
+    fn repo_with_worktree(root: &Path) -> (PathBuf, PathBuf, String, String) {
+        let root = std::fs::canonicalize(root).unwrap();
+        let main = root.join("main");
+        let linked = root.join("linked");
+        let admin = main.join(".git/worktrees/linked");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir(&linked).unwrap();
+        let pre_sharing = PhantomConfig::project_id_from_path(&linked);
+        std::fs::write(linked.join(".git"), format!("gitdir: {}", admin.display())).unwrap();
+        std::fs::write(admin.join("gitdir"), linked.join(".git").to_str().unwrap()).unwrap();
+        let current = PhantomConfig::project_id_from_path(&main);
+        assert_eq!(PhantomConfig::project_id_from_path(&linked), current);
+        assert_ne!(pre_sharing, current);
+        (main, linked, current, pre_sharing)
+    }
+
+    fn hashed(id: &str, name: &str) -> ItemMeta {
+        let hash = hash_secret_name(id, name);
+        item(&format!("phantom-secrets:{id}:h-{hash}"), &hash)
+    }
+
+    fn index(id: &str) -> ItemMeta {
+        item(
+            &format!("phantom-secrets:{id}"),
+            &format!("phantom-secrets:{id}:__index__"),
+        )
+    }
+
+    fn names(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn current_index_layout_is_an_index_not_a_secret_name() {
+        let idx = index("abc");
+        assert!(idx.is_index());
+        assert_eq!(idx.plaintext_name(), None);
+        assert!(item(SERVICE_PREFIX, "phantom-secrets:abc:__index__").is_index());
+        assert!(!item("phantom-secrets:abc", "OPENAI_API_KEY").is_index());
+        let report = classify(vec![idx], &HashMap::new());
+        assert!(report.copies_by_name.is_empty());
+    }
+
+    #[test]
+    fn live_worktree_copy_is_retired_and_the_one_shared_entry_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, linked, current, old) = repo_with_worktree(tmp.path());
+        let known = known_namespaces([main.as_path(), linked.as_path()]);
+        let items = vec![
+            hashed(&current, "OPENAI_API_KEY"),
+            index(&current),
+            hashed(&old, "OPENAI_API_KEY"),
+            index(&old),
+        ];
+        let report = classify(items, &known);
+        assert_eq!(report.count(Report::is_live), (1, 2));
+        assert_eq!(report.count(Report::is_superseded), (1, 2));
+        // Neither the default policy nor --include-unmapped touches it.
+        assert!(deletable(&report, false).is_empty());
+        assert!(deletable(&report, true).is_empty());
+
+        // Without the name, the hashed copy cannot be matched: kept.
+        assert!(retirable(&report, &candidate_names(&report, &BTreeSet::new())).is_empty());
+
+        let candidates = candidate_names(&report, &names(&["OPENAI_API_KEY"]));
+        let doomed = retirable(&report, &candidates);
+        assert_eq!(doomed.len(), 2);
+        assert!(doomed.iter().all(|i| i.project_id() == Some(old.as_str())));
+        // The one correct entry, in the shared namespace, always survives.
+        let survivors: Vec<_> = report
+            .projects
+            .iter()
+            .flat_map(|p| p.items.iter())
+            .filter(|i| !doomed.contains(i))
+            .collect();
+        assert_eq!(survivors.len(), 2);
+        assert!(survivors
+            .iter()
+            .all(|i| i.project_id() == Some(current.as_str())));
+    }
+
+    #[test]
+    fn superseded_copy_holding_a_name_the_shared_set_lacks_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, linked, current, old) = repo_with_worktree(tmp.path());
+        let known = known_namespaces([main.as_path(), linked.as_path()]);
+        let report = classify(
+            vec![
+                hashed(&current, "OPENAI_API_KEY"),
+                hashed(&old, "OPENAI_API_KEY"),
+                hashed(&old, "WORKTREE_ONLY_TOKEN"),
+            ],
+            &known,
+        );
+        let candidates = names(&["OPENAI_API_KEY", "WORKTREE_ONLY_TOKEN"]);
+        let old_project = report
+            .projects
+            .iter()
+            .find(|p| p.project_id == old)
+            .unwrap();
+        assert_eq!(
+            superseded_coverage(&report, old_project, &candidates),
+            Coverage::Uncovered(1)
+        );
+        assert!(retirable(&report, &candidates).is_empty());
+    }
+
+    #[test]
+    fn superseded_copy_is_kept_when_the_shared_namespace_is_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, linked, _current, old) = repo_with_worktree(tmp.path());
+        let known = known_namespaces([main.as_path(), linked.as_path()]);
+        let report = classify(vec![item(&format!("phantom-secrets:{old}"), "K")], &known);
+        assert_eq!(
+            superseded_coverage(&report, &report.projects[0], &names(&["K"])),
+            Coverage::CurrentMissing
+        );
+        assert!(retirable(&report, &names(&["K"])).is_empty());
+    }
+
+    #[test]
+    fn legacy_namespace_of_a_live_checkout_is_superseded_and_plaintext_covered() {
+        let live = tempfile::TempDir::new().unwrap();
+        let path = std::fs::canonicalize(live.path()).unwrap();
+        let current = PhantomConfig::project_id_from_path(&path);
+        let legacy = PhantomConfig::legacy_project_id_from_path(&path);
+        let known = known_namespaces([path.as_path()]);
+        let report = classify(
+            vec![
+                hashed(&current, "DATABASE_URL"),
+                item(&format!("phantom-secrets:{legacy}"), "DATABASE_URL"),
+            ],
+            &known,
+        );
+        assert_eq!(report.count(Report::is_superseded), (1, 1));
+        // The plaintext legacy item names itself, so no extra names are needed.
+        let candidates = candidate_names(&report, &BTreeSet::new());
+        let doomed = retirable(&report, &candidates);
+        assert_eq!(doomed.len(), 1);
+        assert_eq!(doomed[0].project_id(), Some(legacy.as_str()));
+    }
+
+    #[test]
+    fn stale_v02_layout_is_retired_only_beside_its_hashed_entry() {
+        let live = tempfile::TempDir::new().unwrap();
+        let id = PhantomConfig::project_id_from_path(live.path());
+        let known = known_namespaces([live.path()]);
+        let report = classify(
+            vec![
+                hashed(&id, "A_KEY"),
+                item(&format!("phantom-secrets:{id}:A_KEY"), "A_KEY"),
+                // No hashed twin: the v0.2 item is still the live copy.
+                item(&format!("phantom-secrets:{id}:B_KEY"), "B_KEY"),
+                index(&id),
+            ],
+            &known,
+        );
+        let stale = stale_layouts(&report);
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].service, format!("phantom-secrets:{id}:A_KEY"));
+        assert_eq!(retirable(&report, &BTreeSet::new()), stale);
     }
 }

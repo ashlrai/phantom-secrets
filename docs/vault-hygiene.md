@@ -30,14 +30,17 @@ directories that no longer existed.
   `PHANTOM_KEYCHAIN_NONINTERACTIVE=1`) Phantom calls
   `SecKeychainSetUserInteractionAllowed(false)` before touching the keychain, so a
   read that would have raised a dialog fails immediately with an ordinary error.
+  If macOS refuses to disable dialogs, Phantom stops before opening the vault
+  or cloud credential in Keychain.
   Humans in a terminal can still approve the one-time access prompt; set
   `PHANTOM_KEYCHAIN_INTERACTIVE=1` to opt in elsewhere.
 
 ## Inspect and clean up
 
 ```bash
-phantom vault doctor            # counts: live / orphaned / unmapped, duplicate names
+phantom vault doctor            # counts: live / orphaned / unmapped / superseded, duplicate names
 phantom vault gc                # dry run (default): what would be deleted
+phantom vault gc --include-superseded --names-file ~/names.txt   # dry run incl. older copies
 phantom vault gc --apply --manifest ~/gc-manifest.tsv
 ```
 
@@ -50,10 +53,30 @@ no dialog.
 - **orphaned**: the namespace maps to a path from `--paths-file` that no longer
   exists. `gc --apply` deletes these.
 - **unmapped**: no known checkout hashes to the namespace. Not proven orphaned,
-  so `gc` keeps them unless you pass `--include-unmapped`.
+  so `gc` keeps them unless you pass `--include-unmapped`. With that flag,
+  both preview and apply stop if any directory or entry in the bounded scan
+  cannot be read. Check each `--root` path and its permissions before retrying.
+- **superseded**: the namespace hashes to a checkout that still exists, but
+  the current release reads that checkout's secrets from another namespace:
+  the legacy 16-hex ID, or a linked worktree's own ID from before worktrees
+  shared their main checkout's namespace. Scanning a verified linked worktree
+  also identifies its main checkout's legacy namespace. Nothing reads these copies.
+  `gc --include-superseded` retires one only when every secret name it holds
+  is also in the current, shared namespace, so the one entry Phantom reads is
+  always kept. A namespace that holds a name the shared set lacks is kept and
+  counted as `kept_projects`: add that secret in the main checkout first.
+- **stale layouts**: a plaintext-named (v0.2) item beside the hashed item for
+  the same name in a live namespace. Phantom reads the hashed one, so
+  `--include-superseded` retires the plaintext copy too.
 
-`--manifest` appends the service and account of every deleted item (never a
-value) before each delete.
+Hashed items carry no plaintext name, so `doctor` and `gc` match them against
+known names: every plaintext name in the inventory, plus any names you list in
+`--names-file` (one NAME per line, `#` comments allowed; never values). The
+names from `phantom list --json` in the main checkout are a good source.
+
+`--manifest` appends one `pending` row (outcome, service, account; never a
+value) before each delete and one `deleted` or `failed` row after it, so a
+crash leaves a record and a failed delete never reads as a deletion.
 
 ## Rule for agents
 

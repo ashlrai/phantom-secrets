@@ -4,7 +4,7 @@ pub mod init_transaction;
 pub mod keychain;
 pub mod managed_remove;
 pub mod metadata;
-pub mod noninteractive;
+pub use phantom_core::noninteractive;
 pub mod rotation_gate;
 pub mod sprawl;
 pub mod traits;

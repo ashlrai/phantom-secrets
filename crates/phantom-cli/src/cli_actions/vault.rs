@@ -17,8 +17,11 @@ pub(crate) enum VaultAction {
         /// How deep to scan each root for .phantom.toml
         #[arg(long, default_value_t = 6)]
         max_depth: usize,
+        /// File of secret NAMES (never values), one per line, to match hashed items
+        #[arg(long)]
+        names_file: Option<PathBuf>,
     },
-    /// Delete orphaned Phantom keychain items (dry run unless --apply)
+    /// Delete orphaned and superseded duplicate Phantom keychain items (dry run unless --apply)
     Gc {
         #[arg(long = "root")]
         roots: Vec<PathBuf>,
@@ -32,7 +35,13 @@ pub(crate) enum VaultAction {
         /// Also delete namespaces no known checkout maps to (not provably orphaned)
         #[arg(long)]
         include_unmapped: bool,
-        /// Append the service and account of every deleted item (never values) to this TSV
+        /// Also retire older copies of live checkouts whose names the shared namespace holds
+        #[arg(long)]
+        include_superseded: bool,
+        /// File of secret NAMES (never values), one per line, to match hashed items
+        #[arg(long)]
+        names_file: Option<PathBuf>,
+        /// Append each delete's outcome, service and account (never values) to this TSV
         #[arg(long)]
         manifest: Option<PathBuf>,
     },
