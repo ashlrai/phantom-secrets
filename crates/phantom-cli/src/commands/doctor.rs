@@ -641,9 +641,13 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     // Check 8: Pre-commit hook. This is the last gated repair, so its branches
     // need not set `mutation_applied`; a repair added after it must do so.
     let hook_state = match hook_prefetch {
-        Some(prefetch) => prefetch
-            .join()
-            .map_err(|_| anyhow::anyhow!("pre-commit hook inspection panicked"))?,
+        Some(prefetch) => prefetch.join().map_err(|_| {
+            anyhow::anyhow!(
+                "Internal error inspecting the pre-commit hook: the check panicked. This \
+                     is a Phantom bug — please file an issue at \
+                     https://github.com/ashlrai/phantom-secrets/issues"
+            )
+        })?,
         None => precommit_hook::inspect(&project_dir),
     }?;
     match hook_state {

@@ -43,14 +43,18 @@ pub(super) fn write_export_range(
 
     if !matches!(format, "csv" | "json") {
         return Err(anyhow::anyhow!(
-            "Invalid format '{}'. Use: csv or json",
-            format
+            "Invalid format '{format}'. Supported formats are csv and json: re-run with `--format csv` or `--format json`"
         ));
     }
     let (from_ts, to_ts) = parse_date_range(from, to).map_err(anyhow::Error::msg)?;
 
-    let exporter =
-        AuditExporter::new().map_err(|e| anyhow::anyhow!("Failed to initialise exporter: {e}"))?;
+    let exporter = AuditExporter::new().map_err(|e| {
+        audit_log_error(
+            "initialise the audit exporter",
+            e,
+            "phantom audit export-range",
+        )
+    })?;
 
     let filter = ExportFilter {
         from_ts,
@@ -89,12 +93,11 @@ pub(super) fn render_export_range(
         "csv" if rows.is_empty() => Ok(String::new()),
         "csv" => Ok(AuditExporter::rows_to_csv(rows)),
         "json" => {
-            let json = AuditExporter::rows_to_json(rows)
-                .map_err(|e| anyhow::anyhow!("Serialisation error: {e}"))?;
+            let json = AuditExporter::rows_to_json(rows).map_err(serialize_error)?;
             Ok(format!("{json}\n"))
         }
         other => Err(anyhow::anyhow!(
-            "Invalid format '{other}'. Use: csv or json"
+            "Invalid format '{other}'. Supported formats are csv and json: re-run with `--format csv` or `--format json`"
         )),
     }
 }
@@ -142,8 +145,8 @@ pub(super) fn write_report(
 
     let (from_ts, to_ts) = parse_date_range(from, to).map_err(anyhow::Error::msg)?;
 
-    let exporter =
-        AuditExporter::new().map_err(|e| anyhow::anyhow!("Failed to initialise exporter: {e}"))?;
+    let exporter = AuditExporter::new()
+        .map_err(|e| audit_log_error("initialise the audit exporter", e, "phantom audit report"))?;
 
     let report = exporter
         .generate_compliance_report(from_ts, to_ts)
@@ -151,10 +154,9 @@ pub(super) fn write_report(
 
     // Serialise.
     let json = if compact {
-        serde_json::to_string(&report).map_err(|e| anyhow::anyhow!("Serialisation error: {e}"))?
+        serde_json::to_string(&report).map_err(serialize_error)?
     } else {
-        serde_json::to_string_pretty(&report)
-            .map_err(|e| anyhow::anyhow!("Serialisation error: {e}"))?
+        serde_json::to_string_pretty(&report).map_err(serialize_error)?
     };
 
     writeln!(out, "{json}")?;

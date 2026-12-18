@@ -77,6 +77,32 @@ fn env_and_why_without_dotenv_name_the_setup_command() {
     }
 }
 
+/// `phantom check --log` on a missing file must name the path check and the
+/// exact retry, not just "could not scan".
+#[test]
+fn check_log_on_a_missing_file_names_the_path_and_retry() {
+    assert_actionable(
+        &["check", "--log", "missing.log"],
+        &[
+            "Could not scan agent log",
+            "readable regular file",
+            "phantom check --log <PATH>",
+        ],
+        false,
+    );
+}
+
+/// `phantom audit export-range` rejects an unknown format with the flag that
+/// fixes it.
+#[test]
+fn audit_export_range_bad_format_names_the_flag() {
+    assert_actionable(
+        &["audit", "export-range", "--format", "xml"],
+        &["Invalid format", "--format csv"],
+        false,
+    );
+}
+
 /// `phantom env` never replaces an existing file; the refusal names the flag
 /// that chooses a different output name.
 #[test]

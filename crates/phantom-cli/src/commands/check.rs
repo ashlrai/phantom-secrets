@@ -36,8 +36,13 @@ pub fn run(
     let (mode, findings, warnings) = if let Some(log) = log {
         (
             "log",
-            phantom_core::report::agent_log_findings(log)
-                .with_context(|| "could not scan agent log".to_string())?,
+            phantom_core::report::agent_log_findings(log).with_context(|| {
+                format!(
+                    "Could not scan agent log {}; check that the --log file exists and is a \
+                     readable regular file, then re-run `phantom check --log <PATH>`",
+                    log.display()
+                )
+            })?,
             Vec::new(),
         )
     } else if runtime {
