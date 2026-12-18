@@ -41,13 +41,22 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Whether `text` runs `dump-keychain` with `-d` (dump decrypted data), the
 /// one form of that command that reads values. Metadata-only `dump-keychain`
 /// (no `-d`), as `phantom vault doctor` uses, stays allowed. Flags may be
-/// spread across quoted arguments: `args(["dump-keychain", "-d"])`.
+/// spread across quoted arguments, `args(["dump-keychain", "-d"])`, or
+/// chained builder calls, `.arg("dump-keychain").arg("-d")`.
 fn reads_keychain_data(text: &str) -> bool {
+    // Glue between arguments of a `Command` builder: `).arg(`, `.args([`, `)`.
+    fn is_builder_glue(token: &str) -> bool {
+        token
+            .replace(".args", "")
+            .replace(".arg", "")
+            .chars()
+            .all(|c| matches!(c, '(' | ')' | '[' | ']' | ';'))
+    }
     text.match_indices("dump-keychain").any(|(at, word)| {
         let rest = &text[at + word.len()..];
         let mut tokens = rest
             .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ','))
-            .filter(|token| !token.is_empty());
+            .filter(|token| !token.is_empty() && !is_builder_glue(token));
         // Successive flag tokens right after the command: -d, -rd, -a -d ...
         tokens
             .by_ref()
@@ -68,6 +77,10 @@ fn value_dumps_are_told_apart_from_metadata_dumps() {
         "security dump-keychain -r -d",
         "security dump-keychain -rd",
         "subprocess.run(['security', 'dump-keychain', '-d'])",
+        r#"Command::new("security").arg("dump-keychain").arg("-d")"#,
+        r#".arg("dump-keychain")
+            .arg("-d")
+            .stdin(std::process::Stdio::null())"#,
     ] {
         assert!(reads_keychain_data(reads), "missed: {reads}");
     }
@@ -76,6 +89,7 @@ fn value_dumps_are_told_apart_from_metadata_dumps() {
             .stdin(std::process::Stdio::null())"#,
         "security dump-keychain login.keychain-db",
         "security dump-keychain -r",
+        r#".arg("dump-keychain").arg("login.keychain-db")"#,
         "//! `security dump-keychain` **without** `-d` (attributes only",
         "/// Parse `security dump-keychain` (no `-d`) output",
     ] {
