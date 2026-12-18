@@ -4,7 +4,7 @@ One path for an agent: install, run the commands below from the project director
 
 ## Install
 
-On macOS, Linux, and Windows, install both binaries from the checksum-verified `v0.8.11` archive using the [README instructions](../README.md#exact-v0811-github-assets). The Homebrew formula serves `v0.8.13` (observed 2026-12-16); the older `v0.7.9` formula's `agent doctor` does not accept `--json`. Use the release archive for the commands below. Each package channel and its dated evidence are in [distribution status](distribution-status.md).
+On macOS, Linux, and Windows, install both binaries from the checksum-verified `v0.8.11` archive using the [README instructions](../README.md#exact-v0811-github-assets). The Homebrew formula serves `v0.8.24` (observed 2026-12-18); the older `v0.7.9` formula's `agent doctor` does not accept `--json`. Use the release archive for the commands below. Each package channel and its dated evidence are in [distribution status](distribution-status.md).
 
 ## Commands
 
