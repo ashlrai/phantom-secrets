@@ -59,6 +59,10 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
   const sourceScriptUrl = active === "windows" ? WINDOWS_INSTALL_SCRIPT : UNIX_INSTALL_SCRIPT;
   const sourceScriptLabel = active === "windows" ? "install.ps1" : "install.sh";
   const sourceScriptDetail = active === "windows" ? "PowerShell source installer" : "Shell source installer";
+  // Platforms without a native installer ship the signed npm tarball; lead with the npm command,
+  // which is the supported install path, and keep the tarball as the signed offline download.
+  const cliOnly = !primary && cliPackage !== null;
+  const cliPackageName = cliPackage ? decodeURIComponent(cliPackage.url.split("/").pop() ?? "") || null : null;
 
   async function copyCommand() {
     try {
@@ -139,16 +143,16 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
           </div>
         ) : cliPackage ? (
           <div className="phm-download__buttons">
-            <a className="phm-download__primary" href={cliPackage.url} data-platform={active}>
+            <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
               <PlatformIcon id={active} />
               <span>
-                <strong>Download for {name}</strong>
-                <small>{[cliPackage.detail, formatSize(cliPackage.size)].filter(Boolean).join(" · ")}</small>
+                <strong>{copied ? "Copied to clipboard" : "Copy install command for " + name}</strong>
+                <small><code>{CLI_INSTALL}</code></small>
               </span>
-            </a>
-            <a className="phm-download__alt" href={sourceScriptUrl}>
-              {sourceScriptLabel}
-              <small>{sourceScriptDetail}</small>
+            </button>
+            <a className="phm-download__alt" href={cliPackage.url} download={cliPackageName ?? undefined}>
+              Signed CLI package (.tgz)
+              <small>{["Install with npm", formatSize(cliPackage.size)].filter(Boolean).join(" · ")}</small>
             </a>
           </div>
         ) : (
@@ -156,7 +160,7 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
             <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
               <PlatformIcon id={active} />
               <span>
-                <strong>{copied ? "Copied to clipboard" : "Install on " + name}</strong>
+                <strong>{copied ? "Copied to clipboard" : "Copy install command for " + name}</strong>
                 <small><code>{CLI_INSTALL}</code></small>
               </span>
             </button>
@@ -167,12 +171,12 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
           </div>
         )}
 
-        <div className="phm-download__cmd" aria-label={"Install Phantom via npm on " + name}>
+        {cliOnly ? null : <div className="phm-download__cmd" aria-label={"Install Phantom via npm on " + name}>
           <code>{CLI_INSTALL}</code>
           <button type="button" className="phm-download__copy" onClick={copyCommand}>
             {copied ? "Copied" : "Copy"}
           </button>
-        </div>
+        </div>}
 
         <p className="phm-download__note">
           {primary ? (
@@ -183,10 +187,21 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
             </>
           ) : (
             <>
-              Full <code>phm</code> CLI and local web workbench run natively on {name} (Node.js 22.15+ &amp; Git); run <code>phm verse</code> after installing.
+              {cliOnly ? (
+                <>
+                  Needs Node.js 22.15+ (npm included) and Git. After installing, run <code>phm --version</code> to confirm, then <code>phm verse</code> to open the local workbench.
+                  {cliPackageName ? <> To use the signed package instead, download it and run <code>npm install -g ./{cliPackageName}</code>.</> : null}
+                </>
+              ) : (
+                <>
+                  Full <code>phm</code> CLI and local web workbench run natively on {name} (Node.js 22.15+ &amp; Git); run <code>phm verse</code> after installing.
+                </>
+              )}
               {active === "windows"
                 ? " Native .msi/.exe desktop installers are pending release qualification and will appear here automatically once published."
-                : " Native .AppImage/.deb desktop packages are pending release qualification and will appear here automatically once published."}
+                : active === "linux"
+                  ? " Native .AppImage/.deb desktop packages are pending release qualification and will appear here automatically once published."
+                  : ""}
             </>
           )}
         </p>
@@ -195,7 +210,7 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
           <a href={releaseUrl}>All release assets</a>
           {manifestUrl ? <a href={manifestUrl}>SHA-256 manifest</a> : null}
           {cliSignatureUrl ? <a href={cliSignatureUrl}>Package signature (.sig)</a> : null}
-          <a href={sourceScriptUrl}>{sourceScriptLabel}</a>
+          <a href={sourceScriptUrl} title={sourceScriptDetail + ": builds Phantom from a cloned repository"}>{sourceScriptLabel} (build from source)</a>
         </div>
       </div>
     </section>
