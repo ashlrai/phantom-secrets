@@ -125,8 +125,10 @@ fn list_from_a_project_subdirectory_names_the_project_root() {
         .assert()
         .failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(stderr.contains("No .phantom.toml found in"), "{stderr}");
+    assert!(stderr.contains("phantom init"), "{stderr}");
     assert!(
-        stderr.contains("No .phantom.toml found. Run phantom init first."),
+        stderr.contains("cd into a project that already has one"),
         "{stderr}"
     );
 }

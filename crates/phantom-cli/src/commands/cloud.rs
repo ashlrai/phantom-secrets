@@ -371,7 +371,7 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
     let path = project_dir.join(".phantom.toml");
     let before = phantom_core::fs::read_regular_file(&path)
         .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
+        .ok_or_else(|| crate::util::missing_config_error(project_dir))?;
     let config =
         PhantomConfig::load_from_bytes(&path, &before).context("Failed to load .phantom.toml")?;
     if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))

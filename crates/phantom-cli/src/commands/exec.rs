@@ -897,18 +897,26 @@ pub(super) fn validate_routes_for_launch(config: &PhantomConfig) -> Result<()> {
 
 /// Exit code and message for a child that could not be started, following
 /// the shell convention agents already branch on: 127 when the program is not
-/// found, 126 when it exists but cannot be executed.
+/// found, 126 when it exists but cannot be executed. argv[0] is never echoed:
+/// executable paths can carry credentials, so the fix is described, not the
+/// input.
 fn spawn_failure(error: &std::io::Error) -> (i32, String) {
     match error.kind() {
         std::io::ErrorKind::NotFound => (
             127,
-            "Command not found. Check that it is installed and on PATH, or pass its full path after `--`.".to_string(),
+            "Command not found; the child process never started. Check the spelling of the command after `--`, that it is installed and on PATH (`command -v <name>` checks this), or pass its full path after `--`.".to_string(),
         ),
         std::io::ErrorKind::PermissionDenied => (
             126,
-            "Command is not executable. Check its permissions.".to_string(),
+            "The command exists but is not executable; the child process never started. Check its permissions (`ls -l <file>` or `chmod +x <file>`), or run it through its interpreter (for example `phantom exec -- sh <script>`).".to_string(),
         ),
-        _ => (1, format!("Failed to start command: {}", error.kind())),
+        _ => (
+            1,
+            format!(
+                "Failed to start the command; the child process never started: {}",
+                error.kind()
+            ),
+        ),
     }
 }
 
@@ -1353,12 +1361,14 @@ mod tests {
             super::spawn_failure(&std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(code, 127);
         assert!(message.contains("Command not found"), "{message}");
+        assert!(message.contains("command -v <name>"), "{message}");
         assert!(message.contains("PATH"), "{message}");
 
         let (code, message) =
             super::spawn_failure(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert_eq!(code, 126);
         assert!(message.contains("not executable"), "{message}");
+        assert!(message.contains("chmod +x"), "{message}");
     }
 
     #[test]
@@ -1370,7 +1380,7 @@ mod tests {
             !message.contains(detail),
             "spawn error disclosed private details"
         );
-        assert!(message.contains("Failed to start command"));
+        assert!(message.contains("Failed to start"));
     }
 
     #[cfg(unix)]

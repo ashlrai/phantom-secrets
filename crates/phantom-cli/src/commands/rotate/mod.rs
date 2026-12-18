@@ -318,9 +318,12 @@ fn prepare_local_token_remap(project_dir: &Path) -> Result<Option<LocalTokenRema
     let env_target = project_anchor
         .target(env_relative)
         .context("Failed to retain managed dotenv for token-remap review")?;
-    let env_review = env_target
-        .read_regular()?
-        .context("Managed dotenv does not exist")?;
+    let env_review = env_target.read_regular()?.with_context(|| {
+        format!(
+            "Managed dotenv does not exist at {}; `phantom rotate` rewrites the phm_ tokens in that file, so it cannot proceed without it. Run `phantom doctor` to check this project's state",
+            resolved.path.display()
+        )
+    })?;
     let env_path = project_dir.join(env_relative);
     validate_protected_placeholders(&env_path, &names, env_review.bytes())?;
     let env_identity = env_review.identity();
