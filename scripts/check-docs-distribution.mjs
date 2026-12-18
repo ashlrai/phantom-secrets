@@ -159,12 +159,42 @@ export function checkAgentQuickstart(read = file => readFileSync(resolve(root, f
   return errors;
 }
 
+const REQUIRED_FACTS = {
+  'docs/public-fact-sheet.md': [
+    /Release evidence verified: \*\*2026-11-16\*\*/,
+    /`2c93e578d8d1a8097b32c1cd89292e339681b77c`/,
+    /workflow 43947823026/,
+    /Claude Code, Cursor,[\s\S]*Codex, and Gemini CLI/,
+  ],
+  'docs/index.html': [
+    /Homebrew \(macOS, last observed formula v0\.8\.13\)/,
+  ],
+  'mcp-registry\/README.md': [
+    /current verified GitHub release is/,
+    /2026-11-16/,
+    /`2c93e578d8d1a8097b32c1cd89292e339681b77c`/,
+    /workflow 43947823026/,
+  ],
+};
+
+export function checkRequiredFacts(read = file => readFileSync(resolve(root, file), 'utf8')) {
+  const errors = [];
+  for (const [file, patterns] of Object.entries(REQUIRED_FACTS)) {
+    const text = read(file);
+    for (const pattern of patterns) {
+      if (!pattern.test(text)) errors.push(`${file}: missing required fact ${pattern}`);
+    }
+  }
+  return errors;
+}
+
 export function checkDocs() {
   const errors = guides.flatMap(file => checkGuide(readFileSync(resolve(root, file), 'utf8'), file));
   const status = readFileSync(resolve(root, 'docs/distribution-status.md'), 'utf8');
   errors.push(...checkGuide(status, 'docs/distribution-status.md'), ...checkVersion(status));
   errors.push(...checkReadmeSurface(readFileSync(resolve(root, 'README.md'), 'utf8')));
   errors.push(...checkAgentQuickstart());
+  errors.push(...checkRequiredFacts());
   return errors;
 }
 
