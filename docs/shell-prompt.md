@@ -15,7 +15,7 @@ format = "[$output]($style) "
 style = "dimmed white"
 ```
 
-This shows something like: `3 secrets · proxy off`
+This shows something like: `3 managed placeholders · no lifecycle lock held · no legacy state`
 
 ## Zsh
 
