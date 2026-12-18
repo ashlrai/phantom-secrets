@@ -170,8 +170,22 @@ async fn run_async(
 
     let vault = phantom_vault::try_create_vault(config.local_project_id())?;
     let vault_names = launch_vault_names(vault.as_ref(), config.local_project_id())?;
-    let resolved =
-        phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &vault_names)?;
+    // The preflight resolve already read and judged the managed dotenv.
+    // Vault names only ever tighten the protected-state refusals inside
+    // resolve_dotenv — a resolved file bearing a phantom token resolves
+    // identically with or without them — so the file is re-read and
+    // re-parsed only when it is absent or tokenless while the vault holds
+    // names, the one case the added names can change into a refusal.
+    let resolved = if vault_names.is_empty()
+        || preflight.file.as_ref().is_some_and(|file| {
+            file.entries()
+                .iter()
+                .any(|entry| PhantomToken::is_phantom_token(&entry.value))
+        }) {
+        preflight
+    } else {
+        phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &vault_names)?
+    };
     if let Some(dotenv) = resolved.file.as_ref() {
         dotenv
             .validate_for_mutation()
