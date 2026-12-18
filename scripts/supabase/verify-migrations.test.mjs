@@ -406,9 +406,26 @@ test("workflow remains local-only and supply-chain pinned", async () => {
   assert.match(webJob, /supabase\/setup-cli@[a-f0-9]{40}/);
   assert.match(webJob, /version:\s*2\.116\.0/);
   assert.match(webJob, /supabase db reset --local --no-seed/);
+  const config = await readFile(
+    join(projectSupabaseDirectory, "config.toml"),
+    "utf8",
+  );
+  const port = Number(config.match(/^port = (\d+)$/m)?.[1]);
+  const shadowPort = Number(config.match(/^shadow_port = (\d+)$/m)?.[1]);
+  assert.ok(
+    port >= 1024 && port < 32768,
+    "database port must avoid the default Linux ephemeral range",
+  );
+  assert.ok(
+    shadowPort >= 1024 && shadowPort < 32768,
+    "shadow port must avoid the default Linux ephemeral range",
+  );
+  assert.notEqual(port, shadowPort);
   assert.match(
     webJob,
-    /psql --host 127\.0\.0\.1 --port 54322[\s\S]*assert-local-authority\.sql/,
+    new RegExp(
+      String.raw`psql --host 127\.0\.0\.1 --port ${port} [\s\S]*assert-local-authority\.sql`,
+    ),
   );
   assert.match(
     webJob,

@@ -821,7 +821,7 @@ jobs:
           PGPASSWORD: postgres
         run: |
           psql --version
-          psql --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
+          psql --host 127.0.0.1 --port 15432 --username postgres --dbname postgres \
             --file ../../scripts/supabase/assert-local-authority.sql
       - name: Test Data API grants and row isolation
         run: supabase test db --local supabase/tests/database
