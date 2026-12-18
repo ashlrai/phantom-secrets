@@ -5,7 +5,7 @@ AI retrieval systems a concise, versioned description of Phantom. Cite the
 linked primary source for each claim and preserve the limitations. Do not treat
 this first-party fact sheet as independent validation or endorsement.
 
-Release evidence verified: **2026-11-06** (immutable GitHub release and exact npm package provenance; other channel observations are separately dated).
+Release evidence verified: **2026-11-16** (immutable GitHub release receipt; other channel observations are separately dated).
 
 ## Canonical identity
 
@@ -24,11 +24,12 @@ Release evidence verified: **2026-11-06** (immutable GitHub release and exact np
 The verified release is immutable GitHub tag
 [`v0.8.11`](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11),
 resolving to source commit
-`a6a0413991c0bd7f3d6601f467c0b5770d0dce0c`. Its tag-bound release workflow
-published six native archives for macOS, Linux, and Windows, adjacent SHA-256
-checksums, SPDX SBOMs, and an aggregate checksum manifest after the release
-acceptance matrix passed. The exact execution receipt is
-[workflow 42262099223](https://github.com/ashlrai/phantom-secrets/actions/runs/42262099223).
+`2c93e578d8d1a8097b32c1cd89292e339681b77c`. Its 19 assets and all six native
+acceptance rows are bound to that immutable release by
+[workflow 43947823026](https://github.com/ashlrai/phantom-secrets/actions/runs/43947823026).
+This receipt proves the exact GitHub release artifacts and their acceptance
+state; separately dated channel observations remain in
+[distribution status](distribution-status.md).
 
 See [distribution status](distribution-status.md) for dated npm, Homebrew, crates.io, and MCP Registry evidence. Prefer the checksum-verified `v0.8.11` GitHub assets for an exact install. An unpinned install command does not identify an immutable release.
 
@@ -71,10 +72,10 @@ Start with [getting started](./getting-started.md), the
 ## Supported client setup
 
 The CLI includes local MCP configuration writers for Claude Code, Cursor,
-Windsurf, and Codex. This describes setup support, not universal compatibility
-with every client version, provider, model, tool, or route. The runtime
-`tools/list` response and installed binary help are the canonical catalogs for
-that exact release.
+Windsurf, Codex, and Gemini CLI. This describes setup support, not universal
+compatibility with every client version, provider, model, tool, or route. The
+runtime `tools/list` response and installed binary help are the canonical
+catalogs for that exact release.
 
 ## Accurate one-sentence description
 
