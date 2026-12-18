@@ -697,7 +697,7 @@ The Rust workspace is organized as product crates plus fail-closed execution-ker
 | Inactive foundation | `phantom-locus-contract` | Value-free compatibility contract describing requirements for a future Phantom/Locus integration. |
 | Inactive foundation | `phantom-broker` | Bounded broker protocol and durable replay/accounting primitives. No active transport, lease issuer, or runtime connection. |
 | Inactive foundation | `phantom-runtime` | Closed engineering action schemas with a deny-all production executor. |
-| Inactive foundation | `phantom-evidence` | Value-free evidence and receipt primitives. Not externally anchored or wired into active execution. |
+
 Project-local effects resolve from the retained root acquired with the project
 transaction lock; global editor configuration is separately bounded beneath a
 retained user-config authority. A renamed ambient path and replacement decoy do
