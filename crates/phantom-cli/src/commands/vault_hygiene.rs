@@ -2,11 +2,12 @@
 //!
 //! Metadata only: no secret value is ever read, and nothing here can raise a
 //! Keychain dialog. See `phantom_vault::sprawl` for the item layouts and the
-//! orphan rules. `gc` is a dry run unless `--apply` is given.
+//! orphan rules. `gc` is a dry run unless `--apply` is given, and it retires
+//! superseded duplicates only with `--include-superseded`.
 
 use anyhow::{bail, Context, Result};
 use phantom_vault::sprawl::{self, ItemMeta, Report, Verdict};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,28 @@ pub struct Scope {
     pub roots: Vec<PathBuf>,
     pub paths_file: Option<PathBuf>,
     pub max_depth: usize,
+    /// File of secret NAMES (never values), one per line, used to recognise
+    /// hashed items in superseded namespaces.
+    pub names_file: Option<PathBuf>,
+}
+
+/// Names from `--names-file`: one per line; blank lines and `#` comments skip.
+fn read_names(scope: &Scope) -> Result<BTreeSet<String>> {
+    let Some(file) = &scope.names_file else {
+        return Ok(BTreeSet::new());
+    };
+    let text = std::fs::read_to_string(file).with_context(|| {
+        format!(
+            "cannot read {}; check the --names-file path exists and is readable",
+            file.display()
+        )
+    })?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect())
 }
 
 fn build_report(scope: &Scope) -> Result<Report> {
@@ -66,10 +89,19 @@ fn dirs_home() -> Result<PathBuf> {
     )
 }
 
-fn summary_json(report: &Report) -> serde_json::Value {
+fn summary_json(report: &Report, candidates: &BTreeSet<String>) -> serde_json::Value {
     let (lp, li) = report.count(Report::is_live);
     let (op, oi) = report.count(Report::is_orphan);
     let (up, ui) = report.count(Report::is_unmapped);
+    let (sp, si) = report.count(Report::is_superseded);
+    let kept_superseded = report
+        .projects
+        .iter()
+        .filter(|p| Report::is_superseded(&p.verdict))
+        .filter(|p| sprawl::superseded_coverage(report, p, candidates) != sprawl::Coverage::Covered)
+        .count();
+    let retirable_superseded =
+        sprawl::retirable(report, candidates).len() - sprawl::stale_layouts(report).len();
     let top: BTreeMap<_, _> = report
         .copies_by_name
         .iter()
@@ -83,13 +115,21 @@ fn summary_json(report: &Report) -> serde_json::Value {
         "live": {"projects": lp, "items": li},
         "orphaned": {"projects": op, "items": oi},
         "unmapped": {"projects": up, "items": ui},
+        "superseded": {
+            "projects": sp,
+            "items": si,
+            "retirable_items": retirable_superseded,
+            "kept_projects": kept_superseded,
+        },
+        "stale_layout_items": sprawl::stale_layouts(report).len(),
         "plaintext_names_duplicated_across_projects": top,
     })
 }
 
 pub fn run_doctor(scope: &Scope, json: bool) -> Result<()> {
     let report = build_report(scope)?;
-    let summary = summary_json(&report);
+    let candidates = sprawl::candidate_names(&report, &read_names(scope)?);
+    let summary = summary_json(&report, &candidates);
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
         return Ok(());
@@ -108,6 +148,18 @@ pub fn run_doctor(scope: &Scope, json: bool) -> Result<()> {
         "  unmapped:          {} projects / {} items (no known checkout; not proven orphaned)",
         summary["unmapped"]["projects"], summary["unmapped"]["items"]
     );
+    println!(
+        "  superseded:        {} projects / {} items (older copies of a live checkout; nothing reads them)",
+        summary["superseded"]["projects"], summary["superseded"]["items"]
+    );
+    println!(
+        "    retirable:       {} items; {} projects kept (hold names the shared set lacks, or need --names-file)",
+        summary["superseded"]["retirable_items"], summary["superseded"]["kept_projects"]
+    );
+    println!(
+        "  stale layouts:     {} items (plaintext copy beside its hashed entry)",
+        summary["stale_layout_items"]
+    );
     if let Some(dupes) = summary["plaintext_names_duplicated_across_projects"].as_object() {
         for (name, n) in dupes {
             println!("  duplicate name:    {name} held by {n} projects");
@@ -120,21 +172,41 @@ pub fn run_doctor(scope: &Scope, json: bool) -> Result<()> {
 pub struct GcOptions {
     pub apply: bool,
     pub include_unmapped: bool,
+    pub include_superseded: bool,
     pub manifest: Option<PathBuf>,
+}
+
+/// Items one `gc` run deletes: orphans, opted-in unmapped namespaces, and,
+/// with `include_superseded`, fully covered superseded duplicates and stale
+/// layouts. Live items are never in the set.
+fn gc_targets(report: &Report, opts: &GcOptions, candidates: &BTreeSet<String>) -> Vec<ItemMeta> {
+    let mut doomed: Vec<ItemMeta> = sprawl::deletable(report, opts.include_unmapped)
+        .into_iter()
+        .cloned()
+        .collect();
+    if opts.include_superseded {
+        doomed.extend(sprawl::retirable(report, candidates).into_iter().cloned());
+    }
+    let mut seen = BTreeSet::new();
+    doomed.retain(|item| seen.insert((item.service.clone(), item.account.clone())));
+    doomed
 }
 
 pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
     let report = build_report(scope)?;
-    let doomed: Vec<ItemMeta> = sprawl::deletable(&report, opts.include_unmapped)
-        .into_iter()
-        .cloned()
-        .collect();
+    let candidates = sprawl::candidate_names(&report, &read_names(scope)?);
+    let doomed = gc_targets(&report, opts, &candidates);
     let live_kept: usize = report
         .projects
         .iter()
         .filter(|p| matches!(p.verdict, Verdict::Live(_)))
         .map(|p| p.items.len())
-        .sum();
+        .sum::<usize>()
+        - if opts.include_superseded {
+            sprawl::stale_layouts(&report).len()
+        } else {
+            0
+        };
 
     if !opts.apply {
         if json {
@@ -144,7 +216,7 @@ pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
                     "dry_run": true,
                     "would_delete": doomed.len(),
                     "keeping_live": live_kept,
-                    "summary": summary_json(&report),
+                    "summary": summary_json(&report, &candidates),
                 }))?
             );
         } else {
@@ -153,6 +225,12 @@ pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
                 doomed.len(),
                 live_kept
             );
+            let (sp, si) = report.count(Report::is_superseded);
+            if sp > 0 && !opts.include_superseded {
+                println!(
+                    "{si} item(s) in {sp} superseded namespace(s) are older copies of live checkouts; add --include-superseded to retire the ones the shared namespace covers."
+                );
+            }
         }
         return Ok(());
     }
@@ -161,13 +239,23 @@ pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
     let mut manifest = manifest_path.map(open_manifest).transpose()?;
     let (mut deleted, mut failed) = (0usize, 0usize);
     for item in &doomed {
-        // Manifest first: a record of intent survives a crash mid-run.
+        // Intent first, so a crash mid-run still leaves a record; the outcome
+        // line that follows says whether the delete actually happened.
         if let Some(file) = manifest.as_mut() {
-            writeln!(file, "{}\t{}", item.service, item.account)?;
+            write_manifest_line(file, "pending", item)?;
         }
-        match sprawl::delete_item(item) {
-            Ok(()) => deleted += 1,
-            Err(_) => failed += 1,
+        let outcome = match sprawl::delete_item(item) {
+            Ok(()) => {
+                deleted += 1;
+                "deleted"
+            }
+            Err(_) => {
+                failed += 1;
+                "failed"
+            }
+        };
+        if let Some(file) = manifest.as_mut() {
+            write_manifest_line(file, outcome, item)?;
         }
     }
     if json {
@@ -192,6 +280,12 @@ fn gc_failures_error(failed: usize) -> anyhow::Error {
     anyhow::anyhow!(
         "{failed} item(s) could not be deleted; see the errors above, then rerun `phantom vault gc --apply` or remove them in the OS keychain"
     )
+}
+
+/// One manifest row: `<outcome>\t<service>\t<account>`. Never a value.
+fn write_manifest_line(file: &mut impl Write, outcome: &str, item: &ItemMeta) -> Result<()> {
+    writeln!(file, "{outcome}\t{}\t{}", item.service, item.account)?;
+    Ok(())
 }
 
 fn open_manifest(path: &Path) -> Result<std::fs::File> {
@@ -250,7 +344,7 @@ mod tests {
             copies_by_name: [("K".to_string(), 2), ("L".to_string(), 1)].into(),
             foreign_items: 3,
         };
-        let s = summary_json(&report);
+        let s = summary_json(&report, &BTreeSet::new());
         assert_eq!(s["total_items"], 7);
         assert_eq!(s["foreign_items_untouched"], 3);
         assert_eq!(s["projects"], 3);
@@ -271,7 +365,7 @@ mod tests {
 
     #[test]
     fn summary_of_an_empty_keychain_is_all_zero() {
-        let s = summary_json(&Report::default());
+        let s = summary_json(&Report::default(), &BTreeSet::new());
         assert_eq!(s["total_items"], 0);
         assert_eq!(s["live"]["items"], 0);
         assert!(s["plaintext_names_duplicated_across_projects"]
@@ -292,6 +386,7 @@ mod tests {
             roots: vec![dir.path().into()],
             paths_file: Some(paths_file),
             max_depth: 0,
+            names_file: None,
         };
         // The supplied path cannot be resolved to its owner's namespace.
         let err = report_for_items(&scope, vec![item("phantom-secrets:unknown", "K")]).unwrap_err();
@@ -308,6 +403,7 @@ mod tests {
             roots: vec![dir.path().into()],
             paths_file: Some(dir.path().join("missing.txt")),
             max_depth: 0,
+            names_file: None,
         };
         let error = report_for_items(&scope, Vec::new()).unwrap_err();
         assert!(error.to_string().contains("--paths-file"), "{error:#}");
@@ -327,5 +423,106 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
         let error = open_manifest(&dir.path().join("missing/dir/gc.tsv")).unwrap_err();
         assert!(error.to_string().contains("--manifest"), "{error:#}");
+    }
+
+    #[test]
+    fn manifest_rows_record_the_outcome_so_failures_never_read_as_deletions() {
+        let mut out = Vec::new();
+        let doomed = item("phantom-secrets:old", "K");
+        write_manifest_line(&mut out, "pending", &doomed).unwrap();
+        write_manifest_line(&mut out, "failed", &doomed).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "pending\tphantom-secrets:old\tK\nfailed\tphantom-secrets:old\tK\n"
+        );
+    }
+
+    fn superseded_report() -> Report {
+        Report {
+            projects: vec![
+                project(
+                    "cur",
+                    Verdict::Live(PathBuf::from("/repo")),
+                    vec![item("phantom-secrets:cur:K", "K")],
+                ),
+                project(
+                    "old",
+                    Verdict::Superseded {
+                        path: PathBuf::from("/repo-worktree"),
+                        current: "cur".into(),
+                    },
+                    vec![item("phantom-secrets:old", "K")],
+                ),
+                project(
+                    "gone",
+                    Verdict::Orphan(PathBuf::from("/gone")),
+                    vec![item("phantom-secrets:gone", "K")],
+                ),
+            ],
+            copies_by_name: [("K".to_string(), 3)].into(),
+            foreign_items: 0,
+        }
+    }
+
+    fn gc_opts(include_superseded: bool) -> GcOptions {
+        GcOptions {
+            apply: false,
+            include_unmapped: true,
+            include_superseded,
+            manifest: None,
+        }
+    }
+
+    #[test]
+    fn superseded_copies_need_their_own_flag_and_live_entries_are_never_targets() {
+        let report = superseded_report();
+        let candidates = sprawl::candidate_names(&report, &BTreeSet::new());
+
+        let default_targets = gc_targets(&report, &gc_opts(false), &candidates);
+        assert_eq!(default_targets, vec![item("phantom-secrets:gone", "K")]);
+
+        let targets = gc_targets(&report, &gc_opts(true), &candidates);
+        assert_eq!(
+            targets,
+            vec![
+                item("phantom-secrets:gone", "K"),
+                item("phantom-secrets:old", "K")
+            ]
+        );
+        assert!(!targets.contains(&item("phantom-secrets:cur:K", "K")));
+
+        let s = summary_json(&report, &candidates);
+        assert_eq!(
+            s["superseded"],
+            serde_json::json!({"projects": 1, "items": 1, "retirable_items": 1, "kept_projects": 0})
+        );
+        assert_eq!(s["stale_layout_items"], 0);
+    }
+
+    #[test]
+    fn names_file_skips_blanks_and_comments_and_names_its_flag_on_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("names.txt");
+        std::fs::write(
+            &file,
+            "# from phantom list\nOPENAI_API_KEY\n\n  DATABASE_URL  \n",
+        )
+        .unwrap();
+        let mut scope = Scope {
+            roots: vec![],
+            paths_file: None,
+            max_depth: 0,
+            names_file: Some(file),
+        };
+        assert_eq!(
+            read_names(&scope).unwrap(),
+            ["DATABASE_URL", "OPENAI_API_KEY"]
+                .map(String::from)
+                .into_iter()
+                .collect()
+        );
+        scope.names_file = Some(dir.path().join("missing.txt"));
+        let error = read_names(&scope).unwrap_err();
+        assert!(error.to_string().contains("--names-file"), "{error:#}");
     }
 }

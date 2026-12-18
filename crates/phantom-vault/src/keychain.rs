@@ -221,7 +221,7 @@ fn legacy_lock_path(project_id: &str) -> PathBuf {
 /// name is never visible to unrelated processes that enumerate keychain
 /// entries (audit F13). 64 bits is ample collision resistance for a
 /// per-project keyspace while keeping the metadata string short.
-fn hash_secret_name(project_id: &str, name: &str) -> String {
+pub(crate) fn hash_secret_name(project_id: &str, name: &str) -> String {
     let mut h = Sha256::new();
     h.update(project_id.as_bytes());
     h.update(b":");
