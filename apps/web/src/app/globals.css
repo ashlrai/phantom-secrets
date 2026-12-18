@@ -10,11 +10,11 @@
   --color-t1: #F4F6FB;
   --color-t2: #9BA5BC;
   --color-t3: #64708C;
-  --color-blue: #6366F1;
-  --color-blue-b: #818CF8;
-  --color-blue-d: #4f51cb;
-  --color-blue-action: #5052cf;
-  --color-blue-action-d: #4547b9;
+  --color-blue: #3b82f6;
+  --color-blue-b: #60a5fa;
+  --color-blue-d: #1d4ed8;
+  --color-blue-action: #2563eb;
+  --color-blue-action-d: #1e40af;
   --color-green: #22c55e;
   --color-red: #ef4444;
 
@@ -3266,7 +3266,7 @@ body.bg-bg { background-color: transparent; }
 .phm-download__tab { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 6px 8px; border-radius: 9px; font-size: .82rem; font-weight: 600; color: var(--color-t2); transition: background .2s ease, color .2s ease; }
 .phm-download__tab svg { width: 16px; height: 16px; flex: none; }
 .phm-download__tab:hover { color: var(--color-t1); background: rgba(255, 255, 255, .04); }
-.phm-download__tab[aria-selected="true"] { color: var(--color-t1); background: linear-gradient(180deg, rgba(99, 102, 241, .3), rgba(59, 130, 246, .18)); box-shadow: inset 0 0 0 1px rgba(147, 160, 255, .35); }
+.phm-download__tab[aria-selected="true"] { color: var(--color-t1); background: linear-gradient(180deg, rgba(59, 130, 246, .3), rgba(59, 130, 246, .18)); box-shadow: inset 0 0 0 1px rgba(96, 165, 250, .35); }
 .phm-download__tab[data-ready="true"]::after { content: ""; position: absolute; top: 7px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--phm-cyan);  }
 .phm-download__tab em { font-style: normal; font-size: .62rem; font-weight: 600; padding: 1px 6px; border-radius: 999px; color: #c7d2fe; background: rgba(99, 102, 241, .25); }
 .phm-download__panel { margin-top: 14px; }
@@ -3287,7 +3287,7 @@ body.bg-bg { background-color: transparent; }
 .phm-download__cmd { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 8px 10px 8px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(5, 5, 12, .65); }
 .phm-download__cmd code { font: 500 .78rem/1.4 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: #dbe2ff; overflow-x: auto; white-space: nowrap; }
 .phm-download__copy { flex: none; padding: 5px 11px; border-radius: 7px; border: 1px solid rgba(147, 160, 255, .32); background: rgba(99, 102, 241, .16); color: #e0e7ff; font-size: .74rem; font-weight: 600; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
-.phm-download__copy:hover { background: rgba(99, 102, 241, .3); border-color: rgba(147, 160, 255, .6); }
+.phm-download__copy:hover { background: rgba(59, 130, 246, .3); border-color: rgba(147, 160, 255, .6); }
 .phm-download__copy:focus-visible { outline: 2px solid #93a0ff; outline-offset: 2px; }
 .phm-download__verify { display: grid; gap: 10px; margin-top: 12px; }
 .phm-download__verify-item { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .09); background: rgba(5, 5, 12, .55); }

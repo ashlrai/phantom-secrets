@@ -5,7 +5,7 @@ import { COMMERCIAL_CONTACT } from "@/lib/commercial-offerings";
 const linkClass =
   "text-[0.84rem] text-t2 no-underline transition-colors hover:text-t1";
 
-export function SiteFooter({ secrets = false }: { secrets?: boolean } = {}) {
+export function SiteFooter({ secrets = false, showMark = true }: { secrets?: boolean; showMark?: boolean } = {}) {
   return (
     <footer className="border-t border-border bg-s1">
       <div className="mx-auto grid max-w-[1200px] gap-10 px-7 py-12 sm:grid-cols-2 lg:grid-cols-[1.5fr_repeat(3,1fr)] lg:py-16">
@@ -15,9 +15,9 @@ export function SiteFooter({ secrets = false }: { secrets?: boolean } = {}) {
             aria-label={secrets ? "Phantom Secrets home" : "Phantom home"}
             className="inline-flex items-center gap-2.5 text-t1 no-underline"
           >
-            {secrets
+            {showMark && (secrets
               ? <Image src="/secrets-ghost.svg" alt="Phantom Secrets" width={28} height={28} />
-              : <Image src="/favicon.svg" alt="" width={28} height={28} />}
+              : <Image src="/favicon.svg" alt="" width={28} height={28} />)}
             <span className="font-bold tracking-tight">{secrets ? "Phantom Secrets" : "Phantom"}</span>
           </Link>
           <p className="mt-4 text-[0.86rem] leading-6 text-t3">

@@ -28,6 +28,7 @@ Secrets reference: https://phm.dev/llms-full.txt
 Source: https://github.com/ashlrai/phantom
 
 Install (plain text, always current): https://phm.dev/install
+Supervised install plan (JSON v1, stop if unavailable): https://phm.dev/workbench/setup-v1.json
 Install (JSON): https://phm.dev/install.json
 Changelog (Markdown): https://phm.dev/changelog.md
 Ecosystem (locus, lexicon, ashlr-plugin, phantom-secrets, ashlr.ai): https://phm.dev/ecosystem

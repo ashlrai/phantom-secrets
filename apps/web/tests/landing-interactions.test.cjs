@@ -135,9 +135,10 @@ function navigationFixture(pathname, menuOpen = false, release = null) {
     if (name === "@/lib/legacy-secrets-fragment") return { legacySecretsDestination: () => null };
     if (name === "@/lib/workbench-release") return { getWorkbenchRelease: async () => release, WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };
     if (name === "./Icons") return { Github: () => React.createElement("svg") };
-    if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+    if (name === "./AgentSetup") return { AgentSetup: () => null };
+    if (name.endsWith(".css")) return {};
     if (name === "./DesktopDownloads") return { DesktopDownloads: () => null };
-    if (name === "@/lib/desktop-downloads") return { getDesktopDownloads: async () => null };
+    if (name === "@/lib/paired-release") return { getDesktopDownloads: async () => null };
     if (name === "@/components/brand/ProjectMark") return { ProjectMark: () => null };
     if (name === "@/lib/ecosystem-projects") return { ECOSYSTEM_PROJECTS: [] };
     return require(name);
@@ -150,13 +151,11 @@ test("rendered desktop and mobile GitHub links choose the same correct product s
   assert.ok(release, "the homepage record must pass the actual release parser");
   const { localRequire } = navigationFixture("/", false, release);
   const { WorkbenchHero } = compile("WorkbenchHero.tsx", localRequire);
-  const hero = renderToStaticMarkup(WorkbenchHero({ release }));
-  assert.ok(hero.includes(`distributed as <code>@ashlr/phantom@${release.version}</code> with the <code>phm</code> CLI`));
-  for (const url of [release.releaseUrl, release.registryUrl, release.macDownloadUrl].filter(Boolean)) {
-    assert.ok(hero.includes(`href="${url}"`), url);
-  }
+  const downloads = { version: release.version, platforms: { macos: [{ url: release.macDownloadUrl }] } };
+  const hero = renderToStaticMarkup(WorkbenchHero({ release, downloads }));
+  for (const url of [release.registryUrl, release.macDownloadUrl]) assert.ok(hero.includes(`href="${url}"`), url);
   assert.ok(hero.includes(release.installCommand));
-  assert.match(hero, /<code>ashlr<\/code> alias remains compatible\. <code>@ashlr\/hub<\/code> is the legacy package/);
+  assert.ok(!renderToStaticMarkup(WorkbenchHero({ release })).includes(release.installCommand));
   const { SiteFooter } = compile("SiteFooter.tsx", localRequire);
   const footer = renderToStaticMarkup(SiteFooter());
   const sourceLinks = [...footer.matchAll(/<a\b[^>]*>[^]*?<\/a>/g)].map(([link]) => link);
@@ -196,8 +195,8 @@ test("rerendering the landing page does not duplicate primary navigation links",
     const page = await Home();
     const { container, rerender } = render(page);
     const expected = [
-      ["Workbench", "/"], ["Phantom Secrets", "/secrets"], ["How it works", "/secrets#how"],
-      ["Pricing", "/pricing"], ["Enterprise", "/enterprise"], ["Security", "/security"], ["Docs", "/docs"],
+      ["How it works", "#software-factory"], ["Desktop", "#desktop"], ["World", "#world"],
+      ["Ecosystem", "#projects"], ["Docs", "/docs/workbench"], ["Changelog", "/changelog"],
     ];
     const assertNavigation = () => {
       const navs = container.querySelectorAll('nav[aria-label="Primary navigation"]');

@@ -1526,6 +1526,7 @@ test("public page same-page fragment links resolve in the rendered page", async 
     const module = { exports: {} };
     cache.set(filename, module.exports);
     const localRequire = (specifier) => {
+      if (specifier.endsWith(".css")) return {};
       if (specifier === "next/link") {
         return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       }

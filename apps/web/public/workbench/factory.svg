@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 288 200" shape-rendering="crispEdges">
+  <defs>
+    <pattern id="floor" width="32" height="16" patternUnits="userSpaceOnUse"><path d="M0 0l32 16m0-16L0 16" stroke="#275583" stroke-width=".6"/></pattern>
+    <g id="box">
+      <path fill="#1f6ac5" d="M-12 0L0 6V-7L-12-13Z"/><path fill="#13398e" d="M12 0L0 6V-7L12-13Z"/>
+      <path fill="#67caff" d="M-12-13L0-19 12-13 0-7Z"/><path fill="#d1fbff" d="M-8-15l12 6v6l3-2v-6l-12-6Z"/>
+    </g>
+    <g id="bot">
+      <path fill="#122956" d="M-7 0h6v-6h-6zm9 0h6v-6H2z"/><path fill="#4baeff" d="M-6-4H7v-12H-6Z"/>
+      <path fill="#d8f5ff" d="M-8-10H9v-12H-8Z"/><path fill="#569aeb" d="M-8-10h4v-12h-4Z"/>
+      <path fill="#092554" d="M-3-13H8v-6H-3Z"/><path fill="#27e7ff" d="M-1-14h2v-3h-2zm5 0h2v-3H4Z"/>
+      <path fill="#bdf8ff" d="M-10-5h3v-6h-3zm18 0h3v-6H8Z"/><path fill="#fdb053" d="M-2-26h4v4h-4Z"/>
+    </g>
+    <g id="station">
+      <path fill="#12418c" d="M-24 0L0 12v-43l-24-12Z"/><path fill="#366fc1" d="M24 0L0 12v-43l24-12Z"/>
+      <path fill="#62bdff" d="M-24-43L0-55 24-43 0-31Z"/>
+      <path fill="#091b49" d="M-20-5l16 8v-13l-16-8zm24 8 16-8v-13L4-10Z"/>
+      <path fill="#97faff" d="M-20-27l16 8v-5l-16-8zm24 8 16-8v-5L4-24Z"/>
+      <use xlink:href="#box" y="-44"/>
+    </g>
+    <pattern id="star" width="73" height="43" patternUnits="userSpaceOnUse"><path fill="#6ba6f3" d="M12 12h2v2h-2zm32 17h1v1h-1zm23-18h1v1h-1z"/></pattern>
+  </defs>
+  <rect width="288" height="200" fill="#071934"/><rect width="288" height="200" fill="url(#star)"/>
+  <path fill="#102c69" d="M8 112v12l136 68 136-68v-12Z"/>
+  <path id="ground" fill="#153869" stroke="#3887de" d="M8 112l136 68 136-68-136-68Z"/>
+  <use xlink:href="#ground" style="fill:url(#floor)"/>
+  <path d="M72 108l65 33 91-46M102 91l43 21 43-21" fill="none" stroke="#0a1d42" stroke-width="15"/>
+  <path d="M72 108l65 33 91-46M102 91l43 21 43-21" fill="none" stroke="#4d8ed6" stroke-width="10" stroke-dasharray="3 2"/>
+  <use xlink:href="#station" x="88" y="99"/><use xlink:href="#station" x="152" y="76"/>
+  <use xlink:href="#bot" x="121" y="99"/><use xlink:href="#box" x="105" y="124"/>
+  <use xlink:href="#box" x="161" y="128"/><use xlink:href="#bot" x="67" y="128"/>
+  <use xlink:href="#bot" transform="translate(183 144) scale(-1 1)"/>
+  <use xlink:href="#station" x="216" y="100"/>
+  <path fill="#0b493a" stroke="#53ffd7" stroke-width="2" d="M200 59h32V30h-32Z"/>
+  <path d="M207 44l6 6 12-13" stroke="#64ffce" stroke-width="4" fill="none"/>
+  <path fill="#1adcb5" d="M136 161h4v4h-4zm8 0h4v4h-4zm8 0h4v4h-4z"/>
+</svg>

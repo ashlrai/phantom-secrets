@@ -86,12 +86,12 @@ test("DesktopDownloads surfaces SHA-256 hashes and per-OS verify commands with c
     const macTab = screen.getByRole("tab", { name: /macOS/ });
     fireEvent.click(macTab);
 
-    // macOS tab: both app archive and CLI package checksums + sha256sum commands
+    // macOS tab: both app archive and CLI package checksums + shasum -a 256 commands
     const macRegion = screen.getByRole("region", { name: "SHA-256 verification for macOS" });
     assert.ok(within(macRegion).getByText(APP_SHA));
-    assert.ok(within(macRegion).getByText("sha256sum Phantom_4.0.10_aarch64.app.tar.gz"));
+    assert.ok(within(macRegion).getByText("shasum -a 256 Phantom_4.0.10_aarch64.app.tar.gz"));
     assert.ok(within(macRegion).getByText(CLI_SHA));
-    assert.ok(within(macRegion).getByText("sha256sum ashlr-phantom-4.0.10.tgz"));
+    assert.ok(within(macRegion).getByText("shasum -a 256 ashlr-phantom-4.0.10.tgz"));
 
     // Copy macOS app SHA-256 hash
     const copyAppHash = within(macRegion).getByRole("button", {
@@ -107,7 +107,7 @@ test("DesktopDownloads surfaces SHA-256 hashes and per-OS verify commands with c
     assert.ok(within(winRegion).getByText(CLI_SHA));
     assert.ok(within(winRegion).getByText("Get-FileHash -Algorithm SHA256 ashlr-phantom-4.0.10.tgz"));
     assert.equal(within(winRegion).queryByText(APP_SHA), null);
-    assert.ok(screen.getByText(/Native \.msi\/\.exe desktop installers are pending release qualification/));
+    assert.ok(screen.getByText(/Windows uses the CLI and browser workbench/));
 
     // Copy Windows verify command
     const copyWinCmd = within(winRegion).getByRole("button", {
@@ -122,7 +122,7 @@ test("DesktopDownloads surfaces SHA-256 hashes and per-OS verify commands with c
     const linuxRegion = screen.getByRole("region", { name: "SHA-256 verification for Linux" });
     assert.ok(within(linuxRegion).getByText(CLI_SHA));
     assert.ok(within(linuxRegion).getByText("sha256sum ashlr-phantom-4.0.10.tgz"));
-    assert.ok(screen.getByText(/Native \.AppImage\/\.deb desktop packages are pending release qualification/));
+    assert.ok(screen.getByText(/Linux uses the CLI and browser workbench/));
 
     // Existing meta links preserved
     assert.ok(screen.getByRole("link", { name: "All release assets" }));
@@ -146,5 +146,35 @@ test("DesktopDownloads fails safe and renders no verification block when hashes 
     assert.ok(screen.getByRole("link", { name: "Package signature (.sig)" }));
   } finally {
     cleanup();
+  }
+});
+
+test("setup JSON stops on channel drift and requires approval for matching Desktop and CLI", async () => {
+  const downloads = {
+    ...makeDownloads(),
+    manifestSignatureUrl: makeDownloads().manifestUrl + ".sig",
+    appSignatureUrl: makeDownloads().platforms.macos[0].url + ".sig",
+  };
+  const release = {
+    version: downloads.version, macDownloadUrl: downloads.platforms.macos[0].url,
+    installCommand: "npm install -g @ashlr/phantom@" + downloads.version,
+  };
+  for (const record of [null, { ...release, version: "1.0.0" }, { ...release, macDownloadUrl: null }, release]) {
+    const { GET } = load("app/workbench/setup-v1.json/route.ts", {
+      "@/lib/paired-release": { getDesktopDownloads: async () => downloads },
+      "@/lib/workbench-release": { getWorkbenchRelease: async () => record },
+    });
+    const setup = await (await GET()).json();
+    assert.equal(setup.mode, "plan-only");
+    assert.equal(setup.schemaVersion, 1);
+    if (record === release) {
+      assert.equal(setup.paired.desktop.sha256, APP_SHA);
+      assert.equal(setup.paired.cli.sha256, CLI_SHA);
+      assert.equal(setup.paired.manifestSignature, downloads.manifestSignatureUrl);
+      assert.equal(setup.status, "review-required");
+    } else {
+      assert.equal(setup.status, "stop");
+      assert.equal(setup.paired, null);
+    }
   }
 });
