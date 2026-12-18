@@ -286,9 +286,7 @@ mod tests {
                 // Hold ENV_LOCK only across spawn so the child never observes a
                 // concurrent set_var/remove_var in the parent process, then
                 // release it immediately before waiting on the child.
-                let _spawn_guard = crate::test_support::ENV_LOCK
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
+                let _spawn_guard = crate::test_support::env_lock();
                 Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", TEST_NAME, "--nocapture"])
                     .env("HOME", &home_path)

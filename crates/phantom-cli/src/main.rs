@@ -17,6 +17,14 @@ mod util;
 pub(crate) mod test_support {
     pub(crate) use phantom_core::PROCESS_ENV_LOCK as ENV_LOCK;
 
+    /// Acquire the crate-wide [`ENV_LOCK`], tolerating a poisoned lock so one
+    /// panicking test never cascades into the rest of the suite. Hold the
+    /// returned guard for any test that mutates process-wide environment
+    /// variables.
+    pub(crate) fn env_lock() -> phantom_core::ProcessEnvGuard {
+        ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub(crate) fn isolated_git(dir: &std::path::Path) -> std::process::Command {
         let mut command = std::process::Command::new("git");
         command
@@ -43,7 +51,7 @@ pub(crate) mod test_support {
     where
         F: FnOnce(&tempfile::TempDir) -> T,
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = env_lock();
         let home = tempfile::TempDir::new().unwrap();
         let previous = std::env::var_os("HOME");
         std::env::set_var("HOME", home.path());
@@ -62,7 +70,7 @@ pub(crate) mod test_support {
     where
         F: FnOnce(&std::path::Path) -> T,
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = env_lock();
         let home = tempfile::TempDir::new().unwrap();
         let previous_home = std::env::var_os("HOME");
         let previous_audit = std::env::var_os("PHANTOM_AUDIT");

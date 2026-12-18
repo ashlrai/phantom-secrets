@@ -3,7 +3,6 @@
 mod common;
 
 use assert_cmd::Command;
-use serde_json::Value;
 use std::fs;
 use std::process::Output;
 
@@ -42,15 +41,6 @@ fn assert_canary_absent(output: &Output) {
     assert!(!stderr.contains(CANARY), "canary in stderr: {stderr}");
 }
 
-fn json_stdout(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-        panic!(
-            "stdout is not JSON ({error}): {}",
-            String::from_utf8_lossy(&output.stdout)
-        )
-    })
-}
-
 #[test]
 fn doctor_json_schema_matches_human_exit_and_hides_the_value() {
     let dir = project();
@@ -59,7 +49,7 @@ fn doctor_json_schema_matches_human_exit_and_hides_the_value() {
     assert_eq!(human.status.code(), json.status.code());
     assert_canary_absent(&human);
     assert_canary_absent(&json);
-    let report = json_stdout(&json);
+    let report = common::json_stdout(&json);
     assert_eq!(report["schema"], "phantom.doctor.v1");
     assert!(report["ok"].is_boolean());
     assert!(report["issues"].is_number());
@@ -75,7 +65,7 @@ fn why_json_schema_matches_human_exit_and_hides_the_value() {
     assert!(human.status.success());
     assert_canary_absent(&human);
     assert_canary_absent(&json);
-    let report = json_stdout(&json);
+    let report = common::json_stdout(&json);
     assert_eq!(report["schema"], "phantom.why.v1");
     assert_eq!(report["key"], KEY);
     assert_eq!(report["protected"], false);
@@ -93,7 +83,7 @@ fn check_json_schema_keeps_nonzero_exit_and_hides_the_value() {
     assert_eq!(human.status.code(), json.status.code());
     assert_canary_absent(&human);
     assert_canary_absent(&json);
-    let report = json_stdout(&json);
+    let report = common::json_stdout(&json);
     assert_eq!(report["schema"], "phantom.check.v1");
     assert_eq!(report["clean"], false);
     assert!(!report.to_string().contains(CANARY));
@@ -106,7 +96,7 @@ fn agent_doctor_json_schema_hides_the_value_on_stdout_and_stderr() {
     let json = phantom(dir.path(), &["agent", "doctor", "--json"]);
     assert_canary_absent(&human);
     assert_canary_absent(&json);
-    let report = json_stdout(&json);
+    let report = common::json_stdout(&json);
     assert_eq!(report["schema"], "phantom.agent.doctor.v1");
     assert_eq!(json.status.code(), Some(0));
     assert!(!report.to_string().contains(CANARY));
@@ -140,5 +130,5 @@ fn credential_shape_fixtures_pass_the_staged_source_check() {
     let output = phantom(dir.path(), &["check", "--staged", "--json"]);
     assert_canary_absent(&output);
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(json_stdout(&output)["clean"], true);
+    assert_eq!(common::json_stdout(&output)["clean"], true);
 }

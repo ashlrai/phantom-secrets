@@ -27,6 +27,8 @@ pub mod pkce;
 pub mod sentry;
 pub mod stripe;
 pub mod supabase;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod vercel;
 
 pub use browser::{BrowserOpener, NoBrowser};

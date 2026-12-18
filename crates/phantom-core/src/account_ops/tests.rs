@@ -185,9 +185,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let env = crate::test_support::ENV_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let env = crate::test_support::env_lock();
     let dir = tempfile::tempdir().unwrap();
     let kill = dir.path().join("ashlr").join("KILL");
     std::fs::create_dir_all(kill.parent().unwrap()).unwrap();

@@ -227,9 +227,7 @@ mod tests {
 
     #[test]
     fn dry_run_remove_does_not_reach_the_keychain_or_create_app_data() {
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::test_support::env_lock();
         let home = tempfile::tempdir().unwrap();
         let project = home.path().canonicalize().unwrap();
         let _restore = EnvRestore::apply(&project);

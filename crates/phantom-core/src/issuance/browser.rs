@@ -42,27 +42,7 @@ impl BrowserOpener for NoBrowser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// Test opener that records the URLs it was asked to open.
-    pub struct FakeBrowser {
-        pub opened: Mutex<Vec<String>>,
-    }
-
-    impl FakeBrowser {
-        pub fn new() -> Self {
-            Self {
-                opened: Mutex::new(Vec::new()),
-            }
-        }
-    }
-
-    impl BrowserOpener for FakeBrowser {
-        fn open(&self, url: &str) -> bool {
-            self.opened.lock().unwrap().push(url.to_string());
-            true
-        }
-    }
+    use crate::issuance::test_support::CapturingBrowser;
 
     #[test]
     fn nobrowser_reports_unavailable() {
@@ -73,8 +53,8 @@ mod tests {
 
     #[test]
     fn fake_browser_captures_urls() {
-        let b = FakeBrowser::new();
+        let b = CapturingBrowser::new();
         assert!(b.open("https://example.com/authorize?state=abc"));
-        assert_eq!(b.opened.lock().unwrap().len(), 1);
+        assert_eq!(b.urls.lock().unwrap().len(), 1);
     }
 }
