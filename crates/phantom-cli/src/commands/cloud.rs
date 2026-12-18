@@ -356,10 +356,11 @@ fn confirm_cloud_effect(
         writer,
         "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony."
     )?;
-    write!(writer, "Type `{}` to continue: ", plan.challenge)?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{}` to continue: ", plan.challenge),
+    )?;
     if response.trim() != plan.challenge {
         anyhow::bail!("Cloud effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom cloud` command and type the challenge exactly as printed.");
     }

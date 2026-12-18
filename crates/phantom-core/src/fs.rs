@@ -698,6 +698,23 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
     ensure_private_leaf_dir(path)
 }
 
+/// [`ensure_private_dir`], with refusals reported as `ErrorKind::InvalidData`.
+///
+/// Some Phantom stores historically answered a symlinked or non-directory
+/// state path with `ErrorKind::InvalidData` rather than the `ErrorKind::Other`
+/// the state-directory helper reports. This variant preserves that contract so
+/// those stores can share the helper without changing their observable error
+/// kinds; every other error is passed through unchanged.
+pub fn ensure_private_dir_strict(path: &Path) -> io::Result<()> {
+    ensure_private_dir(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::Other {
+            io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+        } else {
+            error
+        }
+    })
+}
+
 /// Create Phantom's own directory `path` inside an existing parent and keep
 /// it private, without judging the parent chain.
 ///

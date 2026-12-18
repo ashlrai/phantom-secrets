@@ -496,10 +496,11 @@ pub(crate) fn confirm_effect(
     validate_consent_text(challenge)?;
     writeln!(writer, "Secret transfer: {effect}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    write!(writer, "Type `{challenge}` to continue: ")?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{challenge}` to continue: "),
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!("Secret transfer cancelled: typed confirmation did not match, so nothing was transferred. Re-run the command and type the challenge exactly as printed.");
     }

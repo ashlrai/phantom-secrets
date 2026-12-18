@@ -682,11 +682,9 @@ fn validate_upgrade_terminals(stdin: bool, stdout: bool, stderr: bool) -> anyhow
 
 fn require_trusted_terminal_upgrade(plan: &UpgradePlan, phase: &str) -> anyhow::Result<()> {
     let nonce = crate::util::fresh_confirmation_nonce();
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    prompt_upgrade(plan, phase, &nonce, &mut reader, &mut stdout, &mut stderr)
+    crate::challenge::with_terminal_handles(|reader, prompt, diagnostic| {
+        prompt_upgrade(plan, phase, &nonce, reader, prompt, diagnostic)
+    })
 }
 
 fn prompt_upgrade(
@@ -703,10 +701,7 @@ fn prompt_upgrade(
         diagnostic,
         "Phantom self-upgrade can replace persistent executable code. Terminal attachment does not prove that an AI agent is absent; continue only from a terminal you exclusively control.\nExact upgrade plan:\n{plan_json}\nType this exact challenge to continue:\n{expected}"
     )?;
-    write!(prompt, "> ")?;
-    prompt.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(reader, prompt, "> ")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!("Upgrade cancelled: the fresh exact challenge did not match. Nothing was downloaded or replaced; run `phantom upgrade` again and type the challenge exactly as shown");
     }

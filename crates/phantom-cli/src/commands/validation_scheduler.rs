@@ -8,7 +8,6 @@
 use anyhow::Result;
 use colored::Colorize;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
-use std::io::Write;
 
 /// Run `phantom validate schedule [interval] [--status] [--disable]`.
 pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: bool) -> Result<()> {
@@ -102,10 +101,11 @@ fn require_trusted_terminal_schedule(
         digest
     );
     eprintln!("This changes persistent validation scheduler policy.\nType this exact challenge to continue:\n{challenge}");
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin().read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Schedule confirmation did not match exactly; scheduler state was not written. {}",
@@ -243,17 +243,7 @@ fn print_schedule_status(state: &SchedulerState, json: bool) -> Result<()> {
 fn format_timestamp(ts: u64) -> String {
     // Minimal formatting: show relative time.
     let now = phantom_core::clock::now_unix();
-    let age = now.saturating_sub(ts);
-
-    if age < 60 {
-        format!("{age}s ago")
-    } else if age < 3600 {
-        format!("{}m ago", age / 60)
-    } else if age < 86400 {
-        format!("{}h ago", age / 3600)
-    } else {
-        format!("{}d ago", age / 86400)
-    }
+    crate::util::human_age(now.saturating_sub(ts))
 }
 
 /// The line under `validate history`: suggests --last only when runs are

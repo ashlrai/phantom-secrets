@@ -1,6 +1,7 @@
 use anyhow::Result;
 use colored::Colorize;
 use phantom_core::auth;
+#[cfg(test)]
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
 use std::io::{BufRead, IsTerminal, Write};
@@ -44,11 +45,9 @@ fn validate_logout_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<
 
 fn require_trusted_terminal_logout(plan: &LogoutPlan) -> Result<()> {
     let nonce = crate::util::fresh_confirmation_nonce();
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    prompt_logout(plan, &nonce, &mut reader, &mut stdout, &mut stderr)
+    crate::challenge::with_terminal_handles(|reader, prompt, diagnostic| {
+        prompt_logout(plan, &nonce, reader, prompt, diagnostic)
+    })
 }
 
 fn prompt_logout(
@@ -58,17 +57,12 @@ fn prompt_logout(
     prompt: &mut dyn Write,
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
-    let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = sha256_hex(plan_json.as_bytes());
-    let expected = format!("logout {nonce} {digest}");
+    let (plan_json, expected) = crate::challenge::plan_challenge(plan, "logout", nonce)?;
     writeln!(
         diagnostic,
         "Logging out deletes persistent Phantom cloud authorization from the OS keychain. Terminal attachment does not prove that an AI agent is absent; continue only from a terminal you exclusively control.\nExact logout plan:\n{plan_json}\nType this exact challenge to continue:\n{expected}"
     )?;
-    write!(prompt, "> ")?;
-    prompt.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(reader, prompt, "> ")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!("Logout cancelled: the fresh exact challenge did not match, so you are still signed in. Run `phantom logout` again and type the challenge exactly as printed.");
     }

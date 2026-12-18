@@ -9,11 +9,9 @@
 //! no runtime consumer is wired to this inactive journal.
 
 use fs2::FileExt;
-use hmac::{Hmac, Mac};
 use phantom_authority::{canonical_json_v1, SessionId, Sha256Digest};
 use phantom_core::fs::PrivateStateDir;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -22,7 +20,6 @@ use zeroize::Zeroizing;
 const VERSION: u8 = 3;
 const MAX_STATE: u64 = 256 * 1024;
 const MAX_COMPLETED_TRANSITIONS: usize = 16;
-type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -559,12 +556,12 @@ fn validate(t: &Transition, current: SessionPhase) -> Result<(), SessionError> {
     }
 }
 fn mac(key: &[u8; 32], body: &StateBody) -> Result<Sha256Digest, SessionError> {
-    let mut m = HmacSha256::new_from_slice(key).map_err(|_| SessionError::InvalidKey)?;
-    m.update(b"phantom.session.state.v3\0");
-    m.update(&canonical_json_v1(body)?);
-    hex::encode(m.finalize().into_bytes())
-        .parse()
-        .map_err(|_| SessionError::Tampered)
+    phantom_authority::digest::hmac_sha256_hex_parts(
+        key,
+        &[b"phantom.session.state.v3\0", &canonical_json_v1(body)?],
+    )
+    .parse()
+    .map_err(|_| SessionError::Tampered)
 }
 
 #[derive(Serialize)]

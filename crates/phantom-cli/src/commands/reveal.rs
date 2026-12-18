@@ -32,10 +32,11 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
         "!".yellow().bold(),
         name.bold()
     );
-    eprint!("Type `reveal {name}` to continue: ");
-    std::io::stderr().flush()?;
-    let mut confirmation = String::new();
-    std::io::stdin().read_line(&mut confirmation)?;
+    let confirmation = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        &format!("Type `reveal {name}` to continue: "),
+    )?;
     if confirmation.trim() != format!("reveal {name}") {
         anyhow::bail!("Secret reveal cancelled: typed confirmation did not match, so nothing was shown. Run `phantom reveal {name}` again and type the confirmation exactly as printed.");
     }
