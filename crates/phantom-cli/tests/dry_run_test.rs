@@ -3,7 +3,6 @@
 mod common;
 
 use assert_cmd::Command;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -73,62 +72,6 @@ fn prepare_initialized_project(dir: &Path) {
             .store("OPENAI_API_KEY", CANARY)
             .expect("store encrypted fixture value");
     }
-}
-
-fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    walk(root, root, &mut files);
-    files
-}
-
-fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
-        .map(|entry| entry.expect("directory entry"))
-        .collect();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .expect("child path")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let metadata = fs::symlink_metadata(&path)
-            .unwrap_or_else(|error| panic!("stat {}: {error}", path.display()));
-        let file_type = metadata.file_type();
-        if file_type.is_symlink() {
-            let target = fs::read_link(&path).expect("read link");
-            files.insert(relative, target.to_string_lossy().into_owned().into_bytes());
-        } else if file_type.is_dir() {
-            files.insert(format!("{relative}/"), Vec::new());
-            walk(root, &path, files);
-        } else {
-            let bytes =
-                fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            files.insert(relative, bytes);
-        }
-    }
-}
-
-fn assert_unchanged(before: &BTreeMap<String, Vec<u8>>, after: &BTreeMap<String, Vec<u8>>) {
-    let mut changes = Vec::new();
-    for (path, bytes) in before {
-        match after.get(path) {
-            Some(now) if now == bytes => {}
-            Some(_) => changes.push(format!("changed {path}")),
-            None => changes.push(format!("removed {path}")),
-        }
-    }
-    for path in after.keys() {
-        if !before.contains_key(path) {
-            changes.push(format!("added {path}"));
-        }
-    }
-    assert!(
-        changes.is_empty(),
-        "dry run changed the project or vault tree: {changes:?}"
-    );
 }
 
 fn assert_values_absent(stdout: &str, stderr: &str) {
@@ -213,7 +156,7 @@ fn init_dry_run_lists_files_and_keys_without_writing_or_printing_values() {
         format!("OPENAI_API_KEY={CANARY}\nNEXT_PUBLIC_APP_NAME={PUBLIC_VALUE}\nPORT=3000\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
 
     let output = phantom(dir.path())
         .args(["init", "--dry-run", "--from", ".env"])
@@ -237,14 +180,14 @@ fn init_dry_run_lists_files_and_keys_without_writing_or_printing_values() {
     );
     assert!(stdout.contains("Dry run only. Nothing was written."));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
     assert!(!dir.path().join(".local").exists());
 }
 
 #[test]
 fn init_empty_dry_run_plans_config_and_creates_nothing() {
     let dir = common::canonical_tempdir();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["init", "--empty", "--dry-run"])
         .output()
@@ -257,14 +200,14 @@ fn init_empty_dry_run_plans_config_and_creates_nothing() {
         vec![".gitignore".to_string(), ".phantom.toml".to_string()]
     );
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
 fn init_empty_dry_run_leaves_an_existing_config_alone() {
     let dir = common::canonical_tempdir();
     fs::write(dir.path().join(".phantom.toml"), "existing = true\n").unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["init", "--empty", "--dry-run"])
         .output()
@@ -275,7 +218,7 @@ fn init_empty_dry_run_leaves_an_existing_config_alone() {
     assert!(!stdout.contains('\u{2014}'));
     assert!(!stderr.contains('\u{2014}'));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
@@ -286,7 +229,7 @@ fn init_all_dry_run_still_writes_nothing() {
         format!("OPENAI_API_KEY={CANARY}\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["init", "--all", dir.path().to_str().unwrap(), "--dry-run"])
         .output()
@@ -295,7 +238,7 @@ fn init_all_dry_run_still_writes_nothing() {
     assert!(output.status.success(), "multi dry run failed: {stderr}");
     assert!(stdout.contains("No candidate repos found."));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
@@ -306,7 +249,7 @@ fn init_dry_run_of_a_malformed_dotenv_writes_nothing_and_hides_the_value() {
         format!("OPENAI_API_KEY={CANARY}\nBROKEN_RECORD\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["init", "--dry-run"])
         .output()
@@ -315,14 +258,14 @@ fn init_dry_run_of_a_malformed_dotenv_writes_nothing_and_hides_the_value() {
     assert!(!output.status.success(), "malformed dotenv must fail");
     assert!(stderr.contains("malformed"), "{stderr}");
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
 fn add_dry_run_after_init_does_not_read_or_print_a_value_or_mutate() {
     let dir = common::canonical_tempdir();
     prepare_initialized_project(dir.path());
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
 
     let output = phantom(dir.path())
         .args(["add", "NEW_SERVICE_TOKEN", "--dry-run"])
@@ -338,7 +281,7 @@ fn add_dry_run_after_init_does_not_read_or_print_a_value_or_mutate() {
         vec![".env".to_string(), ".phantom.toml".to_string()]
     );
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
@@ -349,7 +292,7 @@ fn add_dry_run_refuses_a_positional_value_without_printing_it_or_writing() {
         format!("PORT=3000\nOPENAI_API_KEY={CANARY}\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["add", "OPENAI_API_KEY", CANARY, "--dry-run"])
         .output()
@@ -358,7 +301,7 @@ fn add_dry_run_refuses_a_positional_value_without_printing_it_or_writing() {
     assert!(!output.status.success(), "positional value must be refused");
     assert!(stderr.contains("Positional secret values are disabled"));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
     assert!(!dir.path().join(".phantom.toml").exists());
 }
 
@@ -370,7 +313,7 @@ fn add_dry_run_on_an_uninitialized_project_writes_nothing() {
         format!("OPENAI_API_KEY={CANARY}\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["add", "OPENAI_API_KEY", "--dry-run"])
         .output()
@@ -379,14 +322,14 @@ fn add_dry_run_on_an_uninitialized_project_writes_nothing() {
     assert!(!output.status.success(), "uninitialized add must fail");
     assert!(stderr.contains("not initialized"));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
 fn remove_dry_run_after_init_leaves_the_vault_and_dotenv_in_place() {
     let dir = common::canonical_tempdir();
     prepare_initialized_project(dir.path());
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let vault_before: Vec<_> = before
         .keys()
         .filter(|path| path.ends_with(".vault"))
@@ -413,8 +356,8 @@ fn remove_dry_run_after_init_leaves_the_vault_and_dotenv_in_place() {
     );
     assert!(!stdout.contains("DIGEST"));
     assert_values_absent(&stdout, &stderr);
-    let after = snapshot(dir.path());
-    assert_unchanged(&before, &after);
+    let after = common::tree_snapshot(dir.path());
+    common::assert_tree_unchanged(&before, &after);
     for path in vault_before {
         assert_eq!(before.get(&path), after.get(&path), "vault bytes changed");
     }
@@ -426,7 +369,7 @@ fn snapshot_records_empty_directories_lock_files_and_dotfiles() {
     fs::create_dir(dir.path().join("empty-meta")).unwrap();
     fs::write(dir.path().join(".hidden-lock"), b"dot").unwrap();
     fs::write(dir.path().join("project.lock"), b"lock").unwrap();
-    let shot = snapshot(dir.path());
+    let shot = common::tree_snapshot(dir.path());
     assert!(
         shot.contains_key("empty-meta/"),
         "empty directories must be recorded"
@@ -454,7 +397,7 @@ fn add_and_remove_dry_run_with_passphrase_unset_create_no_app_data() {
     )
     .save(&dir.path().join(".phantom.toml"))
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     assert!(before.contains_key("empty-meta/"));
     assert!(before.contains_key(".hidden-lock"));
     assert!(before.contains_key("project.lock"));
@@ -471,7 +414,7 @@ fn add_and_remove_dry_run_with_passphrase_unset_create_no_app_data() {
     ));
     assert!(!stderr.contains("OS keychain"), "{stderr}");
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 
     let remove = phantom_unset(dir.path())
         .args(["remove", "OPENAI_API_KEY", "--dry-run"])
@@ -488,7 +431,7 @@ fn add_and_remove_dry_run_with_passphrase_unset_create_no_app_data() {
     );
     assert!(!stderr.contains("OS keychain"), "{stderr}");
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
     assert!(!dir.path().join("xdg-data").exists());
     assert!(!dir.path().join("xdg-config").exists());
     assert!(!dir.path().join("xdg-state").exists());
@@ -510,7 +453,7 @@ fn dry_run_refuses_a_tokenless_dotenv_named_by_project_config() {
         .save(&dir.path().join(".phantom.toml"))
         .expect("write config");
     fs::write(dir.path().join(".env"), "PORT=3000\n").unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
 
     for args in [
         ["add", "NEW_SERVICE_TOKEN", "--dry-run"],
@@ -524,7 +467,7 @@ fn dry_run_refuses_a_tokenless_dotenv_named_by_project_config() {
         assert!(!output.status.success(), "{args:?} should refuse: {stdout}");
         assert!(stderr.contains("no phantom tokens"), "{stderr}");
         assert_values_absent(&stdout, &stderr);
-        assert_unchanged(&before, &snapshot(dir.path()));
+        common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
     }
 }
 
@@ -543,7 +486,7 @@ fn init_dry_run_reports_existing_claude_files_as_may_update() {
         format!("OPENAI_API_KEY={CANARY}\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom(dir.path())
         .args(["init", "--dry-run"])
         .output()
@@ -565,7 +508,7 @@ fn init_dry_run_reports_existing_claude_files_as_may_update() {
     );
     assert!(files.iter().any(|path| path.ends_with(".vault")));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
@@ -576,7 +519,7 @@ fn init_dry_run_warns_about_commented_secrets_without_printing_values() {
         format!("PORT=3000\n# OPENAI_API_KEY={CANARY}\n# API_KEY=your.key.here\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom_unset(dir.path())
         .args(["init", "--dry-run"])
         .output()
@@ -586,7 +529,7 @@ fn init_dry_run_warns_about_commented_secrets_without_printing_values() {
     assert!(stdout.contains(".env line 2: commented-out OPENAI_API_KEY is still plaintext"));
     assert!(!stdout.contains("commented-out API_KEY"));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
@@ -598,7 +541,7 @@ fn init_dry_run_rejects_malformed_existing_config_without_disclosing_it() {
         format!("[phantom\nprivate_fixture = '{CANARY}'\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     let output = phantom_unset(dir.path())
         .args(["init", "--dry-run"])
         .output()
@@ -607,7 +550,7 @@ fn init_dry_run_rejects_malformed_existing_config_without_disclosing_it() {
     assert!(!output.status.success());
     assert!(stderr.contains("Failed to load existing .phantom.toml"));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
 }
 
 #[test]
@@ -627,7 +570,7 @@ fn init_dry_run_plans_a_git_hook_without_changing_git_state() {
         format!("OPENAI_API_KEY={CANARY}\n"),
     )
     .unwrap();
-    let before = snapshot(dir.path());
+    let before = common::tree_snapshot(dir.path());
     #[cfg(unix)]
     let modes: Vec<_> = {
         use std::os::unix::fs::PermissionsExt;
@@ -653,7 +596,7 @@ fn init_dry_run_plans_a_git_hook_without_changing_git_state() {
     assert!(output.status.success(), "{stderr}");
     assert!(planned_files(&stdout).contains(&".git/hooks/pre-commit".to_string()));
     assert_values_absent(&stdout, &stderr);
-    assert_unchanged(&before, &snapshot(dir.path()));
+    common::assert_tree_unchanged(&before, &common::tree_snapshot(dir.path()));
     #[cfg(unix)]
     for (path, mode) in modes {
         use std::os::unix::fs::PermissionsExt;

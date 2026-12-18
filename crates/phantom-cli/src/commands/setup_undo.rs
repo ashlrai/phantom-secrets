@@ -184,7 +184,8 @@ pub(crate) fn run_at(home: &Path, apply: bool, force: bool) -> Result<()> {
                     let entry = manifest.entries[p.index].clone();
                     match apply_one(&entry, &p.outcome) {
                         Ok(()) => {
-                            manifest.entries[p.index].undone_ms = Some(setup_backup::now_ms());
+                            manifest.entries[p.index].undone_ms =
+                                Some(phantom_core::clock::now_unix_millis());
                             setup_backup::save(home, &manifest)?;
                             println!(
                                 "   {} restored {shown} (backup kept at {b})",
@@ -207,7 +208,8 @@ pub(crate) fn run_at(home: &Path, apply: bool, force: bool) -> Result<()> {
                     let entry = manifest.entries[p.index].clone();
                     match apply_one(&entry, &p.outcome) {
                         Ok(()) => {
-                            manifest.entries[p.index].undone_ms = Some(setup_backup::now_ms());
+                            manifest.entries[p.index].undone_ms =
+                                Some(phantom_core::clock::now_unix_millis());
                             setup_backup::save(home, &manifest)?;
                             println!("   {} removed {shown}", "+".green().bold());
                             done += 1;
