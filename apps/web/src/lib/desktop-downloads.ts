@@ -9,6 +9,19 @@ export type DesktopAsset = {
   detail: string;
   url: string;
   size: number;
+  sha256?: string;
+};
+
+export type ReleaseManifestEntry = {
+  sha256: string;
+  filename: string | null;
+  url: string | null;
+};
+
+export type ReleaseManifestChecksums = {
+  version: string;
+  cli: ReleaseManifestEntry | null;
+  app: ReleaseManifestEntry | null;
 };
 
 export type DesktopDownloads = {
@@ -26,9 +39,20 @@ export const WINDOWS_INSTALL_SCRIPT = "https://github.com/ashlrai/phantom/blob/m
 export const UNIX_INSTALL_SCRIPT = "https://github.com/ashlrai/phantom/blob/master/install.sh";
 
 const RELEASES = "https://api.github.com/repos/ashlrai/phantom/releases?per_page=30";
+const DOWNLOAD_PREFIX = "https://github.com/ashlrai/phantom/releases/download/";
 const STABLE_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const CLI_TARBALL = /^ashlr-phantom-(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.tgz$/i;
 const CLI_TARBALL_SIG = /^ashlr-phantom-(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.tgz\.sig$/i;
+const SHA256_HEX = /^[a-f0-9]{64}$/i;
+const SAFE_FILENAME = /^[A-Za-z0-9._+-]+$/;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const ALLOWED_MANIFEST_HOSTS = new Set([
+  "github.com",
+  "release-assets.githubusercontent.com",
+  "objects.githubusercontent.com",
+  "github-releases.githubusercontent.com",
+]);
 
 type Rule = { platform: DesktopPlatform; test: RegExp; label: string; detail: (name: string) => string; rank: number };
 
@@ -115,6 +139,133 @@ export function parseDesktopDownloads(input: unknown): DesktopDownloads | null {
   };
 }
 
+export function normalizeSha256(value: unknown): string | null {
+  if (typeof value !== "string" || !SHA256_HEX.test(value)) return null;
+  return value.toLowerCase();
+}
+
+export function extractAssetFilename(url: string): string | null {
+  const segment = url.split("/").pop();
+  if (!segment) return null;
+  try {
+    const decoded = decodeURIComponent(segment);
+    return SAFE_FILENAME.test(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildVerifyCommand(platform: DesktopPlatform, filename: string): string | null {
+  if (!SAFE_FILENAME.test(filename)) return null;
+  return platform === "windows"
+    ? "Get-FileHash -Algorithm SHA256 " + filename
+    : "sha256sum " + filename;
+}
+
+function parseManifestEntry(raw: unknown): ReleaseManifestEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  const sha256 = normalizeSha256(entry.sha256);
+  if (!sha256) return null;
+
+  let filename: string | null = null;
+  if (entry.filename !== undefined) {
+    if (typeof entry.filename !== "string" || !SAFE_FILENAME.test(entry.filename)) return null;
+    filename = entry.filename;
+  }
+
+  let url: string | null = null;
+  if (entry.url !== undefined) {
+    if (typeof entry.url !== "string" || !entry.url.startsWith(DOWNLOAD_PREFIX)) return null;
+    url = entry.url;
+  }
+
+  return { sha256, filename, url };
+}
+
+/** Validates untrusted release manifest.json payloads and extracts verified SHA-256 digests. */
+export function parseReleaseManifest(input: unknown, expectedVersion?: string): ReleaseManifestChecksums | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const manifest = input as Record<string, unknown>;
+  if (typeof manifest.version !== "string" || !SEMVER.test(manifest.version)) return null;
+  if (expectedVersion !== undefined && manifest.version !== expectedVersion) return null;
+
+  const cli = parseManifestEntry(manifest.cli);
+  const app = parseManifestEntry(manifest.app);
+  if (!cli && !app) return null;
+
+  return { version: manifest.version, cli, app };
+}
+
+function entryMatchesAsset(entry: ReleaseManifestEntry, asset: DesktopAsset): boolean {
+  if (entry.url !== null && entry.url !== asset.url) return false;
+  if (entry.filename !== null && entry.filename !== extractAssetFilename(asset.url)) return false;
+  return true;
+}
+
+/** Attaches validated manifest.json SHA-256 digests to matching release assets; fails safe on invalid input. */
+export function applyReleaseManifest(downloads: DesktopDownloads, manifestInput: unknown): DesktopDownloads {
+  const parsed = parseReleaseManifest(manifestInput, downloads.version);
+  if (!parsed) return downloads;
+
+  const cliPackage =
+    downloads.cliPackage && parsed.cli && entryMatchesAsset(parsed.cli, downloads.cliPackage)
+      ? { ...downloads.cliPackage, sha256: parsed.cli.sha256 }
+      : downloads.cliPackage;
+
+  const appEntry = parsed.app;
+  const macosAssets = downloads.platforms.macos;
+  const appArchives = macosAssets.filter((asset) => /\.app\.tar\.gz$/i.test(extractAssetFilename(asset.url) ?? ""));
+  const macos = appEntry
+    ? macosAssets.map((asset) => {
+        if (appEntry.url !== null || appEntry.filename !== null) {
+          return entryMatchesAsset(appEntry, asset) ? { ...asset, sha256: appEntry.sha256 } : asset;
+        }
+        if (appArchives.length === 1 && appArchives[0] === asset) {
+          return { ...asset, sha256: appEntry.sha256 };
+        }
+        return asset;
+      })
+    : macosAssets;
+
+  return {
+    ...downloads,
+    cliPackage,
+    platforms: { ...downloads.platforms, macos },
+  };
+}
+
+export async function fetchReleaseManifest(
+  manifestUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<unknown> {
+  if (!manifestUrl.startsWith(DOWNLOAD_PREFIX) || !manifestUrl.endsWith("/manifest.json")) return null;
+  try {
+    let response = await fetchImpl(manifestUrl, {
+      headers: { accept: "application/json" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(4000),
+      next: { revalidate: 300 },
+    });
+    if (REDIRECT_STATUSES.has(response.status)) {
+      const location = response.headers.get("location");
+      if (!location) return null;
+      const target = new URL(location, manifestUrl);
+      if (target.protocol !== "https:" || !ALLOWED_MANIFEST_HOSTS.has(target.hostname)) return null;
+      response = await fetchImpl(target.toString(), {
+        headers: { accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(4000),
+        next: { revalidate: 300 },
+      });
+    }
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function getDesktopDownloads(): Promise<DesktopDownloads | null> {
   try {
     const response = await fetch(RELEASES, {
@@ -124,7 +275,10 @@ export async function getDesktopDownloads(): Promise<DesktopDownloads | null> {
       next: { revalidate: 300 },
     });
     if (!response.ok) return null;
-    return parseDesktopDownloads(await response.json());
+    const downloads = parseDesktopDownloads(await response.json());
+    if (!downloads || !downloads.manifestUrl) return downloads;
+    const manifest = await fetchReleaseManifest(downloads.manifestUrl);
+    return manifest ? applyReleaseManifest(downloads, manifest) : downloads;
   } catch {
     return null;
   }

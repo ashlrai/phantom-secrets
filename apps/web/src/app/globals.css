@@ -3290,6 +3290,15 @@ body.bg-bg { background-color: transparent; }
 .phm-download__cmd code { font: 500 .78rem/1.4 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: #dbe2ff; overflow-x: auto; white-space: nowrap; }
 .phm-download__copy { flex: none; padding: 5px 11px; border-radius: 7px; border: 1px solid rgba(147, 160, 255, .32); background: rgba(99, 102, 241, .16); color: #e0e7ff; font-size: .74rem; font-weight: 600; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
 .phm-download__copy:hover { background: rgba(99, 102, 241, .3); border-color: rgba(147, 160, 255, .6); }
+.phm-download__copy:focus-visible { outline: 2px solid #93a0ff; outline-offset: 2px; }
+.phm-download__verify { display: grid; gap: 10px; margin-top: 12px; }
+.phm-download__verify-item { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .09); background: rgba(5, 5, 12, .55); }
+.phm-download__verify-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; font-size: .72rem; font-weight: 600; color: #c1cbf9; }
+.phm-download__verify-head code { font: 500 .72rem/1.4 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: #99f6e4; overflow-wrap: anywhere; }
+.phm-download__verify-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.phm-download__verify-key { flex: none; width: 54px; font-size: .68rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: #a1a1b5; }
+.phm-download__verify-row code { flex: 1 1 auto; min-width: 0; padding: 4px 8px; border-radius: 6px; background: rgba(12, 14, 28, .75); border: 1px solid rgba(255, 255, 255, .06); font: 500 .73rem/1.45 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: #dbe2ff; overflow-x: auto; white-space: nowrap; }
+.phm-download__hash { user-select: all; }
 .phm-download__meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .07); font-size: .74rem; }
 .phm-download__meta a { color: #a5b4fc; text-decoration: none; }
 .phm-download__meta a:hover { color: #e0e7ff; text-decoration: underline; text-underline-offset: 3px; }
@@ -3298,6 +3307,8 @@ body.bg-bg { background-color: transparent; }
   .phm-download__tab { font-size: .76rem; gap: 5px; }
   .phm-download__tab em { display: none; }
   .phm-download__primary { flex: 1 1 100%; }
+  .phm-download__verify-key { width: auto; }
+  .phm-download__verify-row { flex-wrap: wrap; }
 }
 
 /* ---- Orbit: outer ring of connected MCP servers, CLIs and providers ---- */
