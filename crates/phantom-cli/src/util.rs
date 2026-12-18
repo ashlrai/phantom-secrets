@@ -625,9 +625,7 @@ pub(crate) mod test_seam {
     #[cfg(unix)]
     impl LockedProject {
         pub(crate) fn new(vault: MakeVault) -> Self {
-            let guard = crate::test_support::ENV_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = crate::test_support::env_lock();
             let previous = ["HOME", "XDG_DATA_HOME", "PHANTOM_VAULT_PASSPHRASE"]
                 .into_iter()
                 .map(|key| (key, std::env::var_os(key)))

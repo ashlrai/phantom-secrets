@@ -1,5 +1,107 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+
+/// The `phantom` binary built for this integration-test binary. Prefer the
+/// runtime `CARGO_BIN_EXE_phantom` override, like `assert_cmd` does, so a
+/// relocated binary can be exercised without recompiling the test target.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn phantom_binary() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_phantom")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_phantom")))
+}
+
+/// Scope a test command to a project cwd and machine home with the vault
+/// unlock passphrase — the same environment `phantom_command` installs.
+/// Used for wrapper commands that exec the phantom binary themselves.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn phantom_test_env<'a>(
+    command: &'a mut Command,
+    project: &Path,
+    home: &Path,
+    passphrase: &str,
+) -> &'a mut Command {
+    command
+        .current_dir(project)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("PHANTOM_VAULT_PASSPHRASE", passphrase)
+}
+
+/// A `std::process::Command` for the `phantom` binary, scoped to a temporary
+/// project and a separate machine home, with the vault unlock passphrase.
+/// Tests that need more environment tweak the returned command (`.env`,
+/// `.env_remove`) at the call site.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn phantom_command(project: &Path, home: &Path, passphrase: &str) -> Command {
+    let mut command = Command::new(phantom_binary());
+    phantom_test_env(&mut command, project, home, passphrase);
+    command
+}
+
+/// Assert a `std::process::Output` succeeded, dumping both streams on failure.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn assert_success(output: &Output, action: &str) {
+    assert!(
+        output.status.success(),
+        "{action} failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Child stdout decoded as UTF-8 (lossy).
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Child stderr decoded as UTF-8 (lossy).
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Child stdout and stderr decoded as UTF-8 (lossy), in that order.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn streams(output: &Output) -> (String, String) {
+    (stdout(output), stderr(output))
+}
+
+/// Parse a `phantom --json` child stdout into a `serde_json::Value`, panicking
+/// with the raw output when it is not JSON.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn json_stdout(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "stdout is not JSON ({error}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    })
+}
+
+/// Seed `project` with `dotenv` as its `.env` and run `phantom init --from
+/// .env` under `home`, asserting success.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn init_from_env(project: &Path, home: &Path, passphrase: &str, dotenv: &str) {
+    std::fs::write(project.join(".env"), dotenv).unwrap();
+    let output = phantom_command(project, home, passphrase)
+        .args(["init", "--from", ".env"])
+        .output()
+        .unwrap();
+    assert_success(&output, "phantom init");
+}
+
+/// A fresh temporary project+home pair already initialized from `dotenv`.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn initialized_project(passphrase: &str, dotenv: &str) -> (TempDir, TempDir) {
+    let project = canonical_tempdir();
+    let home = canonical_tempdir();
+    init_from_env(project.path(), home.path(), passphrase, dotenv);
+    (project, home)
+}
 
 /// Create an integration-test directory beneath the platform temp directory's
 /// canonical path. On macOS, `temp_dir()` is commonly rooted at `/var`, which
@@ -114,6 +216,28 @@ pub fn encrypted_file(dir: &TempDir, project_id: &str) -> std::path::PathBuf {
     #[cfg(not(any(windows, target_os = "macos")))]
     let base = dir.path().join("data/phantom-secrets");
     base.join("vaults").join(format!("{project_id}.vault"))
+}
+
+/// Open this test project's initialized file vault, asserting `init`
+/// provisioned the encrypted-file vault directory and its lock file.
+#[allow(dead_code)] // Common is compiled once per integration-test binary.
+pub fn open_vault(dir: &TempDir, passphrase: &str) -> phantom_vault::file::FileVault {
+    let config =
+        phantom_core::config::PhantomConfig::load(&dir.path().join(".phantom.toml")).unwrap();
+    // <base>/vaults/<project>.vault — FileVault::new wants the base.
+    let encrypted = encrypted_file(dir, config.local_project_id());
+    let vaults = encrypted.parent().unwrap();
+    assert!(
+        vaults.is_dir(),
+        "init created the encrypted-file vault directory"
+    );
+    assert!(
+        encrypted.with_extension("lock").is_file(),
+        "init provisioned this project's encrypted-file vault"
+    );
+    let base = vaults.parent().unwrap();
+    phantom_vault::file::FileVault::new(base, config.local_project_id(), passphrase.to_string())
+        .unwrap()
 }
 
 /// Holds `phantom_core::PROCESS_ENV_LOCK` and restores every overridden

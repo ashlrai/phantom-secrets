@@ -1,48 +1,13 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::Stdio;
 
 const VAULT_PASS: &str = "proxy-process-control-integration-passphrase";
 const PROBE_PATH_ENV: &str = "PHANTOM_TEST_CHILD_ENV_PROBE";
 const EXPECT_PROTECTED_ENV: &str = "PHANTOM_TEST_EXPECT_PROTECTED_TOKEN";
-
-fn phantom_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_phantom"))
-}
-
-fn phantom_command(project: &Path, home: &Path) -> Command {
-    let mut command = Command::new(phantom_binary());
-    command
-        .current_dir(project)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("PHANTOM_VAULT_PASSPHRASE", VAULT_PASS);
-    command
-}
-
-fn assert_success(output: &Output, action: &str) {
-    assert!(
-        output.status.success(),
-        "{action} failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn initialize(project: &Path, home: &Path) {
-    fs::write(
-        project.join(".env"),
-        "OPENAI_API_KEY=sk-proxy-process-control-test-value\n",
-    )
-    .unwrap();
-    let output = phantom_command(project, home)
-        .args(["init", "--from", ".env"])
-        .output()
-        .unwrap();
-    assert_success(&output, "phantom init");
-}
+const SEED_ENV: &str = "OPENAI_API_KEY=sk-proxy-process-control-test-value\n";
 
 fn append_sync_config(project: &Path) {
     let path = project.join(".phantom.toml");
@@ -62,9 +27,9 @@ fn append_sync_config(project: &Path) {
 fn detached_start_and_headless_legacy_stop_fail_closed_without_touching_state() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
-    initialize(project.path(), home.path());
+    common::init_from_env(project.path(), home.path(), VAULT_PASS, SEED_ENV);
 
-    let daemon = phantom_command(project.path(), home.path())
+    let daemon = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["start", "--daemon"])
         .output()
         .unwrap();
@@ -74,7 +39,7 @@ fn detached_start_and_headless_legacy_stop_fail_closed_without_touching_state() 
 
     let legacy_pid = project.path().join(".phantom.pid");
     fs::write(&legacy_pid, b"legacy-state-must-not-be-unlinked").unwrap();
-    let stop = phantom_command(project.path(), home.path())
+    let stop = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .arg("stop")
         .output()
         .unwrap();
@@ -92,9 +57,9 @@ fn detached_start_and_headless_legacy_stop_fail_closed_without_touching_state() 
 fn foreground_start_denies_headless_invocation_before_sensitive_work() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
-    initialize(project.path(), home.path());
+    common::init_from_env(project.path(), home.path(), VAULT_PASS, SEED_ENV);
 
-    let start = phantom_command(project.path(), home.path())
+    let start = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .arg("start")
         .output()
         .unwrap();
@@ -113,7 +78,7 @@ fn foreground_start_denies_headless_invocation_before_sensitive_work() {
 fn exec_child_does_not_receive_vault_passphrase_or_ambient_protected_value() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
-    initialize(project.path(), home.path());
+    common::init_from_env(project.path(), home.path(), VAULT_PASS, SEED_ENV);
     append_sync_config(project.path());
     use std::io::Write;
     let mut config = fs::OpenOptions::new()
@@ -127,7 +92,7 @@ fn exec_child_does_not_receive_vault_passphrase_or_ambient_protected_value() {
     .unwrap();
     let probe = project.path().join("probe-complete");
 
-    let output = phantom_command(project.path(), home.path())
+    let output = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["exec", "--"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "child_environment_probe", "--nocapture"])
@@ -141,7 +106,7 @@ fn exec_child_does_not_receive_vault_passphrase_or_ambient_protected_value() {
         .env(EXPECT_PROTECTED_ENV, "1")
         .output()
         .unwrap();
-    assert_success(&output, "phantom exec protected child probe");
+    common::assert_success(&output, "phantom exec protected child probe");
     assert!(probe.exists(), "child probe did not run");
 }
 
@@ -149,15 +114,15 @@ fn exec_child_does_not_receive_vault_passphrase_or_ambient_protected_value() {
 fn direct_child_does_not_receive_vault_passphrase() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
-    let init = phantom_command(project.path(), home.path())
+    let init = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["init", "--empty"])
         .output()
         .unwrap();
-    assert_success(&init, "phantom init --empty");
+    common::assert_success(&init, "phantom init --empty");
     append_sync_config(project.path());
     let probe = project.path().join("direct-probe-complete");
 
-    let output = phantom_command(project.path(), home.path())
+    let output = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["exec", "--"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "child_environment_probe", "--nocapture"])
@@ -169,7 +134,7 @@ fn direct_child_does_not_receive_vault_passphrase() {
         .env("DEPLOY_TOKEN", "ambient-deploy-token")
         .output()
         .unwrap();
-    assert_success(&output, "phantom exec direct child probe");
+    common::assert_success(&output, "phantom exec direct child probe");
     assert!(probe.exists(), "direct child probe did not run");
 }
 
@@ -177,28 +142,28 @@ fn direct_child_does_not_receive_vault_passphrase() {
 fn status_is_truthful_read_only_and_surfaces_unsafe_legacy_state() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
-    let init = phantom_command(project.path(), home.path())
+    let init = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["init", "--empty"])
         .output()
         .unwrap();
-    assert_success(&init, "phantom init --empty");
+    common::assert_success(&init, "phantom init --empty");
     let legacy = project.path().join(".phantom.pid");
     fs::write(&legacy, b"malformed-do-not-delete").unwrap();
 
-    let oneline = phantom_command(project.path(), home.path())
+    let oneline = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["status", "--oneline"])
         .output()
         .unwrap();
-    assert_success(&oneline, "phantom status --oneline");
+    common::assert_success(&oneline, "phantom status --oneline");
     assert!(String::from_utf8_lossy(&oneline.stdout).contains("unsafe legacy v0.7.3 state"));
     assert!(String::from_utf8_lossy(&oneline.stdout).contains("no lifecycle lock held"));
     assert_eq!(fs::read(&legacy).unwrap(), b"malformed-do-not-delete");
 
-    let verbose = phantom_command(project.path(), home.path())
+    let verbose = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .arg("status")
         .output()
         .unwrap();
-    assert_success(&verbose, "phantom status");
+    common::assert_success(&verbose, "phantom status");
     let stdout = String::from_utf8_lossy(&verbose.stdout);
     assert!(
         stdout.contains("lifecycle lock"),
@@ -222,11 +187,11 @@ fn status_does_not_provision_machine_local_vault_or_lock_state() {
     .unwrap();
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 
-    let status = phantom_command(project.path(), home.path())
+    let status = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["status", "--oneline"])
         .output()
         .unwrap();
-    assert_success(&status, "read-only phantom status");
+    common::assert_success(&status, "read-only phantom status");
     assert!(String::from_utf8_lossy(&status.stdout).contains("0 managed placeholders"));
     assert_eq!(
         fs::read_dir(home.path()).unwrap().count(),
@@ -252,15 +217,15 @@ fn init_env_local_is_used_by_exec() {
         "OPENAI_API_KEY=sk-env-local-test-value\n",
     )
     .unwrap();
-    let init = phantom_command(project.path(), home.path())
+    let init = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["init", "--from", ".env.local"])
         .output()
         .unwrap();
-    assert_success(&init, "phantom init .env.local");
+    common::assert_success(&init, "phantom init .env.local");
     let config = fs::read_to_string(project.path().join(".phantom.toml")).unwrap();
     assert!(config.contains("dotenv_path = \".env.local\""));
     let probe = project.path().join("env-local-probe");
-    let output = phantom_command(project.path(), home.path())
+    let output = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["exec", "--"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "child_environment_probe", "--nocapture"])
@@ -268,7 +233,7 @@ fn init_env_local_is_used_by_exec() {
         .env(EXPECT_PROTECTED_ENV, "1")
         .output()
         .unwrap();
-    assert_success(&output, "phantom exec .env.local");
+    common::assert_success(&output, "phantom exec .env.local");
     assert!(probe.exists());
 }
 
@@ -281,14 +246,14 @@ fn init_custom_dotenv_basename_is_used_by_exec() {
         "OPENAI_API_KEY=sk-custom-env-test-value\n",
     )
     .unwrap();
-    let init = phantom_command(project.path(), home.path())
+    let init = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["init", "--from", "custom.env"])
         .output()
         .unwrap();
-    assert_success(&init, "phantom init custom.env");
+    common::assert_success(&init, "phantom init custom.env");
     let config = fs::read_to_string(project.path().join(".phantom.toml")).unwrap();
     assert!(config.contains("dotenv_path = \"custom.env\""));
-    let mut add = phantom_command(project.path(), home.path())
+    let mut add = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["add", "SECOND_API_KEY", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -302,12 +267,12 @@ fn init_custom_dotenv_basename_is_used_by_exec() {
         .write_all(b"second-secret-value\n")
         .unwrap();
     let add = add.wait_with_output().unwrap();
-    assert_success(&add, "phantom add custom.env");
+    common::assert_success(&add, "phantom add custom.env");
     let managed = fs::read_to_string(project.path().join("custom.env")).unwrap();
     assert!(managed.contains("SECOND_API_KEY=phm_"));
     assert!(!project.path().join(".env").exists());
     let probe = project.path().join("custom-env-probe");
-    let output = phantom_command(project.path(), home.path())
+    let output = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["exec", "--"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "child_environment_probe", "--nocapture"])
@@ -315,7 +280,7 @@ fn init_custom_dotenv_basename_is_used_by_exec() {
         .env(EXPECT_PROTECTED_ENV, "1")
         .output()
         .unwrap();
-    assert_success(&output, "phantom exec custom.env");
+    common::assert_success(&output, "phantom exec custom.env");
     assert!(probe.exists());
 }
 
@@ -328,11 +293,11 @@ fn protected_connection_string_is_denied_before_vault_decryption() {
         "DATABASE_URL=postgresql://example.invalid/app\n",
     )
     .unwrap();
-    let init = phantom_command(project.path(), home.path())
+    let init = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["init", "--from", ".env"])
         .output()
         .unwrap();
-    assert_success(&init, "phantom init connection string");
+    common::assert_success(&init, "phantom init connection string");
     let init_stdout = String::from_utf8_lossy(&init.stdout);
     assert!(
         init_stdout.contains("is a connection string") && init_stdout.contains("will not start"),
@@ -345,7 +310,7 @@ fn protected_connection_string_is_denied_before_vault_decryption() {
         "init must not add a duplicate service for DATABASE_URL: {config}"
     );
 
-    let output = phantom_command(project.path(), home.path())
+    let output = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["exec", "--"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "child_environment_probe"])
@@ -372,13 +337,13 @@ fn protected_connection_string_is_denied_before_vault_decryption() {
 fn ambient_connection_string_is_denied_in_direct_mode() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
-    let init = phantom_command(project.path(), home.path())
+    let init = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["init", "--empty"])
         .output()
         .unwrap();
-    assert_success(&init, "phantom init --empty");
+    common::assert_success(&init, "phantom init --empty");
     let marker = project.path().join("must-not-run");
-    let output = phantom_command(project.path(), home.path())
+    let output = common::phantom_command(project.path(), home.path(), VAULT_PASS)
         .args(["exec", "--"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "child_environment_probe"])

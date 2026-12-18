@@ -4,50 +4,17 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 const VAULT_PASS: &str = "exec-output-streams-integration-passphrase";
-
-fn phantom_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_phantom"))
-}
+const SEED_ENV: &str = "OPENAI_API_KEY=placeholder-value-for-output-tests\n";
 
 fn phantom_command(project: &Path, home: &Path) -> Command {
-    let mut command = Command::new(phantom_binary());
+    let mut command = common::phantom_command(project, home, VAULT_PASS);
+    command.env("NO_COLOR", "1");
     command
-        .current_dir(project)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("NO_COLOR", "1")
-        .env("PHANTOM_VAULT_PASSPHRASE", VAULT_PASS);
-    command
-}
-
-fn assert_success(output: &Output, action: &str) {
-    assert!(
-        output.status.success(),
-        "{action} failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn initialized_project() -> (tempfile::TempDir, tempfile::TempDir) {
-    let project = common::canonical_tempdir();
-    let home = common::canonical_tempdir();
-    fs::write(
-        project.path().join(".env"),
-        "OPENAI_API_KEY=placeholder-value-for-output-tests\n",
-    )
-    .unwrap();
-    let output = phantom_command(project.path(), home.path())
-        .args(["init", "--from", ".env"])
-        .output()
-        .unwrap();
-    assert_success(&output, "phantom init");
-    (project, home)
 }
 
 /// The child's own stdout, which is what `phantom --version` prints.
@@ -57,15 +24,15 @@ fn expected_child_stdout() -> String {
 
 #[test]
 fn exec_keeps_child_stdout_byte_for_byte() {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
 
     let output = phantom_command(project.path(), home.path())
         .args(["exec", "--"])
-        .arg(phantom_binary())
+        .arg(common::phantom_binary())
         .arg("--version")
         .output()
         .unwrap();
-    assert_success(&output, "phantom exec");
+    common::assert_success(&output, "phantom exec");
 
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
@@ -81,16 +48,16 @@ fn exec_keeps_child_stdout_byte_for_byte() {
 
 #[test]
 fn exec_quiet_suppresses_progress_but_keeps_child_output() {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
 
     for quiet_args in [&["--quiet", "exec", "--"][..], &["exec", "-q", "--"][..]] {
         let output = phantom_command(project.path(), home.path())
             .args(quiet_args)
-            .arg(phantom_binary())
+            .arg(common::phantom_binary())
             .arg("--version")
             .output()
             .unwrap();
-        assert_success(&output, "phantom exec --quiet");
+        common::assert_success(&output, "phantom exec --quiet");
 
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert_eq!(stdout.replace("\r\n", "\n"), expected_child_stdout());
@@ -114,7 +81,7 @@ fn exec_quiet_suppresses_progress_but_keeps_child_output() {
 
 #[test]
 fn exec_keeps_distinct_child_stdout_and_stderr_separate() {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
     let child_args: &[&str] = if cfg!(windows) {
         &[
             "cmd",
@@ -146,7 +113,7 @@ fn exec_keeps_distinct_child_stdout_and_stderr_separate() {
             .args(child_args)
             .output()
             .expect("run child with distinct streams");
-        assert_success(&output, "phantom exec with distinct streams");
+        common::assert_success(&output, "phantom exec with distinct streams");
         assert_eq!(
             output.stdout,
             format!("fake stdout text{newline}").as_bytes()
@@ -160,7 +127,7 @@ fn exec_keeps_distinct_child_stdout_and_stderr_separate() {
 
 #[test]
 fn exec_quiet_silent_child_exits_with_empty_streams() {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
     let child_args: &[&str] = if cfg!(windows) {
         &["cmd", "/D", "/C", "exit /B 0"]
     } else {
@@ -181,7 +148,7 @@ fn exec_quiet_silent_child_exits_with_empty_streams() {
             .args(child_args)
             .output()
             .expect("run silent child");
-        assert_success(&output, "phantom exec with silent child");
+        common::assert_success(&output, "phantom exec with silent child");
         assert!(output.stdout.is_empty());
         assert!(output.stderr.is_empty());
     }
@@ -189,12 +156,12 @@ fn exec_quiet_silent_child_exits_with_empty_streams() {
 
 #[test]
 fn exec_quiet_still_propagates_child_exit_code() {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
 
     // `phantom definitely-not-a-command` exits non-zero via clap.
     let output = phantom_command(project.path(), home.path())
         .args(["--quiet", "exec", "--"])
-        .arg(phantom_binary())
+        .arg(common::phantom_binary())
         .arg("definitely-not-a-command")
         .output()
         .unwrap();
@@ -214,14 +181,14 @@ fn exec_quiet_still_propagates_child_exit_code() {
 #[cfg(unix)]
 #[test]
 fn exec_routes_only_vaulted_services() {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
 
     let output = phantom_command(project.path(), home.path())
         .args(["exec", "--", "sh", "-c"])
         .arg("printf 'OPENAI=%s\\nANTHROPIC=%s\\n' \"${OPENAI_BASE_URL-unset}\" \"${ANTHROPIC_BASE_URL-unset}\"")
         .output()
         .unwrap();
-    assert_success(&output, "phantom exec");
+    common::assert_success(&output, "phantom exec");
 
     let stdout = String::from_utf8(output.stdout).unwrap();
     let field = |key: &str| {
@@ -271,7 +238,7 @@ fn exec_warns_about_protected_keys_without_a_route() {
         .args(["init", "--from", ".env"])
         .output()
         .unwrap();
-    assert_success(&output, "phantom init");
+    common::assert_success(&output, "phantom init");
 
     for (args, quiet) in [
         (&["exec", "--"][..], false),
@@ -279,11 +246,11 @@ fn exec_warns_about_protected_keys_without_a_route() {
     ] {
         let output = phantom_command(project.path(), home.path())
             .args(args)
-            .arg(phantom_binary())
+            .arg(common::phantom_binary())
             .arg("--version")
             .output()
             .unwrap();
-        assert_success(&output, "phantom exec");
+        common::assert_success(&output, "phantom exec");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert_eq!(stdout.replace("\r\n", "\n"), expected_child_stdout());
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -6,31 +6,15 @@
 mod common;
 
 use assert_cmd::Command;
-use std::sync::Mutex;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Append `events` (op, name) to the signed audit log under `home`.
 fn write_events(home: &std::path::Path, events: &[(&str, Option<&str>)]) {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-    unsafe {
-        std::env::set_var("HOME", home);
-        std::env::set_var("PHANTOM_AUDIT", "1");
-    }
+    let _env = common::ScopedEnv::new(&[
+        ("HOME", Some(home.as_os_str())),
+        ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+    ]);
     for (op, name) in events {
         phantom_core::audit::log_result(op, *name).expect("write audit event");
-    }
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
     }
 }
 

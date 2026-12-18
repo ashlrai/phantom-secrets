@@ -14,31 +14,23 @@ const VAULT_PASS: &str = "rotation-enforcement-integration-passphrase";
 const FIXTURE_VALUE: &str = "rotation-enforcement-fixture-value-0123456789";
 const DAY: u64 = 86_400;
 
-fn phantom_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_phantom"))
-}
-
 fn data_home(home: &Path) -> PathBuf {
     home.join("xdg-data")
 }
 
 fn phantom_command(project: &Path, home: &Path) -> Command {
-    let mut command = Command::new(phantom_binary());
+    let mut command = common::phantom_command(project, home, VAULT_PASS);
     command
-        .current_dir(project)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
         .env("XDG_DATA_HOME", data_home(home))
         .env("NO_COLOR", "1")
-        .env_remove("PHANTOM_REQUIRE_KEYCHAIN")
-        .env("PHANTOM_VAULT_PASSPHRASE", VAULT_PASS);
+        .env_remove("PHANTOM_REQUIRE_KEYCHAIN");
     command
 }
 
 fn exec_version(project: &Path, home: &Path) -> Output {
     phantom_command(project, home)
         .args(["exec", "--"])
-        .arg(phantom_binary())
+        .arg(common::phantom_binary())
         .arg("--version")
         .output()
         .unwrap()

@@ -39,10 +39,6 @@ fn upgrade(exe: &Path, home: &TempDir, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
 #[test]
 fn force_is_refused_before_any_install_inspection() {
     let home = common::canonical_tempdir();
@@ -50,9 +46,9 @@ fn force_is_refused_before_any_install_inspection() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(
-        text(&output.stderr).contains("`phantom upgrade --force` is disabled"),
+        common::stderr(&output).contains("`phantom upgrade --force` is disabled"),
         "{}",
-        text(&output.stderr)
+        common::stderr(&output)
     );
 }
 
@@ -71,7 +67,7 @@ fn a_binary_with_unknown_ownership_refuses_both_update_and_check() {
     ] {
         let output = upgrade(&exe, &home, args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
-        let err = text(&output.stderr);
+        let err = common::stderr(&output);
         assert!(
             err.contains("Phantom install ownership is unknown"),
             "{args:?}: {err}"
@@ -99,9 +95,9 @@ fn package_manager_installs_are_routed_to_their_owner() {
             assert!(
                 output.status.success(),
                 "{args:?}: {}",
-                text(&output.stderr)
+                common::stderr(&output)
             );
-            let out = text(&output.stdout);
+            let out = common::stdout(&output);
             assert!(out.contains(owner_hint), "{args:?}: {out}");
             assert!(
                 out.contains("refusing single-binary self-replacement"),

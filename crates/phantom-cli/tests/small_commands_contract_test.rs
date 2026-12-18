@@ -6,10 +6,6 @@ mod common;
 
 use common::{canonical_tempdir, phantom};
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
 #[test]
 fn completion_prints_a_script_naming_real_subcommands_on_stdout_only() {
     let dir = canonical_tempdir();
@@ -24,13 +20,13 @@ fn completion_prints_a_script_naming_real_subcommands_on_stdout_only() {
             .args(["completion", shell])
             .output()
             .unwrap();
-        assert!(out.status.success(), "{shell}: {}", text(&out.stderr));
-        let script = text(&out.stdout);
+        assert!(out.status.success(), "{shell}: {}", common::stderr(&out));
+        let script = common::stdout(&out);
         assert!(script.contains(marker), "{shell} script lacks {marker:?}");
         for subcommand in ["exec", "init", "doctor"] {
             assert!(script.contains(subcommand), "{shell} omits {subcommand}");
         }
-        assert!(out.stderr.is_empty(), "{shell}: {}", text(&out.stderr));
+        assert!(out.stderr.is_empty(), "{shell}: {}", common::stderr(&out));
     }
 }
 
@@ -45,7 +41,7 @@ fn completion_rejects_an_unknown_or_missing_shell_with_usage_help() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?} wrote a partial script");
         // clap names the valid shells and points at --help; a missing shell also prints Usage.
-        assert!(text(&out.stderr).contains("--help"), "{args:?}");
+        assert!(common::stderr(&out).contains("--help"), "{args:?}");
     }
 }
 
@@ -58,11 +54,11 @@ fn open_headless_never_launches_a_browser_for_any_reviewed_alias() {
             .output()
             .unwrap();
         assert!(!out.status.success(), "{alias} opened headlessly");
-        assert!(out.stdout.is_empty(), "{alias}: {}", text(&out.stdout));
+        assert!(out.stdout.is_empty(), "{alias}: {}", common::stdout(&out));
         assert!(
-            text(&out.stderr).contains("No browser process was started"),
+            common::stderr(&out).contains("No browser process was started"),
             "{alias}: {}",
-            text(&out.stderr)
+            common::stderr(&out)
         );
     }
 }
@@ -81,7 +77,7 @@ fn open_refuses_arbitrary_destinations_before_the_terminal_check() {
             .output()
             .unwrap();
         assert!(!out.status.success(), "{target} accepted");
-        let stderr = text(&out.stderr);
+        let stderr = common::stderr(&out);
         // URL-shaped input is refused as not a reviewed alias; anything else
         // is refused as an unknown alias with the reviewed list.
         assert!(
@@ -101,7 +97,7 @@ fn vault_migrate_linux_is_refused_off_linux_without_touching_the_project() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(text(&out.stderr).contains("available only on Linux"));
+    assert!(common::stderr(&out).contains("available only on Linux"));
     assert!(out.stdout.is_empty());
     assert!(!dir.path().join(".phantom.toml").exists());
 }
@@ -115,6 +111,6 @@ fn vault_migrate_linux_requires_attached_terminals_before_reading_anything() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(text(&out.stderr).contains("attached stdin, stdout, and stderr terminals"));
+    assert!(common::stderr(&out).contains("attached stdin, stdout, and stderr terminals"));
     assert!(out.stdout.is_empty());
 }

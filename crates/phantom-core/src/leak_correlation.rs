@@ -1212,7 +1212,7 @@ mod tests {
     use tempfile::tempdir;
 
     // Mutex so concurrent test threads don't step on each other's HOME env var.
-    use crate::test_support::ENV_LOCK;
+    use crate::test_support::env_lock;
 
     /// Write a fake audit.log with the given (ts, op, name_opt) entries.
     fn write_audit_log(path: &std::path::Path, entries: &[(u64, &str, Option<&str>)]) {
@@ -1245,7 +1245,7 @@ mod tests {
 
     #[test]
     fn single_leak_detected_and_stored() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
 
@@ -1281,7 +1281,7 @@ mod tests {
 
     #[test]
     fn multiple_same_secret_leaks_cluster_to_high_confidence() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         // 4 events within the same past hour bucket (never future timestamps).
@@ -1313,7 +1313,7 @@ mod tests {
 
     #[test]
     fn different_secrets_not_clustered() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1339,7 +1339,7 @@ mod tests {
 
     #[test]
     fn old_incidents_not_reported_by_active_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1379,7 +1379,7 @@ mod tests {
 
     #[test]
     fn rotation_clears_related_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1414,7 +1414,7 @@ mod tests {
 
     #[test]
     fn uncorrelated_incidents_reports_unpersisted_events_without_writing() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1458,7 +1458,7 @@ mod tests {
 
     #[test]
     fn uncorrelated_incidents_honours_window_and_rotation_clearing() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1486,7 +1486,7 @@ mod tests {
     #[test]
     fn incident_view_parses_the_audit_log_once() {
         use std::sync::atomic::Ordering;
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1543,7 +1543,7 @@ mod tests {
 
     #[test]
     fn uncorrelated_incidents_without_audit_log_is_empty() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let engine = make_engine(tmp.path());
         assert!(engine.incident_view(0.0).unwrap().uncorrelated.is_empty());
@@ -1554,7 +1554,7 @@ mod tests {
 
     #[test]
     fn deduplication_prevents_duplicate_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1641,7 +1641,7 @@ mod tests {
     // Test 1: alerter disabled → no calls emitted
     #[test]
     fn alerter_disabled_emits_no_calls() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1661,7 +1661,7 @@ mod tests {
     // Test 2: single high-confidence incident → webhook called once
     #[test]
     fn alerter_calls_webhook_for_high_confidence_incident() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1687,7 +1687,7 @@ mod tests {
     // Test 3: confidence below min_confidence → not alerted
     #[test]
     fn alerter_skips_low_confidence_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1707,7 +1707,7 @@ mod tests {
     // Test 4: Slack backend calls send_slack with correct payload structure
     #[test]
     fn alerter_calls_slack_backend() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1733,7 +1733,7 @@ mod tests {
     // Test 5: PagerDuty backend calls send_pagerduty with correct payload
     #[test]
     fn alerter_calls_pagerduty_backend() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1764,7 +1764,7 @@ mod tests {
     // and deduplication expires in the next hour window.
     #[test]
     fn alerter_deduplicates_same_incident_same_hour() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1806,7 +1806,7 @@ mod tests {
     // Test 7: alert persisted to disk
     #[test]
     fn alerter_persists_alert_to_disk() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1830,7 +1830,7 @@ mod tests {
     // Test 9: scan_recent_alerts returns last N in chronological order
     #[test]
     fn alerter_scan_recent_alerts_limit() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let config = AlertingConfig {
             enabled: true,
@@ -1959,7 +1959,7 @@ mod tests {
     // Test 10: multiple backends called for same incident
     #[test]
     fn alerter_notifies_all_backends() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -1995,7 +1995,7 @@ mod tests {
     // Test 11: integration test — 4 proxy leaks → correlate → alert → slack called once with 0.95
     #[test]
     fn integration_four_leaks_trigger_one_slack_alert_at_0_95() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let base = (now / 3600 - 1) * 3600;
@@ -2056,7 +2056,7 @@ mod tests {
     // Test 12: webhook payload structure
     #[test]
     fn webhook_payload_has_required_fields() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("WH_KEY", 0.95, 4);
         let payload = webhook_payload(&inc);
         assert_eq!(payload["event"].as_str().unwrap(), "phantom.leak_incident");
@@ -2070,7 +2070,7 @@ mod tests {
     // Test 13: Slack payload has blocks + text fields
     #[test]
     fn slack_payload_has_blocks_and_text() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("SLACK_KEY", 0.95, 4);
         let payload = slack_payload(&inc);
         assert!(payload.get("text").is_some());
@@ -2082,7 +2082,7 @@ mod tests {
     // Test 14: PagerDuty payload severity critical for confidence >= 0.9
     #[test]
     fn pagerduty_payload_critical_severity_high_confidence() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("PD_KEY", 0.95, 4);
         let payload = pagerduty_payload(&inc, "key123");
         let severity = payload["payload"]["severity"].as_str().unwrap();
@@ -2092,7 +2092,7 @@ mod tests {
     // Test 15: PagerDuty payload severity error for confidence < 0.9
     #[test]
     fn pagerduty_payload_error_severity_moderate_confidence() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("PD_KEY2", 0.75, 2);
         let payload = pagerduty_payload(&inc, "key456");
         let severity = payload["payload"]["severity"].as_str().unwrap();
@@ -2111,7 +2111,7 @@ mod tests {
     // Test 17: process_incidents with no backends → no alerts even if enabled
     #[test]
     fn alerter_no_backends_emits_no_alerts() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let config = AlertingConfig {
             enabled: true,
@@ -2127,7 +2127,7 @@ mod tests {
     // Test 20: backends_notified reflects which backends succeeded
     #[test]
     fn alert_records_notified_backends() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2154,7 +2154,7 @@ mod tests {
 
     #[test]
     fn active_incidents_min_confidence_filter() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());

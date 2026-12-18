@@ -155,6 +155,17 @@ pub(crate) mod test_support {
     use std::path::Path;
     use tempfile::TempDir;
 
+    /// Acquire the crate-wide [`ENV_LOCK`], tolerating a poisoned lock so one
+    /// panicking test never cascades into the rest of the suite. Hold the
+    /// returned guard for any test that mutates process-wide environment
+    /// variables or relies on the ambient audit log (`guard_mock_issuance`
+    /// emits a `grant.issuance.mock` event, which a concurrently repointed
+    /// `HOME`/`PHANTOM_AUDIT` would miscount): without the lock those effects
+    /// overlap across tests run in parallel within the same binary.
+    pub(crate) fn env_lock() -> crate::ProcessEnvGuard {
+        ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     /// Holds `ENV_LOCK` and restores every overridden variable on drop,
     /// including when a test panics.
     pub(crate) struct ScopedEnv {
@@ -164,9 +175,7 @@ pub(crate) mod test_support {
 
     impl ScopedEnv {
         pub(crate) fn new(overrides: &[(&'static str, Option<&std::ffi::OsStr>)]) -> Self {
-            let guard = ENV_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = env_lock();
             let mut previous = Vec::with_capacity(overrides.len());
             for &(key, value) in overrides {
                 previous.push((key, std::env::var_os(key)));
@@ -201,7 +210,7 @@ pub(crate) mod test_support {
     where
         F: FnOnce(&TempDir) -> T,
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = env_lock();
         let home = TempDir::new().unwrap();
         let previous = std::env::var_os("HOME");
         std::env::set_var("HOME", home.path());
@@ -220,7 +229,7 @@ pub(crate) mod test_support {
     where
         F: FnOnce(&Path) -> T,
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = env_lock();
         let home = TempDir::new().unwrap();
         let previous_home = std::env::var_os("HOME");
         let previous_audit = std::env::var_os("PHANTOM_AUDIT");
@@ -244,7 +253,7 @@ pub(crate) mod test_support {
     where
         F: FnOnce() -> T,
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = env_lock();
         let previous = std::env::var_os("PHANTOM_AUDIT");
         std::env::remove_var("PHANTOM_AUDIT");
         let result = test();
@@ -261,7 +270,7 @@ pub(crate) mod test_support {
     where
         F: FnOnce() -> T,
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = env_lock();
         let previous = std::env::var_os(name);
         std::env::set_var(name, value);
         let result = test();

@@ -6,7 +6,6 @@ use assert_cmd::Command;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Output;
 
 const PASS: &str = "test-passphrase-dry-run";
 const CANARY: &str = "sk-FAKE-dry-run-canary-7f3a9c1e5b";
@@ -132,13 +131,6 @@ fn assert_unchanged(before: &BTreeMap<String, Vec<u8>>, after: &BTreeMap<String,
     );
 }
 
-fn text(output: &Output) -> (String, String) {
-    (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
-
 fn assert_values_absent(stdout: &str, stderr: &str) {
     for secret in [CANARY, PUBLIC_VALUE] {
         assert!(
@@ -227,7 +219,7 @@ fn init_dry_run_lists_files_and_keys_without_writing_or_printing_values() {
         .args(["init", "--dry-run", "--from", ".env"])
         .output()
         .expect("run init --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "init dry run failed: {stderr}");
     assert!(stdout.contains("would add 1 key(s):"));
     assert!(stdout.contains("  + OPENAI_API_KEY"));
@@ -257,7 +249,7 @@ fn init_empty_dry_run_plans_config_and_creates_nothing() {
         .args(["init", "--empty", "--dry-run"])
         .output()
         .expect("run init --empty --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "empty dry run failed: {stderr}");
     assert!(stdout.contains("Would create an empty vault."));
     assert_eq!(
@@ -277,7 +269,7 @@ fn init_empty_dry_run_leaves_an_existing_config_alone() {
         .args(["init", "--empty", "--dry-run"])
         .output()
         .expect("run init --empty --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "empty dry run failed: {stderr}");
     assert!(stdout.contains(".phantom.toml already exists. Nothing to do."));
     assert!(!stdout.contains('\u{2014}'));
@@ -299,7 +291,7 @@ fn init_all_dry_run_still_writes_nothing() {
         .args(["init", "--all", dir.path().to_str().unwrap(), "--dry-run"])
         .output()
         .expect("run init --all --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "multi dry run failed: {stderr}");
     assert!(stdout.contains("No candidate repos found."));
     assert_values_absent(&stdout, &stderr);
@@ -319,7 +311,7 @@ fn init_dry_run_of_a_malformed_dotenv_writes_nothing_and_hides_the_value() {
         .args(["init", "--dry-run"])
         .output()
         .expect("run init --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(!output.status.success(), "malformed dotenv must fail");
     assert!(stderr.contains("malformed"), "{stderr}");
     assert_values_absent(&stdout, &stderr);
@@ -336,7 +328,7 @@ fn add_dry_run_after_init_does_not_read_or_print_a_value_or_mutate() {
         .args(["add", "NEW_SERVICE_TOKEN", "--dry-run"])
         .output()
         .expect("run add --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "add dry run failed: {stderr}");
     assert!(stdout.contains("would add 1 key(s):"));
     assert!(stdout.contains("  + NEW_SERVICE_TOKEN"));
@@ -362,7 +354,7 @@ fn add_dry_run_refuses_a_positional_value_without_printing_it_or_writing() {
         .args(["add", "OPENAI_API_KEY", CANARY, "--dry-run"])
         .output()
         .expect("run add --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(!output.status.success(), "positional value must be refused");
     assert!(stderr.contains("Positional secret values are disabled"));
     assert_values_absent(&stdout, &stderr);
@@ -383,7 +375,7 @@ fn add_dry_run_on_an_uninitialized_project_writes_nothing() {
         .args(["add", "OPENAI_API_KEY", "--dry-run"])
         .output()
         .expect("run add --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(!output.status.success(), "uninitialized add must fail");
     assert!(stderr.contains("not initialized"));
     assert_values_absent(&stdout, &stderr);
@@ -406,7 +398,7 @@ fn remove_dry_run_after_init_leaves_the_vault_and_dotenv_in_place() {
         .args(["remove", "OPENAI_API_KEY", "--dry-run"])
         .output()
         .expect("run remove --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "remove dry run failed: {stderr}");
     assert!(stdout.contains("would remove 1 key(s):"));
     assert!(stdout.contains("  - OPENAI_API_KEY"));
@@ -471,7 +463,7 @@ fn add_and_remove_dry_run_with_passphrase_unset_create_no_app_data() {
         .args(["add", "NEW_SERVICE_TOKEN", "--dry-run"])
         .output()
         .expect("run add --dry-run");
-    let (stdout, stderr) = text(&add);
+    let (stdout, stderr) = common::streams(&add);
     assert!(add.status.success(), "add dry run failed: {stderr}");
     assert!(stdout.contains("would add NEW_SERVICE_TOKEN (vault state not checked in dry run)"));
     assert!(stdout.contains(
@@ -485,7 +477,7 @@ fn add_and_remove_dry_run_with_passphrase_unset_create_no_app_data() {
         .args(["remove", "OPENAI_API_KEY", "--dry-run"])
         .output()
         .expect("run remove --dry-run");
-    let (stdout, stderr) = text(&remove);
+    let (stdout, stderr) = common::streams(&remove);
     assert!(
         !remove.status.success(),
         "remove dry run must refuse a name with no phantom mapping"
@@ -528,7 +520,7 @@ fn dry_run_refuses_a_tokenless_dotenv_named_by_project_config() {
             .args(args)
             .output()
             .expect("run dry-run");
-        let (stdout, stderr) = text(&output);
+        let (stdout, stderr) = common::streams(&output);
         assert!(!output.status.success(), "{args:?} should refuse: {stdout}");
         assert!(stderr.contains("no phantom tokens"), "{stderr}");
         assert_values_absent(&stdout, &stderr);
@@ -556,7 +548,7 @@ fn init_dry_run_reports_existing_claude_files_as_may_update() {
         .args(["init", "--dry-run"])
         .output()
         .expect("run init --dry-run");
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "init dry run failed: {stderr}");
     assert!(stdout.contains("may update .claude/settings.local.json"));
     assert!(stdout.contains("may update .mcp.json"));
@@ -589,7 +581,7 @@ fn init_dry_run_warns_about_commented_secrets_without_printing_values() {
         .args(["init", "--dry-run"])
         .output()
         .unwrap();
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "{stderr}");
     assert!(stdout.contains(".env line 2: commented-out OPENAI_API_KEY is still plaintext"));
     assert!(!stdout.contains("commented-out API_KEY"));
@@ -611,7 +603,7 @@ fn init_dry_run_rejects_malformed_existing_config_without_disclosing_it() {
         .args(["init", "--dry-run"])
         .output()
         .unwrap();
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(!output.status.success());
     assert!(stderr.contains("Failed to load existing .phantom.toml"));
     assert_values_absent(&stdout, &stderr);
@@ -657,7 +649,7 @@ fn init_dry_run_plans_a_git_hook_without_changing_git_state() {
         .args(["init", "--dry-run"])
         .output()
         .unwrap();
-    let (stdout, stderr) = text(&output);
+    let (stdout, stderr) = common::streams(&output);
     assert!(output.status.success(), "{stderr}");
     assert!(planned_files(&stdout).contains(&".git/hooks/pre-commit".to_string()));
     assert_values_absent(&stdout, &stderr);

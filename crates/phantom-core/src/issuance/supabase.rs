@@ -398,57 +398,10 @@ impl RotationProvider for SupabaseManagementProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issuance::browser::BrowserOpener;
     use crate::issuance::endpoints::Endpoints;
     use crate::issuance::loopback::{MockLoopbackListener, MockStateMode};
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
-
-    /// Serialize any test that touches process-wide env or the ambient audit log
-    /// (mock guards emit audit events). Poison-tolerant per the repo convention.
-    fn env_guard() -> crate::ProcessEnvGuard {
-        crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    struct CapturingBrowser {
-        urls: Mutex<Vec<String>>,
-    }
-    impl BrowserOpener for CapturingBrowser {
-        fn open(&self, url: &str) -> bool {
-            self.urls.lock().unwrap().push(url.to_string());
-            true
-        }
-    }
-
-    /// Dependency-free single-response HTTP stub on 127.0.0.1:0. Records the raw
-    /// request text so tests can assert what was sent, then closes.
-    fn spawn_stub(status: u16, body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
-        let seen_c = seen.clone();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                seen_c
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        (base, seen)
-    }
+    use crate::issuance::test_support::{spawn_stub, CapturingBrowser};
+    use crate::test_support::env_lock;
 
     fn endpoints(token: String) -> Endpoints {
         Endpoints {
@@ -479,16 +432,14 @@ mod tests {
 
     #[test]
     fn oauth_flow_yields_refresh_root_uses_basic_auth_and_org_preselect() {
-        let _g = env_guard();
+        let _g = env_lock();
         let (base, seen) = spawn_stub(
             200,
             r#"{"access_token":"sbat_access_MOCK","refresh_token":"sbrt_refresh_MOCK","expires_in":86400}"#,
         );
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints(format!("{base}/v1/oauth/token"));
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("auth_code_supa", MockStateMode::Echo);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -546,7 +497,7 @@ mod tests {
 
     #[test]
     fn oauth_flow_requires_client_secret() {
-        let _g = env_guard();
+        let _g = env_lock();
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints("https://api.supabase.com/v1/oauth/token".to_string());
         let browser = super::super::browser::NoBrowser;
@@ -567,7 +518,7 @@ mod tests {
 
     #[test]
     fn oauth_flow_state_mismatch_is_csrf_denied() {
-        let _g = env_guard();
+        let _g = env_lock();
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints("http://127.0.0.1:0/v1/oauth/token".to_string());
         let browser = super::super::browser::NoBrowser;
@@ -657,7 +608,7 @@ mod tests {
 
     #[test]
     fn mode_b_nonmock_cleanup_is_denied_before_credential_or_network() {
-        let _g = env_guard();
+        let _g = env_lock();
         let mut config = base_config(Some("abcdefghijklmnop"));
         config.api_key_env = Some("UNSET_SUPABASE_PROJECT_ADMIN".to_string());
         let old = Zeroizing::new("sb_secret_prior_value".to_string());

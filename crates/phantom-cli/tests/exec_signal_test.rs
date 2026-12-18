@@ -6,48 +6,22 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const VAULT_PASS: &str = "exec-signal-integration-unlock-phrase";
-
-fn phantom_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_phantom"))
-}
+const SEED_ENV: &str = "OPENAI_API_KEY=sk-exec-signal-test-value\n";
 
 fn phantom_command(project: &Path, home: &Path) -> Command {
-    with_test_env(Command::new(phantom_binary()), project, home)
+    let mut command = common::phantom_command(project, home, VAULT_PASS);
+    command.env("NO_COLOR", "1");
+    command
 }
 
 fn with_test_env(mut command: Command, project: &Path, home: &Path) -> Command {
+    common::phantom_test_env(&mut command, project, home, VAULT_PASS).env("NO_COLOR", "1");
     command
-        .current_dir(project)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("NO_COLOR", "1")
-        .env("PHANTOM_VAULT_PASSPHRASE", VAULT_PASS);
-    command
-}
-
-fn initialized_project() -> (tempfile::TempDir, tempfile::TempDir) {
-    let project = common::canonical_tempdir();
-    let home = common::canonical_tempdir();
-    fs::write(
-        project.path().join(".env"),
-        "OPENAI_API_KEY=sk-exec-signal-test-value\n",
-    )
-    .unwrap();
-    let output = phantom_command(project.path(), home.path())
-        .args(["init", "--from", ".env"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "phantom init failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (project, home)
 }
 
 /// What happened after a signal was sent to phantom.
@@ -84,7 +58,7 @@ fn exec_and_terminate_phantom(script: &str) -> Outcome {
 /// The child is killed afterwards if it outlived phantom, so a regression
 /// fails the test instead of leaking an orphan.
 fn exec_and_signal(run: Run<'_>) -> Outcome {
-    let (project, home) = initialized_project();
+    let (project, home) = common::initialized_project(VAULT_PASS, SEED_ENV);
     let ready = project.path().join("ready");
     let marker = project.path().join("child-saw-term");
     let stderr_path = project.path().join("phantom-stderr");
@@ -95,7 +69,7 @@ fn exec_and_signal(run: Run<'_>) -> Outcome {
         wrapper
             .arg("-c")
             .arg(r#"trap '' HUP; exec "$0" "$@""#)
-            .arg(phantom_binary());
+            .arg(common::phantom_binary());
         with_test_env(wrapper, project.path(), home.path())
     } else {
         phantom_command(project.path(), home.path())
