@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState, type KeyboardEvent } from "react";
-import type { DesktopDownloads as Downloads, DesktopPlatform } from "@/lib/desktop-downloads";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { DesktopAsset, DesktopDownloads as Downloads, DesktopPlatform } from "@/lib/desktop-downloads";
 import {
+  buildVerifyCommand,
   DESKTOP_RELEASES_LATEST,
+  extractAssetFilename,
+  normalizeSha256,
   UNIX_INSTALL_SCRIPT,
   WINDOWS_INSTALL_SCRIPT,
 } from "@/lib/desktop-downloads";
@@ -41,12 +44,16 @@ function formatSize(bytes: number) {
 export function DesktopDownloads({ downloads }: { downloads: Downloads | null }) {
   const [active, setActive] = useState<DesktopPlatform>("macos");
   const [detected, setDetected] = useState<DesktopPlatform | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimer = useRef<number | null>(null);
 
   useEffect(() => {
     const platform = detectPlatform();
     setDetected(platform);
     if (platform) setActive(platform);
+    return () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    };
   }, []);
 
   const assets = downloads?.platforms[active] ?? [];
@@ -62,16 +69,38 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
   // Platforms without a native installer ship the signed npm tarball; lead with the npm command,
   // which is the supported install path, and keep the tarball as the signed offline download.
   const cliOnly = !primary && cliPackage !== null;
-  const cliPackageName = cliPackage ? decodeURIComponent(cliPackage.url.split("/").pop() ?? "") || null : null;
+  const cliPackageName = cliPackage ? extractAssetFilename(cliPackage.url) : null;
+  const copiedInstall = copiedId === "install";
 
-  async function copyCommand() {
+  const verifyCandidates: { kind: string; asset: DesktopAsset }[] = [
+    ...assets.map((asset) => ({ kind: name + " archive", asset })),
+    ...(cliPackage ? [{ kind: "CLI package", asset: cliPackage }] : []),
+  ];
+  const verifyItems = verifyCandidates.flatMap(({ kind, asset }) => {
+    const sha256 = normalizeSha256(asset.sha256);
+    const filename = extractAssetFilename(asset.url);
+    if (!sha256 || !filename) return [];
+    const command = buildVerifyCommand(active, filename);
+    if (!command) return [];
+    return [{ kind, filename, sha256, command }];
+  });
+
+  async function copyText(id: string, text: string) {
     try {
-      await navigator.clipboard.writeText(CLI_INSTALL);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      await navigator.clipboard.writeText(text);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      setCopiedId(id);
+      copyTimer.current = window.setTimeout(() => {
+        setCopiedId((current) => (current === id ? null : current));
+        copyTimer.current = null;
+      }, 1600);
     } catch {
-      setCopied(false);
+      setCopiedId(null);
     }
+  }
+
+  function copyCommand() {
+    return copyText("install", CLI_INSTALL);
   }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -146,7 +175,7 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
             <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
               <PlatformIcon id={active} />
               <span>
-                <strong>{copied ? "Copied to clipboard" : "Copy install command for " + name}</strong>
+                <strong>{copiedInstall ? "Copied to clipboard" : "Copy install command for " + name}</strong>
                 <small><code>{CLI_INSTALL}</code></small>
               </span>
             </button>
@@ -160,7 +189,7 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
             <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
               <PlatformIcon id={active} />
               <span>
-                <strong>{copied ? "Copied to clipboard" : "Copy install command for " + name}</strong>
+                <strong>{copiedInstall ? "Copied to clipboard" : "Copy install command for " + name}</strong>
                 <small><code>{CLI_INSTALL}</code></small>
               </span>
             </button>
@@ -173,10 +202,56 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
 
         {cliOnly ? null : <div className="phm-download__cmd" aria-label={"Install Phantom via npm on " + name}>
           <code>{CLI_INSTALL}</code>
-          <button type="button" className="phm-download__copy" onClick={copyCommand}>
-            {copied ? "Copied" : "Copy"}
+          <button
+            type="button"
+            className="phm-download__copy"
+            aria-label={"Copy npm install command for " + name}
+            onClick={copyCommand}
+          >
+            {copiedInstall ? "Copied" : "Copy"}
           </button>
         </div>}
+
+        {verifyItems.length > 0 ? (
+          <div className="phm-download__verify" role="region" aria-label={"SHA-256 verification for " + name}>
+            {verifyItems.map((item) => {
+              const cmdId = "verify-cmd:" + item.filename;
+              const hashId = "verify-hash:" + item.filename;
+              return (
+                <div key={item.filename} className="phm-download__verify-item">
+                  <div className="phm-download__verify-head">
+                    <span>Verify {item.kind}</span>
+                    <code>{item.filename}</code>
+                  </div>
+                  <div className="phm-download__verify-row">
+                    <span className="phm-download__verify-key">Verify</span>
+                    <code>{item.command}</code>
+                    <button
+                      type="button"
+                      className="phm-download__copy"
+                      aria-label={"Copy " + name + " verification command for " + item.filename}
+                      onClick={() => copyText(cmdId, item.command)}
+                    >
+                      {copiedId === cmdId ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <div className="phm-download__verify-row">
+                    <span className="phm-download__verify-key">SHA-256</span>
+                    <code className="phm-download__hash">{item.sha256}</code>
+                    <button
+                      type="button"
+                      className="phm-download__copy"
+                      aria-label={"Copy SHA-256 hash for " + item.filename}
+                      onClick={() => copyText(hashId, item.sha256)}
+                    >
+                      {copiedId === hashId ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
 
         <p className="phm-download__note">
           {primary ? (
