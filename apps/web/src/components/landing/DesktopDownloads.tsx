@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { DesktopDownloads as Downloads, DesktopPlatform } from "@/lib/desktop-downloads";
-import { DESKTOP_RELEASES_LATEST } from "@/lib/desktop-downloads";
+import {
+  DESKTOP_RELEASES_LATEST,
+  UNIX_INSTALL_SCRIPT,
+  WINDOWS_INSTALL_SCRIPT,
+} from "@/lib/desktop-downloads";
 
 const PLATFORMS: { id: DesktopPlatform; name: string }[] = [
   { id: "macos", name: "macOS" },
@@ -10,7 +14,7 @@ const PLATFORMS: { id: DesktopPlatform; name: string }[] = [
   { id: "linux", name: "Linux" },
 ];
 
-const CLI_INSTALL = "npm install -g @ashlr/phantom";
+const CLI_INSTALL = "npm install -g @ashlr/phantom@latest";
 
 function detectPlatform(): DesktopPlatform | null {
   if (typeof navigator === "undefined") return null;
@@ -33,7 +37,7 @@ function formatSize(bytes: number) {
   return bytes > 0 ? (bytes / 1048576).toFixed(bytes > 104857600 ? 0 : 1) + " MB" : "";
 }
 
-/** Top-of-page desktop downloads: detects the visitor's OS, and every platform stays one click away. */
+/** Top-of-page downloads: detects the visitor's OS, with direct signed downloads and CLI install for macOS, Windows, and Linux. */
 export function DesktopDownloads({ downloads }: { downloads: Downloads | null }) {
   const [active, setActive] = useState<DesktopPlatform>("macos");
   const [detected, setDetected] = useState<DesktopPlatform | null>(null);
@@ -47,10 +51,16 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
 
   const assets = downloads?.platforms[active] ?? [];
   const primary = assets[0];
+  const cliPackage = downloads?.cliPackage ?? null;
   const name = PLATFORMS.find((platform) => platform.id === active)?.name ?? "macOS";
   const releaseUrl = downloads?.releaseUrl ?? DESKTOP_RELEASES_LATEST;
+  const manifestUrl = downloads?.manifestUrl ?? null;
+  const cliSignatureUrl = downloads?.cliSignatureUrl ?? null;
+  const sourceScriptUrl = active === "windows" ? WINDOWS_INSTALL_SCRIPT : UNIX_INSTALL_SCRIPT;
+  const sourceScriptLabel = active === "windows" ? "install.ps1" : "install.sh";
+  const sourceScriptDetail = active === "windows" ? "PowerShell source installer" : "Shell source installer";
 
-  async function copy() {
+  async function copyCommand() {
     try {
       await navigator.clipboard.writeText(CLI_INSTALL);
       setCopied(true);
@@ -60,19 +70,43 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
     }
   }
 
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % PLATFORMS.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + PLATFORMS.length) % PLATFORMS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = PLATFORMS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = PLATFORMS[nextIndex];
+    setActive(next.id);
+    document.getElementById("download-tab-" + next.id)?.focus();
+  }
+
   return (
     <section className="phm-download" aria-labelledby="desktop-download-title">
       <div className="phm-download__head">
-        <h2 id="desktop-download-title">Get the Phantom desktop app</h2>
+        <h2 id="desktop-download-title">Download Phantom</h2>
         {downloads ? <a className="phm-download__version" href={downloads.releaseUrl}>v{downloads.version}</a> : null}
       </div>
       <div className="phm-download__tabs" role="tablist" aria-label="Choose your operating system">
-        {PLATFORMS.map((platform) => {
-          const ready = (downloads?.platforms[platform.id].length ?? 0) > 0;
+        {PLATFORMS.map((platform, index) => {
+          const hasNative = (downloads?.platforms[platform.id].length ?? 0) > 0;
+          const ready = hasNative || cliPackage !== null;
           return (
-            <button key={platform.id} type="button" role="tab" id={"download-tab-" + platform.id}
-              aria-selected={active === platform.id} aria-controls="download-panel"
-              className="phm-download__tab" data-ready={ready ? "true" : "false"} onClick={() => setActive(platform.id)}>
+            <button
+              key={platform.id}
+              type="button"
+              role="tab"
+              id={"download-tab-" + platform.id}
+              aria-selected={active === platform.id}
+              aria-controls="download-panel"
+              tabIndex={active === platform.id ? 0 : -1}
+              className="phm-download__tab"
+              data-ready={ready ? "true" : "false"}
+              onClick={() => setActive(platform.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+            >
               <PlatformIcon id={platform.id} />
               <span>{platform.name}</span>
               {detected === platform.id ? <em>Your OS</em> : null}
@@ -82,35 +116,87 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
       </div>
       <div id="download-panel" role="tabpanel" aria-labelledby={"download-tab-" + active} className="phm-download__panel">
         {primary ? (
-          <>
-            <div className="phm-download__buttons">
-              <a className="phm-download__primary" href={primary.url} data-platform={active}>
-                <PlatformIcon id={active} />
-                <span><strong>Download for {name}</strong><small>{[primary.detail, formatSize(primary.size)].filter(Boolean).join(" · ")}</small></span>
+          <div className="phm-download__buttons">
+            <a className="phm-download__primary" href={primary.url} data-platform={active}>
+              <PlatformIcon id={active} />
+              <span>
+                <strong>Download for {name}</strong>
+                <small>{[primary.detail, formatSize(primary.size)].filter(Boolean).join(" · ")}</small>
+              </span>
+            </a>
+            {assets.slice(1).map((asset) => (
+              <a key={asset.url} className="phm-download__alt" href={asset.url}>
+                {asset.label}
+                <small>{[asset.detail, formatSize(asset.size)].filter(Boolean).join(" · ")}</small>
               </a>
-              {assets.slice(1).map((asset) => (
-                <a key={asset.url} className="phm-download__alt" href={asset.url}>{asset.label}<small>{asset.detail}</small></a>
-              ))}
-            </div>
-            <p className="phm-download__note">
-              Signed release build from <a href={releaseUrl}>GitHub Releases</a>. Prefer the terminal? <code>{CLI_INSTALL}</code>
-            </p>
-          </>
+            ))}
+            {cliPackage ? (
+              <a className="phm-download__alt" href={cliPackage.url}>
+                CLI package (.tgz)
+                <small>{["Signed tarball", formatSize(cliPackage.size)].filter(Boolean).join(" · ")}</small>
+              </a>
+            ) : null}
+          </div>
+        ) : cliPackage ? (
+          <div className="phm-download__buttons">
+            <a className="phm-download__primary" href={cliPackage.url} data-platform={active}>
+              <PlatformIcon id={active} />
+              <span>
+                <strong>Download for {name}</strong>
+                <small>{[cliPackage.detail, formatSize(cliPackage.size)].filter(Boolean).join(" · ")}</small>
+              </span>
+            </a>
+            <a className="phm-download__alt" href={sourceScriptUrl}>
+              {sourceScriptLabel}
+              <small>{sourceScriptDetail}</small>
+            </a>
+          </div>
         ) : (
-          <>
-            <div className="phm-download__buttons">
-              <button type="button" className="phm-download__primary" onClick={copy} data-platform={active}>
-                <PlatformIcon id={active} />
-                <span><strong>{copied ? "Copied to clipboard" : "Install on " + name}</strong><small><code>{CLI_INSTALL}</code></small></span>
-              </button>
-              <a className="phm-download__alt" href={releaseUrl}>Release downloads<small>All published builds</small></a>
-            </div>
-            <p className="phm-download__note">
-              The native {name} desktop build is not published yet. On {name}, the <code>phm</code> CLI and web dashboard run today (Node.js 22.15+);
-              this button switches to a one-click download the moment a {name} build ships.
-            </p>
-          </>
+          <div className="phm-download__buttons">
+            <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
+              <PlatformIcon id={active} />
+              <span>
+                <strong>{copied ? "Copied to clipboard" : "Install on " + name}</strong>
+                <small><code>{CLI_INSTALL}</code></small>
+              </span>
+            </button>
+            <a className="phm-download__alt" href={releaseUrl}>
+              Release downloads
+              <small>All published builds</small>
+            </a>
+          </div>
         )}
+
+        <div className="phm-download__cmd" aria-label={"Install Phantom via npm on " + name}>
+          <code>{CLI_INSTALL}</code>
+          <button type="button" className="phm-download__copy" onClick={copyCommand}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+
+        <p className="phm-download__note">
+          {primary ? (
+            <>
+              Signed release build from <a href={releaseUrl}>GitHub Releases</a>.
+              {active === "macos" ? " Locally signed Apple silicon archive; macOS may ask for Open Anyway on first launch." : ""}{" "}
+              Launch the local workbench anytime with <code>phm verse</code>.
+            </>
+          ) : (
+            <>
+              Full <code>phm</code> CLI and local web workbench run natively on {name} (Node.js 22.15+ &amp; Git); run <code>phm verse</code> after installing.
+              {active === "windows"
+                ? " Native .msi/.exe desktop installers are pending release qualification and will appear here automatically once published."
+                : " Native .AppImage/.deb desktop packages are pending release qualification and will appear here automatically once published."}
+            </>
+          )}
+        </p>
+
+        <div className="phm-download__meta">
+          <a href={releaseUrl}>All release assets</a>
+          {manifestUrl ? <a href={manifestUrl}>SHA-256 manifest</a> : null}
+          {cliSignatureUrl ? <a href={cliSignatureUrl}>Package signature (.sig)</a> : null}
+          <a href={sourceScriptUrl}>{sourceScriptLabel}</a>
+        </div>
       </div>
     </section>
   );
