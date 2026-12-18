@@ -253,7 +253,9 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
         .compare_and_swap_metadata(key, before.as_ref(), Some(after))
         .context("Failed to atomically persist expiry policy")?
     {
-        anyhow::bail!("Expiry metadata changed concurrently; no policy was written.");
+        anyhow::bail!(
+            "Expiry metadata changed concurrently; no policy was written. Re-run `phantom expiry set {key} {days}` and type the fresh challenge"
+        );
     }
 
     println!(
@@ -277,7 +279,7 @@ fn require_trusted_terminal_expiry_set(
     metadata_before: Option<&phantom_vault::SecretMetadata>,
 ) -> Result<()> {
     if !crate::util::terminals_attached() {
-        anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written");
+        anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written. Run it from an interactive terminal outside the requesting agent's authority");
     }
     let metadata_bytes = serde_json::to_vec(&metadata_before)?;
     let digest = phantom_core::digest::sha256_hex_parts(&[
@@ -518,6 +520,16 @@ mod tests {
             .to_string();
             assert!(error.contains("no expiry policy was written"));
         }
+    }
+
+    /// A concurrent-write refusal names the exact command to re-run, and a
+    /// headless refusal names the terminal it needs.
+    #[test]
+    fn expiry_set_failures_name_the_retry_and_terminal() {
+        let source = include_str!("expiry.rs");
+        assert!(source
+            .contains("Re-run `phantom expiry set {key} {days}` and type the fresh challenge"));
+        assert!(source.contains("interactive terminal outside the requesting agent's authority"));
     }
 
     #[test]

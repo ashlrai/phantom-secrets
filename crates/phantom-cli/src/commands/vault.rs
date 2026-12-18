@@ -21,14 +21,16 @@ pub fn run_migrate_linux(json: bool) -> Result<()> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = json;
-        anyhow::bail!("`phantom vault migrate-linux` is available only on Linux");
+        anyhow::bail!(
+            "`phantom vault migrate-linux` is available only on Linux; on this platform the vault is already persistent, so there is nothing to migrate"
+        );
     }
 
     #[cfg(target_os = "linux")]
     {
         if !crate::util::terminals_attached() {
             anyhow::bail!(
-                "`phantom vault migrate-linux` requires attached stdin, stdout, and stderr terminals. No vault value was read and no backend state changed"
+                "`phantom vault migrate-linux` requires attached stdin, stdout, and stderr terminals. Run it from an interactive terminal outside the requesting agent's authority. No vault value was read and no backend state changed"
             );
         }
 
@@ -74,7 +76,7 @@ pub fn run_migrate_linux(json: bool) -> Result<()> {
             .collect();
         if !missing.is_empty() {
             anyhow::bail!(
-                "Linux keyutils does not contain {} managed placeholder name(s): {}. It may have been cleared by a reboot. Restore the source vault or use the explicit encrypted-file fallback; no backend marker was written",
+                "Linux keyutils does not contain {} managed placeholder name(s): {}. It may have been cleared by a reboot; no backend marker was written. Re-add the missing secrets from a trusted terminal (`phantom add <NAME>`) or pull them back (`phantom cloud pull`), then retry. To keep this project on the encrypted-file vault instead, export PHANTOM_VAULT_PASSPHRASE and re-add the secrets there",
                 missing.len(),
                 missing.join(", ")
             );
@@ -155,6 +157,31 @@ fn emit_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On macOS/Windows the command must say there is nothing to migrate —
+    /// the vault is already persistent there — not just "unsupported".
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn non_linux_platforms_say_there_is_nothing_to_migrate() {
+        let error = run_migrate_linux(false).unwrap_err().to_string();
+        assert!(error.contains("only on Linux"), "{error}");
+        assert!(error.contains("nothing to migrate"), "{error}");
+    }
+
+    /// The Linux-only refusals name the concrete recovery (re-add, cloud
+    /// pull, or the passphrase-selected backend) and the terminal to use.
+    #[test]
+    fn linux_migrate_failures_name_the_recovery() {
+        let source = include_str!("vault.rs");
+        for text in [
+            "`phantom add <NAME>`",
+            "`phantom cloud pull`",
+            "PHANTOM_VAULT_PASSPHRASE",
+            "interactive terminal outside the requesting agent's authority",
+        ] {
+            assert!(source.contains(text), "missing: {text}");
+        }
+    }
 
     #[test]
     fn exact_confirmation_is_required() {

@@ -639,13 +639,14 @@ fn build_upgrade_plan(
     let source_receipt = match source {
         InstallSource::Curl => {
             let root = install_path.parent().ok_or_else(|| {
-                anyhow::anyhow!("Standalone install target has no ownership receipt directory")
+                anyhow::anyhow!("Standalone install target has no ownership receipt directory; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases")
             })?;
             let receipt_path = root.join(INSTALL_SOURCE_RECEIPT);
-            let receipt = phantom_core::fs::read_regular_file(&receipt_path)?
-                .ok_or_else(|| anyhow::anyhow!("Standalone ownership receipt disappeared"))?;
+            let receipt = phantom_core::fs::read_regular_file(&receipt_path)?.ok_or_else(|| {
+                anyhow::anyhow!("Standalone ownership receipt disappeared; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases")
+            })?;
             if receipt.len() > 4096 || !verified_standalone_source(install_path) {
-                anyhow::bail!("Standalone ownership receipt is invalid or changed");
+                anyhow::bail!("Standalone ownership receipt is invalid or changed; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases");
             }
             Some(sha256_hex(&receipt))
         }
@@ -1371,6 +1372,48 @@ mod tests {
         .to_string();
         assert!(error.contains("did not match"), "{error}");
         assert!(error.contains("`phantom upgrade`"), "{error}");
+    }
+
+    /// A curl-installed binary with no readable ownership receipt must name
+    /// the reinstall path, not just the missing receipt.
+    #[test]
+    fn standalone_receipt_failures_name_the_reinstall() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("phantom");
+        std::fs::write(&binary, b"binary").unwrap();
+
+        let error = format!(
+            "{:#}",
+            build_upgrade_plan(
+                &binary,
+                "0.7.4",
+                "0.7.5",
+                "x86_64-unknown-linux-gnu",
+                InstallSource::Curl,
+            )
+            .unwrap_err()
+        );
+        assert!(error.contains("receipt disappeared"), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
+
+        std::fs::write(
+            directory.path().join(INSTALL_SOURCE_RECEIPT),
+            vec![b'x'; 5000],
+        )
+        .unwrap();
+        let error = format!(
+            "{:#}",
+            build_upgrade_plan(
+                &binary,
+                "0.7.4",
+                "0.7.5",
+                "x86_64-unknown-linux-gnu",
+                InstallSource::Curl,
+            )
+            .unwrap_err()
+        );
+        assert!(error.contains("invalid or changed"), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
     }
 
     #[cfg(unix)]

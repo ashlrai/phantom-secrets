@@ -12,6 +12,16 @@ pub fn docs_url(slug: &str) -> String {
     )
 }
 
+/// The refusal `phantom env` and `phantom why` give when neither a managed
+/// dotenv nor a plain `./.env` exists at all: what to create or which
+/// command to run.
+pub fn missing_dotenv_message() -> String {
+    format!(
+        "No .env file found in current directory. Create one with your KEY=value entries, or run `phantom init --empty` to start protecting secrets without one.\n  {}",
+        docs_url("getting-started")
+    )
+}
+
 /// Whether stdin, stdout, and stderr are all attached to a terminal: the
 /// precondition every trusted-terminal ceremony checks before it prompts.
 /// Each caller keeps its own refusal message.
@@ -1336,6 +1346,23 @@ mod challenge_retry_tests {
         assert_eq!(
             challenge_retry("phantom open <TARGET>"),
             "Re-run `phantom open <TARGET>` and type the challenge exactly."
+        );
+    }
+}
+
+#[cfg(test)]
+mod missing_dotenv_tests {
+    use super::*;
+
+    #[test]
+    fn missing_dotenv_names_what_to_create_or_run() {
+        let message = missing_dotenv_message();
+        assert!(message.starts_with("No .env file found"), "{message}");
+        assert!(message.contains("KEY=value"), "{message}");
+        assert!(message.contains("`phantom init --empty`"), "{message}");
+        assert!(
+            message.contains("https://phm.dev/docs/getting-started"),
+            "{message}"
         );
     }
 }

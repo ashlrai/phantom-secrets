@@ -32,9 +32,13 @@ pub fn run() -> Result<()> {
 mod tests {
     #[test]
     fn unsafe_or_unverified_state_names_the_manual_repair() {
-        let source = include_str!("stop.rs");
-        assert!(source.contains("Inspect it (`cat .phantom.pid`)"));
-        assert!(source.contains("remove the file manually"));
-        assert!(source.contains("then remove .phantom.pid manually"));
+        // `include_str!` sees this test's own literals; these strings must
+        // also appear in the emitted messages in `legacy_proxy.rs`.
+        let source = include_str!("legacy_proxy.rs");
+        assert!(source.contains("`rm .phantom.pid`"));
+        assert!(source.contains("`ps -p {pid}`"));
+        assert!(source.contains("rerun the command"));
+        let stop = include_str!("stop.rs");
+        assert!(stop.contains("then remove .phantom.pid manually"));
     }
 }

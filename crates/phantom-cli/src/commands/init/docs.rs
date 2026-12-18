@@ -32,13 +32,21 @@ fn prepare_section(
         return Ok(None);
     };
     let before = phantom_core::fs::read_regular_file(&file_path).map_err(|error| {
-        anyhow::anyhow!("Failed to safely read {}: {error}", file_path.display())
+        anyhow::anyhow!(
+            "Failed to safely read {}: {error}. Phantom only reads a regular, non-symlink file; replace it (or move it aside), then rerun `phantom init`",
+            file_path.display()
+        )
     })?;
     let content = before
         .as_deref()
         .map(std::str::from_utf8)
         .transpose()
-        .map_err(|_| anyhow::anyhow!("{} is not valid UTF-8", file_path.display()))?
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "{} is not valid UTF-8. Re-save it as UTF-8 (or move it aside), then rerun `phantom init`",
+                file_path.display()
+            )
+        })?
         .unwrap_or_default()
         .to_string();
     let lower = content.to_lowercase();
@@ -173,6 +181,39 @@ npm run dev
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// A non-UTF-8 or non-regular guidance file (CLAUDE.md is often a symlink
+    /// to AGENTS.md) must say how to clear it, not just that it failed.
+    #[test]
+    fn unreadable_guidance_files_name_the_rerun() {
+        let project = TempDir::new().unwrap();
+        std::fs::write(project.path().join("CLAUDE.md"), b"bad \xFF\xFE utf8").unwrap();
+        let error = format!(
+            "{:#}",
+            prepare_guidance(project.path(), None).err().unwrap()
+        );
+        assert!(error.contains("not valid UTF-8"), "{error}");
+        assert!(error.contains("rerun `phantom init`"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_guidance_file_names_the_rerun() {
+        let outside = TempDir::new().unwrap();
+        std::fs::write(outside.path().join("shared.md"), "shared\n").unwrap();
+        let project = TempDir::new().unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("shared.md"),
+            project.path().join("CLAUDE.md"),
+        )
+        .unwrap();
+        let error = format!(
+            "{:#}",
+            prepare_guidance(project.path(), None).err().unwrap()
+        );
+        assert!(error.contains("Failed to safely read"), "{error}");
+        assert!(error.contains("rerun `phantom init`"), "{error}");
+    }
 
     #[test]
     fn child_project_guidance_never_targets_parent_documents() {
