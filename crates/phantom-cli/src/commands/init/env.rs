@@ -83,11 +83,15 @@ pub fn find_env_file(project_dir: &Path, user_specified: &str) -> Option<PathBuf
 /// Prepare the exact ignore-file update for inclusion in init's transaction.
 pub fn prepare_gitignore(project_dir: &Path) -> Result<Option<phantom_vault::InitFile>> {
     let gitignore_path = project_dir.join(".gitignore");
-    let before = phantom_core::fs::read_regular_file(&gitignore_path)
-        .with_context(|| format!("Failed to safely read {}", gitignore_path.display()))?;
+    let before = phantom_core::fs::read_regular_file(&gitignore_path).with_context(|| {
+        format!(
+            "Failed to safely read {}; replace it with a regular file (or move it aside), then rerun `phantom init`",
+            gitignore_path.display()
+        )
+    })?;
     let mut content = match before.as_deref() {
         Some(bytes) => std::str::from_utf8(bytes)
-            .context(".gitignore is not valid UTF-8; refusing to rewrite it")?
+            .context(".gitignore is not valid UTF-8; refusing to rewrite it. Re-save it as UTF-8, then rerun `phantom init`")?
             .to_string(),
         None => String::new(),
     };
@@ -135,6 +139,33 @@ mod tests {
         symlink(outside.path(), root.path().join("linked-api")).unwrap();
 
         assert_eq!(find_env_file(root.path(), ".env"), None);
+    }
+
+    /// A `.gitignore` that cannot be safely rewritten must say what to fix
+    /// and which command to rerun.
+    #[test]
+    fn unwritable_gitignore_names_the_rerun() {
+        let project = tempdir().unwrap();
+        std::fs::write(project.path().join(".gitignore"), b"bad \xFF\xFE utf8").unwrap();
+        let error = format!("{:#}", prepare_gitignore(project.path()).unwrap_err());
+        assert!(error.contains("not valid UTF-8"), "{error}");
+        assert!(error.contains("rerun `phantom init`"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_gitignore_names_the_rerun() {
+        let outside = tempdir().unwrap();
+        std::fs::write(outside.path().join("shared-ignore"), "*.log\n").unwrap();
+        let project = tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("shared-ignore"),
+            project.path().join(".gitignore"),
+        )
+        .unwrap();
+        let error = format!("{:#}", prepare_gitignore(project.path()).unwrap_err());
+        assert!(error.contains("Failed to safely read"), "{error}");
+        assert!(error.contains("rerun `phantom init`"), "{error}");
     }
 
     #[test]

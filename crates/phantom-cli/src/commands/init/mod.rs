@@ -25,7 +25,7 @@ fn read_reviewed_project_file(
     let mut components = relative.components();
     if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
         anyhow::bail!(
-            "Initialization target {} is not one direct reviewed project child",
+            "Initialization target {} is not one direct reviewed project child. Pass a file that sits directly in the project directory, for example `phantom init --from .env.local`",
             display_path.display()
         );
     }
@@ -88,8 +88,9 @@ fn commit_after_vault_provisioning_with(
 /// before any secrets exist — then add secrets one at a time with `phantom add`.
 pub fn run_empty() -> Result<()> {
     let cwd = std::env::current_dir()?.canonicalize()?;
-    let reviewed_project = TrustedAnchor::open(&cwd)
-        .context("Failed to retain the reviewed project root for empty initialization")?;
+    let reviewed_project = TrustedAnchor::open(&cwd).context(
+        "Failed to retain the reviewed project root for empty initialization; check the directory exists and is readable, then retry",
+    )?;
     let reviewed_project_identity = reviewed_project.identity();
     let config_path = cwd.join(".phantom.toml");
     let config_before =
@@ -164,17 +165,24 @@ pub fn run(env_path_arg: &str) -> Result<()> {
     let project_dir = env_path.parent().unwrap_or(&cwd).to_path_buf();
     let project_dir = project_dir
         .canonicalize()
-        .context("Failed to resolve the initialization project root")?;
-    let reviewed_project = TrustedAnchor::open(&project_dir)
-        .context("Failed to retain the reviewed initialization project root")?;
+        .context("Failed to resolve the initialization project root; check the directory exists and is accessible, then retry")?;
+    let reviewed_project = TrustedAnchor::open(&project_dir).context(
+        "Failed to retain the reviewed initialization project root; check the directory is accessible and owned by you, then retry",
+    )?;
     let reviewed_project_identity = reviewed_project.identity();
     let config_path = project_dir.join(".phantom.toml");
 
-    let env_name = env_path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("Dotenv path has no reviewed direct-child name"))?;
+    let env_name = env_path.file_name().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Dotenv path has no reviewed direct-child name. Pass the dotenv as a file directly inside the project directory, for example `phantom init --from .env.local`"
+        )
+    })?;
     let env_before = read_reviewed_project_file(&reviewed_project, Path::new(env_name), &env_path)?
-        .ok_or_else(|| anyhow::anyhow!("Dotenv disappeared during preflight"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Dotenv disappeared during preflight: it was moved or deleted while init ran. Restore it, then rerun `phantom init`"
+            )
+        })?;
     // Bind the transaction target to the canonical retained project spelling.
     // Windows can represent the same file as both `C:\...` and `\\?\C:\...`;
     // carrying the ambient spelling into the lexical containment check would
@@ -184,12 +192,13 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         phantom_core::managed_dotenv::dotenv_basename(&project_dir, &env_transaction_path)?;
 
     println!("{} Reading {}...", "->".blue().bold(), env_path.display());
-    let env_text =
-        std::str::from_utf8(env_before.bytes()).context("Managed dotenv is not valid UTF-8")?;
+    let env_text = std::str::from_utf8(env_before.bytes()).context(
+        "Managed dotenv is not valid UTF-8. Re-save it as UTF-8, then rerun `phantom init`",
+    )?;
     let dotenv = DotenvFile::parse_str(env_text);
-    dotenv
-        .validate_for_mutation()
-        .context("Managed dotenv is malformed; initialization made no changes")?;
+    dotenv.validate_for_mutation().context(
+        "Managed dotenv is malformed; initialization made no changes. Fix the reported line, then rerun `phantom init`",
+    )?;
     // dotenvx 1.x in-place ciphertext cannot be decrypted here; refuse
     // before any vault write, project file, or integration change.
     if let Some(entry) = dotenv.dotenvx_encrypted_entry() {
@@ -337,7 +346,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
     }
     let (phantomized_env, mut originals) = dotenv
         .rewrite_with_phantoms(&token_map)
-        .context("Managed dotenv cannot be rewritten safely")?;
+        .context("Managed dotenv cannot be rewritten safely; fix the reported line, then rerun `phantom init`")?;
     for value in originals.values_mut() {
         use zeroize::Zeroize;
         value.zeroize();
@@ -365,9 +374,9 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         files.push(file);
     }
     let example_path = project_dir.join(".env.example");
-    let example_content = dotenv
-        .generate_example_content(Some(&phantom_config))
-        .context("Managed dotenv cannot be used to generate a plaintext-safe example")?;
+    let example_content = dotenv.generate_example_content(Some(&phantom_config)).context(
+        "Managed dotenv cannot be used to generate a plaintext-safe example; fix the reported line, then rerun `phantom init`",
+    )?;
     let example_before = phantom_core::fs::read_regular_file(&example_path)
         .with_context(|| format!("Failed to safely inspect {}", example_path.display()))?;
     // An existing .env.example belongs to the project, is often hand-written
@@ -396,7 +405,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
     // across two vaults and miss names the locked file already holds.
     let listed = vault
         .list()
-        .context("Failed to list protected secrets")?
+        .context("Failed to list protected secrets; run `phantom doctor` to inspect the vault, then retry")?
         .len();
     crate::util::require_complete_inventory(
         vault.as_ref(),
@@ -415,7 +424,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
                 Err(PhantomError::SecretNotFound(_)) => None,
                 Err(error) => {
                     return Err(anyhow::anyhow!(
-                        "Failed to snapshot vault entry '{}': {error}",
+                        "Failed to snapshot vault entry '{}': {error}. Run `phantom doctor` to inspect the vault, then rerun `phantom init`",
                         entry.key
                     ));
                 }
@@ -740,6 +749,37 @@ mod tests {
         }
         fn backend_name(&self) -> &str {
             "fail-nth-init"
+        }
+    }
+
+    /// A non-child `--from` target or a race/lifecycle failure must name the
+    /// command to rerun, not just the internal check that refused.
+    #[test]
+    fn init_failures_name_the_fix_and_rerun() {
+        let project = tempdir().unwrap();
+        let anchor = TrustedAnchor::open(project.path()).unwrap();
+        let display = project.path().join("nested").join(".env");
+        let error = format!(
+            "{:#}",
+            read_reviewed_project_file(&anchor, Path::new("nested/.env"), &display).unwrap_err()
+        );
+        assert!(
+            error.contains("not one direct reviewed project child"),
+            "{error}"
+        );
+        assert!(
+            error.contains("`phantom init --from .env.local`"),
+            "{error}"
+        );
+
+        let source = include_str!("mod.rs");
+        for text in [
+            "Re-save it as UTF-8, then rerun `phantom init`",
+            "it was moved or deleted while init ran. Restore it, then rerun `phantom init`",
+            "Run `phantom doctor` to inspect the vault, then rerun `phantom init`",
+            "fix the reported line, then rerun `phantom init`",
+        ] {
+            assert!(source.contains(text), "missing: {text}");
         }
     }
 

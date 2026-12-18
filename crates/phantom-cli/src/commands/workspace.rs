@@ -56,8 +56,9 @@ pub fn run_plan(json: bool) -> Result<()> {
 }
 
 pub fn run_status(request_id: &str, json: bool) -> Result<()> {
-    let status = workspace_request::get_status(request_id)
-        .context("Could not read the workspace request")?;
+    let status = workspace_request::get_status(request_id).context(
+        "Could not read the workspace request; check the id, or create a fresh request with `phantom workspace plan`",
+    )?;
     if json {
         println!("{}", serde_json::to_string_pretty(&status)?);
     } else {
@@ -112,7 +113,7 @@ fn rebuild_exact_request_plan_with(
 ) -> Result<(PlanSealKey, SealedSetupPlan)> {
     let (seal_key, sealed) = build_sealed_plan_after_strict_inspection(workspace, load_key)?;
     if sealed.plan.plan_id != expected_plan_id || sealed.pre_state_id != expected_pre_state_id {
-        bail!("workspace changed after this request was created; create a fresh plan");
+        bail!("workspace changed after this request was created; create a fresh plan with `phantom workspace plan`, then apply the new request id");
     }
     Ok((seal_key, sealed))
 }
@@ -142,8 +143,9 @@ pub fn run_apply(request_id: &str) -> Result<()> {
     }
 
     let workspace = std::env::current_dir().context("Could not resolve the current workspace")?;
-    let status = workspace_request::get_status(request_id)
-        .context("Could not read the workspace request")?;
+    let status = workspace_request::get_status(request_id).context(
+        "Could not read the workspace request; check the id, or create a fresh request with `phantom workspace plan`",
+    )?;
     if status.workspace_scope_hash != workspace_request::workspace_scope_hash(&workspace)? {
         bail!(
             "workspace request belongs to a different workspace. cd into the workspace directory the request was planned in, then run `phantom workspace apply {request_id}` again"
@@ -537,7 +539,7 @@ impl VaultSetupParticipant {
             .canonicalize()
             .context("Workspace root could not be resolved safely")?;
         if !workspace_root.is_dir() {
-            bail!("workspace root is not a directory");
+            bail!("workspace root is not a directory; run the workspace command from inside the project directory");
         }
         if strict_dotenv_preflight {
             inspect_workspace(&workspace_root)
@@ -574,7 +576,7 @@ impl VaultSetupParticipant {
             .context("Workspace project lock could not be acquired")?;
         if project_lock.project_identity_at_acquisition() != reviewed_root.identity() {
             bail!(
-                "Workspace root identity changed while machine-local vault authority was resolved"
+                "Workspace root identity changed while machine-local vault authority was resolved; the directory was moved or replaced during setup — rerun the same command"
             );
         }
         validate_workspace_config(&workspace_root, &project_lock)?;
@@ -902,6 +904,26 @@ mod portable_capability_contract_tests {
 
         assert!(recovery_participant < journal_recovery);
         assert!(journal_recovery < strict_replan);
+    }
+
+    /// Request-status and setup refusals name the command that recovers:
+    /// a fresh plan for an unreadable or stale request, the project directory
+    /// for a bad root, and a rerun for a root swapped mid-setup.
+    #[test]
+    fn workspace_failures_name_the_replan_and_rerun() {
+        let source = include_str!("workspace.rs");
+        // This test's own literal matches once; two more are the status and
+        // apply call sites.
+        assert!(
+            source
+                .matches("create a fresh request with `phantom workspace plan`")
+                .count()
+                >= 3,
+            "both status and apply must name the replan command"
+        );
+        assert!(source.contains("create a fresh plan with `phantom workspace plan`"));
+        assert!(source.contains("run the workspace command from inside the project directory"));
+        assert!(source.contains("rerun the same command"));
     }
 }
 
@@ -1946,6 +1968,20 @@ mod tests {
             error.contains("`phantom workspace apply 0123456789abcdef`"),
             "{error}"
         );
+    }
+
+    /// A request id that resolves to nothing — wrong id, expired, or after a
+    /// fresh install — must name the command that creates a new one.
+    #[test]
+    fn unknown_request_id_names_the_replan_step() {
+        crate::test_support::with_temp_home(|_| {
+            let error = format!("{:#}", run_status("0123456789abcdef", false).unwrap_err());
+            assert!(
+                error.contains("Could not read the workspace request"),
+                "{error}"
+            );
+            assert!(error.contains("`phantom workspace plan`"), "{error}");
+        });
     }
 
     #[test]

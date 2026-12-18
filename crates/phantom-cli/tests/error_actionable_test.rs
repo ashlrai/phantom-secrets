@@ -67,3 +67,25 @@ fn unwrap_without_package_json_says_where_to_run_it() {
         false,
     );
 }
+
+/// In a bare directory, `phantom env` and `phantom why` are the first errors
+/// a new user sees; they must name the setup command.
+#[test]
+fn env_and_why_without_dotenv_name_the_setup_command() {
+    for args in [&["env"][..], &["why", "OPENAI_API_KEY"][..]] {
+        assert_actionable(args, &["No .env file found", "phantom init --empty"], false);
+    }
+}
+
+/// `phantom env` never replaces an existing file; the refusal names the flag
+/// that chooses a different output name.
+#[test]
+fn env_existing_output_names_the_output_flag() {
+    let dir = common::canonical_tempdir();
+    std::fs::write(dir.path().join(".env.example"), "EXISTING=1\n").unwrap();
+    let stderr = stderr_of(&dir, &["env", "--output", ".env.example"]);
+    for needle in ["Refusing to overwrite", "phantom env --output <FILE>"] {
+        assert!(stderr.contains(needle), "missing {needle:?}: {stderr}");
+    }
+    assert!(!stderr.contains("stack backtrace"), "{stderr}");
+}

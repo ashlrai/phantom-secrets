@@ -143,10 +143,7 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
     }
 
     let Some(dotenv) = dotenv else {
-        anyhow::bail!(
-            "No .env file found in current directory.\n  {}",
-            crate::util::docs_url("getting-started")
-        );
+        anyhow::bail!("{}", crate::util::missing_dotenv_message());
     };
 
     dotenv
@@ -282,6 +279,19 @@ mod tests {
             assert!(error.contains("phantom why OPENAI_API_KEY"), "{error}");
         }
         assert!(validate_key_argument("OPENAI_API_KEY").is_ok());
+    }
+
+    /// Before any init or dotenv exists, `why` must name the setup command —
+    /// this is the first error a brand-new user sees.
+    #[test]
+    fn missing_dotenv_names_the_setup_command() {
+        let project = tempfile::tempdir().unwrap();
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), "OPENAI_API_KEY", false, false).unwrap_err()
+        );
+        assert!(error.contains("No .env file found"), "{error}");
+        assert!(error.contains("`phantom init --empty`"), "{error}");
     }
 
     #[test]
