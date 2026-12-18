@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-// The public Homebrew tap now serves v0.8.13, but the checksum-verified v0.8.11
+// The public Homebrew tap now serves v0.8.24, but the checksum-verified v0.8.11
 // release archive remains the last fully verified install path for COMMANDS below.
 const INSTALL = `archive=phantom-aarch64-apple-darwin.tar.gz
 base=https://github.com/ashlrai/phantom-secrets/releases/download/v0.8.11
@@ -53,7 +53,7 @@ function panelCopy(id: PanelId): { file: string; body: string; note: string } {
       return {
         file: "macOS Apple Silicon (v0.8.11)",
         body: INSTALL,
-        note: "Other platforms swap in their archive name from the install guide. Homebrew now serves v0.8.13, but the checksum-verified v0.8.11 archive remains the last fully verified install path.",
+        note: "Other platforms swap in their archive name from the install guide. Homebrew now serves v0.8.24, but the checksum-verified v0.8.11 archive remains the last fully verified install path.",
       };
     case "commands":
       return {

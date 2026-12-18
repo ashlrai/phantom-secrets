@@ -41,7 +41,7 @@ Five steps. Phantom itself never prints a secret value in these steps; step 5 ru
 
 ### Get started
 
-1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-12-16, the public Homebrew tap serves v0.8.13; installs from the older v0.7.9 formula lack `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
+1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-12-18, the public Homebrew tap serves v0.8.24; installs from the older v0.7.9 formula lack `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
 2. **Protect your `.env`.** In your project folder, run `phantom init`. You should see `Found N secret(s) to protect:` followed by one line per key name. Each value moves into the local vault, and `.env` keeps a `phm_` placeholder in its place. No `.env` yet? Run `phantom init --empty`.
 3. **Check the result.** Run `phantom list`, which prints secret names only. Then run `phantom agent doctor`, which rates the repo from `unsafe` to `compliance-ready`.
 4. **Connect your AI client.** Run `phantom setup --client claude`. Use `cursor`, `windsurf`, `codex`, or `gemini` for other clients. Restart the client, then ask it to call `phantom_status` and `phantom_list_secrets`. Do not ask it to reveal values.
@@ -589,10 +589,10 @@ $ brew trust --formula ashlrai/phantom/phantom
 $ brew install ashlrai/phantom/phantom
 ```
 
-As of 2026-12-16, the public
+As of 2026-12-18, the public
 [`ashlrai/homebrew-phantom`](https://github.com/ashlrai/homebrew-phantom) tap
 installs both `phantom` and `phantom-mcp` from the
-[`v0.8.13` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.13).
+[`v0.8.24` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.24).
 The tap previously served `v0.7.9` (bumped from `v0.7.8` in ashlrai/homebrew-phantom#7). A `v0.7.8` Homebrew install wrote
 Claude Code MCP registration to the legacy location; see the
 [Claude Code guide](docs/claude-code.md) for the manual `.mcp.json` step.
