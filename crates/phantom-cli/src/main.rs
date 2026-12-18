@@ -249,6 +249,7 @@ enum Commands {
     ///   zsh:        phantom completion zsh > "${fpath[1]}/_phantom"
     ///   fish:       phantom completion fish > ~/.config/fish/completions/phantom.fish
     ///   powershell: phantom completion powershell | Out-String | Invoke-Expression
+    ///   elvish:     eval (phantom completion elvish | slurp)  # ~/.config/elvish/rc.elv
     #[command(next_help_heading = "Setup", verbatim_doc_comment)]
     Completion {
         /// Shell to generate completions for
