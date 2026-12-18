@@ -3,20 +3,22 @@ import Link from "next/link";
 import { COMMERCIAL_CONTACT } from "@/lib/commercial-offerings";
 
 const linkClass =
-  "text-[0.84rem] text-t3 no-underline transition-colors hover:text-t1";
+  "text-[0.84rem] text-t2 no-underline transition-colors hover:text-t1";
 
-export function SiteFooter() {
+export function SiteFooter({ secrets = false }: { secrets?: boolean } = {}) {
   return (
-    <footer className="border-t border-border bg-s1/30">
+    <footer className="border-t border-border bg-s1">
       <div className="mx-auto grid max-w-[1200px] gap-10 px-7 py-12 sm:grid-cols-2 lg:grid-cols-[1.5fr_repeat(3,1fr)] lg:py-16">
         <div className="max-w-sm">
           <Link
-            href="/"
-            aria-label="Phantom home"
+            href={secrets ? "/secrets" : "/"}
+            aria-label={secrets ? "Phantom Secrets home" : "Phantom home"}
             className="inline-flex items-center gap-2.5 text-t1 no-underline"
           >
-            <Image src="/favicon.svg" alt="" width={22} height={22} />
-            <span className="font-bold tracking-tight">Phantom</span>
+            {secrets
+              ? <Image src="/secrets-ghost.svg" alt="Phantom Secrets" width={28} height={28} />
+              : <Image src="/favicon.svg" alt="" width={28} height={28} />}
+            <span className="font-bold tracking-tight">{secrets ? "Phantom Secrets" : "Phantom"}</span>
           </Link>
           <p className="mt-4 text-[0.86rem] leading-6 text-t3">
             An engineering workbench and local credential tools for
@@ -136,6 +138,18 @@ export function SiteFooter() {
           </ul>
         </nav>
       </div>
+
+      <nav className="phm-footer-family" aria-label="Ashlr ecosystem">
+        <a href="https://ashlr.ai">Ashlr</a>
+        <Link href="/">Workbench</Link>
+        <Link href="/secrets">Secrets</Link>
+        <a href="https://stack.ashlr.ai">Stack</a>
+        <a href="https://lexicon.ashlr.ai">Lexicon</a>
+        <a href="https://plugin.ashlr.ai">Plugin</a>
+        <a href="https://locus.ashlr.ai">Locus</a>
+        <a href="https://md.ashlr.ai">Ashlr MD</a>
+        <Link href="/#phantom-world">Phantom World</Link>
+      </nav>
 
       <div className="border-t border-border/70">
         <div className="mx-auto flex max-w-[1200px] flex-col gap-2 px-7 py-5 text-[0.75rem] text-t3 sm:flex-row sm:items-center sm:justify-between">

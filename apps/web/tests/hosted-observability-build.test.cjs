@@ -56,7 +56,8 @@ function copyApplication(destination) {
       const relative = path.relative(webDir, source);
       const firstSegment = relative.split(path.sep)[0];
       const fileName = path.basename(relative);
-      if (fileName.startsWith(".env") && fileName !== ".env.local.example") {
+      // Both builds get their inputs from the fixture environment alone.
+      if (fileName.startsWith(".env")) {
         return false;
       }
       return firstSegment !== ".next" && firstSegment !== "node_modules";

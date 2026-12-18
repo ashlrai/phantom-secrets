@@ -6,8 +6,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "minimal-ui",
-  "background_color": "#050508",
-  "theme_color": "#050508",
+  "background_color": "#07090F",
+  "theme_color": "#07090F",
   "categories": [
     "developer tools",
     "security",

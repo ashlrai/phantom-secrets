@@ -1,7 +1,7 @@
-import { Check, Github } from "./Icons";
+import { Github } from "./Icons";
 import { PUBLIC_RELEASE_TAG } from "@/lib/public-release";
 
-const BADGES = [
+const EVIDENCE = [
   { label: "MIT licensed", href: "https://github.com/ashlrai/phantom-secrets/blob/main/LICENSE" },
   { label: "Rust source", href: "https://github.com/ashlrai/phantom-secrets" },
   { label: `Release ${PUBLIC_RELEASE_TAG}`, href: `https://github.com/ashlrai/phantom-secrets/releases/tag/${PUBLIC_RELEASE_TAG}` },
@@ -13,19 +13,13 @@ const BADGES = [
 
 export function SocialProof() {
   return (
-    <div className="mt-7 flex flex-col items-center gap-4">
-      <div className="flex flex-wrap justify-center gap-2">
-        {BADGES.map(({ label, href }) => (
-          <a
-            key={label}
-            href={href}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-s1/60 px-2.5 py-1 text-[0.72rem] font-medium text-t2 no-underline transition-colors hover:border-blue hover:text-t1"
-          >
-            <Check className="h-2.5 w-2.5 shrink-0 text-green" strokeWidth={3} aria-hidden="true" />
-            {label}
-          </a>
+    <details className="elite-hero__evidence">
+      <summary>Release evidence · {PUBLIC_RELEASE_TAG}</summary>
+      <ul>
+        {EVIDENCE.map(({ label, href }) => (
+          <li key={label}><a href={href}>{label}</a></li>
         ))}
-      </div>
+      </ul>
       <a
         href="https://github.com/ashlrai/phantom-secrets"
         className="inline-flex items-center gap-1.5 text-[0.78rem] font-medium text-t3 no-underline transition-colors hover:text-t1"
@@ -33,6 +27,6 @@ export function SocialProof() {
         <Github className="h-3.5 w-3.5" aria-hidden="true" />
         View the source on GitHub
       </a>
-    </div>
+    </details>
   );
 }
