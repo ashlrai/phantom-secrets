@@ -60,9 +60,10 @@ impl ItemMeta {
         (!id.is_empty()).then_some(id)
     }
 
-    /// The plaintext secret NAME for pre-F13 items (never for hashed ones).
+    /// The plaintext secret NAME for pre-F13 items (never for hashed ones,
+    /// and never an empty name for an account-less item).
     pub fn plaintext_name(&self) -> Option<&str> {
-        if self.service == SERVICE_PREFIX || self.is_index() {
+        if self.service == SERVICE_PREFIX || self.is_index() || self.account.is_empty() {
             return None;
         }
         let rest = self.service.strip_prefix("phantom-secrets:")?;
@@ -939,5 +940,241 @@ attributes:
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].service, format!("phantom-secrets:{id}:A_KEY"));
         assert_eq!(retirable(&report, &BTreeSet::new()), stale);
+    }
+
+    /// The inventory keeps every item whose service carries the
+    /// `phantom-secrets` prefix, from whichever keychain the dump names it —
+    /// the `class:` line is not consulted — and drops everything else,
+    /// including services that merely share a longer prefix.
+    #[test]
+    fn parse_dump_collects_phantom_items_across_keychains_by_service_only() {
+        let dump = r#"keychain: "/Users/x/Library/Keychains/login.keychain-db"
+class: "genp"
+attributes:
+    "acct"<blob>="OPENAI_API_KEY"
+    "svce"<blob>="phantom-secrets:bd536467dae25554"
+keychain: "/Users/x/Library/Keychains/login.keychain-db"
+class: "inet"
+attributes:
+    "acct"<blob>="example.com"
+    "svce"<blob>="phantom-secrets:1111111111111111"
+keychain: "/Library/Keychains/System.keychain"
+class: "genp"
+attributes:
+    "acct"<blob>="RAILWAY_TOKEN"
+    "svce"<blob>="phantom-secrets:2222222222222222:RAILWAY_TOKEN"
+keychain: "/Users/x/Library/Keychains/login.keychain-db"
+class: "genp"
+attributes:
+    "acct"<blob>="k"
+    "svce"<blob>="phantom-secrets-other:abc"
+keychain: "/Users/x/Library/Keychains/login.keychain-db"
+class: "genp"
+attributes:
+    "acct"<blob>="k"
+    "svce"<blob>="phantom-secret"
+"#;
+        let items = parse_dump(dump);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| (item.service.as_str(), item.account.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("phantom-secrets:bd536467dae25554", "OPENAI_API_KEY"),
+                ("phantom-secrets:1111111111111111", "example.com"),
+                (
+                    "phantom-secrets:2222222222222222:RAILWAY_TOKEN",
+                    "RAILWAY_TOKEN"
+                ),
+            ]
+        );
+    }
+
+    /// A hex-encoded attribute carries its decoded text after the first and
+    /// last quote; a blob with no quoted text decodes to nothing, so a
+    /// service-less block is skipped rather than invented.
+    #[test]
+    fn parse_dump_decodes_hex_blobs_and_skips_undecodable_services() {
+        // svce "phantom-secrets:aaaabbbbccccdddd", acct "OPENAI_API_KEY"
+        let dump = concat!(
+            "keychain: \"k\"\n",
+            "class: \"genp\"\n",
+            "attributes:\n",
+            "    \"acct\"<blob>=0x4f50454e41495f4150495f4b4559  \"OPENAI_API_KEY\"\n",
+            "    \"cdat\"<timedate>=0x32303236303130313030303030305A00  \"20260101000000Z\\000\"\n",
+            "    \"svce\"<blob>=0x7068616e746f6d2d736563726574733a61616161626262626363636364646464  \"phantom-secrets:aaaabbbbccccdddd\"\n",
+            "keychain: \"k\"\n",
+            "class: \"genp\"\n",
+            "attributes:\n",
+            "    \"acct\"<blob>=\"X\"\n",
+            "    \"svce\"<blob>=0xdeadbeef\n",
+        );
+        let items = parse_dump(dump);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].service, "phantom-secrets:aaaabbbbccccdddd");
+        assert_eq!(items[0].account, "OPENAI_API_KEY");
+        assert_eq!(items[0].created.as_deref(), Some("20260101"));
+    }
+
+    /// The four layouts the keychain holds map onto exactly one classification
+    /// each; a hashed item whose account disagrees with its service hash is
+    /// malformed, not an F13 entry.
+    #[test]
+    fn item_layout_classification_matches_the_documented_shapes() {
+        struct Shape {
+            project: Option<&'static str>,
+            plaintext: Option<&'static str>,
+            hash: Option<&'static str>,
+            index: bool,
+            v02: bool,
+        }
+        let case = |project, plaintext, hash, index, v02| Shape {
+            project,
+            plaintext,
+            hash,
+            index,
+            v02,
+        };
+        let cases: &[(&str, &str, Shape)] = &[
+            (
+                "phantom-secrets",
+                "phantom-secrets:abc:__index__",
+                case(Some("abc"), None, None, true, false),
+            ),
+            (
+                "phantom-secrets:abc",
+                "phantom-secrets:abc:__index__",
+                case(Some("abc"), None, None, true, false),
+            ),
+            (
+                "phantom-secrets:abc",
+                "OPENAI_API_KEY",
+                case(Some("abc"), Some("OPENAI_API_KEY"), None, false, false),
+            ),
+            (
+                "phantom-secrets:abc:OPENAI_API_KEY",
+                "OPENAI_API_KEY",
+                case(Some("abc"), Some("OPENAI_API_KEY"), None, false, true),
+            ),
+            (
+                "phantom-secrets:abc:h-deadbeef",
+                "deadbeef",
+                case(Some("abc"), None, Some("deadbeef"), false, false),
+            ),
+            // Account does not match the hash in the service: not an F13 item.
+            (
+                "phantom-secrets:abc:h-deadbeef",
+                "cafebabe",
+                case(Some("abc"), None, None, false, false),
+            ),
+            // A service whose per-name segment is the index marker is not an index.
+            (
+                "phantom-secrets:abc:__index__",
+                "whatever",
+                case(Some("abc"), None, None, false, false),
+            ),
+            // Bare service plus a non-index namespaced account: foreign.
+            (
+                "phantom-secrets",
+                "phantom-secrets:abc:K",
+                case(None, None, None, false, false),
+            ),
+            // Empty account cannot map to a project or name at all.
+            (
+                "phantom-secrets:abc",
+                "",
+                case(None, None, None, false, false),
+            ),
+        ];
+        for (service, account, shape) in cases {
+            let meta = item(service, account);
+            assert_eq!(
+                meta.project_id(),
+                shape.project,
+                "project_id({service}, {account})"
+            );
+            assert_eq!(
+                meta.plaintext_name(),
+                shape.plaintext,
+                "plaintext_name({service}, {account})"
+            );
+            assert_eq!(
+                meta.name_hash(),
+                shape.hash,
+                "name_hash({service}, {account})"
+            );
+            assert_eq!(
+                meta.is_index(),
+                shape.index,
+                "is_index({service}, {account})"
+            );
+            assert_eq!(
+                meta.is_v02_layout(),
+                shape.v02,
+                "is_v02_layout({service}, {account})"
+            );
+        }
+    }
+
+    /// `total_items` counts project items plus foreign entries; `count`
+    /// returns (namespaces, items) for whichever verdicts the predicate keeps.
+    #[test]
+    fn report_counters_cover_projects_and_foreign_items() {
+        let items = vec![
+            item("phantom-secrets:aaaaaaaaaaaaaaaa", "K1"),
+            item("phantom-secrets:aaaaaaaaaaaaaaaa", "K2"),
+            item("phantom-secrets:bbbbbbbbbbbbbbbb", "K1"),
+            item("other-service", "K1"),
+        ];
+        let report = classify(items, &HashMap::new());
+        assert_eq!(report.foreign_items, 1);
+        assert_eq!(report.total_items(), 4);
+        assert_eq!(report.count(Report::is_unmapped), (2, 3));
+        assert_eq!(report.count(|_| true), (2, 3));
+        assert_eq!(report.count(|_| false), (0, 0));
+    }
+
+    /// The candidate set `gc` matches hashed names against is the union of
+    /// every plaintext name the inventory holds and any operator-supplied
+    /// names; hashed items contribute nothing by themselves.
+    #[test]
+    fn candidate_names_union_inventory_and_operator_names() {
+        let report = classify(
+            vec![
+                item("phantom-secrets:aaaaaaaaaaaaaaaa", "OPENAI_API_KEY"),
+                item("phantom-secrets:bbbbbbbbbbbbbbbb", "OPENAI_API_KEY"),
+                item("phantom-secrets:bbbbbbbbbbbbbbbb:h-aa", "aa"),
+                index("cccccccccccccccc"),
+            ],
+            &HashMap::new(),
+        );
+        let candidates = candidate_names(&report, &names(&["STRIPE_KEY"]));
+        assert_eq!(candidates, names(&["OPENAI_API_KEY", "STRIPE_KEY"]));
+        // An empty extra set still yields every plaintext inventory name.
+        assert_eq!(
+            candidate_names(&report, &BTreeSet::new()),
+            names(&["OPENAI_API_KEY"])
+        );
+    }
+
+    /// One checkout registers every namespace form an item could carry — the
+    /// current id and the legacy 16-hex id, under both the spelling the caller
+    /// passed and its canonical path — each resolving to a path that exists.
+    #[test]
+    fn known_namespaces_registers_current_and_legacy_ids_for_one_checkout() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+        let known = known_namespaces([dir.path()]);
+        for id in [
+            PhantomConfig::project_id_from_path(dir.path()),
+            PhantomConfig::legacy_project_id_from_path(dir.path()),
+            PhantomConfig::legacy_project_id_from_path(&canonical),
+        ] {
+            assert!(
+                known.get(&id).is_some_and(|path| path.exists()),
+                "namespace {id} is not registered"
+            );
+        }
     }
 }
