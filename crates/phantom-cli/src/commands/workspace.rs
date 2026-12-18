@@ -39,11 +39,28 @@ struct ActionOutput<'a> {
     key_names: &'a [String],
 }
 
+/// The workspace command was run from a directory the OS will no longer
+/// resolve (it was removed or renamed underneath the process). The fix is a
+/// live working directory, not a Phantom flag.
+const MISSING_WORKSPACE_FIX: &str = "Could not resolve the current workspace: the current \
+     directory was removed or renamed — cd into the project directory and re-run the command";
+
+/// `~/.phantom` state the workspace commands keep (the plan-sealing key, the
+/// request ledger, the recovery journal) could not be read or written.
+const PHANTOM_HOME_FIX: &str = "check that ~/.phantom is a readable, writable directory you \
+     own, then re-run `phantom workspace plan`";
+
+/// A pending request was created for a plan the workspace no longer matches:
+/// the request id can never succeed, so the fix is a fresh plan.
+const PLAN_KEY_MISSING_FIX: &str = "the request's sealing key is missing or unreadable — \
+     create a fresh plan with `phantom workspace plan`, then apply its new request id";
+
 pub fn run_plan(json: bool) -> Result<()> {
-    let workspace = std::env::current_dir().context("Could not resolve the current workspace")?;
+    let workspace = std::env::current_dir().context(MISSING_WORKSPACE_FIX)?;
     let (_seal_key, sealed) = build_sealed_plan_after_strict_inspection(&workspace, || {
-        workspace_request::load_or_create_workspace_plan_key()
-            .context("Could not load the local workspace plan key")
+        workspace_request::load_or_create_workspace_plan_key().with_context(|| {
+            format!("Could not load the local workspace plan key; {PHANTOM_HOME_FIX}")
+        })
     })?;
     let request_id = workspace_request::create_request(
         &workspace,
@@ -51,7 +68,9 @@ pub fn run_plan(json: bool) -> Result<()> {
         &sealed.pre_state_id,
         action_summary(&sealed.plan),
     )
-    .context("Could not create the pending workspace request")?;
+    .with_context(|| {
+        format!("Could not create the pending workspace request; {PHANTOM_HOME_FIX}")
+    })?;
     print_plan(&request_id, &sealed, json)
 }
 
@@ -96,12 +115,17 @@ fn build_sealed_plan_after_strict_inspection(
     // inspection must therefore complete before the key loader is allowed to
     // create it. The sealed-plan builder re-inspects under its workspace lock
     // after key loading so the returned plan still binds the current state.
-    inspect_workspace(workspace)
-        .context("Could not validate workspace dotenv files before provisioning plan authority")?;
+    inspect_workspace(workspace).context(
+        "Could not validate workspace dotenv files before provisioning plan authority; fix the \
+         reported dotenv problem (`phantom doctor` checks the same files), then re-run \
+         `phantom workspace plan`",
+    )?;
     let key_bytes = load_key()?;
     let seal_key = PlanSealKey::from_bytes(*key_bytes);
-    let sealed = build_sealed_setup_plan(workspace, &seal_key)
-        .context("Could not build the exact workspace setup plan")?;
+    let sealed = build_sealed_setup_plan(workspace, &seal_key).context(
+        "Could not build the exact workspace setup plan; run `phantom doctor` to check config \
+         and vault state, then re-run `phantom workspace plan`",
+    )?;
     Ok((seal_key, sealed))
 }
 
@@ -142,7 +166,7 @@ pub fn run_apply(request_id: &str) -> Result<()> {
         );
     }
 
-    let workspace = std::env::current_dir().context("Could not resolve the current workspace")?;
+    let workspace = std::env::current_dir().context(MISSING_WORKSPACE_FIX)?;
     let status = workspace_request::get_status(request_id).context(
         "Could not read the workspace request; check the id, or create a fresh request with `phantom workspace plan`",
     )?;
@@ -179,13 +203,16 @@ pub fn run_apply(request_id: &str) -> Result<()> {
             &status.plan_id,
             &status.pre_state_id,
             || {
-                workspace_request::load_existing_workspace_plan_key()
-                    .context("Could not load the existing local workspace plan key")
+                workspace_request::load_existing_workspace_plan_key().with_context(|| {
+                    format!("Could not load the existing local workspace plan key; {PLAN_KEY_MISSING_FIX}")
+                })
             },
             || {
                 let (journal_path, journal_key) =
                     workspace_request::load_or_create_workspace_journal(request_id)
-                        .context("Could not load the local workspace recovery journal key")?;
+                        .with_context(|| {
+                            format!("Could not load the local workspace recovery journal key; {PHANTOM_HOME_FIX}")
+                        })?;
                 let journal = DurableJournalConfig::new(request_id, journal_path, *journal_key);
                 let participant = VaultSetupParticipant::new(&workspace)?;
                 Ok((journal, participant))
@@ -199,9 +226,14 @@ pub fn run_apply(request_id: &str) -> Result<()> {
             (Some((seal_key, sealed)), journal, participant)
         }
         None => {
-            let (journal_path, journal_key) =
-                workspace_request::load_or_create_workspace_journal(request_id)
-                    .context("Could not load the local workspace recovery journal key")?;
+            let (journal_path, journal_key) = workspace_request::load_or_create_workspace_journal(
+                request_id,
+            )
+            .with_context(|| {
+                format!(
+                    "Could not load the local workspace recovery journal key; {PHANTOM_HOME_FIX}"
+                )
+            })?;
             let journal = DurableJournalConfig::new(request_id, journal_path, *journal_key);
             let participant = VaultSetupParticipant::new_for_recovery(&workspace)?;
             (None, journal, participant)
@@ -214,12 +246,16 @@ pub fn run_apply(request_id: &str) -> Result<()> {
         &mut participant,
         &journal,
     )
-    .context("Could not recover the prior workspace transaction")?
-    {
+    .context(
+        "Could not recover the prior workspace transaction; run `phantom doctor` to check \
+         vault state, then re-run `phantom workspace apply <REQUEST>` to retry recovery",
+    )? {
         JournalRecovery::Applied(receipt) => {
             persist_applied_request(request_id, &workspace, &status, &receipt)?;
             clear_setup_plan_journal(&journal).context(
-                "Applied receipt persisted, but encrypted recovery journal cleanup failed",
+                "Applied receipt persisted, but encrypted recovery journal cleanup failed; \
+                 check that ~/.phantom is a writable directory you own, then re-run `phantom \
+                 workspace apply <REQUEST>` — recovery reads the remaining journal",
             )?;
             println!(
                 "{} Recovered applied workspace request {}",
@@ -250,8 +286,9 @@ pub fn run_apply(request_id: &str) -> Result<()> {
             &status.plan_id,
             &status.pre_state_id,
             || {
-                workspace_request::load_existing_workspace_plan_key()
-                    .context("Could not load the existing local workspace plan key")
+                workspace_request::load_existing_workspace_plan_key().with_context(|| {
+                    format!("Could not load the existing local workspace plan key; {PLAN_KEY_MISSING_FIX}")
+                })
             },
         )?,
     };
@@ -262,7 +299,10 @@ pub fn run_apply(request_id: &str) -> Result<()> {
     let mut confirmation = String::new();
     std::io::Read::take(&mut input, (expected_confirmation.len() + 2) as u64)
         .read_line(&mut confirmation)
-        .context("Could not read typed workspace confirmation")?;
+        .context(
+            "Could not read the typed workspace confirmation; type it on one line at the \
+             prompt in an interactive terminal",
+        )?;
     if confirmation.trim() != expected_confirmation {
         bail!(
             "workspace apply cancelled: typed confirmation did not match. {}",
@@ -277,7 +317,11 @@ pub fn run_apply(request_id: &str) -> Result<()> {
             &sealed.plan.plan_id,
             &sealed.pre_state_id,
         )
-        .context("Workspace request did not match this exact plan and pre-state")?;
+        .context(
+            "Workspace request did not match this exact plan and pre-state; check its state \
+             with `phantom workspace status --request <REQUEST>` or create a fresh plan with \
+             `phantom workspace plan`",
+        )?;
     }
 
     match apply_setup_plan_durable(&sealed, &seal_key, &mut participant, &journal) {
@@ -285,7 +329,9 @@ pub fn run_apply(request_id: &str) -> Result<()> {
             persist_applied_request(request_id, &workspace, &status, &transaction.receipt)
                 .context("Workspace was applied and journaled, but request completion failed; rerun apply to recover")?;
             clear_setup_plan_journal(&journal).context(
-                "Request completion persisted, but encrypted recovery journal cleanup failed",
+                "Request completion persisted, but encrypted recovery journal cleanup failed; \
+                 check that ~/.phantom is a writable directory you own, then re-run `phantom \
+                 workspace apply <REQUEST>` — recovery reads the remaining journal",
             )?;
             let deferred = transaction
                 .receipt
@@ -327,7 +373,10 @@ pub fn run_apply(request_id: &str) -> Result<()> {
                         &status.pre_state_id,
                     )?;
                     clear_setup_plan_journal(&journal)?;
-                    Err(error).context("Workspace setup failed and was durably rolled back")
+                    Err(error).context(
+                        "Workspace setup failed and was durably rolled back; fix the cause \
+                         below, then create a fresh plan with `phantom workspace plan`",
+                    )
                 }
                 Ok(JournalRecovery::Applied(receipt)) => {
                     persist_applied_request(request_id, &workspace, &status, &receipt)?;
@@ -341,10 +390,14 @@ pub fn run_apply(request_id: &str) -> Result<()> {
                         &status.plan_id,
                         &status.pre_state_id,
                     )?;
-                    Err(error).context("Workspace setup failed before any journaled mutation")
+                    Err(error).context(
+                        "Workspace setup failed before any journaled mutation; fix the cause \
+                         below, then create a fresh plan with `phantom workspace plan`",
+                    )
                 }
                 Err(recovery_error) => Err(recovery_error).context(
-                    "Workspace setup was interrupted and requires recovery; request remains claimed",
+                    "Workspace setup was interrupted and requires recovery; request remains \
+                     claimed — re-run `phantom workspace apply <REQUEST>` to retry recovery",
                 ),
             }
         }
@@ -495,12 +548,14 @@ fn validate_workspace_config(
     project_lock: &ProjectTransactionLock,
 ) -> Result<()> {
     let config_path = workspace_root.join(".phantom.toml");
-    let config_target = project_lock
-        .target(&config_path)
-        .context("Existing .phantom.toml could not be retained safely")?;
-    let config_before = config_target
-        .read_regular()
-        .context("Existing .phantom.toml could not be read safely")?;
+    let config_target = project_lock.target(&config_path).context(
+        "Existing .phantom.toml could not be retained safely; check it is a regular file (not \
+         a symlink) you own, then re-run the workspace command",
+    )?;
+    let config_before = config_target.read_regular().context(
+        "Existing .phantom.toml could not be read safely; check it is a readable regular file \
+         you own, then re-run the workspace command",
+    )?;
     if let Some(config_before) = config_before {
         // The bytes are bound to the retained root, so do not pass the live
         // `.phantom.toml` pathname to the parser: that loader deliberately
@@ -508,8 +563,10 @@ fn validate_workspace_config(
         // participant derives that namespace separately from the root spelling
         // captured by this capability; this parse is validation-only.
         let snapshot_label = workspace_root.join("phantom-config.snapshot");
-        PhantomConfig::load_from_bytes(&snapshot_label, config_before.bytes())
-            .context("Existing .phantom.toml could not be loaded safely")?;
+        PhantomConfig::load_from_bytes(&snapshot_label, config_before.bytes()).context(
+            "Existing .phantom.toml could not be loaded safely; fix the reported TOML problem, \
+             then re-run the workspace command",
+        )?;
     }
     Ok(())
 }
@@ -535,18 +592,23 @@ impl VaultSetupParticipant {
         create_vault: impl FnOnce(&str) -> phantom_core::error::Result<Box<dyn VaultBackend>>,
         strict_dotenv_preflight: bool,
     ) -> Result<Self> {
-        let workspace_root = workspace_root
-            .canonicalize()
-            .context("Workspace root could not be resolved safely")?;
+        let workspace_root = workspace_root.canonicalize().context(
+            "Workspace root could not be resolved safely; run the workspace command from \
+             inside the project directory",
+        )?;
         if !workspace_root.is_dir() {
             bail!("workspace root is not a directory; run the workspace command from inside the project directory");
         }
         if strict_dotenv_preflight {
-            inspect_workspace(&workspace_root)
-                .context("Workspace dotenv validation failed before vault resolution")?;
+            inspect_workspace(&workspace_root).context(
+                "Workspace dotenv validation failed before vault resolution; fix the reported \
+                 dotenv problem (`phantom doctor` checks the same files), then re-run",
+            )?;
         }
-        let reviewed_root = TrustedAnchor::open(&workspace_root)
-            .context("Workspace root could not be retained before vault resolution")?;
+        let reviewed_root = TrustedAnchor::open(&workspace_root).context(
+            "Workspace root could not be retained before vault resolution; check the directory \
+             is owned by you and not a symlink, then re-run",
+        )?;
 
         // Vault construction resolves machine-local HOME/app-data authority.
         // Resolve it before taking the project transaction lock so another
@@ -563,7 +625,10 @@ impl VaultSetupParticipant {
             // keeps the backend its journal wrote to.
             let listed = vault
                 .list()
-                .context("Failed to list protected secrets")?
+                .context(
+                    "Failed to list protected secrets; run `phantom doctor` to check the \
+                     vault backend, then re-run",
+                )?
                 .len();
             crate::util::require_complete_inventory(
                 vault.as_ref(),
@@ -573,7 +638,10 @@ impl VaultSetupParticipant {
             )?;
         }
         let project_lock = phantom_vault::acquire_project_transaction_lock(&workspace_root)
-            .context("Workspace project lock could not be acquired")?;
+            .context(
+                "Workspace project lock could not be acquired; let any other `phantom` \
+                 command working on this project finish, then re-run",
+            )?;
         if project_lock.project_identity_at_acquisition() != reviewed_root.identity() {
             bail!(
                 "Workspace root identity changed while machine-local vault authority was resolved; the directory was moved or replaced during setup — rerun the same command"
@@ -941,6 +1009,30 @@ mod tests {
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
     use tempfile::TempDir;
+
+    /// Workspace failure text names the recovery step, not just the failing
+    /// operation: the constants keep the phrasing stable so the test can pin it.
+    #[test]
+    fn workspace_failure_text_names_the_next_step() {
+        for (text, needles) in [
+            (
+                MISSING_WORKSPACE_FIX,
+                ["cd into the project directory", "re-run the command"].as_slice(),
+            ),
+            (
+                PHANTOM_HOME_FIX,
+                ["~/.phantom", "phantom workspace plan"].as_slice(),
+            ),
+            (
+                PLAN_KEY_MISSING_FIX,
+                ["phantom workspace plan", "apply its new request id"].as_slice(),
+            ),
+        ] {
+            for needle in needles {
+                assert!(text.contains(needle), "{text:?} missing {needle:?}");
+            }
+        }
+    }
 
     #[derive(Clone)]
     struct FailingStoreVault {

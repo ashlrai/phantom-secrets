@@ -301,7 +301,8 @@ fn export_range_csv_has_a_header_and_one_line_per_row() {
         assert!(none.err.contains("No audit rows match"), "{}", none.err);
 
         let bad = export_range("xml", "", "", NO_FIELDS).refused();
-        assert!(bad.contains("csv or json"), "{bad}");
+        assert!(bad.contains("csv and json"), "{bad}");
+        assert!(bad.contains("--format csv"), "{bad}");
     });
 }
 
@@ -466,7 +467,11 @@ fn alerts_refuses_a_symlinked_alert_file() {
 
         for json in [false, true] {
             let refusal = alerts(50, false, json).refused();
-            assert!(refusal.contains("Failed to read alerts"), "{refusal}");
+            assert!(
+                refusal.contains("Failed to read the recorded alerts"),
+                "{refusal}"
+            );
+            assert!(refusal.contains("leak-alerts.jsonl"), "{refusal}");
         }
     });
 }

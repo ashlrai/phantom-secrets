@@ -21,7 +21,11 @@ fn lock_root() -> Result<PathBuf> {
     }
     dirs::home_dir()
         .map(|home| home.join(".phantom").join("proxy-locks"))
-        .context("Cannot resolve the machine-local Phantom data directory")
+        .context(
+            "Cannot resolve the machine-local Phantom data directory, so the proxy lifecycle \
+             lock has nowhere to live. Set HOME (USERPROFILE on Windows) to your user directory, \
+             then run the command again",
+        )
 }
 
 pub(crate) fn lock_path(local_project_id: &str) -> Result<PathBuf> {
@@ -54,13 +58,22 @@ fn prepare_lock_dir(lock_dir: &Path) -> Result<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        std::fs::create_dir_all(data_dir)
-            .with_context(|| format!("Failed to create data directory {}", data_dir.display()))?;
+        std::fs::create_dir_all(data_dir).with_context(|| {
+            format!(
+                "Failed to create data directory {}; every component on that path must be a \
+                 writable directory, not a file or a read-only mount. Check it with `ls -ld {}`, \
+                 fix or remove the blocking entry, then retry",
+                data_dir.display(),
+                data_dir.display()
+            )
+        })?;
     }
     for directory in [app_dir, lock_dir] {
         phantom_core::fs::ensure_private_leaf_dir(directory).with_context(|| {
             format!(
-                "Proxy lock directory is not a private real directory: {}",
+                "Proxy lock directory is not a private real directory: {}. Remove the file, \
+                 symlink, or foreign object at that path (`ls -ld {}` shows it), then retry",
+                directory.display(),
                 directory.display()
             )
         })?;
@@ -184,10 +197,23 @@ fn open_or_create(path: &Path) -> Result<File> {
     }
 }
 
+/// The failure text for open/lock/inspect errors on the machine-local proxy
+/// lock. The lock lives under the user's own data directory, so the cause is
+/// almost always a path the user can fix: a foreign object where the lock
+/// belongs, wrong ownership, or a filesystem that cannot take file locks.
+fn proxy_lock_io_message(verb: &str, path: &Path) -> String {
+    format!(
+        "Failed to {verb} machine-local proxy lock {}. Check that it and its directories are \
+         real, owned, and writable by you and that its filesystem supports file locks \
+         (`ls -l {}` shows it), then run the command again",
+        path.display(),
+        path.display()
+    )
+}
+
 pub(crate) fn try_acquire(local_project_id: &str) -> Result<Option<ProxyLifetimeLock>> {
     let path = lock_path(local_project_id)?;
-    let file = open_or_create(&path)
-        .with_context(|| format!("Failed to open machine-local proxy lock {}", path.display()))?;
+    let file = open_or_create(&path).with_context(|| proxy_lock_io_message("open", &path))?;
     match file.try_lock_exclusive() {
         Ok(()) => {
             #[cfg(windows)]
@@ -195,7 +221,7 @@ pub(crate) fn try_acquire(local_project_id: &str) -> Result<Option<ProxyLifetime
             Ok(Some(ProxyLifetimeLock(file)))
         }
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("Failed to lock {}", path.display())),
+        Err(error) => Err(error).with_context(|| proxy_lock_io_message("lock", &path)),
     }
 }
 
@@ -249,9 +275,7 @@ fn inspect_path(path: &Path) -> Result<ProxyLockState> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(ProxyLockState::Missing)
         }
-        Err(error) => {
-            return Err(error).with_context(|| format!("Failed to inspect {}", path.display()))
-        }
+        Err(error) => return Err(error).with_context(|| proxy_lock_io_message("inspect", path)),
     };
     match file.try_lock_exclusive() {
         Ok(()) => {
@@ -259,7 +283,7 @@ fn inspect_path(path: &Path) -> Result<ProxyLockState> {
             Ok(ProxyLockState::Available)
         }
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(ProxyLockState::Held),
-        Err(error) => Err(error).with_context(|| format!("Failed to inspect {}", path.display())),
+        Err(error) => Err(error).with_context(|| proxy_lock_io_message("inspect", path)),
     }
 }
 
@@ -272,6 +296,49 @@ impl Drop for ProxyLifetimeLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An unusable `proxy-locks` path must name the check and the retry, not
+    /// just where it failed: a user seeing "Failed to inspect" needs the `ls`
+    /// command and the next step.
+    #[cfg(unix)]
+    #[test]
+    fn inspect_error_names_the_check_and_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_dir = dir.path().join("phantom-secrets");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        let lock_dir = app_dir.join("proxy-locks");
+        std::fs::write(&lock_dir, b"not a directory").unwrap();
+        let path = lock_dir.join("project.lock");
+
+        let message = format!("{:#}", inspect_path(&path).unwrap_err());
+        assert!(
+            message.contains("Failed to inspect machine-local proxy lock"),
+            "{message}"
+        );
+        assert!(message.contains("`ls -l"), "{message}");
+        assert!(message.contains("run the command again"), "{message}");
+    }
+
+    /// The acquire path stages the same failure through its private-directory
+    /// context: the message names the path and how to unblock it.
+    #[cfg(unix)]
+    #[test]
+    fn acquire_error_names_the_blocking_path_and_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_dir = dir.path().join("phantom-secrets");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        let lock_dir = app_dir.join("proxy-locks");
+        std::fs::write(&lock_dir, b"not a directory").unwrap();
+        let path = lock_dir.join("project.lock");
+
+        let message = format!("{:#}", open_or_create(&path).unwrap_err());
+        assert!(
+            message.contains("not a private real directory"),
+            "{message}"
+        );
+        assert!(message.contains("ls -ld"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+    }
 
     /// A malformed `project_id` must name the rule and the fix, not just
     /// "invalid": the id comes from .phantom.toml and `phantom init`

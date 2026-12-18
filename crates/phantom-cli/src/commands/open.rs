@@ -8,7 +8,10 @@ use std::io::{BufRead, IsTerminal, Write};
 /// Resolve a friendly target through the closed, reviewed browser catalog.
 fn resolve_target(target: &str) -> Result<&'static str> {
     if target.chars().any(char::is_control) {
-        anyhow::bail!("Browser target contains control characters");
+        anyhow::bail!(
+            "Browser target contains control characters; use a single reviewed alias such as \
+             dashboard, docs, or github"
+        );
     }
     match target {
         // Default — most common reason to run `phantom open`.
@@ -45,7 +48,13 @@ pub fn run(target: &str) -> Result<()> {
         ambient_auth_context_may_be_sent: true,
     };
     require_trusted_terminal_open(&plan)?;
-    open::that(url).with_context(|| format!("Failed to open browser for {url}"))?;
+    open::that(url).with_context(|| {
+        format!(
+            "Failed to open a browser for {url}; check that a default browser is installed \
+             and reachable (BROWSER on Linux, or the system default handler), then re-run \
+             `phantom open`"
+        )
+    })?;
     println!("{}  Opened {}", "ok".green().bold(), url);
     Ok(())
 }
