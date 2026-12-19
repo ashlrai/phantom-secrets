@@ -585,7 +585,7 @@ fn write_event(line: &str, out: &mut dyn Write, err: &mut dyn Write) -> std::io:
 
 /// Format a Unix epoch (seconds) as `YYYY-MM-DD HH:MM:SS` (UTC).
 fn format_unix_ts(secs: u64) -> String {
-    let mut iso = phantom_core::analytics::unix_to_iso8601(secs);
+    let mut iso = phantom_core::calendar::unix_to_iso8601(secs);
     iso.truncate(iso.len() - 1); // drop the trailing `Z`
     iso.replace('T', " ")
 }

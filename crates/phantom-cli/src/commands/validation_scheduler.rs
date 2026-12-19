@@ -9,7 +9,6 @@ use anyhow::Result;
 use colored::Colorize;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
 
-/// Run `phantom validate schedule [interval] [--status] [--disable]`.
 /// Parse a user-supplied interval; a bad one lists what is accepted.
 fn parse_interval(raw: &str) -> Result<Schedule> {
     Schedule::parse(raw).map_err(|e| {
@@ -19,6 +18,7 @@ fn parse_interval(raw: &str) -> Result<Schedule> {
     })
 }
 
+/// Run `phantom validate schedule [interval] [--status] [--disable]`.
 pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
@@ -94,7 +94,7 @@ fn require_trusted_terminal_schedule(
     schedule: &Schedule,
 ) -> Result<()> {
     if !crate::util::terminals_attached() {
-        anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written. Re-run the same command from an interactive terminal, not a pipe, CI job, or agent shell");
+        anyhow::bail!("Validation schedule changes need an interactive terminal on stdin, stdout, and stderr, and none is attached, so the scheduler state was not written. Re-run this command from a real terminal window (not a pipe, CI job, or agent shell).");
     }
     let digest = phantom_core::digest::sha256_hex_parts(&[
         b"phantom-validation-schedule-v1\0",

@@ -16,7 +16,7 @@ const CLEAR_READY_ACK: &[u8] = b"phantom-clipboard-clear-ready-v1\n";
 pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     if yes {
         anyhow::bail!(
-            "--yes is no longer supported for secret reveal; plaintext access requires a trusted interactive terminal"
+            "--yes is no longer supported for secret reveal; plaintext access requires a trusted interactive terminal. Drop --yes and run `phantom reveal <NAME>` from a terminal you control"
         );
     }
 

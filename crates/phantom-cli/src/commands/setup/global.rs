@@ -663,7 +663,7 @@ fn gate_and_backup(
     Ok(Some(ManifestEntry {
         path: path.to_path_buf(),
         backup,
-        timestamp_ms: setup_backup::now_ms(),
+        timestamp_ms: phantom_core::clock::now_unix_millis(),
         action: action_name.to_string(),
         sha256_before: before.map(|read| phantom_core::digest::sha256_hex(read.bytes())),
         sha256_after: phantom_core::digest::sha256_hex(new_bytes),

@@ -32,7 +32,8 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use crate::analytics::{csv_escape, unix_to_iso8601};
+use crate::analytics::csv_escape;
+use crate::calendar::{self, unix_to_iso8601};
 use crate::home::home_dir;
 use crate::leak_correlation::LeakIncident;
 
@@ -790,28 +791,14 @@ fn parse_date_inner(s: &str) -> Option<u64> {
         return None;
     }
     let year: i64 = parts[0].parse().ok()?;
-    let month: i64 = parts[1].parse().ok()?;
-    let day: i64 = parts[2].parse().ok()?;
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let days_in_month = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if !(1..=days_in_month).contains(&day) {
+    // Unsigned parses reject every negative month or day, which were never
+    // valid dates anyway.
+    let month: u32 = parts[1].parse().ok()?;
+    let day: u32 = parts[2].parse().ok()?;
+    if !(1..=calendar::days_in_month(year, month)?).contains(&day) {
         return None;
     }
-    // Algorithm: http://howardhinnant.github.io/date_algorithms.html (ymd_to_days)
-    let y = if month <= 2 { year - 1 } else { year };
-    let m = month;
-    let d = day;
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
+    let days = calendar::days_from_civil(year, month, day);
     if days < 0 {
         return None;
     }

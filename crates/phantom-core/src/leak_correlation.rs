@@ -795,7 +795,7 @@ fn pagerduty_payload(incident: &LeakIncident, integration_key: &str) -> serde_js
             ),
             "severity": if incident.confidence >= 0.9 { "critical" } else { "error" },
             "source": "phantom-secrets",
-            "timestamp": crate::analytics::unix_to_iso8601(incident.first_seen_ts),
+            "timestamp": crate::calendar::unix_to_iso8601(incident.first_seen_ts),
             "custom_details": {
                 "secret_name": incident.secret_name,
                 "location_label": incident.location_label,

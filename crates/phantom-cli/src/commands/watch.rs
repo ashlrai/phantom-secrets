@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Extended entry point used by the CLI `--auto-rotate` flag.
+/// Shown when there is no dotenv file for `phantom watch` to follow.
 const NO_DOTENV_TO_WATCH: &str = "No managed or conventional dotenv files found to watch. Create a .env, or run `phantom init` to protect one, then re-run `phantom watch`.";
 
+/// Extended entry point used by the CLI `--auto-rotate` flag.
 pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
     if auto_rotate {
         anyhow::bail!(

@@ -1,8 +1,9 @@
 use crate::crypto;
 use crate::metadata::SecretMetadata;
+use crate::require_durable_effect;
 use crate::traits::{MetadataCas, ValidationMetadataCas, VaultBackend};
 use phantom_core::error::{PhantomError, Result};
-use phantom_core::fs::{AnchoredEffect, AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
+use phantom_core::fs::{AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::validator::ValidationMetadata;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -159,7 +160,11 @@ impl FileVault {
                 ));
             }
             let removal = locked.legacy_json.unlink_if_exact(&legacy)?;
-            require_durable_effect(removal, "verified duplicate legacy plaintext vault removal")?;
+            require_durable_effect(
+                removal,
+                "verified duplicate legacy plaintext vault removal",
+                "the vault",
+            )?;
             eprintln!(
                 "phantom: removed verified duplicate legacy plaintext vault ({})",
                 self.vault_path.with_extension("json").display()
@@ -171,6 +176,7 @@ impl FileVault {
         let published = require_durable_effect(
             locked.encrypted.replace_if_exact(None, &encrypted)?,
             "encrypted legacy-vault replacement publication; the legacy plaintext copy was preserved",
+            "the vault",
         )?;
         match locked.legacy_json.unlink_if_exact(&legacy) {
             Err(unlink_error) => {
@@ -182,6 +188,7 @@ impl FileVault {
                         require_durable_effect(
                             outcome,
                             "encrypted legacy-vault migration rollback; the legacy plaintext copy remains authoritative",
+                            "the vault",
                         )
                     });
                 return Err(PhantomError::VaultError(match rollback {
@@ -196,7 +203,7 @@ impl FileVault {
             Ok(outcome) => {
                 // A committed-but-uncertain unlink may already have removed
                 // the legacy copy. Preserve the published encrypted copy.
-                require_durable_effect(outcome, "legacy plaintext vault removal")?;
+                require_durable_effect(outcome, "legacy plaintext vault removal", "the vault")?;
             }
         }
 
@@ -321,7 +328,7 @@ impl FileVault {
     ) -> Result<()> {
         let encrypted = self.encrypt(data)?;
         let outcome = locked.encrypted.replace_if_exact(expected, &encrypted)?;
-        require_durable_effect(outcome, "encrypted vault update").map(|_| ())
+        require_durable_effect(outcome, "encrypted vault update", "the vault").map(|_| ())
     }
 }
 
@@ -399,21 +406,6 @@ fn is_windows_reserved_basename(project_id: &str) -> bool {
         || upper.strip_prefix("LPT").is_some_and(|suffix| {
             matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
         })
-}
-
-fn require_durable_effect<T>(outcome: AnchoredEffect<T>, operation: &str) -> Result<T> {
-    match outcome {
-        AnchoredEffect::Durable(value) => Ok(value),
-        AnchoredEffect::CommittedVerifiedButDurabilityUncertain { value } => {
-            phantom_core::interactive_warn::emit(
-                &format!("warning: {operation} committed and was verified, but directory crash durability is not provable on this platform"),
-            );
-            Ok(value)
-        }
-        AnchoredEffect::CommittedButUncertain { value: _, error } => Err(PhantomError::VaultError(format!(
-            "{operation} committed, but durability or post-effect verification is uncertain: {error}. Do not assume the operation had no effect; reopen and verify the vault before retrying"
-        ))),
-    }
 }
 
 impl VaultBackend for FileVault {
@@ -682,6 +674,7 @@ impl VaultBackend for FileVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phantom_core::fs::AnchoredEffect;
     use tempfile::TempDir;
 
     fn canonical_temp_root(dir: &TempDir) -> PathBuf {
@@ -848,6 +841,7 @@ mod tests {
                 error: std::io::Error::other("injected parent sync failure"),
             },
             "encrypted vault update",
+            "the vault",
         )
         .unwrap_err();
 

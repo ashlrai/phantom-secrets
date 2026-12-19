@@ -11,7 +11,7 @@ pub fn run(name: &str, dry_run: bool) -> Result<()> {
     let config_before = phantom_core::fs::read_regular_file(&config_path)?
         .context("Project is not initialized. Run `phantom init --empty` first.")?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+        .context(crate::util::LOAD_CONFIG_FIX)?;
     super::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
     if dry_run {
         return dry_run_remove(&project_dir, &config_path, &config, name);
@@ -140,7 +140,7 @@ fn require_trusted_terminal_remove(plan: &phantom_vault::ManagedRemovePlan) -> R
         &mut std::io::stderr(),
         "> ",
     )
-    .context("Failed to read trusted-terminal removal confirmation")?;
+    .context("Could not read the removal confirmation. Run `phantom remove <NAME>` from an interactive terminal and type the challenge text exactly")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command and type the challenge exactly as shown."

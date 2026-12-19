@@ -245,3 +245,76 @@ fn exec_of_a_missing_command_names_the_path_checks() {
     }
     assert!(!stderr.contains("stack backtrace"), "{stderr}");
 }
+
+/// `phantom reveal --yes` is refused before any vault access; the message
+/// names the command that works instead.
+#[test]
+fn reveal_yes_names_the_interactive_command() {
+    assert_actionable(
+        &["reveal", "SOME_KEY", "--yes"],
+        &["--yes is no longer supported", "phantom reveal <NAME>"],
+        false,
+    );
+}
+
+/// `--json` is only valid with `--dry-run`; the refusal names the working
+/// command instead of just restating the limit.
+#[test]
+fn sync_json_without_dry_run_names_the_working_command() {
+    assert_actionable(
+        &["sync", "--json"],
+        &["phantom sync --dry-run --json"],
+        false,
+    );
+}
+
+/// An initialized project with an empty vault has nothing to sync; both the
+/// live and dry-run refusals say how to store a secret and what to re-run.
+#[test]
+fn sync_with_an_empty_vault_names_add_and_the_retry() {
+    for (args, retry) in [
+        (
+            &["sync", "--platform", "vercel", "--project", "p"][..],
+            "phantom sync`",
+        ),
+        (
+            &[
+                "sync",
+                "--dry-run",
+                "--platform",
+                "vercel",
+                "--project",
+                "p",
+            ][..],
+            "phantom sync --dry-run`",
+        ),
+    ] {
+        let dir = common::canonical_tempdir();
+        let init = common::phantom(&dir, "test-integration-passphrase-errmsg")
+            .args(["init", "--empty"])
+            .output()
+            .unwrap();
+        assert!(init.status.success(), "init --empty failed");
+        let stderr = stderr_of(&dir, args);
+        for needle in ["phantom add <NAME>`", retry] {
+            assert!(
+                stderr.contains(needle),
+                "{args:?} missing {needle:?}: {stderr}"
+            );
+        }
+    }
+}
+
+/// A malformed `.phantom.toml` is reported with the same fix wherever it is
+/// loaded, so `phantom sync` names the repair.
+#[test]
+fn malformed_config_names_the_repair_wherever_it_is_loaded() {
+    let dir = common::canonical_tempdir();
+    std::fs::write(dir.path().join(".phantom.toml"), "this is = = not toml\n").unwrap();
+    let stderr = stderr_of(&dir, &["sync"]);
+    assert!(
+        stderr.contains("Failed to load .phantom.toml; check it is a readable regular file"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("stack backtrace"), "{stderr}");
+}
