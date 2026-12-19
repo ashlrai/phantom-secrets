@@ -1,7 +1,7 @@
 # Distribution status
 
 Package publication and native acceptance are separate evidence. The source
-candidate identity for this tree is v0.8.25; it is not a publication claim.
+candidate identity for this tree is v0.8.26; it is not a publication claim.
 
 The current verified GitHub release is
 [v0.8.11](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11),

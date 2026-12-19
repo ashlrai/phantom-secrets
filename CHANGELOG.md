@@ -4,6 +4,161 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.26] - 2026-12-19
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.25 for the `phantom` CLI or MCP server. Existing installations require no migration. Rust library consumers of the `phantom-secrets-*` crates should check the Removed sections below: `phantom_core::secret_detector` (use `phantom_core::redact`), `RotationSource`, `BrowserOpener::is_available` and `VaultBackend::store_with_expiry` were removed, `unix_to_iso8601` moved to `phantom_core::calendar`, and the inactive `phantom-secrets-evidence` and `phantom-secrets-session` crates are no longer published.
+
+### Changed (one calendar implementation)
+
+- The three hand-written copies of the UTC civil-date algorithm (audit analytics timestamps, monthly rotation slots, and `--from`/`--to` date parsing in audit exports) now share `phantom_core::calendar`. `unix_to_iso8601` moved from `phantom_core::analytics` to `phantom_core::calendar`. Output and accepted dates are unchanged.
+
+### Fixed (`phantom doctor` loopback checks)
+
+- `phantom doctor --all` no longer reports a gateway base URL as loopback when
+  a backslash hides the real host (`http://other.example\@localhost`), and it
+  now classifies every bracketed IPv6 host by its address: `[0:0:0:0:0:0:0:1]`
+  and `[::ffff:127.0.0.1]` are loopback, `[2001:db8::1]` is non-loopback
+  instead of unparseable.
+- The LiteLLM checks in `phantom doctor` use the same classifier. A host name
+  that only starts with `127.` (`127.other.example`) no longer counts as
+  loopback, so such an `api_base` is not reported as routed through Phantom
+  and such a `--host` is reported as a public bind.
+
+### Fixed (more user-facing errors name the exact next step)
+
+- `phantom add` failures now name the fix: the hidden-prompt and `--stdin` read failures say which form to use, a malformed or non-UTF-8 managed dotenv says to fix the line (or run `phantom doctor`) and rerun, and a config that changed mid-preflight says to retry.
+- `phantom sync` and `phantom sync --dry-run` with an empty vault name `phantom add <NAME>` / `phantom init`; a `--platform`/`--project` filter that matches nothing and blocked dry-run targets name `phantom sync --dry-run`.
+- `phantom cloud push`/`pull` keychain-key, corrupt-blob, and unreadable-blob failures name the unlock, `phantom login`, and `phantom cloud push` recovery. `phantom exec` on a malformed dotenv and `phantom remove` without a terminal say how to proceed.
+
+### Fixed (more user-facing errors name the exact next step)
+
+- `phantom env` and `phantom why` on a directory with no dotenv now name `phantom init --empty` (or creating a `KEY=value` file) instead of only pointing at the docs.
+- `phantom env` failures now name the fix: `--output <FILE>` for an existing example target, `phantom doctor` for a malformed config or dotenv, and how to verify a file whose durability could not be confirmed.
+- `phantom init` failures on a non-UTF-8 or non-regular `.env`, `.gitignore`, `CLAUDE.md`, or `README.md`, a dotenv that vanished mid-preflight, and vault inventory errors now say what to fix and to rerun `phantom init` (or `phantom doctor`).
+- `phantom team` headless and preflight refusals, `phantom expiry set` terminal/concurrency refusals, `phantom workspace` stale-request refusals, `phantom vault migrate-linux` platform and recovery guidance, `phantom setup --undo`'s newer-manifest refusal, `phantom upgrade`'s missing standalone-receipt refusals, and `phantom git-credential` (`phantom n`) misuse now each name the command or step that resolves them.
+
+### Fixed (more user-facing errors name the exact next step)
+
+- `phantom status`, `phantom start`, and `phantom stop` proxy-lifecycle failures now name the blocked lock path, the `ls -l`/`ls -ld` check, and the retry; a malformed `project_id` names `.phantom.toml` and `phantom init`.
+- `phantom export` failures now name the fix: `--passphrase-file`/interactive terminal for passphrase reads, `phantom doctor` for vault and config problems, `.phantom.toml` repair for parse failures, disk/permissions for backup writes, and `phantom list`/`phantom remove` when the consent name set is too large.
+- `phantom workspace` failures now name the recovery step: `phantom workspace plan` for a fresh plan, `phantom workspace apply <REQUEST>` to retry recovery, `phantom doctor` for vault/dotenv checks, and `cd` for a removed working directory.
+- `phantom audit` failures now name the fix: `--format csv`/`--format json` for bad formats, `.phantom.toml` alerting-section repair for unsafe or unreadable configuration, audit-log readability checks via the shared audit-log message, and an issue link for internal serialisation failures.
+- `phantom check --log` names the `--log` path check and retry, `phantom mcp-approve` explains expired/unreadable nonces and unwritable approval storage, `phantom open` names the reviewed aliases and browser-setup checks, and `phantom doctor`'s internal pre-commit panic reports itself as a bug with an issue link.
+
+### Fixed (more user-facing errors name the exact next step)
+
+- `phantom sync` refusals now say what to run: `phantom sync --dry-run --json` for `--json` without a dry run, the same `phantom sync --dry-run` retry when a plain dry run finds an empty vault, and `phantom sync --dry-run` before re-running after a failed live preflight.
+- A malformed `.phantom.toml` and a vault-listing failure now report one shared message with the repair step and `phantom doctor` across `phantom add`, `remove`, `sync`, `expiry`, `rotate`, `cloud`, `team`, and `vault`.
+- `phantom init --dry-run` explains a symlinked `.claude`; `phantom workspace` and validation-schedule refusals name `phantom workspace plan`, `cd`, or a real terminal.
+
+### Fixed (more user-facing errors name the exact next step)
+
+- `phantom sync` names the full `phantom sync --platform vercel --project <project-id>` command when no project ID is known.
+- `phantom pull` and `phantom import` failures after approval (changed dotenv or import source, rolled-back transaction, non-UTF-8 file, unsafe provider variable name) say what changed and the command to rerun.
+- `phantom login` keychain and missing-bearer failures, `phantom reveal --yes`, and `phantom add`'s concurrent-add refusal each name the recovery step.
+
+### Fixed (actionable errors)
+
+- `phantom watch` names `phantom init` when there is nothing to watch and says
+  what shape a malformed dotenv needs; `phantom unwrap` reports a bad
+  `package.json` with the same line/column wording as `phantom wrap`.
+- `phantom validate schedule` lists the accepted intervals on a bad one, and
+  the trusted-terminal refusal for cloud vault effects says to rerun from an
+  interactive terminal.
+
+### Changed (website)
+
+- The workbench displays eight coding agents around the Phantom mark and twenty tools in a responsive dock. Both product pages share an obsidian palette and ecosystem navigation.
+- The GitHub navigation count now includes every public Ashlr repository.
+
+### Removed (eight installer staging pages folded into one)
+
+- `docs/installer-staging.md` is now the only page on the Unix installer's staging directory, temporary paths, failure messages, and cleanup limits. It replaces the stage-parent, staging-directory-reference, staging-error-map, staging-prefix, staging-prefixes, staging-review, temp-environment, and temporary-paths pages, which restated each other. One of them said the two installer copies "have other differences"; they differ only in the pinned release tag.
+- `scripts/installer-staging-docs.test.mjs` replaces the six per-page suites, checks the page against both installer copies and the landing commands, and fails if a second `docs/installer-stag*` or `docs/installer-temp*` page appears.
+
+### CI
+
+- Check `INTEGRATION.md` and the repository's Markdown fence balance offline in the Lint job.
+
+### CI
+
+- Check the internal notes' relative file links offline on every regular CI run.
+
+### CI
+
+- Use local Supabase database ports below the default Linux ephemeral range to avoid port collisions during nightly migration validation.
+
+### Changed (`phantom_capability` and `phantom_do` no longer walk the project)
+
+- The MCP `phantom_capability` and `phantom_do` tools return only a workspace fingerprint, but each call walked the whole project tree and read and parsed every dotenv file in it to compute that fingerprint. They now hash the canonical root path directly, giving the same fingerprint. On this repository each call drops from about 11 ms to 0.3 ms, and the saving grows with the size of the project. A malformed nested dotenv no longer makes either tool fail; `phantom_setup_workspace`, which needs the full inspection, still refuses one.
+
+### Changed (`phantom doctor` sheds unreachable vault-opening code)
+
+- `phantom doctor` never opened a vault backend, but carried four dead branches that did. They are removed; output is unchanged and a test now guards that `doctor.rs` has no `try_create_vault` call.
+
+### Fixed (no Keychain dialogs from the MCP server or agent-run CLI)
+
+- The `phantom` CLI and the MCP server now turn Keychain UI off when the process starts without a terminal, so the cloud sign-in token and lease-key reads (for example `phantom_cloud_status` in a fresh MCP server) fail fast instead of raising a Keychain password dialog. A terminal, `PHANTOM_KEYCHAIN_INTERACTIVE=1` and `PHANTOM_KEYCHAIN_NONINTERACTIVE=1` work as before.
+- The repository guard against direct Keychain reads now also catches `security dump-keychain -d` (and flag groups such as `-rd`), while metadata-only `dump-keychain` stays allowed.
+
+### Fixed (quickstart release documentation)
+
+- Identify v0.8.11 in each platform quickstart and test its installer URL and checksum against the verified release fixtures.
+
+### Removed (unused compatibility code)
+
+- `phantom_core::secret_detector`; use `phantom_core::redact`, which it
+  re-exported. Nothing in Phantom imported the facade.
+
+### Removed (inactive governed-execution crates)
+
+- Deleted `phantom-secrets-evidence`: a self-described inactive foundation
+  intentionally disconnected from execution, with no workspace crate,
+  command, test, or document depending on it. It leaves the workspace, the
+  crates.io publication order, and the release workflow's publish list.
+
+### Removed (inactive governed-execution crates)
+
+- Deleted `phantom-secrets-session`: a self-described inactive foundation
+  whose production factory refused construction, with no workspace crate,
+  command, test, or document depending on it. It leaves the workspace, the
+  crates.io publication order, and the release workflow's publish list.
+
+### Removed (unused library surface)
+
+- `phantom-secrets-core`: `RotationSource` and `RotationProvider::rotation_source`.
+  No command, MCP tool or audit event read the value; only unit tests did.
+- `phantom-secrets-core`: `BrowserOpener::is_available`, which no consent
+  engine called.
+- `phantom-secrets-vault`: `VaultBackend::store_with_expiry` and its file and
+  keychain overrides. No command or MCP tool called it; lifecycle metadata is
+  written through the compare-and-swap methods.
+- `docs/og-render.html`, a one-off social-image render page nothing linked to.
+
+### Fixed (release-state docs and package docs keep the current verified receipt)
+
+- Corrected stale public release facts in `docs/public-fact-sheet.md`, `mcp-registry/README.md`, and `docs/index.html`: they now point at the verified `v0.8.11` GitHub receipt from 2026-11-16, the bound source commit `2c93e578d8d1a8097b32c1cd89292e339681b77c`, workflow `43947823026`, and the last observed Homebrew formula version `v0.8.13`.
+- Restored Gemini CLI to the supported-client list in `docs/public-fact-sheet.md`, matching the current `phantom setup --client gemini` surface.
+- `scripts/check-docs-distribution.mjs` and `scripts/docs-distribution.test.mjs` now pin those release facts so future doc edits fail fast if the fact sheet, MCP registry README, or static site drift again.
+
+### Fixed (README documents the global `--debug` flag)
+
+- The README Command Reference now lists the global flags (`--verbose`, `--debug`, `--quiet`, `--json`) and says `--debug` adds anyhow's numbered causes and a stack backtrace to a failure, matching `phantom --help`. `--debug` shipped in v0.8.25 but no user doc mentioned it.
+
+### Fixed (`phantom vault gc` retires duplicate copies of live checkouts)
+
+- `phantom vault doctor` now reports superseded namespaces: older copies of a checkout that still exists (its legacy 16-hex namespace, or a linked worktree's own namespace from before worktrees shared their main checkout's). They were counted as live, so `gc` could never remove them.
+- `phantom vault gc --include-superseded` retires a superseded namespace only when every secret name it holds is also in the current shared namespace, and retires plaintext (v0.2) items that sit beside their hashed entry. The entry Phantom reads is never a target. `--names-file` lists secret names (never values) for matching hashed items.
+- `--manifest` rows now carry an outcome (`pending`, then `deleted` or `failed`), so a failed delete no longer reads as a deletion.
+- Linked worktrees created with `git worktree add --relative-paths` now resolve their relative back-pointer from the git admin directory and share their main checkout's namespace instead of keeping their own.
+
+### Fixed (vault)
+
+- A scan confined to a linked worktree recognizes its owner's legacy vault namespace. Both the preview and apply forms of `vault gc --include-unmapped` report an error if a directory or entry in the scan could not be read.
+- Agent access to the macOS vault and cloud credential store now stops before a Keychain lookup if Phantom cannot disable password dialogs.
+
 ## [0.8.25] - 2026-12-17
 
 ### Breaking changes and migration
@@ -5565,8 +5720,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.25...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.26...HEAD
 <!-- fresh:end -->
+[0.8.26]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.25...v0.8.26
 [0.8.25]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.24...v0.8.25
 [0.8.24]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.24
 [0.8.13]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.11...v0.8.13
