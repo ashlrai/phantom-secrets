@@ -38,7 +38,7 @@ fn plan(home: &Path, extra: &[&str]) -> String {
 fn plan_json_is_dry_run_and_writes_nothing() {
     let tmp = common::canonical_tempdir();
     seed(tmp.path(), "STRIPE_SECRET_KEY", 0.95);
-    let before = common::tree_snapshot(tmp.path());
+    let before = common::snapshot_tree(tmp.path());
 
     let stdout = plan(tmp.path(), &["--json"]);
     let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -57,7 +57,7 @@ fn plan_json_is_dry_run_and_writes_nothing() {
 
     assert_eq!(
         before,
-        common::tree_snapshot(tmp.path()),
+        common::snapshot_tree(tmp.path()),
         "plan must not write files"
     );
 }
@@ -66,7 +66,7 @@ fn plan_json_is_dry_run_and_writes_nothing() {
 fn plan_text_low_confidence_is_review_and_writes_nothing() {
     let tmp = common::canonical_tempdir();
     seed(tmp.path(), "SOME_UNKNOWN_NAME", 0.5);
-    let before = common::tree_snapshot(tmp.path());
+    let before = common::snapshot_tree(tmp.path());
 
     let stdout = plan(tmp.path(), &[]);
     assert!(stdout.contains("Dry run: nothing was changed"));
@@ -74,7 +74,7 @@ fn plan_text_low_confidence_is_review_and_writes_nothing() {
     assert!(stdout.contains("review"));
     assert!(!stdout.contains("revoke_and_rotate"));
 
-    assert_eq!(before, common::tree_snapshot(tmp.path()));
+    assert_eq!(before, common::snapshot_tree(tmp.path()));
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn plan_with_no_incidents_says_nothing_to_plan() {
     let tmp = common::canonical_tempdir();
     let stdout = plan(tmp.path(), &[]);
     assert!(stdout.contains("Nothing to plan"));
-    assert!(common::tree_snapshot(tmp.path()).is_empty());
+    assert!(common::snapshot_tree(tmp.path()).is_empty());
 }
 
 #[test]
@@ -185,10 +185,10 @@ fn on_leak_revoke_opted_in_still_only_plans() {
         proj.path(),
         "[leak_response]\non_leak = \"revoke\"\nallow_revoke = true\n",
     );
-    let before = common::tree_snapshot(tmp.path());
+    let before = common::snapshot_tree(tmp.path());
     let out = plan_in(tmp.path(), proj.path(), &[]).success();
     let stdout = String::from_utf8_lossy(&out.get_output().stdout).to_string();
     assert!(stdout.contains("live revoke is disabled in this build"));
     assert!(stdout.contains("Dry run: nothing was changed"));
-    assert_eq!(before, common::tree_snapshot(tmp.path()));
+    assert_eq!(before, common::snapshot_tree(tmp.path()));
 }

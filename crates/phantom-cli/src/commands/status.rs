@@ -4,6 +4,7 @@ use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_core::token::PhantomToken;
 use serde::Serialize;
+use std::io::Write;
 use std::path::Path;
 
 pub fn run(oneline: bool, json: bool) -> Result<()> {
@@ -15,23 +16,30 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
         );
         return Ok(());
     }
+    write_human(&project_dir, oneline, &mut std::io::stdout().lock())
+}
+
+/// The human and `--oneline` views. Read-only: the managed dotenv is parsed
+/// for placeholder names, and the vault is never opened.
+fn write_human(project_dir: &Path, oneline: bool, out: &mut dyn Write) -> Result<()> {
     let config_path = project_dir.join(".phantom.toml");
 
     let Some(config) =
         crate::util::load_config_if_present(&config_path).context(crate::util::LOAD_CONFIG_FIX)?
     else {
         if oneline {
-            println!("not initialized");
+            writeln!(out, "not initialized")?;
         } else {
-            println!(
-                "{} Not initialized. Run {} to get started.",
+            writeln!(out,
+                "{} Not initialized: no .phantom.toml in {}. Run {} to protect this project, or cd into a project that already has one.",
                 "!".yellow().bold(),
+                project_dir.display(),
                 "phantom init".cyan().bold()
-            );
+            )?;
         }
         return Ok(());
     };
-    let legacy = super::legacy_proxy::inspect(&project_dir);
+    let legacy = super::legacy_proxy::inspect(project_dir);
     match &legacy {
         super::legacy_proxy::LegacyState::Missing => {}
         super::legacy_proxy::LegacyState::Authenticated(_) => {
@@ -44,7 +52,7 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
             eprintln!("warning: unsafe legacy v0.7.3 proxy state detected")
         }
     }
-    let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])?;
+    let managed = phantom_core::managed_dotenv::resolve_dotenv(project_dir, &config, &[])?;
     if let Some(dotenv) = managed.file.as_ref() {
         dotenv
             .validate_for_mutation()
@@ -69,7 +77,8 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
             super::legacy_proxy::LegacyState::Unverified(_) => "unverified legacy v0.7.3 state",
             super::legacy_proxy::LegacyState::Unsafe(_) => "unsafe legacy v0.7.3 state",
         };
-        println!(
+        writeln!(
+            out,
             "{} managed placeholder{} · {} · {}",
             names.len(),
             if names.len() == 1 { "" } else { "s" },
@@ -80,25 +89,31 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
                 | super::proxy_lifecycle::ProxyLockState::Available => "no lifecycle lock held",
             },
             legacy_marker
-        );
+        )?;
         return Ok(());
     }
 
-    println!("{}", "Phantom Status".bold().underline());
-    println!();
-    println!("  Project ID:  {}", config.portable_project_id().dimmed());
-    println!(
+    writeln!(out, "{}", "Phantom Status".bold().underline())?;
+    writeln!(out)?;
+    writeln!(
+        out,
+        "  Project ID:  {}",
+        config.portable_project_id().dimmed()
+    )?;
+    writeln!(
+        out,
         "  Vault:       {}",
         "not opened by read-only status".dimmed()
-    );
+    )?;
     if let Some(notice) = phantom_vault::locked_file_vault_notice(config.local_project_id()) {
-        println!("  {} {}", "warn".yellow().bold(), notice);
+        writeln!(out, "  {} {}", "warn".yellow().bold(), notice)?;
     }
-    println!(
+    writeln!(
+        out,
         "  Managed placeholders: {}",
         names.len().to_string().green().bold()
-    );
-    println!(
+    )?;
+    writeln!(out,
         "  Proxy:       {}",
         match proxy_lock {
             super::proxy_lifecycle::ProxyLockState::Held =>
@@ -108,54 +123,57 @@ pub fn run(oneline: bool, json: bool) -> Result<()> {
             super::proxy_lifecycle::ProxyLockState::Available =>
                 "machine-local lifecycle lock is not held".dimmed(),
         }
-    );
+    )?;
 
     match legacy {
         super::legacy_proxy::LegacyState::Missing => {}
-        super::legacy_proxy::LegacyState::Authenticated(proxy) => println!(
+        super::legacy_proxy::LegacyState::Authenticated(proxy) => writeln!(out,
             "  Legacy:      authenticated v0.7.3 proxy record for PID {}; run `phantom stop` in a trusted terminal",
             proxy.pid
-        ),
-        super::legacy_proxy::LegacyState::Unverified(proxy) => println!(
+        )?,
+        super::legacy_proxy::LegacyState::Unverified(proxy) => writeln!(out,
             "  Legacy:      unverified/stale-or-reused v0.7.3 record for PID {}; left untouched",
             proxy.pid
-        ),
-        super::legacy_proxy::LegacyState::Unsafe(error) => println!(
+        )?,
+        super::legacy_proxy::LegacyState::Unsafe(error) => writeln!(out,
             "  Legacy:      unsafe or malformed .phantom.pid; left untouched ({error})"
-        ),
+        )?,
     }
 
     if !names.is_empty() {
-        println!();
-        println!(
+        writeln!(out)?;
+        writeln!(
+            out,
             "  {}",
             "Managed dotenv placeholders (vault not inspected):".dimmed()
-        );
+        )?;
         for name in &names {
-            println!("    {} {}", "-".dimmed(), name);
+            writeln!(out, "    {} {}", "-".dimmed(), name)?;
         }
     }
 
     let proxy_services = config.proxy_services();
     let conn_services = config.connection_string_services();
 
-    println!();
-    println!("  {}", "Service mappings:".dimmed());
+    writeln!(out)?;
+    writeln!(out, "  {}", "Service mappings:".dimmed())?;
     for (name, svc) in &proxy_services {
-        println!(
+        writeln!(
+            out,
             "    {} {} -> {}",
             "-".dimmed(),
             name.cyan(),
             svc.pattern.as_deref().unwrap_or("n/a")
-        );
+        )?;
     }
     for (name, _svc) in &conn_services {
-        println!(
+        writeln!(
+            out,
             "    {} {} ({})",
             "-".dimmed(),
             name.cyan(),
             "blocked for agentic execution; protocol-aware broker required".yellow()
-        );
+        )?;
     }
 
     Ok(())
@@ -308,5 +326,231 @@ mod tests {
         let mappings = source.split("Service mappings:").nth(1).unwrap();
         let implementation = mappings.split("#[cfg(test)]").next().unwrap();
         assert!(!implementation.contains("svc.secret_key"));
+    }
+}
+
+/// The human and `--oneline` views, driven through the same entry point the
+/// command uses, against a project and machine home that hold only fixtures.
+#[cfg(all(test, unix))]
+mod human_view_tests {
+    use crate::util::test_seam::{tree_snapshot, EnvRestore};
+    use phantom_core::config::PhantomConfig;
+    use phantom_core::token::PhantomToken;
+    use std::path::PathBuf;
+
+    const PLAIN_VALUE: &str = "plain-fixture-value-not-a-placeholder";
+
+    /// A project directory beside an isolated machine home. Fields drop in
+    /// order, so the environment is restored before its lock is released.
+    struct Fixture {
+        project: PathBuf,
+        root: PathBuf,
+        _restore: EnvRestore,
+        _guard: phantom_core::ProcessEnvGuard,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let guard = crate::test_support::env_lock();
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let project = root.join("project");
+            std::fs::create_dir(&project).unwrap();
+            std::fs::create_dir(root.join("home")).unwrap();
+            let restore = EnvRestore::apply(&root.join("home"));
+            Fixture {
+                project,
+                root,
+                _restore: restore,
+                _guard: guard,
+                _dir: dir,
+            }
+        }
+
+        fn initialized(dotenv: Option<&str>) -> Self {
+            let fixture = Self::new();
+            PhantomConfig::new_with_defaults(PhantomConfig::project_id_from_path(&fixture.project))
+                .save(&fixture.project.join(".phantom.toml"))
+                .unwrap();
+            if let Some(dotenv) = dotenv {
+                std::fs::write(fixture.project.join(".env"), dotenv).unwrap();
+            }
+            fixture
+        }
+
+        /// What the command prints, without terminal styling.
+        fn view(&self, oneline: bool) -> anyhow::Result<String> {
+            let mut out = Vec::new();
+            super::write_human(&self.project, oneline, &mut out)?;
+            let mut text = String::new();
+            let mut rest = String::from_utf8(out).unwrap();
+            while let Some(start) = rest.find('\u{1b}') {
+                text.push_str(&rest[..start]);
+                let end = rest[start..].find('m').expect("a complete SGR sequence");
+                rest = rest[start + end + 1..].to_string();
+            }
+            text.push_str(&rest);
+            Ok(text)
+        }
+    }
+
+    fn placeholder() -> String {
+        PhantomToken::generate().as_str().to_owned()
+    }
+
+    #[test]
+    fn an_uninitialized_directory_is_named_with_the_next_step_and_left_untouched() {
+        let fixture = Fixture::new();
+        let before = tree_snapshot(&fixture.root);
+
+        assert_eq!(fixture.view(true).unwrap(), "not initialized\n");
+        let human = fixture.view(false).unwrap();
+        assert!(human.contains("Not initialized"), "{human}");
+        assert!(human.contains("phantom init"), "{human}");
+        assert!(
+            human.contains(&fixture.project.display().to_string()),
+            "{human}"
+        );
+
+        assert_eq!(before, tree_snapshot(&fixture.root));
+    }
+
+    #[test]
+    fn only_placeholders_are_counted_and_named_and_no_value_is_printed() {
+        let (first, second) = (placeholder(), placeholder());
+        let fixture = Fixture::initialized(Some(&format!(
+            "OPENAI_API_KEY={first}\nPORT=3000\nUNPROTECTED_API_KEY={PLAIN_VALUE}\nSTRIPE_SECRET_KEY={second}\n"
+        )));
+        let before = tree_snapshot(&fixture.root);
+
+        assert_eq!(
+            fixture.view(true).unwrap(),
+            "2 managed placeholders · no lifecycle lock held · no legacy state\n"
+        );
+        let human = fixture.view(false).unwrap();
+        assert!(human.contains("Managed placeholders: 2"), "{human}");
+        let listed = human
+            .split("Managed dotenv placeholders (vault not inspected):")
+            .nth(1)
+            .expect("the placeholder list")
+            .split("Service mappings:")
+            .next()
+            .unwrap();
+        assert_eq!(
+            listed.split_whitespace().collect::<Vec<_>>(),
+            ["-", "OPENAI_API_KEY", "-", "STRIPE_SECRET_KEY"],
+            "{human}"
+        );
+        // An entry that still holds a real value is not reported as managed,
+        // and neither a placeholder nor a value reaches the output.
+        assert!(!human.contains("UNPROTECTED_API_KEY"), "{human}");
+        for hidden in [first.as_str(), second.as_str(), PLAIN_VALUE, "phm_"] {
+            assert!(!human.contains(hidden), "status printed a dotenv value");
+        }
+        assert!(human.contains("not opened by read-only status"), "{human}");
+
+        // Read-only: no vault, lock record or app-data directory appears.
+        assert_eq!(before, tree_snapshot(&fixture.root));
+    }
+
+    #[test]
+    fn the_oneline_count_reads_as_singular_for_one_and_zero_without_a_dotenv() {
+        let one = Fixture::initialized(Some(&format!("OPENAI_API_KEY={}\n", placeholder())));
+        assert_eq!(
+            one.view(true).unwrap(),
+            "1 managed placeholder · no lifecycle lock held · no legacy state\n"
+        );
+        drop(one);
+
+        let none = Fixture::initialized(None);
+        assert_eq!(
+            none.view(true).unwrap(),
+            "0 managed placeholders · no lifecycle lock held · no legacy state\n"
+        );
+        let human = none.view(false).unwrap();
+        assert!(human.contains("Managed placeholders: 0"), "{human}");
+        assert!(!human.contains("Managed dotenv placeholders"), "{human}");
+    }
+
+    #[test]
+    fn a_malformed_dotenv_is_an_error_instead_of_a_count() {
+        let fixture = Fixture::initialized(Some(&format!(
+            "OPENAI_API_KEY={}\nexport BROKEN KEY={PLAIN_VALUE}\n",
+            placeholder()
+        )));
+        for oneline in [true, false] {
+            let error = fixture.view(oneline).expect_err("a malformed dotenv");
+            let message = format!("{error:#}");
+            assert!(message.contains("status is indeterminate"), "{message}");
+            assert!(!message.contains(PLAIN_VALUE), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_held_lifecycle_lock_never_claims_an_authenticated_listener() {
+        let fixture = Fixture::initialized(None);
+        let config = PhantomConfig::load(&fixture.project.join(".phantom.toml")).unwrap();
+        let lock = crate::commands::proxy_lifecycle::try_acquire(config.local_project_id())
+            .unwrap()
+            .expect("the first holder acquires the lock");
+
+        let oneline = fixture.view(true).unwrap();
+        assert!(
+            oneline.contains("lifecycle lock held (listener not authenticated)"),
+            "{oneline}"
+        );
+        let human = fixture.view(false).unwrap();
+        assert!(
+            human.contains("this does not authenticate or identify a listener"),
+            "{human}"
+        );
+
+        drop(lock);
+        assert!(fixture
+            .view(true)
+            .unwrap()
+            .contains("no lifecycle lock held"));
+        let human = fixture.view(false).unwrap();
+        assert!(human.contains("lifecycle lock is not held"), "{human}");
+    }
+
+    #[test]
+    fn an_unreadable_legacy_record_is_reported_and_left_in_place() {
+        let fixture = Fixture::initialized(None);
+        let record = fixture.project.join(".phantom.pid");
+        std::fs::write(&record, b"not a v0.7.3 proxy record").unwrap();
+
+        assert!(fixture
+            .view(true)
+            .unwrap()
+            .ends_with("· unsafe legacy v0.7.3 state\n"));
+        let human = fixture.view(false).unwrap();
+        assert!(human.contains("Legacy:"), "{human}");
+        assert!(human.contains("left untouched"), "{human}");
+        assert_eq!(
+            std::fs::read(&record).unwrap(),
+            b"not a v0.7.3 proxy record"
+        );
+    }
+
+    #[test]
+    fn service_mappings_name_routes_without_their_secret_key_names() {
+        let fixture = Fixture::initialized(None);
+        let human = fixture.view(false).unwrap();
+        let mappings = human
+            .split("Service mappings:")
+            .nth(1)
+            .expect("the mappings section");
+        assert!(mappings.contains("openai -> api.openai.com"), "{human}");
+        assert!(
+            mappings.contains(
+                "database (blocked for agentic execution; protocol-aware broker required)"
+            ),
+            "{human}"
+        );
+        for key in ["OPENAI_API_KEY", "DATABASE_URL"] {
+            assert!(!human.contains(key), "{human}");
+        }
     }
 }

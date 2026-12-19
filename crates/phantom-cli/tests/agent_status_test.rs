@@ -4,7 +4,6 @@
 mod common;
 
 use assert_cmd::Command;
-use phantom_core::clock::now_unix;
 use std::path::Path;
 
 fn status(home: &Path, args: &[&str]) -> String {
@@ -22,19 +21,26 @@ fn status(home: &Path, args: &[&str]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
 const NONCE: &str = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899";
 const HASH: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
 
 #[test]
 fn fresh_home_writes_nothing() {
     let home = tempfile::tempdir().unwrap();
-    let before = common::tree_snapshot(home.path());
+    let before = common::snapshot_tree(home.path());
     let v: serde_json::Value = serde_json::from_str(&status(home.path(), &["--json"])).unwrap();
     assert_eq!(v["approvals"]["pending"], 0);
     assert_eq!(v["approvals"]["key_present"], false);
     assert_eq!(v["leases"]["available"], false);
     let _ = status(home.path(), &[]);
-    assert_eq!(before, common::tree_snapshot(home.path()));
+    assert_eq!(before, common::snapshot_tree(home.path()));
 }
 
 #[test]
@@ -42,7 +48,7 @@ fn counts_states_prints_no_nonce_or_hash_and_writes_nothing() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join(".phantom");
     std::fs::create_dir_all(&dir).unwrap();
-    let t = now_unix();
+    let t = now();
     let rec = |approved: bool, exp: u64, tool: &str| {
         format!(
             r#"{{"nonce":"{NONCE}","tool_name":"{tool}","arg_hash":"{HASH}","project_id":"/p","effect_summary":"SECRET_EFFECT","parameter_summary":"SECRET_PARAMS","created_at":{},"expires_at":{exp},"approved":{approved}}}"#,
@@ -57,7 +63,7 @@ fn counts_states_prints_no_nonce_or_hash_and_writes_nothing() {
     );
     std::fs::write(dir.join("mcp-approvals.jsonl"), body).unwrap();
     std::fs::write(dir.join("mcp-approval-key"), "00ff00ff").unwrap();
-    let before = common::tree_snapshot(home.path());
+    let before = common::snapshot_tree(home.path());
 
     let text = status(home.path(), &["--json"]);
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -72,7 +78,7 @@ fn counts_states_prints_no_nonce_or_hash_and_writes_nothing() {
         }
     }
     assert!(human.contains("phantom_a"));
-    assert_eq!(before, common::tree_snapshot(home.path()));
+    assert_eq!(before, common::snapshot_tree(home.path()));
 }
 
 fn status_fails(home: &Path) -> String {
@@ -111,7 +117,7 @@ fn symlinked_key_is_an_error_not_absent() {
 fn symlinked_storage_dir_is_refused() {
     let home = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
-    let t = now_unix();
+    let t = now();
     std::fs::write(
         elsewhere.path().join("mcp-approvals.jsonl"),
         format!(

@@ -412,6 +412,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check internal notes local links
+        run: node --test scripts/internal-notes-links.test.mjs
+      - name: Check Markdown fence balance
+        run: node --test scripts/internal-notes-fences.test.mjs
       - name: Select Rust scope
         id: scope
         env:
@@ -552,18 +556,15 @@ jobs:
           scripts/installer-success-cleanup.test.mjs
           scripts/public-installer-path-idempotence.test.mjs
           scripts/installer-promotion-failure-cleanup.test.mjs
-          scripts/installer-stage-parent.test.mjs
           scripts/installer-staging-apostrophe-parent.test.mjs
           scripts/installer-staging-cleanup.test.mjs
           scripts/installer-staging-contract.test.mjs
           scripts/installer-staging-creation-failure.test.mjs
-          scripts/installer-staging-directory-reference.test.mjs
+          scripts/installer-staging-docs.test.mjs
           scripts/installer-staging-explicit-parent.test.mjs
           scripts/installer-staging-expression-match.test.mjs
           scripts/installer-staging-failure.test.mjs
           scripts/installer-staging-mktemp-failure.test.mjs
-          scripts/installer-staging-prefix.test.mjs
-          scripts/installer-staging-prefixes.test.mjs
           scripts/installer-staging-setup-failure.test.mjs
           scripts/installer-staging-spaced-home.test.mjs
           scripts/installer-staging-spaced-install-parent.test.mjs
@@ -575,8 +576,6 @@ jobs:
           scripts/installer-staging-unicode-parent.test.mjs
           scripts/installer-temp-parent-spaces-offline.test.mjs
           scripts/installer-staging-uniqueness.test.mjs
-          scripts/installer-temp-environment.test.mjs
-          scripts/installer-temporary-paths.test.mjs
           scripts/installer-tmpdir-fallback.test.mjs
           scripts/installer-unsupported-arch.test.mjs
           scripts/installer-unsupported-platform.test.mjs

@@ -28,8 +28,10 @@ directories that no longer existed.
   setting it again replaces the item rather than adding another.
 - **Phantom never prompts an agent.** When stdin is not a terminal (or
   `PHANTOM_KEYCHAIN_NONINTERACTIVE=1`) Phantom calls
-  `SecKeychainSetUserInteractionAllowed(false)` before touching the keychain, so a
-  read that would have raised a dialog fails immediately with an ordinary error.
+  `SecKeychainSetUserInteractionAllowed(false)` when the process starts (the
+  `phantom` CLI and the MCP server), before anything can touch the keychain:
+  vault reads, the cloud sign-in token, and lease keys alike. A read that would
+  have raised a dialog fails immediately with an ordinary error.
   Humans in a terminal can still approve the one-time access prompt; set
   `PHANTOM_KEYCHAIN_INTERACTIVE=1` to opt in elsewhere.
 
@@ -79,4 +81,6 @@ Never run `security find-generic-password`, `find-internet-password`,
 `find-key`, or `dump-keychain -d` against Phantom items, and never loop over the
 keychain. Read secrets through `phantom` (`phantom exec`, the MCP server). The
 test `crates/phantom-cli/tests/no_direct_keychain_reads_test.rs` fails the build
-if a source file in this repository shells out to those commands.
+if a source file in this repository shells out to those commands (including
+`dump-keychain` with `-d` in any flag group), or if an entrypoint stops turning
+Keychain UI off before it starts work.

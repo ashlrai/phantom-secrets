@@ -1,4 +1,5 @@
 use super::*;
+use phantom_core::calendar::unix_to_iso8601;
 use phantom_core::clock::now_unix;
 
 #[derive(Debug, serde::Serialize)]
@@ -122,11 +123,6 @@ pub(super) fn persist_provider_rotation_metadata(
                 "Provider issued and Phantom stored a new credential for '{name}', but rotation metadata could not be persisted; provider cleanup and deployment sync were not attempted"
             )
         })
-}
-
-/// Format a Unix timestamp as an ISO-8601 UTC string for display.
-fn chrono_iso(secs: u64) -> String {
-    phantom_core::analytics::unix_to_iso8601(secs)
 }
 
 /// Reject the legacy shadow-candidate path.
@@ -259,7 +255,7 @@ pub fn run_with_provider(
                 vault.as_ref(),
                 &reviewed_local_project_id,
                 name,
-                format!("Secret '{name}' not found in vault."),
+                format!("Secret '{name}' not found in vault. Run `phantom list` for the exact stored names (case-sensitive), then retry"),
             ));
         }
     }
@@ -523,7 +519,7 @@ pub fn run_with_provider(
                     println!("   The phm_ token for {name} in .env was refreshed.");
                 }
                 if let Some(ts) = expires_at {
-                    println!("   Expires at: {}", chrono_iso(ts));
+                    println!("   Expires at: {}", unix_to_iso8601(ts));
                 }
                 match stages.cleanup_outcome {
                     Some(phantom_core::rotation_provider::CleanupOutcome::Succeeded) => {
@@ -728,11 +724,11 @@ pub fn run_batch(
         for outcome in &outcomes {
             let old_exp = outcome
                 .old_expires_at
-                .map(chrono_iso)
+                .map(unix_to_iso8601)
                 .unwrap_or_else(|| "none".to_string());
             let new_exp = outcome
                 .new_expires_at
-                .map(chrono_iso)
+                .map(unix_to_iso8601)
                 .unwrap_or_else(|| "none".to_string());
             let status = if let Some(ref err) = outcome.error {
                 format!(
@@ -797,12 +793,6 @@ fn empty_batch_stdout(json_output: bool, notice: String) -> String {
 mod consolidation_tests {
     use super::*;
     #[test]
-    fn expiry_columns_print_the_real_calendar_date() {
-        assert_eq!(chrono_iso(1_793_016_000), "2026-10-26T12:00:00Z");
-        assert_eq!(chrono_iso(1_798_718_400), "2026-12-31T12:00:00Z");
-        assert_eq!(chrono_iso(1_835_481_599), "2028-02-29T23:59:59Z");
-    }
-    #[test]
     fn empty_batch_json_stdout_is_an_empty_array() {
         let json: serde_json::Value =
             serde_json::from_str(&empty_batch_stdout(true, "ok nothing due".to_string()))
@@ -815,10 +805,7 @@ mod consolidation_tests {
     }
     #[test]
     fn partial_rotation_does_not_format_backend_payload() {
-        use rand::RngCore;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::digest::random_hex::<24>();
         let error = cli_provider_partial_error(
             "KEY",
             "vault commit",

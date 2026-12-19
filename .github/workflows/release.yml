@@ -553,7 +553,6 @@ jobs:
             phantom-secrets-authority
             phantom-secrets-core
             phantom-secrets-broker
-            phantom-secrets-evidence
             phantom-secrets-locus-contract
             phantom-secrets-proxy
             phantom-secrets-vault

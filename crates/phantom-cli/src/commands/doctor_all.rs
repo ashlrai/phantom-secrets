@@ -46,35 +46,56 @@ pub fn classify(value: Option<&str>) -> HostClass {
         return HostClass::Unset;
     };
     let rest = raw.split_once("://").map_or(raw, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // A backslash ends the authority for the URL parsers browsers and Node
+    // use, so `evil.example\@localhost` must not read as loopback.
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
     // Drop userinfo, which may hold credentials.
     let hostport = authority.rsplit('@').next().unwrap_or("");
-    let host = if let Some(stripped) = hostport.strip_prefix('[') {
-        match stripped.split_once(']') {
-            Some((h, _)) => h,
-            None => return HostClass::Unparseable,
+    if let Some(bracketed) = hostport.strip_prefix('[') {
+        // An IPv6 literal, optionally followed by `:port`.
+        let Some((literal, after)) = bracketed.split_once(']') else {
+            return HostClass::Unparseable;
+        };
+        if !(after.is_empty() || after.starts_with(':')) {
+            return HostClass::Unparseable;
         }
-    } else {
-        hostport.split(':').next().unwrap_or("")
-    };
-    if host.is_empty() {
-        return HostClass::Unparseable;
-    }
-    let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower == "::1" {
-        return HostClass::Loopback;
-    }
-    if let Ok(ip) = lower.parse::<std::net::Ipv4Addr>() {
-        return if ip.is_loopback() {
-            HostClass::Loopback
-        } else {
-            HostClass::NonLoopback
+        return match literal.parse::<std::net::Ipv6Addr>() {
+            Ok(ip) if ipv6_is_loopback(ip) => HostClass::Loopback,
+            Ok(_) => HostClass::NonLoopback,
+            Err(_) => HostClass::Unparseable,
         };
     }
-    if lower.contains(':') {
-        return HostClass::Unparseable;
+    // An unbracketed IPv6 literal leaves an empty host here.
+    let host = hostport.split(':').next().unwrap_or("");
+    if host.is_empty() {
+        HostClass::Unparseable
+    } else if is_loopback_host(host) {
+        HostClass::Loopback
+    } else {
+        HostClass::NonLoopback
     }
-    HostClass::NonLoopback
+}
+
+/// Whether a bare host is loopback: `localhost`, or an IPv4 or IPv6 loopback
+/// address (an IPv6 literal may be bracketed). A name that merely starts
+/// with `127.` or contains `localhost` is not.
+pub fn is_loopback_host(host: &str) -> bool {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
+    if bare.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback(),
+        Ok(std::net::IpAddr::V6(ip)) => ipv6_is_loopback(ip),
+        Err(_) => false,
+    }
+}
+
+fn ipv6_is_loopback(ip: std::net::Ipv6Addr) -> bool {
+    ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
 }
 
 pub fn gateway_section(get: impl Fn(&str) -> Option<String>) -> GatewaySection {
@@ -160,6 +181,76 @@ mod tests {
             assert_eq!(classify(Some(v)), HostClass::NonLoopback, "{v}");
         }
         assert_eq!(classify(Some("http://")), HostClass::Unparseable);
+    }
+
+    /// A bracketed IPv6 host is classified by its address, in any spelling.
+    #[test]
+    fn classifies_ipv6_literals_by_address() {
+        for v in [
+            "http://[::1]/v1",
+            "http://[0:0:0:0:0:0:0:1]:4000",
+            "http://[::ffff:127.0.0.1]:4000",
+            "[::1]:11434",
+        ] {
+            assert_eq!(classify(Some(v)), HostClass::Loopback, "{v}");
+        }
+        for v in [
+            "http://[2001:db8::1]:4000",
+            "http://[::ffff:10.0.0.5]:4000",
+            "http://[::]:4000",
+            "http://[fe80::1]",
+        ] {
+            assert_eq!(classify(Some(v)), HostClass::NonLoopback, "{v}");
+        }
+        for v in [
+            "http://[::1",
+            "http://[localhost]:4000",
+            "http://[::1]evil.example",
+            "http://::1:4000",
+            "http://:4000",
+        ] {
+            assert_eq!(classify(Some(v)), HostClass::Unparseable, "{v}");
+        }
+    }
+
+    /// A value that only looks local is never reported as loopback: the
+    /// report is what a user reads to decide where model traffic goes.
+    #[test]
+    fn lookalike_hosts_are_never_loopback() {
+        for v in [
+            "http://evil.example\\@localhost/",
+            "http://evil.example\\@127.0.0.1:4000",
+            "http://localhost@evil.example",
+            "http://evil.example/@localhost",
+            "http://evil.example?x=@localhost",
+            "http://evil.example#@127.0.0.1",
+            "http://127.0.0.1.evil.example",
+        ] {
+            assert_eq!(classify(Some(v)), HostClass::NonLoopback, "{v}");
+        }
+        for v in ["HTTP://LOCALHOST:4000", " http://127.5.6.7/ ", "localhost"] {
+            assert_eq!(classify(Some(v)), HostClass::Loopback, "{v}");
+        }
+    }
+
+    /// Every gateway variable is listed once, in a fixed order, whether or
+    /// not it is set, so a consumer never has to treat absence as a class.
+    #[test]
+    fn section_lists_every_gateway_variable_with_its_class() {
+        let section = gateway_section(|name| match name {
+            "ANTHROPIC_BASE_URL" => Some("https://api.anthropic.com".to_string()),
+            "OLLAMA_HOST" => Some("127.0.0.1:11434".to_string()),
+            _ => None,
+        });
+        assert_eq!(
+            serde_json::to_value(&section.vars).unwrap(),
+            serde_json::json!([
+                { "name": "ANTHROPIC_BASE_URL", "class": "non_loopback" },
+                { "name": "OPENAI_BASE_URL", "class": "unset" },
+                { "name": "OLLAMA_HOST", "class": "loopback" },
+            ])
+        );
+        assert!(section.note.contains("Gateway mode is not inferred"));
     }
 
     #[test]

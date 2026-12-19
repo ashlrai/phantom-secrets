@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -304,10 +303,10 @@ pub fn isolated_git(dir: &std::path::Path) -> std::process::Command {
 
 /// Recursive content snapshot of a directory tree: relative path (a trailing
 /// `/` marks directories; a symlink maps to its target text) to file bytes.
-/// Comparing two snapshots asserts a run changed nothing on disk.
+/// Compare a snapshot before and after a command to prove it wrote nothing.
 #[allow(dead_code)] // Common is compiled once per integration-test binary.
-pub fn tree_snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+pub fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, files: &mut std::collections::BTreeMap<String, Vec<u8>>) {
         let mut entries: Vec<_> = std::fs::read_dir(dir)
             .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
             .map(|entry| entry.expect("directory entry"))
@@ -336,33 +335,7 @@ pub fn tree_snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
             }
         }
     }
-    let mut files = BTreeMap::new();
+    let mut files = std::collections::BTreeMap::new();
     walk(root, root, &mut files);
     files
-}
-
-/// Assert two `tree_snapshot` maps are identical, listing the paths that were
-/// added, removed, or changed.
-#[allow(dead_code)] // Common is compiled once per integration-test binary.
-pub fn assert_tree_unchanged(
-    before: &BTreeMap<String, Vec<u8>>,
-    after: &BTreeMap<String, Vec<u8>>,
-) {
-    let mut changes = Vec::new();
-    for (path, bytes) in before {
-        match after.get(path) {
-            Some(now) if now == bytes => {}
-            Some(_) => changes.push(format!("changed {path}")),
-            None => changes.push(format!("removed {path}")),
-        }
-    }
-    for path in after.keys() {
-        if !before.contains_key(path) {
-            changes.push(format!("added {path}"));
-        }
-    }
-    assert!(
-        changes.is_empty(),
-        "the filesystem tree changed: {changes:?}"
-    );
 }

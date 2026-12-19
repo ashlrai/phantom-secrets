@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // The PATH update builds its replacement through two private siblings of the
 // startup file — the .phantom-path.before.XXXXXX snapshot and the
@@ -48,19 +49,6 @@ const racedArrival = '# appeared during the update\n';
 // invokes add_to_user_path in a `|| warn` context, which suppresses errexit
 // inside the whole function, so every guarded command must carry its own
 // `|| return 1`. The harness preserves that context and the warning.
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  assert.ok(lineEnd > start, `${file}: locate end of ${name}`);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) {
-    return source.slice(start, lineEnd + 1);
-  }
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + '\n}\n'.length);
-}
-
 function pathUpdateHarness(source, file) {
   return ['set -euo pipefail', 'umask 077',
     ...['say', 'warn', 'file_identity', 'file_link_count', 'add_to_user_path']
