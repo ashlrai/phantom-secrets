@@ -136,14 +136,6 @@ pub trait VaultBackend: Send + Sync {
         Ok(out)
     }
 
-    /// Store a secret and attach TTL metadata in one atomic operation.
-    fn store_with_expiry(&self, name: &str, value: &str, days_ttl: u64) -> Result<()> {
-        self.store(name, value)?;
-        let meta = SecretMetadata::with_expiry(days_ttl);
-        self.set_metadata(name, meta)?;
-        Ok(())
-    }
-
     /// Set a local expiry-enforcement policy without changing the credential.
     /// This deliberately leaves `rotated_at` unchanged: policy configuration is
     /// not evidence that a provider issued a successor credential.
@@ -441,16 +433,6 @@ mod tests {
         assert_eq!(v.retrieve_for_injection("OPEN").unwrap().as_str(), "o");
         let msg = err_text(v.retrieve_for_injection("LOCKED"));
         assert!(msg.contains("read-only") && msg.contains("LOCKED"), "{msg}");
-    }
-
-    #[test]
-    fn store_with_expiry_attaches_a_ttl_policy() {
-        let v = WithMeta::default();
-        v.store_with_expiry("A", "1", 10).unwrap();
-        let m = v.get_metadata("A").unwrap().unwrap();
-        assert_eq!(m.rotation_policy.unwrap().days_ttl, 10);
-        let left = m.expires_at.unwrap() - now_unix();
-        assert!((10 * 86_400 - 5..=10 * 86_400).contains(&left));
     }
 
     #[test]

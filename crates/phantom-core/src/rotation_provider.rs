@@ -102,60 +102,6 @@ impl fmt::Display for RotationProviderError {
     }
 }
 
-// ── Audit source ──────────────────────────────────────────────────────────────
-
-/// Records the originator of a rotation event in the audit log.
-///
-/// Stored as `"source": "manual"` / `"stripe"` / etc. in each audit event so
-/// compliance dashboards can distinguish human-initiated rotations from
-/// automated vendor-callback rotations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RotationSource {
-    /// Secret value was supplied manually by the operator (`phantom rotate KEY`).
-    Manual,
-    /// Rotated via the Stripe restricted-key rotation API.
-    Stripe,
-    /// Rotated via the GitHub fine-grained token refresh API.
-    GitHub,
-    /// Rotated via AWS IAM access-key rotation.
-    Aws,
-    /// Rotated via the Google Cloud Secret Manager API.
-    Google,
-    /// Rotated via the Vercel auth-token API.
-    Vercel,
-    /// Sentry — no token-auth minting API; provider reports manual rotation.
-    Sentry,
-    /// Supabase — personal access tokens are dashboard-only; provider reports
-    /// manual rotation.
-    Supabase,
-    /// Rotated via a custom/generic provider.
-    Custom { provider_name: String },
-}
-
-impl RotationSource {
-    /// Short lowercase label used in audit events and `--auto-sync` output.
-    pub fn label(&self) -> &str {
-        match self {
-            Self::Manual => "manual",
-            Self::Stripe => "stripe",
-            Self::GitHub => "github",
-            Self::Aws => "aws",
-            Self::Google => "google",
-            Self::Vercel => "vercel",
-            Self::Sentry => "sentry",
-            Self::Supabase => "supabase",
-            Self::Custom { provider_name } => provider_name.as_str(),
-        }
-    }
-}
-
-impl fmt::Display for RotationSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.label())
-    }
-}
-
 // ── Trait ─────────────────────────────────────────────────────────────────────
 
 /// Trait implemented by each vendor's rotation provider.
@@ -218,9 +164,6 @@ pub trait RotationProvider: Send + Sync {
         challenge_id: &str,
         config: &RotationProviderConfig,
     ) -> Result<zeroize::Zeroizing<String>, RotationProviderError>;
-
-    /// The [`RotationSource`] label used for audit events from this provider.
-    fn rotation_source(&self) -> RotationSource;
 
     /// Optional cleanup performed by the caller only **after** the new secret
     /// value has been durably stored and verified in the vault (e.g. revoking
@@ -572,10 +515,6 @@ impl RotationProvider for StripeRotationProvider {
             reason: STRIPE_NOT_SUPPORTED_REASON.to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Stripe
-    }
 }
 
 /// The config's `api_key_env` names a `*_REFRESH_TOKEN` → oauth-refresh grant.
@@ -668,10 +607,6 @@ impl RotationProvider for GitHubRotationProvider {
             reason: "Only cfg(test) GitHub mock challenges can be finalized".to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::GitHub
-    }
 }
 
 // ── AWS provider ──────────────────────────────────────────────────────────────
@@ -753,10 +688,6 @@ impl RotationProvider for AwsRotationProvider {
         Err(RotationProviderError::NotSupported {
             reason: AWS_NOT_SUPPORTED_REASON.to_string(),
         })
-    }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Aws
     }
 }
 
@@ -891,10 +822,6 @@ impl RotationProvider for GoogleRotationProvider {
         Err(RotationProviderError::NotSupported {
             reason: "Only cfg(test) Google mock challenges can be finalized".to_string(),
         })
-    }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Google
     }
 }
 
@@ -1032,10 +959,6 @@ impl RotationProvider for VercelRotationProvider {
                 .to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Vercel
-    }
 }
 
 // ── Sentry provider ───────────────────────────────────────────────────────────
@@ -1132,10 +1055,6 @@ impl RotationProvider for SentryRotationProvider {
             reason: "Only cfg(test) Sentry mock challenges can be finalized".to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Sentry
-    }
 }
 
 // ── Supabase provider ─────────────────────────────────────────────────────────
@@ -1195,10 +1114,6 @@ impl RotationProvider for SupabaseRotationProvider {
             reason: SUPABASE_NOT_SUPPORTED_REASON.to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Supabase
-    }
 }
 
 // ── Generic provider ──────────────────────────────────────────────────────────
@@ -1248,12 +1163,6 @@ impl RotationProvider for GenericRotationProvider {
         Err(RotationProviderError::NotSupported {
             reason: "Generic provider challenges cannot be finalized".to_string(),
         })
-    }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Custom {
-            provider_name: self.provider_name.clone(),
-        }
     }
 }
 
@@ -1628,24 +1537,6 @@ fn generate_batch_id() -> String {
 mod tests {
     use super::*;
 
-    // ── RotationSource ────────────────────────────────────────────────────────
-
-    #[test]
-    fn rotation_source_labels_are_correct() {
-        assert_eq!(RotationSource::Manual.label(), "manual");
-        assert_eq!(RotationSource::Stripe.label(), "stripe");
-        assert_eq!(RotationSource::GitHub.label(), "github");
-        assert_eq!(RotationSource::Aws.label(), "aws");
-        assert_eq!(RotationSource::Google.label(), "google");
-        assert_eq!(
-            RotationSource::Custom {
-                provider_name: "acme".to_string()
-            }
-            .label(),
-            "acme"
-        );
-    }
-
     /// RFC 9700 regression: the shared rotation client must NOT follow
     /// redirects. reqwest re-sends the POST body on 307/308, so a 3xx from a
     /// token endpoint would replay the Supabase refresh token / Sentry
@@ -1679,29 +1570,6 @@ mod tests {
         // Not followed: the 3xx is returned as-is (no request to the attacker).
         assert_eq!(resp.status().as_u16(), 308);
         handle.join().unwrap();
-    }
-
-    #[test]
-    fn rotation_source_display_matches_label() {
-        for src in [
-            RotationSource::Manual,
-            RotationSource::Stripe,
-            RotationSource::GitHub,
-            RotationSource::Aws,
-            RotationSource::Google,
-        ] {
-            assert_eq!(src.to_string(), src.label());
-        }
-    }
-
-    #[test]
-    fn rotation_source_serializes_to_lowercase() {
-        let json = serde_json::to_string(&RotationSource::Stripe).unwrap();
-        assert_eq!(json, r#""stripe""#);
-        let json = serde_json::to_string(&RotationSource::GitHub).unwrap();
-        assert_eq!(json, r#""github""#);
-        let json = serde_json::to_string(&RotationSource::Google).unwrap();
-        assert_eq!(json, r#""google""#);
     }
 
     // ── RotationProviderConfig ────────────────────────────────────────────────
@@ -1978,13 +1846,6 @@ typo_field = "oops"
     }
 
     #[test]
-    fn google_provider_rotation_source_is_google() {
-        let p = GoogleRotationProvider;
-        assert_eq!(p.rotation_source(), RotationSource::Google);
-        assert_eq!(p.rotation_source().label(), "google");
-    }
-
-    #[test]
     fn google_mock_rotation_full_flow() {
         let _env_guard = crate::test_support::env_lock();
         let provider = GoogleRotationProvider;
@@ -2105,21 +1966,6 @@ typo_field = "oops"
             matches!(err, RotationProviderError::NotConfigured),
             "expected NotConfigured, got: {err}"
         );
-    }
-
-    #[test]
-    fn google_rotation_source_serializes_correctly() {
-        let json = serde_json::to_string(&RotationSource::Google).unwrap();
-        assert_eq!(
-            json, r#""google""#,
-            "RotationSource::Google must serialize to \"google\""
-        );
-    }
-
-    #[test]
-    fn google_rotation_source_label_and_display() {
-        assert_eq!(RotationSource::Google.label(), "google");
-        assert_eq!(RotationSource::Google.to_string(), "google");
     }
 
     #[test]
@@ -3171,11 +3017,9 @@ typo_field = "oops"
     }
 
     #[test]
-    fn vercel_provider_name_and_source() {
+    fn vercel_provider_name() {
         let p = VercelRotationProvider;
         assert_eq!(p.name(), "vercel");
-        assert_eq!(p.rotation_source(), RotationSource::Vercel);
-        assert_eq!(p.rotation_source().label(), "vercel");
     }
 
     #[test]
@@ -3274,11 +3118,9 @@ typo_field = "oops"
     }
 
     #[test]
-    fn sentry_provider_name_and_source() {
+    fn sentry_provider_name() {
         let p = SentryRotationProvider;
         assert_eq!(p.name(), "sentry");
-        assert_eq!(p.rotation_source(), RotationSource::Sentry);
-        assert_eq!(p.rotation_source().label(), "sentry");
     }
 
     #[test]
@@ -3366,11 +3208,9 @@ typo_field = "oops"
     }
 
     #[test]
-    fn supabase_provider_name_and_source() {
+    fn supabase_provider_name() {
         let p = SupabaseRotationProvider;
         assert_eq!(p.name(), "supabase");
-        assert_eq!(p.rotation_source(), RotationSource::Supabase);
-        assert_eq!(p.rotation_source().label(), "supabase");
     }
 
     #[test]
@@ -3411,18 +3251,6 @@ typo_field = "oops"
                 names.contains(&expected),
                 "default_rotation_providers must include '{expected}'"
             );
-        }
-    }
-
-    #[test]
-    fn new_rotation_sources_serialize_to_lowercase() {
-        for (src, expected) in [
-            (RotationSource::Vercel, r#""vercel""#),
-            (RotationSource::Sentry, r#""sentry""#),
-            (RotationSource::Supabase, r#""supabase""#),
-        ] {
-            let json = serde_json::to_string(&src).unwrap();
-            assert_eq!(json, expected);
         }
     }
 
