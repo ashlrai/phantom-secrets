@@ -171,7 +171,7 @@ fn dotenv_compatibility_keeps_existing_bare_prefixes_but_bounds_new_aws_shape() 
 fn log_redact_compatibility_facade_uses_the_same_detector() {
     for token in corpus::all_tokens() {
         assert_eq!(
-            phantom_core::secret_detector::credential_spans(token.as_bytes()),
+            phantom_core::redact::credential_spans(token.as_bytes()),
             credential_spans(token.as_bytes())
         );
     }
