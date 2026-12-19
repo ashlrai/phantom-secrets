@@ -20,6 +20,11 @@ const navigation = [
   { label: "Changelog", href: "/changelog" },
 ] as const;
 
+const homeLinks = [
+  ["How it works", "#software-factory"], ["Desktop", "#desktop"], ["World", "#world"],
+  ["Ecosystem", "#projects"], ["Docs", "/docs/workbench"], ["Changelog", "/changelog"],
+] as const;
+
 const navLinkClass =
   "whitespace-nowrap rounded-md px-2 py-2 text-[0.84rem] font-medium text-t2 no-underline transition-colors hover:text-t1 focus-visible:text-t1";
 
@@ -31,7 +36,7 @@ function isCurrentPath(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
+export function Nav({ showStars = true, landing = false }: { showStars?: boolean; landing?: boolean } = {}) {
   const pathname = usePathname();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -93,6 +98,30 @@ export function Nav({ showStars = true }: { showStars?: boolean } = {}) {
   const isWorkbenchHome = pathname === "/" || pathname === "/docs" || pathname === "/docs/workbench" || pathname.startsWith("/docs/workbench-");
   const installHref = isWorkbenchHome ? "/docs/workbench-setup" : secretsSectionHref(pathname, "install");
   const githubHref = isWorkbenchHome ? "https://github.com/ashlrai/phantom" : "https://github.com/ashlrai/phantom-secrets";
+
+  if (landing) {
+    const links = homeLinks.map(([label, href]) => <a key={href} href={href}>{label}</a>);
+    return <nav className="ph-nav" aria-label="Primary navigation">
+      <a href="#main-content" className="ph-skip">Skip to main content</a>
+      <Link href="/" aria-label="Phantom home" className="ph-brand">
+        <Image src="/favicon.svg" alt="" width={36} height={36} priority />Phantom
+      </Link>
+      <div className="ph-wide">{links}</div>
+      <a className="ph-repo" href="https://github.com/ashlrai/phantom" aria-label="View on GitHub — Phantom workbench source">
+        <Github aria-hidden /> GitHub
+      </a>
+      <details className="ph-menu" onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }}>
+        <summary aria-label="Navigation menu"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></summary>
+        <div id="mobile-navigation" onClick={event => {
+          if (event.target instanceof HTMLAnchorElement) event.currentTarget.closest("details")?.removeAttribute("open");
+        }}>{links}</div>
+      </details>
+    </nav>;
+  }
 
   return (
     <nav

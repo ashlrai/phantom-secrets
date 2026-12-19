@@ -15,9 +15,9 @@ test('published workbench record drives version, install links and SEO independe
   const hero = fs.readFileSync(path.join(root, 'src/components/landing/WorkbenchHero.tsx'), 'utf8');
   const schema = fs.readFileSync(path.join(root, 'src/components/landing/WorkbenchStructuredData.tsx'), 'utf8');
   assert.match(hero, /release\.version/);
-  assert.match(hero, /release\?\.installCommand/);
-  assert.match(hero, /href=\{release\.macDownloadUrl\}/);
-  assert.doesNotMatch(hero, /Download for Mac/);
+  assert.match(hero, /release\.installCommand/);
+  assert.match(hero, /href=\{archive\?\.url \?\?/);
+  assert.match(hero, /release.version === downloads\?\.version/);
   assert.match(schema, /softwareVersion: release\.version/);
   assert.doesNotMatch(hero, /@ashlr\/phantom@\d+\.\d+\.\d+/);
   const secrets = fs.readFileSync(path.join(root, 'src/lib/public-release.ts'), 'utf8');

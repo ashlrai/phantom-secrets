@@ -103,7 +103,7 @@ test("landing calls to action have accessible names and destinations", async () 
     const localRequire = name => {
       if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       if (name === "next/image") return { __esModule: true, default: () => null };
-      if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+      if (name === "./AgentSetup") return { AgentSetup: () => null };
       if (name === "./DesktopDownloads") return { DesktopDownloads: () => null };
       if (name === "@/components/brand/ProjectMark") return { ProjectMark: () => null };
       if (name === "@/lib/ecosystem-projects") return { ECOSYSTEM_PROJECTS: [] };
@@ -131,17 +131,16 @@ test("landing calls to action have accessible names and destinations", async () 
     }
   }
 
-  const workbenchActions = [
-    ["Choose an agent to connect", "#connect-agent"],
-    ["Install and set up Phantom", "/docs/workbench-setup"],
-    ["Read the documentation", "/docs/workbench"],
-    ["Protect credentials with Phantom Secrets", "/secrets"],
-    ["Phantom on GitHub", "https://github.com/ashlrai/phantom"],
-  ];
-  // The macOS download lives in the OS-tabbed download card, so the action row never repeats it.
   for (const current of [null, release, { macDownloadUrl: "https://example.com/phantom.dmg" }]) {
-    const expected = [...workbenchActions];
-    assertActions(renderComponent("WorkbenchHero", "WorkbenchHero", current), ".phantom-workbench__actions", expected);
+    const document = renderComponent("WorkbenchHero", "WorkbenchHero", current);
+    assertActions(document, ".ph-actions", [
+      ["Desktop releases", "https://github.com/ashlrai/phantom/releases/latest"],
+      ["Install guide", "https://github.com/ashlrai/phantom/blob/master/desktop/README.md"],
+    ]);
+    assert.equal(document.querySelector(".ph-options").open, false);
+    for (const href of ["/workbench/setup-v1.json", "/install.json", "/docs/workbench-setup", "#connect-agent", "#mcp"]) {
+      assert.ok(document.querySelector(`.ph-options a[href="${href}"]`));
+    }
   }
   assertActions(renderComponent("Hero", "Hero"), "#phantom-secrets .mt-8", [
     ["Install Phantom Secrets", "#install"],
@@ -213,8 +212,7 @@ test("Secrets landing install links reach its quick-start section", () => {
 // These images repeat adjacent text or an already named link/button. Keep the
 // exceptions scoped to their source and count so new images need a review.
 const decorativeImages = {
-  "src/components/landing/Nav.tsx": { "/favicon.svg": 1, "/secrets-ghost.svg": 1 },
-  "src/components/landing/WorkbenchHero.tsx": { "/favicon.svg": 1 },
+  "src/components/landing/Nav.tsx": { "/favicon.svg": 2, "/secrets-ghost.svg": 1 },
   "src/components/landing/SiteFooter.tsx": { "/favicon.svg": 1 },
   "src/components/landing/phantom-world-markup.json": {
     "/provider-orbit/claude.svg": 1,
@@ -294,8 +292,9 @@ test("image alternative check rejects missing, blank and unreviewed decorative t
 test("workbench introduction gives a local first step without implying fleet readiness", () => {
   const hero = read("src/components/landing/WorkbenchHero.tsx");
 
-  assert.match(hero, /Start by installing Phantom on your machine, then connect and configure your tools/);
-  assert.match(hero, /A fleet is ready after local setup and permissions are in place/);
+  assert.match(hero, /Use the managed installer for first setup/);
+  assert.match(hero, /Keep Gatekeeper and signature checks enabled/);
+  assert.doesNotMatch(hero, /favicon.svg|ProviderOrbit/);
   assert.match(hero, /href="\/docs\/workbench-setup">\s*Install and set up Phantom/);
   assert.match(hero, /Illustrated engineering workflow, not live account status/);
 });

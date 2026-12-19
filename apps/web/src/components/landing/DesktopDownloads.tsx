@@ -7,8 +7,6 @@ import {
   DESKTOP_RELEASES_LATEST,
   extractAssetFilename,
   normalizeSha256,
-  UNIX_INSTALL_SCRIPT,
-  WINDOWS_INSTALL_SCRIPT,
 } from "@/lib/desktop-downloads";
 
 const PLATFORMS: { id: DesktopPlatform; name: string }[] = [
@@ -17,16 +15,16 @@ const PLATFORMS: { id: DesktopPlatform; name: string }[] = [
   { id: "linux", name: "Linux" },
 ];
 
-const CLI_INSTALL = "npm install -g @ashlr/phantom@latest";
+
 
 function detectPlatform(): DesktopPlatform | null {
   if (typeof navigator === "undefined") return null;
   const hinted = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? "";
   const source = (hinted + " " + navigator.platform + " " + navigator.userAgent).toLowerCase();
-  if (/iphone|ipad|android/.test(source)) return null;
+  if (/iphone|ipad|android|cros/.test(source) || (/mac/.test(source) && navigator.maxTouchPoints > 1)) return null;
   if (/mac/.test(source)) return "macos";
-  if (/win/.test(source)) return "windows";
-  if (/linux|x11|cros/.test(source)) return "linux";
+  if (/windows|win32|win64/.test(source)) return "windows";
+  if (/linux/.test(source)) return "linux";
   return null;
 }
 
@@ -40,7 +38,7 @@ function formatSize(bytes: number) {
   return bytes > 0 ? (bytes / 1048576).toFixed(bytes > 104857600 ? 0 : 1) + " MB" : "";
 }
 
-/** Top-of-page downloads: detects the visitor's OS, with direct signed downloads and CLI install for macOS, Windows, and Linux. */
+/** OS detection only selects the appropriate checksum syntax. It never selects a CPU or runs an installer. */
 export function DesktopDownloads({ downloads }: { downloads: Downloads | null }) {
   const [active, setActive] = useState<DesktopPlatform>("macos");
   const [detected, setDetected] = useState<DesktopPlatform | null>(null);
@@ -63,15 +61,6 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
   const releaseUrl = downloads?.releaseUrl ?? DESKTOP_RELEASES_LATEST;
   const manifestUrl = downloads?.manifestUrl ?? null;
   const cliSignatureUrl = downloads?.cliSignatureUrl ?? null;
-  const sourceScriptUrl = active === "windows" ? WINDOWS_INSTALL_SCRIPT : UNIX_INSTALL_SCRIPT;
-  const sourceScriptLabel = active === "windows" ? "install.ps1" : "install.sh";
-  const sourceScriptDetail = active === "windows" ? "PowerShell source installer" : "Shell source installer";
-  // Platforms without a native installer ship the signed npm tarball; lead with the npm command,
-  // which is the supported install path, and keep the tarball as the signed offline download.
-  const cliOnly = !primary && cliPackage !== null;
-  const cliPackageName = cliPackage ? extractAssetFilename(cliPackage.url) : null;
-  const copiedInstall = copiedId === "install";
-
   const verifyCandidates: { kind: string; asset: DesktopAsset }[] = [
     ...assets.map((asset) => ({ kind: name + " archive", asset })),
     ...(cliPackage ? [{ kind: "CLI package", asset: cliPackage }] : []),
@@ -99,10 +88,6 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
     }
   }
 
-  function copyCommand() {
-    return copyText("install", CLI_INSTALL);
-  }
-
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight") nextIndex = (index + 1) % PLATFORMS.length;
@@ -119,9 +104,13 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
   return (
     <section className="phm-download" aria-labelledby="desktop-download-title">
       <div className="phm-download__head">
-        <h2 id="desktop-download-title">Download Phantom</h2>
+        <h2 id="desktop-download-title">Release files</h2>
         {downloads ? <a className="phm-download__version" href={downloads.releaseUrl}>v{downloads.version}</a> : null}
       </div>
+      <noscript>
+        <style>{".ph-home .phm-download__tabs, .ph-home .phm-download button { display: none }"}</style>
+        <p>For the CLI package, use shasum -a 256 on macOS, sha256sum on Linux or Get-FileHash -Algorithm SHA256 in Windows PowerShell, followed by the filename.</p>
+      </noscript>
       <div className="phm-download__tabs" role="tablist" aria-label="Choose your operating system">
         {PLATFORMS.map((platform, index) => {
           const hasNative = (downloads?.platforms[platform.id].length ?? 0) > 0;
@@ -148,70 +137,12 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
         })}
       </div>
       <div id="download-panel" role="tabpanel" aria-labelledby={"download-tab-" + active} className="phm-download__panel">
-        {primary ? (
-          <div className="phm-download__buttons">
-            <a className="phm-download__primary" href={primary.url} data-platform={active}>
-              <PlatformIcon id={active} />
-              <span>
-                <strong>Download for {name}</strong>
-                <small>{[primary.detail, formatSize(primary.size)].filter(Boolean).join(" · ")}</small>
-              </span>
-            </a>
-            {assets.slice(1).map((asset) => (
-              <a key={asset.url} className="phm-download__alt" href={asset.url}>
-                {asset.label}
-                <small>{[asset.detail, formatSize(asset.size)].filter(Boolean).join(" · ")}</small>
-              </a>
-            ))}
-            {cliPackage ? (
-              <a className="phm-download__alt" href={cliPackage.url}>
-                CLI package (.tgz)
-                <small>{["Signed tarball", formatSize(cliPackage.size)].filter(Boolean).join(" · ")}</small>
-              </a>
-            ) : null}
-          </div>
-        ) : cliPackage ? (
-          <div className="phm-download__buttons">
-            <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
-              <PlatformIcon id={active} />
-              <span>
-                <strong>{copiedInstall ? "Copied to clipboard" : "Copy install command for " + name}</strong>
-                <small><code>{CLI_INSTALL}</code></small>
-              </span>
-            </button>
-            <a className="phm-download__alt" href={cliPackage.url} download={cliPackageName ?? undefined}>
-              Signed CLI package (.tgz)
-              <small>{["Install with npm", formatSize(cliPackage.size)].filter(Boolean).join(" · ")}</small>
-            </a>
-          </div>
-        ) : (
-          <div className="phm-download__buttons">
-            <button type="button" className="phm-download__primary" onClick={copyCommand} data-platform={active}>
-              <PlatformIcon id={active} />
-              <span>
-                <strong>{copiedInstall ? "Copied to clipboard" : "Copy install command for " + name}</strong>
-                <small><code>{CLI_INSTALL}</code></small>
-              </span>
-            </button>
-            <a className="phm-download__alt" href={releaseUrl}>
-              Release downloads
-              <small>All published builds</small>
-            </a>
-          </div>
-        )}
-
-        {cliOnly ? null : <div className="phm-download__cmd" aria-label={"Install Phantom via npm on " + name}>
-          <code>{CLI_INSTALL}</code>
-          <button
-            type="button"
-            className="phm-download__copy"
-            aria-label={"Copy npm install command for " + name}
-            onClick={copyCommand}
-          >
-            {copiedInstall ? "Copied" : "Copy"}
-          </button>
-        </div>}
-
+        <div className="ph-links">
+          {primary && <a href={primary.url}>Mac archive · {formatSize(primary.size)}</a>}
+          {cliPackage && <a href={cliPackage.url}>CLI package (.tgz) · {formatSize(cliPackage.size)}</a>}
+        </div>
+        {!primary && active !== "macos" && <p>{name} uses the CLI and browser workbench.</p>}
+        <p>Compare SHA-256 with the authenticated manifest. A matching hash alone does not establish who signed a file.</p>
         {verifyItems.length > 0 ? (
           <div className="phm-download__verify" role="region" aria-label={"SHA-256 verification for " + name}>
             {verifyItems.map((item) => {
@@ -253,39 +184,14 @@ export function DesktopDownloads({ downloads }: { downloads: Downloads | null })
           </div>
         ) : null}
 
-        <p className="phm-download__note">
-          {primary ? (
-            <>
-              Signed release build from <a href={releaseUrl}>GitHub Releases</a>.
-              {active === "macos" ? " Locally signed Apple silicon archive; macOS may ask for Open Anyway on first launch." : ""}{" "}
-              Launch the local workbench anytime with <code>phm verse</code>.
-            </>
-          ) : (
-            <>
-              {cliOnly ? (
-                <>
-                  Needs Node.js 22.15+ (npm included) and Git. After installing, run <code>phm --version</code> to confirm, then <code>phm verse</code> to open the local workbench.
-                  {cliPackageName ? <> To use the signed package instead, download it and run <code>npm install -g ./{cliPackageName}</code>.</> : null}
-                </>
-              ) : (
-                <>
-                  Full <code>phm</code> CLI and local web workbench run natively on {name} (Node.js 22.15+ &amp; Git); run <code>phm verse</code> after installing.
-                </>
-              )}
-              {active === "windows"
-                ? " Native .msi/.exe desktop installers are pending release qualification and will appear here automatically once published."
-                : active === "linux"
-                  ? " Native .AppImage/.deb desktop packages are pending release qualification and will appear here automatically once published."
-                  : ""}
-            </>
-          )}
-        </p>
-
-        <div className="phm-download__meta">
+        <div className="ph-links">
           <a href={releaseUrl}>All release assets</a>
-          {manifestUrl ? <a href={manifestUrl}>SHA-256 manifest</a> : null}
-          {cliSignatureUrl ? <a href={cliSignatureUrl}>Package signature (.sig)</a> : null}
-          <a href={sourceScriptUrl} title={sourceScriptDetail + ": builds Phantom from a cloned repository"}>{sourceScriptLabel} (build from source)</a>
+          {downloads?.updaterUrl && <a href={downloads.updaterUrl}>Updater metadata</a>}
+          {downloads?.source && <a href={"https://github.com/ashlrai/phantom/tree/" + downloads.source}>Release source</a>}
+          {manifestUrl && <a href={manifestUrl}>SHA-256 manifest</a>}
+          {downloads?.manifestSignatureUrl && <a href={downloads.manifestSignatureUrl}>Manifest signature</a>}
+          {downloads?.appSignatureUrl && <a href={downloads.appSignatureUrl}>Mac signature</a>}
+          {cliSignatureUrl && <a href={cliSignatureUrl}>Package signature (.sig)</a>}
         </div>
       </div>
     </section>
