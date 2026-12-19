@@ -682,3 +682,34 @@ fn doctor_json_stdout_excludes_values_and_mappings() {
         assert_eq!(report["schemaVersion"], 1);
     }
 }
+
+/// A `.gitignore` saved with a UTF-8 byte-order mark (common on Windows)
+/// still ignores `.env` for Git, so doctor must pass the check and `--fix`
+/// must not append a duplicate `.env` line.
+#[test]
+fn doctor_accepts_a_byte_order_marked_gitignore_and_fix_leaves_it_alone() {
+    let dir = common::canonical_tempdir();
+    let gitignore = b"\xEF\xBB\xBF.env\nnode_modules\n";
+    fs::write(dir.path().join(".gitignore"), gitignore).unwrap();
+    fs::write(dir.path().join(".env"), "APP_NAME=demo\n").unwrap();
+    fs::write(dir.path().join(".env.example"), "APP_NAME=\n").unwrap();
+
+    let report = doctor_json(&dir, &["doctor", "--json"]);
+    let checks = report["checks"].as_array().unwrap();
+    let ignored = checks
+        .iter()
+        .find(|check| check["message"] == ".env is in .gitignore")
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(ignored["status"], "pass");
+    assert!(
+        !checks.iter().any(|check| check["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("NOT in .gitignore"))),
+        "{report}"
+    );
+
+    // `--fix` may repair other checks (or refuse), but never rewrites a
+    // .gitignore that already ignores the dotenv.
+    let _ = phantom(&dir).args(["doctor", "--fix", "--json"]).output();
+    assert_eq!(fs::read(dir.path().join(".gitignore")).unwrap(), gitignore);
+}
