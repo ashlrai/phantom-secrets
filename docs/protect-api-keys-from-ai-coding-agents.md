@@ -21,7 +21,7 @@ adjacent checksum from the
 verify it, and put both `phantom` and `phantom-mcp` on `PATH`. The
 [getting-started guide](./getting-started.md#exact-github-assets-macos-linux-and-windows)
 lists all six native targets and verification commands. The Homebrew formula
-was last observed at `v0.8.13` (2026-12-16), not this release; see
+was last observed at `v0.8.24` (2026-12-18), not this release; see
 [distribution status](distribution-status.md).
 
 From a trusted terminal in one project:

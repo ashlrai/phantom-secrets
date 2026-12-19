@@ -1,9 +1,7 @@
-import configJson from "../../../../ecosystem-repos.json";
+import { fetchOrganizationStars } from "@/lib/github-stars";
 import historyJson from "@/lib/star-history.json";
 import {
   STAR_HISTORY_URL,
-  fetchPublicStars,
-  githubToken,
   mergeHistories,
   parseHistory,
   payloadFromHistory,
@@ -58,11 +56,7 @@ export async function GET() {
     }, "no-store");
   }
 
-  const live = await fetchPublicStars({
-    config: configJson,
-    fetchImpl: cached,
-    token: githubToken(process.env),
-  });
+  const live = await fetchOrganizationStars();
   const fresh = payloadFromLive(history, live);
   if (fresh) return json(fresh, FRESH);
   return json(fallback, BRIEF);

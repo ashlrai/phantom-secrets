@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn status(project: &Path, home: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_phantom"))
+    let output = Command::new(common::phantom_binary())
         .args(args)
         .current_dir(project)
         .env("HOME", home)
@@ -184,6 +184,45 @@ fn isolated_lock_path(project: &Path, home: &Path) -> std::path::PathBuf {
     let data = home.join("data/phantom-secrets");
     data.join("proxy-locks")
         .join(format!("{}.lock", config.local_project_id()))
+}
+
+/// `phantom status` propagates a proxy-lock inspection failure. A regular
+/// file where the `proxy-locks` directory must be is the everyday breakage;
+/// the error must name the `ls` check and the retry, not just the path.
+#[cfg(unix)]
+#[test]
+fn blocked_proxy_lock_dir_names_the_check_and_retry() {
+    let project = common::canonical_tempdir();
+    let home = common::canonical_tempdir();
+    configure(project.path());
+    let lock_dir = isolated_lock_path(project.path(), home.path())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    fs::create_dir_all(lock_dir.parent().unwrap()).unwrap();
+    fs::write(&lock_dir, b"not a directory").unwrap();
+
+    let output = Command::new(common::phantom_binary())
+        .arg("status")
+        .current_dir(project.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("APPDATA", home.path().join("appdata"))
+        .env("LOCALAPPDATA", home.path().join("localappdata"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "status unexpectedly succeeded");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for needle in [
+        "Failed to inspect machine-local proxy lock",
+        "ls -l",
+        "run the command again",
+    ] {
+        assert!(stderr.contains(needle), "missing {needle:?}: {stderr}");
+    }
+    assert!(!stderr.contains("stack backtrace"), "{stderr}");
 }
 
 #[cfg(unix)]

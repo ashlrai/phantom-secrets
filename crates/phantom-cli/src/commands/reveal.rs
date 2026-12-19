@@ -32,10 +32,11 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
         "!".yellow().bold(),
         name.bold()
     );
-    eprint!("Type `reveal {name}` to continue: ");
-    std::io::stderr().flush()?;
-    let mut confirmation = String::new();
-    std::io::stdin().read_line(&mut confirmation)?;
+    let confirmation = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        &format!("Type `reveal {name}` to continue: "),
+    )?;
     if confirmation.trim() != format!("reveal {name}") {
         anyhow::bail!("Secret reveal cancelled: typed confirmation did not match, so nothing was shown. Run `phantom reveal {name}` again and type the confirmation exactly as printed.");
     }
@@ -94,7 +95,7 @@ fn retrieve_revealed(
     name: &str,
 ) -> Result<Zeroizing<String>> {
     crate::util::retrieve_secret(vault, project_id, name, || {
-        format!("Secret '{name}' not found in vault")
+        format!("Secret '{name}' not found in vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
 }
 

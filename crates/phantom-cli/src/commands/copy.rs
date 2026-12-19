@@ -3,7 +3,6 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_vault::{InitFile, InitSecret, SecretMetadata};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::add::{load_config_exact, rewrite_dotenv, snapshot_secret, validate_secret_name};
@@ -255,7 +254,7 @@ fn retrieve_copy_source(
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
     crate::util::retrieve_secret(source_vault, source_project_id, name, || {
-        format!("Secret '{name}' not found in source vault")
+        format!("Secret '{name}' not found in source vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
 }
 
@@ -282,12 +281,12 @@ fn require_trusted_terminal_copy(
         target_name,
         challenge
     );
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin()
-        .read_line(&mut response)
-        .context("Failed to read trusted-terminal copy confirmation")?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )
+    .context("Failed to read trusted-terminal copy confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}",
@@ -313,9 +312,12 @@ fn resolve_target(source_dir: &Path, target: &Path) -> Result<PathBuf> {
     } else {
         target.to_path_buf()
     };
-    candidate
-        .canonicalize()
-        .context("Target directory does not exist or cannot be safely resolved")
+    candidate.canonicalize().with_context(|| {
+        format!(
+            "Target directory {} does not exist or cannot be safely resolved. `phantom copy` only copies into an existing Phantom project: create it and run `phantom init --empty` inside it first, or pass a directory that already has a .phantom.toml",
+            target.display()
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

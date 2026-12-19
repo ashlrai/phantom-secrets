@@ -314,13 +314,19 @@ fn load_alerting_config_from_project_exact() -> Result<(
     phantom_core::leak_correlation::AlertingConfig,
 )> {
     let config_path = std::env::current_dir()?.join(".phantom.toml");
-    let before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read alerting configuration")?;
+    let before = phantom_core::fs::read_regular_file(&config_path).context(
+        "Failed to safely read the alerting configuration; check that .phantom.toml is a \
+         regular file readable by this user, then re-run the command",
+    )?;
     let alerting = match before.as_deref() {
         Some(bytes) => {
-            let text = std::str::from_utf8(bytes).context(".phantom.toml is not valid UTF-8")?;
+            let text = std::str::from_utf8(bytes).context(
+                ".phantom.toml is not valid UTF-8; re-save it as UTF-8 text, then re-run the command",
+            )?;
             toml::from_str::<phantom_core::config::PhantomConfig>(text)
-                .context("Failed to parse .phantom.toml")?
+                .context(
+                    "Failed to parse .phantom.toml; fix the reported TOML problem, then re-run the command",
+                )?
                 .alerting
         }
         None => phantom_core::leak_correlation::AlertingConfig::default(),
@@ -329,11 +335,12 @@ fn load_alerting_config_from_project_exact() -> Result<(
 }
 
 fn recheck_optional_regular_file(path: &std::path::Path, expected: Option<&[u8]>) -> Result<()> {
-    if !phantom_core::fs::file_unchanged(path, expected)
-        .context("Failed to recheck alerting configuration")?
-    {
+    if !phantom_core::fs::file_unchanged(path, expected).context(
+        "Failed to recheck the alerting configuration; check that .phantom.toml is a \
+             readable regular file, then re-run the command",
+    )? {
         anyhow::bail!(
-            "Alerting configuration changed after terminal review; no alert dispatch was attempted"
+            "Alerting configuration changed after terminal review; no alert dispatch was attempted. Another process edited it — re-run the command to review the new configuration"
         );
     }
     Ok(())
@@ -371,10 +378,11 @@ fn confirm_audit_effect(
     );
     writeln!(writer, "Audit effect plan:\n{plan_json}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    write!(writer, "Type `{challenge}` to continue: ")?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{challenge}` to continue: "),
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Audit effect cancelled: typed confirmation did not match. {}",
@@ -400,19 +408,6 @@ impl phantom_core::leak_correlation::AlertDispatch for NullDispatch {
         _payload: &serde_json::Value,
     ) -> std::io::Result<()> {
         Ok(())
-    }
-}
-
-/// Format a duration in seconds as a human-readable "X ago" string.
-fn human_age(secs: u64) -> String {
-    if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86400)
     }
 }
 
@@ -449,6 +444,14 @@ fn resolve_path() -> Result<PathBuf> {
 fn audit_log_error(action: &str, error: impl std::fmt::Display, retry: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "Failed to {action}: {error}. Check that ~/.phantom is a real directory (not a symlink) and that the audit log is readable by this user, then run `{retry}` again."
+    )
+}
+
+/// Serialising an already-parsed report or alert list failed — the input was
+/// valid, so this is a Phantom defect rather than user state to repair.
+fn serialize_error(error: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Internal error serialising audit output: {error}. This is a Phantom bug — please file an issue at https://github.com/ashlrai/phantom-secrets/issues"
     )
 }
 
@@ -582,7 +585,7 @@ fn write_event(line: &str, out: &mut dyn Write, err: &mut dyn Write) -> std::io:
 
 /// Format a Unix epoch (seconds) as `YYYY-MM-DD HH:MM:SS` (UTC).
 fn format_unix_ts(secs: u64) -> String {
-    let mut iso = phantom_core::analytics::unix_to_iso8601(secs);
+    let mut iso = phantom_core::calendar::unix_to_iso8601(secs);
     iso.truncate(iso.len() - 1); // drop the trailing `Z`
     iso.replace('T', " ")
 }

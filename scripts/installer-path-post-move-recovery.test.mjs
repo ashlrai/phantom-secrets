@@ -7,6 +7,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // When post-move validation fails (the moved candidate does not pass the
 // final checks), add_to_user_path must restore the original startup file
@@ -19,23 +20,6 @@ const copies = {
 };
 
 const original = '# user shell config\nexport EDITOR=vim\n';
-
-// Same extraction as installer-path-update-failure-cleanup.test.mjs: anchors
-// the search to a line boundary so short names like "warn" don't match
-// inside add_to_user_path, and detects single-line functions.
-function extractFunction(source, name, file) {
-  const anchored = source.indexOf('\n' + name + '()');
-  const start = anchored >= 0 ? anchored + 1 : source.indexOf(name + '()');
-  assert.ok(start >= 0, file + ': locate ' + name);
-  const lineEnd = source.indexOf('\n', start);
-  assert.ok(lineEnd > start, file + ': locate end of ' + name);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) {
-    return source.slice(start, lineEnd + 1);
-  }
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, file + ': locate end of ' + name);
-  return source.slice(start, end + '\n}\n'.length);
-}
 
 function harness(source, file) {
   return ['set -euo pipefail', 'umask 077',

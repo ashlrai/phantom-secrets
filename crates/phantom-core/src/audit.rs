@@ -1897,7 +1897,7 @@ impl HotspotAlert {
             "current_velocity": self.current_velocity,
             "baseline_velocity": self.baseline_velocity,
             "alert_level": self.alert_level,
-            "first_spike_ts": crate::analytics::unix_to_iso8601(self.first_spike_ts),
+            "first_spike_ts": crate::calendar::unix_to_iso8601(self.first_spike_ts),
             "ack_status": self.ack_status.as_str(),
             "peak_5m_count": self.peak_5m_count,
             "trigger": self.trigger,
@@ -3374,7 +3374,7 @@ mod tests {
         assert_eq!(v["ack_status"], "snoozed");
         assert_eq!(
             v["first_spike_ts"],
-            crate::analytics::unix_to_iso8601(1_700_000_000)
+            crate::calendar::unix_to_iso8601(1_700_000_000)
         );
     }
 

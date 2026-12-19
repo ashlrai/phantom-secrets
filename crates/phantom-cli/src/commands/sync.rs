@@ -142,8 +142,8 @@ async fn run_async(
         .context("Failed to load .phantom.toml")?
     else {
         anyhow::bail!(
-            "No .phantom.toml found. Run {} first.\n  {}",
-            "phantom init".cyan().bold(),
+            "{}\n  {}",
+            crate::util::missing_config_error(&project_dir),
             crate::util::docs_url("sync")
         );
     };
@@ -573,12 +573,7 @@ fn run_sync_confirmation(
         diagnostic,
         "Type this exact challenge to continue:\n{expected}"
     )?;
-    write!(diagnostic, "> ")?;
-    diagnostic.flush()?;
-
-    let mut response = String::new();
-    input
-        .read_line(&mut response)
+    let response = crate::challenge::read_challenge_response(input, diagnostic, "> ")
         .context("Failed to read trusted-terminal sync confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(

@@ -143,7 +143,7 @@ test("GitHub failures and foreign pagination links do not invent a total", async
     calls.push(url);
     return response([orgRepo("phantom", 5)], { link: '<https://evil.example/repos?page=2>; rel="next"' });
   }, "test-token");
-  assert.equal(limited.ok, true);
+  assert.deepEqual(limited, { ok: false, reason: "incomplete" });
   assert.equal(calls.length, 1);
   assert.match(calls[0], /^https:\/\/api\.github\.com\/orgs\/ashlrai\/repos/);
   const paged = [];
@@ -251,6 +251,11 @@ test("growth is reported only when positive and only on repositories counted bot
   assert.equal(html.includes('target="_blank"'), false);
   assert.match(html, /\+3 since Oct 12, 2026/);
   assert.doesNotMatch(html, /fewer than/);
+  for (const snapshots of [fall, flat]) {
+    const data = payloadFromHistory({ schemaVersion: 1, snapshots });
+    const output = renderToStaticMarkup(React.createElement(exports.EcosystemStarsView, { data }));
+    assert.doesNotMatch(output, /ecosystem-stars__delta|fewer|less star/i);
+  }
   const unavailable = renderToStaticMarkup(React.createElement(exports.EcosystemStarsView, { data: null }));
   assert.match(unavailable, /temporarily unavailable/);
   assert.equal(unavailable.includes("ecosystem-stars__number"), false);

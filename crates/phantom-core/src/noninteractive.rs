@@ -37,9 +37,17 @@ fn must_not_prompt_with(force_off: Option<&str>, force_on: Option<&str>, tty: bo
     !tty
 }
 
+/// Best-effort [`require`] at process start, before any work can reach the
+/// keychain (the cloud token and lease-key readers do so without opening a
+/// vault). A failure here is not final: every credential open calls
+/// [`require`] again and stops if dialogs still cannot be disabled.
+pub fn enforce() {
+    let _ = require();
+}
+
 /// Disable Keychain UI for the rest of this process when [`must_not_prompt`].
 /// On macOS the caller must stop before opening a credential if this fails.
-pub fn enforce() -> std::io::Result<()> {
+pub fn require() -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         use security_framework::os::macos::keychain::{KeychainUserInteractionLock, SecKeychain};

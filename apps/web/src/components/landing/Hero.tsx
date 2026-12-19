@@ -6,17 +6,16 @@ import { SocialProof } from "./SocialProof";
 export function Hero() {
   return (
     <section id="phantom-secrets" className="elite-hero overflow-hidden" aria-labelledby="secrets-title">
-      <div className="elite-hero__halo" aria-hidden="true" />
-      <div className="mx-auto max-w-[940px] px-7 pt-16 text-center sm:pt-24">
-        <p className="mx-auto inline-flex items-center gap-2 rounded-full border border-border bg-s1/80 px-3 py-1 text-[0.72rem] font-medium text-t2 backdrop-blur-md">
-          <span className="h-1.5 w-1.5 rounded-full bg-blue" aria-hidden="true" />
-          Phantom Secrets · API key security for coding agents
+      <div className="mx-auto max-w-[1040px] px-7 pt-16 text-center sm:pt-24">
+        <p className="elite-hero__brand">
+          <span aria-hidden="true" />
+          Phantom Secrets
         </p>
 
-        <h1 id="secrets-title" className="mt-7 text-[clamp(2.7rem,6.4vw,4.9rem)] font-extrabold leading-[0.98] tracking-[-0.05em] text-white">
+        <h1 id="secrets-title" className="mt-7 text-balance text-[clamp(2.6rem,5vw,4.2rem)] font-semibold leading-[0.98] tracking-[-0.03em] text-t1">
           Let AI coding agents use APIs.
           {" "}
-          <span className="mt-2 block bg-gradient-to-br from-blue-b via-blue to-blue-d bg-clip-text text-transparent">
+          <span className="mt-2 block text-blue-b">
             Keep provider keys out of their context.
           </span>
         </h1>
@@ -32,7 +31,7 @@ export function Hero() {
         <div className="mt-8 flex flex-wrap justify-center gap-2.5">
           <a
             href="#install"
-            className="inline-flex min-h-11 items-center rounded-lg bg-blue px-5 py-2.5 text-[0.9rem] font-semibold text-white no-underline transition-colors hover:bg-blue-d"
+            className="inline-flex min-h-11 items-center rounded-lg bg-blue-action px-5 py-2.5 text-[0.9rem] font-semibold text-white no-underline transition-colors hover:bg-blue-d"
           >
             Install Phantom Secrets
           </a>
@@ -100,7 +99,7 @@ function CredentialRow({
             aria-hidden={index >= items.length ? "true" : undefined}
           >
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border-l bg-s2">
-              <item.Logo className="h-5 w-5" aria-hidden="true" />
+              <item.Logo className="h-7 w-7" aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1 text-left">
               <strong className="block truncate text-[0.82rem] text-t1">{item.name}</strong>

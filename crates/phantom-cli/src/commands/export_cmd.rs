@@ -19,6 +19,34 @@ const MAX_CONSENT_NAMES: usize = 10_000;
 const MAX_CONSENT_NAME_BYTES: usize = 512;
 const MAX_CONSENT_SET_BYTES: usize = 32 * 1024;
 const MAX_CONSENT_TEXT_BYTES: usize = 256 * 1024;
+
+/// The hidden-prompt read failed even though terminal admission passed (the
+/// input stream was closed or exhausted mid-ceremony). The fix is a working
+/// interactive read; for import, `--passphrase-file` is the scripted
+/// alternative.
+const TERMINAL_PASSPHRASE_FIX: &str = "Failed to read the passphrase from the terminal; the \
+     hidden prompt needs a working terminal input — run the command interactively, or for \
+     import use --passphrase-file with a private regular file";
+
+/// The reviewed `.phantom.toml` snapshot did not parse: the cause names the
+/// syntax problem, this names the fix and the retry.
+const REVIEWED_CONFIG_PARSE_FIX: &str = "Failed to parse the reviewed .phantom.toml snapshot; \
+     fix the reported TOML problem or restore the file, then re-run the command";
+
+/// The vault's name listing could not be read for a backup. The fix is the
+/// value-free vault diagnosis plus a retry.
+const VAULT_NAMES_FIX: &str = "run `phantom doctor` to check the vault backend, then re-run \
+     `phantom export`";
+
+/// A machine failure inside the backup build itself (serialization or
+/// encryption), which no user state can fix: retry, then report.
+const INTERNAL_BACKUP_FIX: &str = "re-run `phantom export`; if it recurs, report it at \
+     https://github.com/ashlrai/phantom-secrets/issues";
+
+/// A disk-level write failure while publishing the backup file: almost
+/// always a full device or a directory that stopped being writable.
+const BACKUP_WRITE_FIX: &str = "check free disk space and that the --output directory is still \
+     writable by you, then re-run `phantom export`";
 #[cfg(any(windows, test))]
 const WINDOWS_PASSPHRASE_FILE_ERROR: &str = "--passphrase-file is disabled on Windows because Phantom cannot yet verify a no-reparse opened handle and its effective private ACL safely. Omit --passphrase-file and enter the passphrase at the hidden terminal prompt.";
 
@@ -105,15 +133,14 @@ pub(crate) fn acquire_passphrase(
     }
 
     let prompt = format!("Passphrase to {} backup: ", purpose.verb());
-    let passphrase = Zeroizing::new(
-        rpassword::prompt_password(prompt).context("Failed to read passphrase from terminal")?,
-    );
+    let passphrase =
+        Zeroizing::new(rpassword::prompt_password(prompt).context(TERMINAL_PASSPHRASE_FIX)?);
     validate_passphrase(passphrase.as_str())?;
 
     if matches!(purpose, PassphrasePurpose::Export) {
         let confirmation = Zeroizing::new(
             rpassword::prompt_password("Confirm backup passphrase: ")
-                .context("Failed to confirm passphrase from terminal")?,
+                .context(TERMINAL_PASSPHRASE_FIX)?,
         );
         if passphrase.as_str() != confirmation.as_str() {
             anyhow::bail!("Backup passphrases did not match, so nothing was written. Run `phantom export` again and type the same passphrase at both prompts.");
@@ -142,8 +169,13 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         );
     }
 
-    let before = std::fs::symlink_metadata(path)
-        .with_context(|| format!("Failed to inspect passphrase file: {}", path.display()))?;
+    let before = std::fs::symlink_metadata(path).with_context(|| {
+        format!(
+            "Failed to inspect passphrase file: {}. Check --passphrase-file names a readable \
+             regular file you own, then retry",
+            path.display()
+        )
+    })?;
     if before.file_type().is_symlink() || !before.is_file() {
         anyhow::bail!(
             "Passphrase file must be a regular file and must not be a symlink: {}. Create a private one with `install -m 600 /dev/null <file>`, write the passphrase on one line, and retry.",
@@ -168,8 +200,14 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
             )
         }
         Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Failed to open passphrase file: {}", path.display()))
+            return Err(error).with_context(|| {
+                format!(
+                    "Failed to open passphrase file: {}. Check it is a regular file you can \
+                     read (`ls -l {}`), then retry",
+                    path.display(),
+                    path.display()
+                )
+            })
         }
     };
     ensure_opened_same_file(path, &before, &file.metadata()?)?;
@@ -178,7 +216,13 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
     Read::by_ref(&mut file)
         .take(MAX_PASSPHRASE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("Failed to read passphrase file: {}", path.display()))?;
+        .with_context(|| {
+            format!(
+                "Failed to read passphrase file: {}. Check it is still the same readable \
+                 regular file, then retry",
+                path.display()
+            )
+        })?;
     if bytes.len() as u64 > MAX_PASSPHRASE_BYTES {
         anyhow::bail!(
             "Passphrase file exceeds the {}-byte limit. It should hold one passphrase on one line; shorten it and retry.",
@@ -321,15 +365,17 @@ fn prepare_export(output: &str) -> Result<ExportPlan> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read .phantom.toml")?
+        .context(crate::util::LOAD_CONFIG_FIX)?
         .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+        .context(REVIEWED_CONFIG_PARSE_FIX)?;
     recheck_exact_file(&config_path, &config_before, ".phantom.toml")?;
     let local_project_id = config.local_project_id().to_string();
     let output_path = resolve_export_destination(&project_dir, output)?;
     let vault = crate::util::open_vault(&local_project_id)?;
-    let mut names = vault.list().context("Failed to list secrets")?;
+    let mut names = vault
+        .list()
+        .with_context(|| format!("Failed to list secrets; {VAULT_NAMES_FIX}"))?;
     // A backup taken from a keychain-only view would silently leave out every
     // secret in a locked encrypted-file vault.
     crate::util::require_complete_inventory(
@@ -381,16 +427,24 @@ fn verify_export_plan(plan: &ExportPlan) -> Result<()> {
     recheck_exact_file(&plan.config_path, &plan.config_before, ".phantom.toml")?;
     let current_output = resolve_export_destination(&plan.project_dir, &plan.output_request)?;
     if current_output != plan.output_path {
-        anyhow::bail!("Backup output identity changed after export review; no backup was written");
+        anyhow::bail!(
+            "Backup output identity changed after export review; no backup was written. \
+             Do not move, rename, or replace the output path while the export runs — \
+             re-run `phantom export`"
+        );
     }
     let vault = phantom_vault::try_create_vault(&plan.local_project_id)?;
-    let mut current_names = vault.list().context("Failed to recheck secret names")?;
+    let mut current_names = vault
+        .list()
+        .with_context(|| format!("Failed to recheck secret names; {VAULT_NAMES_FIX}"))?;
     current_names.sort();
     current_names.dedup();
     validate_consent_names(&current_names)?;
     if names_digest(b"", &current_names) != plan.names_digest || current_names != plan.names {
         anyhow::bail!(
-            "Vault secret-name set changed after export review; no secret values were read"
+            "Vault secret-name set changed after export review; no secret values were read. \
+             Another `phantom add` or `phantom remove` ran at the same time — let it finish, \
+             then re-run `phantom export`"
         );
     }
     Ok(())
@@ -405,7 +459,7 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
     verify_export_plan(plan)?;
     let vault = phantom_vault::try_create_vault(&plan.local_project_id)?;
     let config = PhantomConfig::load_from_bytes(&plan.config_path, &plan.config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+        .context(REVIEWED_CONFIG_PARSE_FIX)?;
     super::rotation_gate::enforce_rotation_on_entries(
         &config,
         vault.as_ref(),
@@ -418,15 +472,15 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
     for name in &plan.names {
         let value = vault
             .retrieve(name)
-            .with_context(|| format!("Failed to retrieve secret: {name}"))?;
+            .with_context(|| format!("Failed to retrieve secret {name}; {VAULT_NAMES_FIX}"))?;
         secrets.0.insert(name.clone(), String::from(value.as_str()));
     }
 
-    let json = Zeroizing::new(
-        serde_json::to_vec(&secrets.0).context("Failed to serialize secrets for backup")?,
-    );
+    let json = Zeroizing::new(serde_json::to_vec(&secrets.0).with_context(|| {
+        format!("Failed to serialize secrets for backup; {INTERNAL_BACKUP_FIX}")
+    })?);
     let encrypted = phantom_vault::crypto::encrypt(&json, passphrase)
-        .context("Failed to encrypt backup data")?;
+        .with_context(|| format!("Failed to encrypt backup data; {INTERNAL_BACKUP_FIX}"))?;
     if encrypted.len() as u64 > MAX_ENCRYPTED_BACKUP_BYTES {
         anyhow::bail!(
             "Encrypted backup exceeds the supported {}-byte recovery limit",
@@ -444,7 +498,9 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
 
     phantom_core::audit::log_result("vault.export_encrypted", None).with_context(|| {
         format!(
-            "Backup exists at {}, but its encrypted export audit event could not be written",
+            "Backup exists at {}, but its encrypted export audit event could not be written. \
+             Check that ~/.phantom is a writable directory you own (`phantom audit verify` \
+             reports log problems), then re-run `phantom export`",
             plan.output_path.display()
         )
     })?;
@@ -496,10 +552,11 @@ pub(crate) fn confirm_effect(
     validate_consent_text(challenge)?;
     writeln!(writer, "Secret transfer: {effect}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    write!(writer, "Type `{challenge}` to continue: ")?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{challenge}` to continue: "),
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!("Secret transfer cancelled: typed confirmation did not match, so nothing was transferred. Re-run the command and type the challenge exactly as printed.");
     }
@@ -528,7 +585,12 @@ pub(crate) fn validate_consent_names(names: &[String]) -> Result<()> {
                 || name.chars().any(char::is_control)
         })
     {
-        anyhow::bail!("Secret-name set is too large or contains unsafe consent text");
+        anyhow::bail!(
+            "Secret-name set is too large or contains unsafe consent text. Every stored name \
+             must be non-empty, at most {MAX_CONSENT_NAME_BYTES} bytes, and free of control \
+             characters — run `phantom list` to review them, remove an offending one with \
+             `phantom remove <NAME>`, then retry"
+        );
     }
     Ok(())
 }
@@ -562,10 +624,16 @@ pub(crate) fn digest_path(path: &Path) -> String {
 }
 
 fn recheck_exact_file(path: &Path, before: &[u8], label: &str) -> Result<()> {
-    if !phantom_core::fs::file_unchanged(path, Some(before))
-        .with_context(|| format!("Failed to safely recheck {label}"))?
-    {
-        anyhow::bail!("{label} changed during secret-transfer review; no transfer was committed");
+    if !phantom_core::fs::file_unchanged(path, Some(before)).with_context(|| {
+        format!(
+            "Failed to safely recheck {label}; check it is still a readable regular file \
+                 you own, then re-run the command"
+        )
+    })? {
+        anyhow::bail!(
+            "{label} changed during secret-transfer review; no transfer was committed. Another \
+             process or editor wrote to it — let that finish, then re-run the command"
+        );
     }
     Ok(())
 }
@@ -647,7 +715,13 @@ fn validate_new_destination(path: &Path) -> Result<()> {
             path.display()
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("Failed to inspect {}", path.display())),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "Failed to inspect {}; check the --output directory is one you can read, then \
+                 retry",
+                path.display()
+            )
+        }),
     }
 }
 
@@ -664,33 +738,37 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
         .tempfile_in(parent)
         .with_context(|| {
             format!(
-                "Failed to create private backup staging file in {}",
+                "Failed to create private backup staging file in {}; check the --output \
+                 directory is writable by you, then re-run `phantom export`",
                 parent.display()
             )
         })?;
     temp.write_all(contents)
-        .context("Failed to write backup data")?;
+        .with_context(|| format!("Failed to write backup data; {BACKUP_WRITE_FIX}"))?;
     temp.as_file()
         .sync_all()
-        .context("Failed to sync backup data")?;
+        .with_context(|| format!("Failed to sync backup data; {BACKUP_WRITE_FIX}"))?;
 
     std::fs::hard_link(temp.path(), path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             anyhow::anyhow!(
-                "Backup target appeared during creation; refusing to overwrite it: {}",
+                "Backup target appeared during creation; refusing to overwrite it: {}. \
+                 Another process created it — move it away or choose a different --output \
+                 path, then retry",
                 path.display()
             )
         } else {
             anyhow::Error::new(error).context(format!(
-                "Failed to publish backup without overwriting {}",
+                "Failed to publish backup without overwriting {}; {BACKUP_WRITE_FIX}",
                 path.display()
             ))
         }
     })?;
 
     temp.close()
-        .context("Failed to remove backup staging link")?;
-    phantom_core::fs::sync_parent_dir(parent).context("Failed to sync backup directory")?;
+        .with_context(|| format!("Failed to remove backup staging link; {BACKUP_WRITE_FIX}"))?;
+    phantom_core::fs::sync_parent_dir(parent)
+        .with_context(|| format!("Failed to sync backup directory; {BACKUP_WRITE_FIX}"))?;
     Ok(())
 }
 
@@ -966,6 +1044,59 @@ mod tests {
             0o600
         );
         assert_no_staging_files(dir.path());
+    }
+
+    /// Every export failure text must name the fix, not just what broke: the
+    /// constants keep the phrasing stable so the tests can pin it.
+    #[test]
+    fn export_failure_text_names_the_next_step() {
+        for (text, needles) in [
+            (
+                TERMINAL_PASSPHRASE_FIX,
+                ["run the command interactively", "--passphrase-file"].as_slice(),
+            ),
+            (
+                REVIEWED_CONFIG_PARSE_FIX,
+                ["fix the reported TOML problem", "re-run the command"].as_slice(),
+            ),
+            (
+                VAULT_NAMES_FIX,
+                ["phantom doctor", "re-run `phantom export`"].as_slice(),
+            ),
+            (
+                INTERNAL_BACKUP_FIX,
+                ["re-run `phantom export`", "issues"].as_slice(),
+            ),
+            (
+                BACKUP_WRITE_FIX,
+                ["disk space", "re-run `phantom export`"].as_slice(),
+            ),
+        ] {
+            for needle in needles {
+                assert!(text.contains(needle), "{text:?} missing {needle:?}");
+            }
+        }
+    }
+
+    /// A drift refusal during the review names what changed and the safe
+    /// retry, so a user who moved the file mid-export is not left guessing.
+    #[test]
+    fn drift_refusal_names_the_change_and_retry() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("watched.toml");
+        let before = b"one";
+        std::fs::write(&path, before).unwrap();
+        std::fs::write(&path, b"two").unwrap();
+
+        let message = format!(
+            "{:#}",
+            recheck_exact_file(&path, before, ".phantom.toml").unwrap_err()
+        );
+        assert!(
+            message.contains("changed during secret-transfer review"),
+            "{message}"
+        );
+        assert!(message.contains("re-run the command"), "{message}");
     }
 
     fn assert_no_staging_files(dir: &Path) {

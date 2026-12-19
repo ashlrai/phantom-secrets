@@ -10,7 +10,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.cjs tests/*.test.mjs src/app/device/*.test.mjs src/app/device/*.test.ts src/app/manifest.test.ts",
     "test:billing-auth": "node --test tests/billing-auth.test.cjs",
     "test:claims": "node --test tests/public-claims.test.cjs",
-    "test:responsive": "next build && node --test tests/quick-start-responsive.browser.cjs"
+    "test:responsive": "next build && node --test tests/*.browser.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2",
@@ -41,6 +41,6 @@
   },
   "overrides": {
     "postcss": "$postcss",
-    "minimatch": "11.0.1"
+    "minimatch": "11.0.18"
   }
 }

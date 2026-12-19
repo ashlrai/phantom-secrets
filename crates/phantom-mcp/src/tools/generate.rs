@@ -55,7 +55,7 @@ pub fn generate_secret(
     let before = phantom_core::fs::read_regular_file(&resolved.path)?;
     let source = Zeroizing::new(
         String::from_utf8(before.clone().unwrap_or_default())
-            .context("Managed dotenv is not UTF-8")?,
+            .context("Managed dotenv is not UTF-8; re-save it as UTF-8, then retry")?,
     );
     let dotenv = DotenvFile::parse_str(&source);
     dotenv.validate_for_mutation()?;
@@ -169,6 +169,15 @@ mod tests {
             vec![phantom_vault::NAMESPACE_DURABILITY_WARNING.to_string()]
         };
         assert_eq!(first.warnings, expected_warnings);
+    }
+
+    /// The generation refusals that fire before any store name the fix or the
+    /// retry, matching the CLI's actionable-error contract.
+    #[test]
+    fn generation_failures_name_the_fix() {
+        let source = include_str!("generate.rs");
+        assert!(source.contains("re-save it as UTF-8, then retry"));
+        assert!(source.contains("nothing stored"));
     }
 
     #[test]

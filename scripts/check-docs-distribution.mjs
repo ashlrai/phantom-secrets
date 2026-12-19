@@ -167,7 +167,7 @@ const REQUIRED_FACTS = {
     /Claude Code, Cursor,[\s\S]*Codex, and Gemini CLI/,
   ],
   'docs/index.html': [
-    /Homebrew \(macOS, last observed formula v0\.8\.13\)/,
+    /Homebrew \(macOS, last observed formula v0\.8\.24\)/,
   ],
   'mcp-registry\/README.md': [
     /current verified GitHub release is/,

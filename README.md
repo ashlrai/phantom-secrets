@@ -41,7 +41,7 @@ Five steps. Phantom itself never prints a secret value in these steps; step 5 ru
 
 ### Get started
 
-1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-12-16, the public Homebrew tap serves v0.8.13; installs from the older v0.7.9 formula lack `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
+1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-12-18, the public Homebrew tap serves v0.8.24; installs from the older v0.7.9 formula lack `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
 2. **Protect your `.env`.** In your project folder, run `phantom init`. You should see `Found N secret(s) to protect:` followed by one line per key name. Each value moves into the local vault, and `.env` keeps a `phm_` placeholder in its place. No `.env` yet? Run `phantom init --empty`.
 3. **Check the result.** Run `phantom list`, which prints secret names only. Then run `phantom agent doctor`, which rates the repo from `unsafe` to `compliance-ready`.
 4. **Connect your AI client.** Run `phantom setup --client claude`. Use `cursor`, `windsurf`, `codex`, or `gemini` for other clients. Restart the client, then ask it to call `phantom_status` and `phantom_list_secrets`. Do not ask it to reveal values.
@@ -388,6 +388,8 @@ dashboard is designed to show team memberships and member lists.
 
 ## Command Reference
 
+Global flags work on every command: `-v`/`--verbose` enables debug logging, `--debug` also prints each error's numbered causes and a stack backtrace (the default `Error:` / `Caused by:` output stays short), `-q`/`--quiet` suppresses progress from `exec`, `wrap` and `unwrap`, and `--json` selects machine-readable output where a command supports it. After a `--`, flags belong to the wrapped command.
+
 | Command | Description |
 |---------|-------------|
 | `phantom init` | Import `.env` secrets into vault and rewrite with phantom tokens. `--from PATH` / `-f PATH` reads a different dotenv file (default `.env`; `.env.local` and `.env.development` are auto-detected). Use `--empty` to initialize a new project before its first `phantom add`; `add` does not auto-create project state. `--all <DIR>` processes eligible repositories found by the bounded five-level scan; discovery stops below the first matching repository. `--dry-run` reports the keys and files init would write without changing anything (with `--all`, the exact repository set); `--jobs N` / `-j N` controls `--all` parallelism. An existing `.env.example` is left unchanged. |
@@ -589,10 +591,10 @@ $ brew trust --formula ashlrai/phantom/phantom
 $ brew install ashlrai/phantom/phantom
 ```
 
-As of 2026-12-16, the public
+As of 2026-12-18, the public
 [`ashlrai/homebrew-phantom`](https://github.com/ashlrai/homebrew-phantom) tap
 installs both `phantom` and `phantom-mcp` from the
-[`v0.8.13` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.13).
+[`v0.8.24` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.24).
 The tap previously served `v0.7.9` (bumped from `v0.7.8` in ashlrai/homebrew-phantom#7). A `v0.7.8` Homebrew install wrote
 Claude Code MCP registration to the legacy location; see the
 [Claude Code guide](docs/claude-code.md) for the manual `.mcp.json` step.
@@ -697,8 +699,6 @@ The Rust workspace is organized as product crates plus fail-closed execution-ker
 | Inactive foundation | `phantom-locus-contract` | Value-free compatibility contract describing requirements for a future Phantom/Locus integration. |
 | Inactive foundation | `phantom-broker` | Bounded broker protocol and durable replay/accounting primitives. No active transport, lease issuer, or runtime connection. |
 | Inactive foundation | `phantom-runtime` | Closed engineering action schemas with a deny-all production executor. |
-| Inactive foundation | `phantom-session` | Crash-explicit session journal. Not wired into active execution. |
-| Inactive foundation | `phantom-evidence` | Value-free evidence and receipt primitives. Not externally anchored or wired into active execution. |
 
 Project-local effects resolve from the retained root acquired with the project
 transaction lock; global editor configuration is separately bounded beneath a

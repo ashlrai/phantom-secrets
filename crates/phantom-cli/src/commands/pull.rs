@@ -80,7 +80,8 @@ async fn run_async(
 
     let config_before = crate::util::snapshot_regular_file(&config_path)?.ok_or_else(|| {
         anyhow::anyhow!(
-            "No safe .phantom.toml found. Run `phantom init --empty` before provider pull."
+            "No .phantom.toml found in {}; `phantom pull` needs an initialized project. Run `phantom init --empty` here first, then retry.",
+            project_dir.display()
         )
     })?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
@@ -337,11 +338,7 @@ fn run_pull_confirmation(
         diagnostic,
         "Type this exact challenge to continue:\n{expected}"
     )?;
-    write!(diagnostic, "> ")?;
-    diagnostic.flush()?;
-    let mut response = String::new();
-    input
-        .read_line(&mut response)
+    let response = crate::challenge::read_challenge_response(input, diagnostic, "> ")
         .context("Failed to read trusted-terminal pull confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
@@ -678,20 +675,16 @@ mod tests {
         let source = "\u{feff}# keep\r\nexport UPDATED = \"old\"  # tail";
         let dotenv = parse_pull_dotenv(Some(source.as_bytes())).unwrap();
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "UPDATED".to_string(),
-            phantom_core::token::PhantomToken::parse("phm_updated").unwrap(),
-        );
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            phantom_core::token::PhantomToken::parse("phm_new").unwrap(),
-        );
+        let updated = tokens.insert("UPDATED".to_string());
+        let new_key = tokens.insert("NEW_KEY".to_string());
 
         let rewritten = rewrite_pull_dotenv(&dotenv, &tokens).unwrap();
 
         assert_eq!(
             std::str::from_utf8(&rewritten).unwrap(),
-            "\u{feff}# keep\r\nexport UPDATED = \"phm_updated\"  # tail\r\nNEW_KEY=phm_new"
+            format!(
+                "\u{feff}# keep\r\nexport UPDATED = \"{updated}\"  # tail\r\nNEW_KEY={new_key}"
+            )
         );
     }
 
@@ -1076,11 +1069,8 @@ mod tests {
 mod error_redaction_tests {
     #[test]
     fn non_unicode_provider_token_does_not_survive_in_error_chain() {
-        use rand::RngCore;
         use std::os::unix::ffi::OsStringExt;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::digest::random_hex::<24>();
         let mut rejected = canary.as_bytes().to_vec();
         rejected.push(0xff);
         let error = super::provider_token(

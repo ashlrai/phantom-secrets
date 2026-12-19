@@ -20,7 +20,7 @@ pub fn run(operation: Operation, secret: &str) -> Result<()> {
         return Ok(());
     }
     if std::io::stdout().is_terminal() || !stdout_is_pipe()? {
-        bail!("git-credential requires stdout to be a pipe to Git");
+        bail!("git-credential requires stdout to be a pipe to Git. `phantom n` is a credential helper Git invokes, not a standalone command; wire it once with `git config --local credential.https://github.com.helper '!phantom n'`, then fetch/push against github.com (see docs/git-credential.md)");
     }
     if !github_request(std::io::stdin().lock())? {
         return Ok(());
@@ -66,7 +66,7 @@ fn stdout_is_pipe() -> Result<bool> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstat initializes stat on success; stdout's borrowed fd stays live.
     if unsafe { libc::fstat(std::io::stdout().as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        bail!("Cannot verify Git credential output pipe");
+        bail!("Cannot verify Git credential output pipe; `phantom n` must run under Git as a credential helper (see docs/git-credential.md)");
     }
     // SAFETY: successful fstat initialized the structure.
     Ok(unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFIFO)
@@ -146,7 +146,7 @@ fn github_request(mut input: impl BufRead) -> Result<bool> {
 
 fn write_credential(mut output: impl Write, value: &str) -> Result<()> {
     if value.is_empty() || value.chars().any(char::is_control) {
-        bail!("Vault credential cannot be encoded in the Git credential protocol");
+        bail!("Vault credential cannot be encoded in the Git credential protocol; re-store it from a trusted terminal with `phantom add <NAME> --stdin`");
     }
     output
         .write_all(b"username=x-access-token\npassword=")
@@ -159,6 +159,28 @@ fn write_credential(mut output: impl Write, value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A user who runs `phantom n` by hand gets the wiring command and the
+    /// doc, not a bare "pipe required" refusal.
+    #[test]
+    fn helper_misuse_names_the_git_wiring() {
+        let source = include_str!("git_credential.rs");
+        assert!(
+            source.contains("git config --local credential.https://github.com.helper '!phantom n'")
+        );
+        assert!(source.contains("docs/git-credential.md"));
+    }
+
+    /// A stored value that cannot ride the credential protocol names how to
+    /// re-store it.
+    #[test]
+    fn unencodable_credential_names_the_restore_command() {
+        let mut output = Vec::new();
+        let error = write_credential(&mut output, "fake\npassword=injected")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`phantom add <NAME> --stdin`"), "{error}");
+    }
 
     #[test]
     fn lifecycle_gate_refuses_overdue_credentials() {

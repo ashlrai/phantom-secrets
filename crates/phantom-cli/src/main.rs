@@ -1,5 +1,6 @@
 mod audit_feed;
 mod broken_pipe;
+mod challenge;
 mod cli_actions;
 mod cli_json;
 mod commands;
@@ -850,6 +851,10 @@ pub(crate) fn set_debug_errors(enabled: bool) {
 
 fn main() -> std::process::ExitCode {
     panic_report::install_panic_hook();
+    // Before anything can reach the OS keychain (cloud auth token, lease key,
+    // vault): a process with no terminal must never raise a Keychain dialog.
+    // A no-op in a terminal and off macOS; see `phantom_vault::noninteractive`.
+    phantom_vault::noninteractive::enforce();
     let handle = match std::thread::Builder::new()
         .name("phantom-main".into())
         .stack_size(MAIN_STACK_SIZE)

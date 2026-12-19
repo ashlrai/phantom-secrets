@@ -60,7 +60,7 @@ export function EcosystemStarsView({ data }: { data: StarsResponse | null }) {
           <span className="ecosystem-stars__sr"> GitHub stars</span>
         </p>
         <p className="ecosystem-stars__scope">across all {formatStarCount(data.repoCount)} public repositories in <a href="https://github.com/ashlrai">github.com/ashlrai</a></p>
-        <p className={`ecosystem-stars__delta ${delta.tone}`}>{delta.text}</p>
+        {delta.text && <p className={`ecosystem-stars__delta ${delta.tone}`}>{delta.text}</p>}
       </div>
       <p className="ecosystem-stars__asof">{statusCopy(data)}</p>
       <details className="ecosystem-stars__repos">

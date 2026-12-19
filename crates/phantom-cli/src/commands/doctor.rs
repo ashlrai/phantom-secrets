@@ -33,13 +33,6 @@ pub(crate) fn malformed_dotenv_message(skipped: &str) -> String {
     )
 }
 
-fn doctor_can_open_vault(_fix: bool) -> bool {
-    // Diagnostics and repository-local repairs must not provision keychain or
-    // vault state merely because --fix was supplied. Commands that explicitly
-    // operate on the vault perform their own authenticated preflight.
-    false
-}
-
 fn commit_precommit_repair(project_dir: &std::path::Path) -> Result<Option<HookChange>> {
     let Some(plan) = precommit_hook::prepare_install_plan(project_dir)? else {
         return Ok(None);
@@ -398,39 +391,15 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
                     issues += service_risks.len();
                 }
 
-                // Opening a backend can provision keychain/file state. Only an
-                // explicitly gated --fix run may do that; plain doctor is
-                // repository-local and non-provisioning.
-                if doctor_can_open_vault(fix) {
-                    let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-                    check_pass(&format!("Vault backend: {}", vault.backend_name()));
-                    match vault.list() {
-                        Ok(names)
-                            if names.is_empty() && vault.backend_name() != "encrypted-file" =>
-                        {
-                            match phantom_vault::locked_file_vault_notice(config.local_project_id())
-                            {
-                                Some(notice) => {
-                                    check_warn(&notice);
-                                    issues += 1;
-                                }
-                                None => check_pass("0 secret(s) in vault"),
-                            }
-                        }
-                        Ok(names) => check_pass(&format!("{} secret(s) in vault", names.len())),
-                        Err(e) => {
-                            check_fail(&format!("Vault access failed: {e}"));
-                            issues += 1;
-                        }
-                    }
-                } else {
-                    check_info("Vault backend and inventory not opened in read-only doctor mode");
-                    if let Some(notice) =
-                        phantom_vault::locked_file_vault_notice(config.local_project_id())
-                    {
-                        check_warn(&notice);
-                        issues += 1;
-                    }
+                // Plain doctor never opens a backend: opening can provision
+                // keychain/file state. Commands that operate on the vault do
+                // their own authenticated preflight.
+                check_info("Vault backend and inventory not opened in read-only doctor mode");
+                if let Some(notice) =
+                    phantom_vault::locked_file_vault_notice(config.local_project_id())
+                {
+                    check_warn(&notice);
+                    issues += 1;
                 }
 
                 // Check sync targets
@@ -641,9 +610,13 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     // Check 8: Pre-commit hook. This is the last gated repair, so its branches
     // need not set `mutation_applied`; a repair added after it must do so.
     let hook_state = match hook_prefetch {
-        Some(prefetch) => prefetch
-            .join()
-            .map_err(|_| anyhow::anyhow!("pre-commit hook inspection panicked"))?,
+        Some(prefetch) => prefetch.join().map_err(|_| {
+            anyhow::anyhow!(
+                "Internal error inspecting the pre-commit hook: the check panicked. This \
+                     is a Phantom bug — please file an issue at \
+                     https://github.com/ashlrai/phantom-secrets/issues"
+            )
+        })?,
         None => precommit_hook::inspect(&project_dir),
     }?;
     match hook_state {
@@ -736,16 +709,7 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     // Check 11: Vault backend (informational — also shown inline above when
     // config exists, but surfaced unconditionally here so it's always visible)
     {
-        if doctor_can_open_vault(fix) {
-            if let Some(config) = loaded_config.as_ref() {
-                let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-                check_info(&format!("Vault backend: {}", vault.backend_name()));
-            } else {
-                check_info("Vault backend: n/a (no .phantom.toml)");
-            }
-        } else {
-            check_info("Vault backend: not opened (read-only doctor mode)");
-        }
+        check_info("Vault backend: not opened (read-only doctor mode)");
     }
 
     // Check 11b: Proxy upstream TLS key exchange groups (read from the
@@ -819,123 +783,11 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
 
     // Check 14 (optional): Validation metadata — surface invalid credentials
     {
-        if doctor_can_open_vault(fix) {
-            if let Some(config) = loaded_config.as_ref() {
-                let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-                if let Ok(names) = vault.list() {
-                    let mut invalid_count = 0usize;
-                    let mut stale_count = 0usize;
-                    let mut unchecked_count = 0usize;
-                    let mut unreadable_count = 0usize;
-                    let mut first_read_error = None;
-                    // A read error is not "never checked": the state is
-                    // unknown, the same rule as phantom_validate_secret.
-                    let mut stored = match vault.list_validation_metadata() {
-                        Ok(stored) => stored,
-                        Err(error) => {
-                            unreadable_count = names.len();
-                            first_read_error = Some(error.to_string());
-                            Default::default()
-                        }
-                    };
-                    for name in &names {
-                        if first_read_error.is_some() {
-                            break;
-                        }
-                        let meta = stored.remove(name).unwrap_or_default();
-                        if meta.never_checked() {
-                            // Not yet validated — not an issue, just informational.
-                            unchecked_count += 1;
-                        } else if !meta.is_valid {
-                            invalid_count += 1;
-                            let reason = meta.failure_reason.as_deref().unwrap_or("unknown reason");
-                            check_fail(&format!("Secret '{}' FAILED validation: {}", name, reason));
-                            check_fix("Run: phantom validate --check-all (then rotate if needed)");
-                            issues += 1;
-                        } else if meta.is_stale(phantom_core::validator::DEFAULT_STALE_SECS) {
-                            stale_count += 1;
-                        }
-                    }
-                    if let Some(error) = first_read_error {
-                        check_warn(&format!(
-                            "Validation: stored results for {unreadable_count} secret(s) could not be read; their state is unknown ({error})"
-                        ));
-                    }
-                    if invalid_count == 0 && stale_count == 0 && !names.is_empty() {
-                        if unchecked_count == 0 && unreadable_count == 0 {
-                            check_pass("All secrets passed last validation check");
-                        } else if unchecked_count > 0 {
-                            check_info(
-                            "Validation: run `phantom validate --check-all` to check credential health",
-                        );
-                        }
-                    } else if stale_count > 0 {
-                        check_info(&format!(
-                            "Validation: {} secret(s) have stale check results (>24 h old)",
-                            stale_count
-                        ));
-                        check_fix("Run: phantom validate --check-all");
-                    }
-                }
-            }
-        } else {
-            check_info("Validation metadata not read in non-provisioning doctor mode");
-        }
+        check_info("Validation metadata not read in non-provisioning doctor mode");
     }
 
     // Check 15 (optional): Secret TTL / expiry status
-    if check_expiry && doctor_can_open_vault(fix) {
-        if let Some(config) = loaded_config.as_ref() {
-            let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-            match vault.list_with_metadata() {
-                Ok(entries) => {
-                    let mut expired = Vec::new();
-                    let mut expiring_soon = Vec::new();
-                    let mut tracked = 0usize;
-
-                    for (name, meta) in &entries {
-                        if let Some(m) = meta {
-                            if m.expires_at.is_some() {
-                                tracked += 1;
-                                if m.is_expired() {
-                                    expired.push((name.clone(), m.ttl_status()));
-                                } else if m.is_expiring_soon(7) {
-                                    expiring_soon.push((name.clone(), m.ttl_status()));
-                                }
-                            }
-                        }
-                    }
-
-                    if expired.is_empty() && expiring_soon.is_empty() {
-                        if tracked == 0 {
-                            check_info("Expiry: no secrets have TTL configured");
-                            check_info(
-                                "  Tip: phantom rotate --with-expiry 90 to set a 90-day TTL",
-                            );
-                        } else {
-                            check_pass(&format!(
-                                "Expiry: {tracked}/{} secret(s) have TTL — all healthy",
-                                entries.len()
-                            ));
-                        }
-                    } else {
-                        for (name, status) in &expired {
-                            check_fail(&format!("Secret '{}' is {}", name, status));
-                            issues += 1;
-                        }
-                        for (name, status) in &expiring_soon {
-                            check_warn(&format!("Secret '{}': {}", name, status));
-                            check_fix("Run: phantom rotate --with-expiry <days>");
-                            issues += 1;
-                        }
-                    }
-                }
-                Err(e) => {
-                    check_warn(&format!("Could not read expiry metadata: {e}"));
-                }
-            }
-        }
-    } else if check_expiry {
+    if check_expiry {
         check_info("Expiry metadata not read in non-provisioning doctor mode");
     }
 
@@ -1272,8 +1124,12 @@ mod tests {
 
     #[test]
     fn read_only_doctor_never_opens_a_vault_backend() {
-        assert!(!super::doctor_can_open_vault(false));
-        assert!(!super::doctor_can_open_vault(true));
+        // Structural guard: doctor.rs has no path that opens a backend.
+        let production = include_str!("doctor.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("try_create_vault"));
     }
 
     #[test]

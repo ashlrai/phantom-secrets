@@ -616,13 +616,7 @@ fn request_file_name(request_id: &str) -> String {
 /// A refused (symlinked or non-directory) component keeps reporting
 /// `ErrorKind::InvalidData`, as this store always has.
 fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
-    crate::fs::ensure_private_dir(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::Other {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-        } else {
-            error
-        }
-    })
+    crate::fs::ensure_private_dir_strict(path)
 }
 
 /// The held request lock and the verified `~/.phantom` it lives in.

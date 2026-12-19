@@ -17,6 +17,7 @@ mod schema;
 mod verbs;
 mod verifier;
 
+pub mod digest;
 pub use canonical::{canonical_json_v1, decode_closed_json_v1, CanonicalJsonError};
 pub use constraints::{
     AuthorityConstraints, ByteLimit, ConstraintError, ExactScope, HttpMethod, NetworkConstraints,

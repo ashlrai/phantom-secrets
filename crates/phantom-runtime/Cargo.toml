@@ -23,7 +23,5 @@ serde_json = { workspace = true }
 schemars = "1"
 thiserror = { workspace = true }
 tokio = { workspace = true }
-sha2 = "0.10"
-hex = { workspace = true }
 libc = "0.2"
 tempfile = "3"

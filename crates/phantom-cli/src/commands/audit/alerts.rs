@@ -42,8 +42,7 @@ pub fn run_anomalies(
     }
 
     // Real-time tail mode.
-    let log_path = phantom_core::audit::log_path()
-        .map_err(|e| anyhow::anyhow!("Could not resolve audit log path: {e}"))?;
+    let log_path = phantom_core::audit::log_path().map_err(|e| home_dir_error(Some(&e)))?;
 
     let mut reader = open_log_for_follow(&log_path)?;
 
@@ -156,7 +155,13 @@ pub(super) fn write_anomalies_once(
 ) -> Result<()> {
     let results =
         phantom_core::analytics::compute_windowed_anomalies(name_filter, thresholds, threshold)
-            .map_err(|e| anyhow::anyhow!("Failed to compute anomalies: {e}"))?;
+            .map_err(|e| {
+                audit_log_error(
+                    "compute anomaly scores over the audit log",
+                    e,
+                    "phantom audit anomalies",
+                )
+            })?;
     let flagged: Vec<_> = results
         .iter()
         .filter(|r| r.anomaly_score >= threshold)
@@ -217,8 +222,7 @@ pub fn run_incidents(min_confidence: f64, json: bool, auto_rotate_on_high: bool)
             "uncorrelated_incidents": uncorrelated,
             "provider_credentials_rotated": [],
         });
-        let s = serde_json::to_string_pretty(&out)
-            .map_err(|e| anyhow::anyhow!("Serialisation error: {e}"))?;
+        let s = serde_json::to_string_pretty(&out).map_err(serialize_error)?;
         println!("{}", s);
         return Ok(());
     }
@@ -352,7 +356,10 @@ pub(super) fn write_alerts(
             .collect::<Vec<_>>();
         let backend_origins =
             phantom_core::leak_correlation::alert_backend_review_origins(&alerting_config)
-                .context("Alerting configuration contains an unsafe destination")?;
+                .context(
+                    "Alerting configuration contains an unsafe destination; fix or remove the \
+                     flagged backend in .phantom.toml's alerting section, then re-run the command",
+                )?;
         let config_sha256 = exact_bytes_digest(config_before.as_deref());
         let plan = serde_json::json!({
             "action": "audit-alerts-backfill",
@@ -370,9 +377,13 @@ pub(super) fn write_alerts(
 
         // Re-run correlation to pick up any new incidents.
         let engine = crate::util::leak_engine()?;
-        let incidents = engine
-            .run()
-            .map_err(|e| anyhow::anyhow!("Correlation engine failed: {e}"))?;
+        let incidents = engine.run().map_err(|e| {
+            audit_log_error(
+                "correlate leak events over the audit log",
+                e,
+                "phantom audit alerts --backfill",
+            )
+        })?;
 
         if !incidents.is_empty() {
             recheck_optional_regular_file(&config_path, config_before.as_deref())?;
@@ -383,7 +394,12 @@ pub(super) fn write_alerts(
             );
             let new_alerts = alerter
                 .process_incidents(&incidents)
-                .map_err(|e| anyhow::anyhow!("Alert dispatch failed: {e}"))?;
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "Alert dispatch failed: {e}. Check the backend URLs and credentials in \
+                         .phantom.toml's alerting section, then re-run `phantom audit alerts --backfill`."
+                    )
+                })?;
             if !new_alerts.is_empty() && !json {
                 writeln!(
                     out,
@@ -407,9 +423,12 @@ pub(super) fn write_alerts(
         Box::new(crate::commands::audit::NullDispatch),
     );
 
-    let recent = alerter
-        .scan_recent_alerts(last)
-        .map_err(|e| anyhow::anyhow!("Failed to read alerts: {e}"))?;
+    let recent = alerter.scan_recent_alerts(last).map_err(|e| {
+        anyhow::anyhow!(
+            "Failed to read the recorded alerts: {e}. Check that ~/.phantom/leak-alerts.jsonl \
+             is a regular file readable by this user, then run the command again."
+        )
+    })?;
     write_alert_list(out, recent, json)
 }
 
@@ -437,8 +456,7 @@ fn write_alert_list(
     }
 
     if json {
-        let listed = serde_json::to_string_pretty(&alerts)
-            .map_err(|e| anyhow::anyhow!("Serialisation error: {e}"))?;
+        let listed = serde_json::to_string_pretty(&alerts).map_err(serialize_error)?;
         writeln!(out, "{listed}")?;
         return Ok(());
     }

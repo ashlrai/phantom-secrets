@@ -20,14 +20,12 @@ export function WorkbenchHero({ release, downloads = null, children }: { release
   return (
     <header className="phantom-workbench" aria-labelledby="workbench-title">
       <div className="phantom-workbench__intro">
-        <p className="phantom-workbench__brand"><Image src="/favicon.svg" alt="" width={30} height={30} priority />Phantom <span>by AshlrAI</span></p>
-        <h1 id="workbench-title">One place for your <span className="phm-gradient-text">engineering agents.</span></h1>
+        <p className="phantom-workbench__brand"><Image src="/favicon.svg" alt="" width={32} height={32} priority />Phantom Workbench <span>by Ashlr</span></p>
+        <h1 id="workbench-title">One place for your <span>engineering agents.</span></h1>
         <p className="phantom-workbench__description">
-          Phantom is the open-source software factory: connect the compute you already have (coding-agent
-          subscriptions, separately billed APIs, local models and your own machines) and turn it into one
-          system that plans, builds, verifies and reviews software with you or for you.
+          Bring your coding subscriptions, API credits and local models into one open-source workbench.
+          Plan, build and review software with the agents you already use.
         </p>
-        <DesktopDownloads downloads={downloads} />
         <div className="phantom-workbench__actions">
           <a className="phantom-workbench__primary" href="#connect-agent">Choose an agent to connect</a>
           <Link prefetch={false} className="phantom-workbench__secondary" href="/docs/workbench-setup">
@@ -42,21 +40,17 @@ export function WorkbenchHero({ release, downloads = null, children }: { release
       </div>
 
       <div className="phantom-workbench__diagram" aria-label="Illustrated engineering workflow, not live account status">
-        <ul className="phantom-workbench__resources" aria-label="Distinct resource types">
-          {resourceTypes.map(({ name, detail }) => (
-            <li key={name}><i aria-hidden="true" /><strong>{name}</strong><span>{detail}</span></li>
-          ))}
-        </ul>
         <ProviderOrbit />
-        <div className="phantom-workbench__modes">
-          <section><h2>Work with me</h2><p>Converse, guide and inspect a session.</p></section>
-          <section><h2>Work for me</h2><p>Steer outcomes and follow fleet progress.</p></section>
-        </div>
-        <p className="phantom-workbench__loop">Plan <span aria-hidden="true">›</span> Build <span aria-hidden="true">›</span> Verify <span aria-hidden="true">›</span> Review</p>
-        <p className="phantom-workbench__tools">MCP and CLI tools require configuration.</p>
       </div>
 
+      <DesktopDownloads downloads={downloads} />
       <div className="phantom-workbench__installation">
+        <h2>Connect your own compute</h2>
+        <ul className="phantom-workbench__resources" aria-label="Distinct resource types">
+          {resourceTypes.map(({ name, detail }) => (
+            <li key={name}><strong>{name}</strong><span>{detail}</span></li>
+          ))}
+        </ul>
         <p>
           The workbench is distributed as <code>{release ? `@ashlr/phantom@${release.version}` : '@ashlr/phantom'}</code> with the <code>phm</code> CLI.
           {release && <> <a href={release.releaseUrl}>Published release</a> · <a href={release.registryUrl}>npm package</a>{release.macDownloadUrl && <> · <a href={release.macDownloadUrl}>signed macOS archive</a></>}{downloads?.cliPackage && <> · <a href={downloads.cliPackage.url}>signed CLI package (.tgz)</a></>}.</>}{" "}

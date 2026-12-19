@@ -59,7 +59,7 @@ pub fn try_create_vault(project_id: &str) -> Result<Box<dyn VaultBackend>> {
         if let Ok(passphrase) = std::env::var("PHANTOM_VAULT_PASSPHRASE") {
             let mut passphrase = Zeroizing::new(passphrase);
             if !passphrase.is_empty() {
-                let vault_dir = file_vault_dir();
+                let vault_dir = app_data_dir();
                 return Ok(Box::new(file::FileVault::new(
                     &vault_dir,
                     project_id,
@@ -86,7 +86,7 @@ pub fn try_create_vault(project_id: &str) -> Result<Box<dyn VaultBackend>> {
                 )));
             }
 
-            let vault_dir = file_vault_dir();
+            let vault_dir = app_data_dir();
             let encrypted_vault_exists = file::encrypted_vault_exists(&vault_dir, project_id)?;
             let mut passphrase =
                 get_or_create_passphrase(project_id, !encrypted_vault_exists).map_err(|error| {
@@ -136,7 +136,7 @@ pub fn locked_file_vault_notice(project_id: &str) -> Option<String> {
     let passphrase_set =
         std::env::var_os("PHANTOM_VAULT_PASSPHRASE").is_some_and(|v| !v.is_empty());
     locked_file_vault_notice_in(
-        &file_vault_dir(),
+        &app_data_dir(),
         project_id,
         passphrase_set,
         require_keychain_set(),
@@ -202,16 +202,21 @@ fn locked_file_vault_notice_in(
 /// open the keychain, or read a passphrase.
 pub fn encrypted_file_vault_path(project_id: &str) -> Result<std::path::PathBuf> {
     file::validate_project_id(project_id)?;
-    Ok(file_vault_dir()
+    Ok(app_data_dir()
         .join("vaults")
         .join(format!("{project_id}.vault")))
 }
 
-/// Directory holding encrypted file vaults.
-fn file_vault_dir() -> std::path::PathBuf {
+/// Directory holding encrypted file vaults: the OS app-data directory for Phantom, or `~/.phantom` (temp dir when no
+/// home resolves). Callers that race HOME overrides hold `PROCESS_ENV_LOCK`.
+pub(crate) fn app_data_dir() -> std::path::PathBuf {
     directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
         .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(dirs_fallback)
+        .unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join(".phantom")
+        })
 }
 
 /// Move a passphrase out of its scrubbing wrapper into the `String` that
@@ -326,11 +331,6 @@ fn generate_passphrase() -> Zeroizing<String> {
     let mut bytes = Zeroizing::new([0u8; 32]);
     rand::thread_rng().fill_bytes(bytes.as_mut());
     Zeroizing::new(hex::encode(bytes.as_ref()))
-}
-
-fn dirs_fallback() -> std::path::PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
-    home.join(".phantom")
 }
 
 #[cfg(test)]

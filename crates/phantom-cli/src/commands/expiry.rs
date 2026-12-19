@@ -229,7 +229,7 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
     let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
-        format!("Secret '{key}' not found in vault; no policy was written.")
+        format!("Secret '{key}' not found in vault; no policy was written. Run `phantom list` for the exact stored names, or store it first with `phantom add {key}`")
     })?;
     let before = vault
         .get_metadata(key)
@@ -253,7 +253,9 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
         .compare_and_swap_metadata(key, before.as_ref(), Some(after))
         .context("Failed to atomically persist expiry policy")?
     {
-        anyhow::bail!("Expiry metadata changed concurrently; no policy was written.");
+        anyhow::bail!(
+            "Expiry metadata changed concurrently; no policy was written. Re-run `phantom expiry set {key} {days}` and type the fresh challenge"
+        );
     }
 
     println!(
@@ -277,7 +279,7 @@ fn require_trusted_terminal_expiry_set(
     metadata_before: Option<&phantom_vault::SecretMetadata>,
 ) -> Result<()> {
     if !crate::util::terminals_attached() {
-        anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written");
+        anyhow::bail!("`phantom expiry set` requires attached stdin, stdout, and stderr terminals; no expiry policy was written. Run it from an interactive terminal outside the requesting agent's authority");
     }
     let metadata_bytes = serde_json::to_vec(&metadata_before)?;
     let digest = phantom_core::digest::sha256_hex_parts(&[
@@ -294,10 +296,11 @@ fn require_trusted_terminal_expiry_set(
         digest
     );
     eprintln!("This changes persistent local credential lifecycle policy.\nType this exact challenge to continue:\n{challenge}");
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin().read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Expiry confirmation did not match exactly; no policy was written. {}",
@@ -453,7 +456,7 @@ pub fn run_rotate(key: &str) -> Result<()> {
     // Ensure the secret exists (beside a locked file vault, refuse with the
     // unlock step rather than report it as not found).
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
-        format!("Secret '{key}' not found in vault.")
+        format!("Secret '{key}' not found in vault. Run `phantom list` for the exact stored names, or store it first with `phantom add {key}`")
     })?;
 
     let metadata_before = vault
@@ -517,6 +520,16 @@ mod tests {
             .to_string();
             assert!(error.contains("no expiry policy was written"));
         }
+    }
+
+    /// A concurrent-write refusal names the exact command to re-run, and a
+    /// headless refusal names the terminal it needs.
+    #[test]
+    fn expiry_set_failures_name_the_retry_and_terminal() {
+        let source = include_str!("expiry.rs");
+        assert!(source
+            .contains("Re-run `phantom expiry set {key} {days}` and type the fresh challenge"));
+        assert!(source.contains("interactive terminal outside the requesting agent's authority"));
     }
 
     #[test]

@@ -1,10 +1,10 @@
 use phantom_core::precommit_hook::{is_current, HOOK_BLOCK, HOOK_MARKER};
 use phantom_workspace::{
     apply_setup_plan, build_capability_card, build_sealed_setup_plan, build_setup_plan,
-    inspect_workspace, rollback_workspace, AuthorityState, CapabilityScope, NoopSetupParticipant,
-    ParticipantError, ParticipantFileMutation, ParticipantPreparation, PlanSealKey,
-    SealedSetupPlan, SetupAction, SetupActionKind, SetupPlan, SetupTransactionParticipant,
-    WorkspaceError,
+    inspect_workspace, rollback_workspace, workspace_fingerprint, AuthorityState, CapabilityScope,
+    NoopSetupParticipant, ParticipantError, ParticipantFileMutation, ParticipantPreparation,
+    PlanSealKey, SealedSetupPlan, SetupAction, SetupActionKind, SetupPlan,
+    SetupTransactionParticipant, WorkspaceError,
 };
 use std::path::Path;
 use tempfile::TempDir;
@@ -287,8 +287,7 @@ fn setup_plan_id_is_deterministic_and_changes_with_observed_state() {
 #[test]
 fn capability_card_has_explicit_hard_nos_without_locus_seal() {
     let workspace = TempDir::new().unwrap();
-    let inspection = inspect_workspace(workspace.path()).unwrap();
-    let card = build_capability_card(&inspection);
+    let card = build_capability_card(&workspace_fingerprint(workspace.path()).unwrap());
 
     assert_eq!(card.authority, AuthorityState::NoLocusSeal);
     assert_eq!(card.scope, CapabilityScope::ConversationFacadeV1);

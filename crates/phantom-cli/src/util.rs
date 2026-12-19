@@ -12,6 +12,16 @@ pub fn docs_url(slug: &str) -> String {
     )
 }
 
+/// The refusal `phantom env` and `phantom why` give when neither a managed
+/// dotenv nor a plain `./.env` exists at all: what to create or which
+/// command to run.
+pub fn missing_dotenv_message() -> String {
+    format!(
+        "No .env file found in current directory. Create one with your KEY=value entries, or run `phantom init --empty` to start protecting secrets without one.\n  {}",
+        docs_url("getting-started")
+    )
+}
+
 /// Whether stdin, stdout, and stderr are all attached to a terminal: the
 /// precondition every trusted-terminal ceremony checks before it prompts.
 /// Each caller keeps its own refusal message.
@@ -51,6 +61,19 @@ pub fn leak_incidents_error(error: std::io::Error) -> anyhow::Error {
 /// (for example "phantom sync"), so the user is never left searching for it.
 pub fn challenge_retry(command: &str) -> String {
     format!("Re-run `{command}` and type the challenge exactly.")
+}
+
+/// Format a duration in seconds as a human-readable "X ago" string.
+pub fn human_age(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86400)
+    }
 }
 
 /// The async runtime for a one-shot command that `block_on`s one future.
@@ -96,13 +119,14 @@ pub fn missing_config_error(project_dir: &std::path::Path) -> anyhow::Error {
         .find(|dir| config_presence(&dir.join(".phantom.toml")) == ConfigPresence::Regular);
     match root {
         Some(root) => anyhow::anyhow!(
-            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {} first.",
+            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {}, then retry.",
             project_dir.display(),
             root.display(),
             format!("cd {}", root.display()).cyan().bold()
         ),
         None => anyhow::anyhow!(
-            "No .phantom.toml found. Run {} first.",
+            "No .phantom.toml found in {}: this directory is not a Phantom project yet. Run {} here to protect it, or cd into a project that already has one.",
+            project_dir.display(),
             "phantom init".cyan().bold()
         ),
     }
@@ -845,10 +869,11 @@ mod tests {
                 .to_string(),
             load_project_config(dir.path()).unwrap_err().to_string()
         );
-        assert!(load_project_config_exact(dir.path())
+        let message = load_project_config_exact(dir.path())
             .unwrap_err()
-            .to_string()
-            .contains("No .phantom.toml found. Run "));
+            .to_string();
+        assert!(message.contains("No .phantom.toml found in"), "{message}");
+        assert!(message.contains("phantom init"), "{message}");
 
         let path = dir.path().join(".phantom.toml");
         std::fs::write(&path, "[phantom\n").unwrap();
@@ -1144,9 +1169,14 @@ mod config_gate_tests {
         colored::control::set_override(false);
         let (_dir, project) = project();
         for (label, message) in refusals(&project) {
-            assert_eq!(
-                message, "No .phantom.toml found. Run phantom init first.",
-                "{label}"
+            assert!(
+                message.starts_with("No .phantom.toml found in "),
+                "{label}: {message}"
+            );
+            assert!(message.contains("phantom init"), "{label}: {message}");
+            assert!(
+                message.contains("cd into a project that already has one"),
+                "{label}: {message}"
             );
         }
     }
@@ -1168,7 +1198,7 @@ mod config_gate_tests {
                 "{label}: {message}"
             );
             assert!(
-                message.ends_with(&format!("Run cd {} first.", project.display())),
+                message.ends_with(&format!("Run cd {}, then retry.", project.display())),
                 "{label}: {message}"
             );
             assert!(!message.contains("phantom init"), "{label}: {message}");
@@ -1324,5 +1354,43 @@ mod challenge_retry_tests {
             challenge_retry("phantom open <TARGET>"),
             "Re-run `phantom open <TARGET>` and type the challenge exactly."
         );
+    }
+}
+
+#[cfg(test)]
+mod missing_dotenv_tests {
+    use super::*;
+
+    #[test]
+    fn missing_dotenv_names_what_to_create_or_run() {
+        let message = missing_dotenv_message();
+        assert!(message.starts_with("No .env file found"), "{message}");
+        assert!(message.contains("KEY=value"), "{message}");
+        assert!(message.contains("`phantom init --empty`"), "{message}");
+        assert!(
+            message.contains("https://phm.dev/docs/getting-started"),
+            "{message}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod human_age_tests {
+    use super::*;
+
+    #[test]
+    fn human_age_picks_the_largest_whole_unit() {
+        for (secs, want) in [
+            (0, "0s ago"),
+            (59, "59s ago"),
+            (60, "1m ago"),
+            (3599, "59m ago"),
+            (3600, "1h ago"),
+            (86_399, "23h ago"),
+            (86_400, "1d ago"),
+            (86_400 * 400, "400d ago"),
+        ] {
+            assert_eq!(human_age(secs), want);
+        }
     }
 }

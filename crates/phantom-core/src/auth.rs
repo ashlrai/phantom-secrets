@@ -19,7 +19,7 @@ fn os_keychain_entry(service: &str, account: &str) -> keyring_core::Result<keyri
     #[cfg(target_os = "macos")]
     {
         use keyring_core::api::CredentialStoreApi;
-        crate::noninteractive::enforce()
+        crate::noninteractive::require()
             .map_err(|e| keyring_core::Error::NoStorageAccess(Box::new(e)))?;
         apple_native_keyring_store::keychain::Store::new()?.build(service, account, None)
     }
@@ -200,10 +200,7 @@ fn get_or_create_cloud_passphrase_in(entry: &keyring_core::Entry) -> Result<Stri
     }
 
     // Generate new passphrase
-    use rand::RngCore;
-    let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    let passphrase = hex::encode(bytes);
+    let passphrase = crate::digest::random_hex::<32>();
 
     entry
         .set_password(&passphrase)

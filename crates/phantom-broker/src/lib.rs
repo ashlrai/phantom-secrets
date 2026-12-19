@@ -13,8 +13,6 @@ mod lifecycle;
 mod protocol;
 mod replay_storage;
 mod replay_store;
-#[cfg(test)]
-mod test_ledger;
 mod transport;
 
 pub use codec::{decode_frame, encode_frame, BrokerCodecError, MAX_BROKER_MESSAGE_BYTES};
@@ -31,6 +29,6 @@ pub use replay_store::{
     ReplayUseState, TerminalDisposition,
 };
 pub use transport::{
-    BrokerTransport, DenyAllTransport, TransportError, TransportKind, UnixSocketDescriptor,
+    BrokerTransport, DenyAllTransport, TransportError, UnixSocketDescriptor,
     WindowsNamedPipeDescriptor, BROKER_IO_TIMEOUT,
 };

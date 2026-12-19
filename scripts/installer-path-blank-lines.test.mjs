@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // The PATH update appends to a candidate copy of the startup file, so every
 // pre-existing line (blank ones included) must stay where it was, in order.
@@ -47,16 +48,6 @@ const shapes = [
   ['only blank lines', '\n\n\n'],
   ['CRLF blank lines', 'export A=1\r\n\r\n\r\nexport B=2\r\n'],
 ];
-
-function extractFunction(source, name) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `locate end of ${name}`);
-  return source.slice(start, end + 3);
-}
 
 // Blank lines are lines that trim to nothing: empty, whitespace-only, or a
 // bare CR from a CRLF ending. Their indexes make count and order exact.

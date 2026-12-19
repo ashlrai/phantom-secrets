@@ -127,7 +127,7 @@ pub(super) fn write_stats(
 
     for s in secrets {
         let age = if s.last_seen_ts > 0 {
-            human_age(now.saturating_sub(s.last_seen_ts))
+            crate::util::human_age(now.saturating_sub(s.last_seen_ts))
         } else {
             "unknown".to_string()
         };
@@ -386,7 +386,7 @@ pub fn run_analytics(
             std::collections::BTreeMap<String, u64>,
         > = std::collections::BTreeMap::new();
         for rec in &records {
-            let iso = phantom_core::analytics::unix_to_iso8601(rec.ts / 86400 * 86400);
+            let iso = phantom_core::calendar::unix_to_iso8601(rec.ts / 86400 * 86400);
             let day_key = iso[..10].to_string(); // YYYY-MM-DD
             *daily_buckets
                 .entry(rec.name.clone())

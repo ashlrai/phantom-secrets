@@ -373,10 +373,13 @@ fn prepare_add_plan(
     })
 }
 
+/// Reject a name that is not a canonical environment-variable name. The bad
+/// input is never echoed: a name typed by mistake can be a pasted value, and
+/// this refusal is safe to log verbatim.
 pub(super) fn validate_secret_name(name: &str) -> Result<()> {
     if !phantom_core::dotenv::is_canonical_env_name(name) {
         anyhow::bail!(
-            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
+            "Invalid secret name: names are environment-variable names like OPENAI_API_KEY — only letters, digits, and '_', and they may not start with a digit. Check for spaces, dashes, or a leading digit, then retry with the corrected name"
         );
     }
     Ok(())

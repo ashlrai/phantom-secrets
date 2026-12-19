@@ -20,12 +20,12 @@
 //! stable before legacy within a project. Two spellings of one canonical
 //! project resolve to one lock, which is taken once.
 
+use phantom_core::digest::sha256_hex;
 use phantom_core::error::{PhantomError, Result};
 use phantom_core::fs::{
     AnchoredCreatedDirectory, AnchoredDirectoryCreation, AnchoredLock, AnchoredTarget,
     FileIdentity, TrustedAnchor,
 };
-use sha2::{Digest, Sha256};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -208,13 +208,7 @@ fn lock_anchor() -> PathBuf {
     let _environment = phantom_core::PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
-        .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join(".phantom")
-        })
+    crate::app_data_dir()
 }
 
 fn lock_paths_at(project_dir: &Path, anchor: &Path) -> Result<ProjectLockPaths> {
@@ -241,9 +235,7 @@ fn lock_paths_at(project_dir: &Path, anchor: &Path) -> Result<ProjectLockPaths> 
             canonical.display()
         )));
     }
-    let mut digest = Sha256::new();
-    digest.update(canonical.as_os_str().to_string_lossy().as_bytes());
-    let name = hex::encode(digest.finalize());
+    let name = sha256_hex(canonical.as_os_str().to_string_lossy().as_bytes());
     Ok(ProjectLockPaths {
         identity: canonical,
         requested_root,

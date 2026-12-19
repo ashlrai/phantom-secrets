@@ -370,7 +370,7 @@ Phantom automatically identifies secrets vs config values using heuristics:
 - phantom-proxy: authenticated HTTP reverse proxy with fixed route-owned auth-header injection, inert client headers/bodies, bounded request acceptance, response scrubbing, and SSE/streaming response support
 - phantom-cli: clap CLI with agent readiness, proxy lifecycle, audit, import/export, sync, and team workflows
 - phantom-mcp: MCP server via rmcp SDK (stdio transport, 54 release-checked tools)
-- phantom-authority, phantom-locus-contract, phantom-broker, phantom-runtime, phantom-evidence, phantom-session, phantom-workspace: fail-closed authority, compatibility, lease, execution-denial, evidence, session, and setup foundations
+- phantom-authority, phantom-locus-contract, phantom-broker, phantom-runtime, phantom-workspace: fail-closed authority, compatibility, lease, execution-denial, and setup foundations
 - apps/web: Vercel-targeted Next.js source (Supabase + Stripe, device auth,
   vault API, billing); repository presence is not deployment or commissioning
 
@@ -378,7 +378,7 @@ The immutable `v0.8.11` GitHub release proves publication, checksums, the six-ro
 native release matrix, and release attestations for exact source
 `2c93e578d8d1a8097b32c1cd89292e339681b77c`. It does not prove web deployment,
 hosted commissioning, native credential-store acceptance, or customer acceptance. Locus,
-broker, runtime, session, and externally trusted evidence remain inactive and
+broker, runtime, and externally trusted evidence remain inactive and
 fail closed; enterprise packaging remains a separately commissioned plan.
 
 Rama upstream main snapshot

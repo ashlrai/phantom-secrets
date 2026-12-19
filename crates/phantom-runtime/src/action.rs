@@ -72,9 +72,9 @@ impl EngineeringAction {
     }
 
     pub fn canonical_digest(&self) -> Result<String, phantom_authority::CanonicalJsonError> {
-        Ok(hex::encode(sha2::Sha256::digest(
-            phantom_authority::canonical_json_v1(self)?,
-        )))
+        Ok(phantom_authority::digest::sha256_hex(
+            &phantom_authority::canonical_json_v1(self)?,
+        ))
     }
 }
 
@@ -209,8 +209,6 @@ pub enum ActionError {
     #[error("working directory must be a contained relative path")]
     InvalidCwd,
 }
-
-use sha2::Digest;
 
 #[cfg(test)]
 mod tests {

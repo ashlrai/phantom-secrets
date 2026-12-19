@@ -1,10 +1,9 @@
 use crate::metadata::SecretMetadata;
 use crate::traits::{MetadataCas, ValidationMetadataCas, VaultBackend};
-use phantom_core::digest::sha256_hex;
+use phantom_core::digest::{sha256_hex, sha256_hex_parts};
 use phantom_core::error::{PhantomError, Result};
 use phantom_core::fs::{AnchoredEffect, AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::validator::ValidationMetadata;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -222,12 +221,7 @@ fn legacy_lock_path(project_id: &str) -> PathBuf {
 /// entries (audit F13). 64 bits is ample collision resistance for a
 /// per-project keyspace while keeping the metadata string short.
 pub(crate) fn hash_secret_name(project_id: &str, name: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(project_id.as_bytes());
-    h.update(b":");
-    h.update(name.as_bytes());
-    let out = h.finalize();
-    hex::encode(&out[..8])
+    sha256_hex_parts(&[project_id.as_bytes(), b":", name.as_bytes()])[..16].to_string()
 }
 
 /// Vault backend that uses the platform credential store selected by `keyring`.
@@ -278,17 +272,7 @@ fn open_app_data_anchor() -> Result<TrustedAnchor> {
     let _environment = phantom_core::PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let project = directories::ProjectDirs::from("ai", "phantom", "phantom-secrets");
-    let target = project
-        .as_ref()
-        .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join(".phantom")
-        });
-
-    open_configured_app_data_anchor(&target)
+    open_configured_app_data_anchor(&crate::app_data_dir())
 }
 
 #[cfg(target_os = "linux")]
@@ -980,7 +964,7 @@ impl KeychainVault {
         _project_lock: &ProjectLock,
     ) -> std::result::Result<Self, KeychainOpenError> {
         // Agents must never raise a Keychain dialog: fail the read instead.
-        crate::noninteractive::enforce().map_err(|error| {
+        crate::noninteractive::require().map_err(|error| {
             KeychainOpenError::Authoritative(PhantomError::VaultError(error.to_string()))
         })?;
         let sidecars =
@@ -1129,12 +1113,7 @@ impl KeychainVault {
 
     /// Store a credential and update its index while the caller holds the
     /// per-project exclusive lock.
-    fn store_locked(
-        &self,
-        name: &str,
-        value: &str,
-        metadata_override: Option<SecretMetadata>,
-    ) -> Result<()> {
+    fn store_locked(&self, name: &str, value: &str) -> Result<()> {
         let entry = self.entry_for(name)?;
         let before_credential = read_credential(&entry, "secret before-image")?;
         let before_index = self.load_index()?;
@@ -1152,16 +1131,9 @@ impl KeychainVault {
             after_index.sort();
         }
         let mut after_metadata = before_metadata.clone();
-        match metadata_override {
-            Some(metadata) => {
-                after_metadata.insert(name.to_string(), metadata);
-            }
-            None => {
-                after_metadata
-                    .entry(name.to_string())
-                    .or_insert_with(SecretMetadata::new_now);
-            }
-        }
+        after_metadata
+            .entry(name.to_string())
+            .or_insert_with(SecretMetadata::new_now);
 
         entry
             .set_password(value)
@@ -1584,7 +1556,7 @@ pub fn migrate_linux_to_secret_service(
 impl VaultBackend for KeychainVault {
     fn store(&self, name: &str, value: &str) -> Result<()> {
         let _lock = self.lock_sidecars()?;
-        self.store_locked(name, value, None)?;
+        self.store_locked(name, value)?;
         phantom_core::audit::log("vault.store", Some(name));
         Ok(())
     }
@@ -1671,7 +1643,7 @@ impl VaultBackend for KeychainVault {
             return Ok(true);
         }
         match replacement {
-            Some(value) => self.store_locked(name, value, None)?,
+            Some(value) => self.store_locked(name, value)?,
             None => self.delete_locked(name)?,
         }
         phantom_core::audit::log("vault.compare_and_swap", Some(name));
@@ -1751,13 +1723,6 @@ impl VaultBackend for KeychainVault {
                 (name, meta)
             })
             .collect())
-    }
-
-    fn store_with_expiry(&self, name: &str, value: &str, days_ttl: u64) -> Result<()> {
-        let _lock = self.lock_sidecars()?;
-        self.store_locked(name, value, Some(SecretMetadata::with_expiry(days_ttl)))?;
-        phantom_core::audit::log("vault.store", Some(name));
-        Ok(())
     }
 
     fn get_validation_metadata(&self, name: &str) -> Result<ValidationMetadata> {

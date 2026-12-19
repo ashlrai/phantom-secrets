@@ -12,13 +12,14 @@ release rows are bound to that immutable release by
 No npm, Homebrew, crates.io, or MCP Registry receipt for `0.8.11` is recorded
 here; the package-channel records below are older and keep their dates.
 
-On December 16, 2026, the newest published GitHub release was `v0.8.24`; the
-`v0.8.23`, `v0.8.22`, `v0.8.21`, `v0.8.20`, and `v0.8.18` git tags exist but
-have no published release. `v0.8.11` remains
+On December 18, 2026, the newest published GitHub release was `v0.8.25`; the
+`v0.8.12`, `v0.8.14`, `v0.8.15`, `v0.8.16`, `v0.8.17`, `v0.8.18`, `v0.8.20`,
+`v0.8.21`, `v0.8.22`, and `v0.8.23` git tags exist but have no published
+release (`v0.8.19` is not tagged). `v0.8.11` remains
 the last fully verified receipt above. The public npm dist-tag endpoints
-returned `latest: 0.8.24` and `release-candidate: 0.7.4` for both
+returned `latest: 0.8.25` and `release-candidate: 0.7.4` for both
 `phantom-secrets` and `phantom-secrets-mcp`, and the trusted Homebrew
-formula's URLs pointed at the `v0.8.13` release archives. This recheck
+formula's URLs pointed at the `v0.8.24` release archives. This recheck
 confirms channel version tags, not asset counts, attestations, or native
 acceptance for the newer releases.
 

@@ -9,7 +9,6 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 
 use anyhow::{Context, Result};
 use phantom_core::mcp_approval;
-use rand::RngCore;
 
 /// Run `phantom mcp-approve <nonce>`.
 pub fn run(nonce: &str) -> Result<()> {
@@ -59,9 +58,7 @@ fn run_with_terminal_state(
         );
     }
 
-    let mut challenge_bytes = [0_u8; 4];
-    rand::thread_rng().fill_bytes(&mut challenge_bytes);
-    let challenge = hex::encode(challenge_bytes);
+    let challenge = phantom_core::digest::random_hex::<4>();
     run_interactive(nonce, &challenge, input, diagnostic, output)
 }
 
@@ -79,10 +76,19 @@ fn run_interactive(
         diagnostic,
         output,
         |nonce| {
-            mcp_approval::inspect_pending_approval(nonce)
-                .with_context(|| "Approval inspection failed")
+            mcp_approval::inspect_pending_approval(nonce).with_context(|| {
+                "Could not read the pending approval for this nonce; check that it was printed \
+                 by this machine's MCP server and has not expired — call the MCP tool again for \
+                 a fresh nonce, then re-run `phantom mcp-approve <NONCE>`"
+            })
         },
-        |nonce| mcp_approval::approve_nonce(nonce).with_context(|| "Approval failed"),
+        |nonce| {
+            mcp_approval::approve_nonce(nonce).with_context(|| {
+                "Could not persist the approval; check that ~/.phantom is a writable directory \
+                 you own and that the nonce has not expired — call the MCP tool again for a \
+                 fresh one, then re-run `phantom mcp-approve <NONCE>`"
+            })
+        },
     )
 }
 
@@ -116,8 +122,10 @@ fn review_and_confirm(
     input: &mut impl BufRead,
     diagnostic: &mut impl Write,
 ) -> Result<()> {
-    let project = serde_json::to_string(&record.project_id)
-        .context("Could not format the value-blind project identifier")?;
+    let project = serde_json::to_string(&record.project_id).context(
+        "Could not format the value-blind project identifier; this is a Phantom bug — please \
+         file an issue at https://github.com/ashlrai/phantom-secrets/issues",
+    )?;
     let expires_at = record
         .expires_at
         .map(|timestamp| timestamp.to_string())
@@ -150,7 +158,10 @@ fn review_and_confirm(
     (&mut *input)
         .take((expected.len() + 2) as u64)
         .read_line(&mut response)
-        .context("Could not read the bounded approval response")?;
+        .context(
+            "Could not read the bounded approval response; type the challenge on one line in \
+             the interactive terminal",
+        )?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!("Approval cancelled: the typed confirmation did not match the fresh challenge, so nothing was approved. Re-run the same `phantom mcp-approve` command and type the challenge exactly as shown.");
     }
