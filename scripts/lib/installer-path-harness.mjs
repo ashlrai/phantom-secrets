@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 
 // Extract the shipped shell functions verbatim, including one-line helpers.
 export function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
+  // Prefer a definition at the start of a line over a mention in a comment.
+  const anchored = source.indexOf(`\n${name}()`);
+  const start = anchored >= 0 ? anchored + 1 : source.indexOf(`${name}()`);
   assert.ok(start >= 0, `${file}: locate ${name}`);
   const lineEnd = source.indexOf('\n', start);
   assert.ok(lineEnd > start, `${file}: locate end of ${name}`);
