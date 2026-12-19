@@ -74,11 +74,6 @@ impl TokenMap {
         token
     }
 
-    /// Insert a mapping with an existing phantom token.
-    pub fn insert_with_token(&mut self, name: String, token: PhantomToken) {
-        self.name_to_token.insert(name, token);
-    }
-
     /// Get the phantom token for a secret name.
     pub fn get_token(&self, name: &str) -> Option<&PhantomToken> {
         self.name_to_token.get(name)
@@ -210,10 +205,9 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_token_is_kept_verbatim_and_unknown_names_miss() {
+    fn an_inserted_token_is_kept_verbatim_and_unknown_names_miss() {
         let mut map = TokenMap::new();
-        let existing = PhantomToken::parse("phm_existing").unwrap();
-        map.insert_with_token("DB_URL".to_string(), existing.clone());
+        let existing = map.insert("DB_URL".to_string());
         assert_eq!(map.get_token("DB_URL"), Some(&existing));
         assert!(
             map.get_token("db_url").is_none(),

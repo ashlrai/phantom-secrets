@@ -119,13 +119,14 @@ pub fn missing_config_error(project_dir: &std::path::Path) -> anyhow::Error {
         .find(|dir| config_presence(&dir.join(".phantom.toml")) == ConfigPresence::Regular);
     match root {
         Some(root) => anyhow::anyhow!(
-            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {} first.",
+            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {}, then retry.",
             project_dir.display(),
             root.display(),
             format!("cd {}", root.display()).cyan().bold()
         ),
         None => anyhow::anyhow!(
-            "No .phantom.toml found. Run {} first.",
+            "No .phantom.toml found in {}: this directory is not a Phantom project yet. Run {} here to protect it, or cd into a project that already has one.",
+            project_dir.display(),
             "phantom init".cyan().bold()
         ),
     }
@@ -868,10 +869,11 @@ mod tests {
                 .to_string(),
             load_project_config(dir.path()).unwrap_err().to_string()
         );
-        assert!(load_project_config_exact(dir.path())
+        let message = load_project_config_exact(dir.path())
             .unwrap_err()
-            .to_string()
-            .contains("No .phantom.toml found. Run "));
+            .to_string();
+        assert!(message.contains("No .phantom.toml found in"), "{message}");
+        assert!(message.contains("phantom init"), "{message}");
 
         let path = dir.path().join(".phantom.toml");
         std::fs::write(&path, "[phantom\n").unwrap();
@@ -1167,9 +1169,14 @@ mod config_gate_tests {
         colored::control::set_override(false);
         let (_dir, project) = project();
         for (label, message) in refusals(&project) {
-            assert_eq!(
-                message, "No .phantom.toml found. Run phantom init first.",
-                "{label}"
+            assert!(
+                message.starts_with("No .phantom.toml found in "),
+                "{label}: {message}"
+            );
+            assert!(message.contains("phantom init"), "{label}: {message}");
+            assert!(
+                message.contains("cd into a project that already has one"),
+                "{label}: {message}"
             );
         }
     }
@@ -1191,7 +1198,7 @@ mod config_gate_tests {
                 "{label}: {message}"
             );
             assert!(
-                message.ends_with(&format!("Run cd {} first.", project.display())),
+                message.ends_with(&format!("Run cd {}, then retry.", project.display())),
                 "{label}: {message}"
             );
             assert!(!message.contains("phantom init"), "{label}: {message}");

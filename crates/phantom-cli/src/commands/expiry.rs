@@ -229,7 +229,7 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
     let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let vault = crate::util::open_vault(config.local_project_id())?;
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
-        format!("Secret '{key}' not found in vault; no policy was written.")
+        format!("Secret '{key}' not found in vault; no policy was written. Run `phantom list` for the exact stored names, or store it first with `phantom add {key}`")
     })?;
     let before = vault
         .get_metadata(key)
@@ -456,7 +456,7 @@ pub fn run_rotate(key: &str) -> Result<()> {
     // Ensure the secret exists (beside a locked file vault, refuse with the
     // unlock step rather than report it as not found).
     crate::util::require_listed_secret(vault.as_ref(), config.local_project_id(), key, || {
-        format!("Secret '{key}' not found in vault.")
+        format!("Secret '{key}' not found in vault. Run `phantom list` for the exact stored names, or store it first with `phantom add {key}`")
     })?;
 
     let metadata_before = vault

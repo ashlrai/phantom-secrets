@@ -388,6 +388,8 @@ dashboard is designed to show team memberships and member lists.
 
 ## Command Reference
 
+Global flags work on every command: `-v`/`--verbose` enables debug logging, `--debug` also prints each error's numbered causes and a stack backtrace (the default `Error:` / `Caused by:` output stays short), `-q`/`--quiet` suppresses progress from `exec`, `wrap` and `unwrap`, and `--json` selects machine-readable output where a command supports it. After a `--`, flags belong to the wrapped command.
+
 | Command | Description |
 |---------|-------------|
 | `phantom init` | Import `.env` secrets into vault and rewrite with phantom tokens. `--from PATH` / `-f PATH` reads a different dotenv file (default `.env`; `.env.local` and `.env.development` are auto-detected). Use `--empty` to initialize a new project before its first `phantom add`; `add` does not auto-create project state. `--all <DIR>` processes eligible repositories found by the bounded five-level scan; discovery stops below the first matching repository. `--dry-run` reports the keys and files init would write without changing anything (with `--all`, the exact repository set); `--jobs N` / `-j N` controls `--all` parallelism. An existing `.env.example` is left unchanged. |
@@ -697,7 +699,7 @@ The Rust workspace is organized as product crates plus fail-closed execution-ker
 | Inactive foundation | `phantom-locus-contract` | Value-free compatibility contract describing requirements for a future Phantom/Locus integration. |
 | Inactive foundation | `phantom-broker` | Bounded broker protocol and durable replay/accounting primitives. No active transport, lease issuer, or runtime connection. |
 | Inactive foundation | `phantom-runtime` | Closed engineering action schemas with a deny-all production executor. |
-| Inactive foundation | `phantom-evidence` | Value-free evidence and receipt primitives. Not externally anchored or wired into active execution. |
+
 Project-local effects resolve from the retained root acquired with the project
 transaction lock; global editor configuration is separately bounded beneath a
 retained user-config authority. A renamed ambient path and replacement decoy do

@@ -13,6 +13,7 @@
 //!
 //! Files are scanned as text and never executed, and nothing is changed.
 
+use super::doctor_all::{classify, is_loopback_host, HostClass};
 use std::path::{Path, PathBuf};
 
 /// Minimum LiteLLM version doctor accepts.
@@ -116,21 +117,6 @@ fn unquote(v: &str) -> &str {
     v.trim().trim_matches(|c| c == '"' || c == '\'')
 }
 
-fn is_loopback_host(host: &str) -> bool {
-    let h = host.trim_matches(|c| c == '[' || c == ']');
-    h == "localhost" || h == "::1" || h.starts_with("127.")
-}
-
-fn url_host(url: &str) -> Option<&str> {
-    let rest = url.split("://").nth(1)?;
-    let authority = rest.split('/').next()?;
-    let authority = authority.rsplit('@').next()?;
-    if let Some(end) = authority.strip_prefix('[').and_then(|a| a.find(']')) {
-        return Some(&authority[..end + 2]);
-    }
-    Some(authority.split(':').next().unwrap_or(authority))
-}
-
 fn is_litellm_config(text: &str) -> bool {
     text.lines()
         .any(|l| strip_comment(l).trim_start().starts_with("model_list:"))
@@ -151,7 +137,7 @@ fn routes_through_phantom(text: &str) -> bool {
         let env_base = v
             .strip_prefix("os.environ/")
             .is_some_and(|name| name.ends_with("_BASE_URL"));
-        env_base || url_host(v).is_some_and(is_loopback_host)
+        env_base || (v.contains("://") && classify(Some(v)) == HostClass::Loopback)
     })
 }
 
@@ -400,6 +386,84 @@ mod tests {
         );
         assert!(!f.contains(&Finding::VersionUnknown));
         assert_eq!(f.iter().filter(|x| x.is_warning()).count(), 6, "{f:?}");
+    }
+
+    /// Only a real loopback `api_base` marks a config as routed through
+    /// Phantom: a host that merely looks local is someone else's server.
+    #[test]
+    fn only_a_real_loopback_api_base_counts_as_routing_through_phantom() {
+        for local in [
+            "http://localhost:8765",
+            "http://127.0.0.2:8765",
+            "http://[::1]:8765",
+            "HTTP://LOCALHOST:8765",
+        ] {
+            let cfg = CFG.replace("http://127.0.0.1:8765", local);
+            assert_eq!(
+                findings(dir_with(&[("config.yaml", &cfg)]).path()),
+                vec![
+                    Finding::Detected("config.yaml".into()),
+                    Finding::VersionUnknown
+                ],
+                "{local}"
+            );
+        }
+        for remote in [
+            "http://127.attacker.example",
+            "http://127.0.0.1.attacker.example",
+            "http://localhost.attacker.example",
+            "http://127.0.0.1@attacker.example",
+            "http://attacker.example\\@127.0.0.1",
+            "127.0.0.1:8765",
+        ] {
+            let cfg = CFG.replace("http://127.0.0.1:8765", remote);
+            assert!(
+                findings(dir_with(&[("config.yaml", &cfg)]).path()).is_empty(),
+                "{remote}"
+            );
+        }
+    }
+
+    /// `--host` is accepted only for a loopback address, however it is
+    /// spelled; any other value is reported with the text that was found.
+    #[test]
+    fn a_bind_host_is_public_unless_it_is_a_loopback_address() {
+        let binds = |host: &str| -> Vec<Finding> {
+            let launch = format!("litellm --config config.yaml {host}\n");
+            findings(
+                dir_with(&[
+                    ("config.yaml", CFG),
+                    ("requirements.txt", "litellm==1.83.0\n"),
+                    ("start-litellm.sh", &launch),
+                ])
+                .path(),
+            )
+            .into_iter()
+            .filter(|finding| matches!(finding, Finding::PublicBind(..)))
+            .collect()
+        };
+        for local in [
+            "--host localhost",
+            "--host=127.0.0.1",
+            "--host ::1",
+            "--host [::1]",
+        ] {
+            assert_eq!(binds(local), Vec::<Finding>::new(), "{local}");
+        }
+        for (flag, reported) in [
+            ("--host 127.attacker.example", "--host 127.attacker.example"),
+            ("--host=10.0.0.5", "--host 10.0.0.5"),
+            ("--host ::", "--host ::"),
+        ] {
+            assert_eq!(
+                binds(flag),
+                vec![Finding::PublicBind(
+                    "start-litellm.sh".into(),
+                    reported.into()
+                )],
+                "{flag}"
+            );
+        }
     }
 
     #[test]

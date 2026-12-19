@@ -16,12 +16,6 @@ pub trait BrowserOpener: Send + Sync {
     /// (headless / sentinel), so the engine can decide whether to fall back or
     /// simply rely on the user pasting the URL it already printed.
     fn open(&self, url: &str) -> bool;
-
-    /// Whether this opener can actually launch a browser. `false` for
-    /// [`NoBrowser`]; engines use it to pick the headless path.
-    fn is_available(&self) -> bool {
-        true
-    }
 }
 
 /// Sentinel opener for headless / `--no-browser` / test runs: opens nothing.
@@ -34,9 +28,6 @@ impl BrowserOpener for NoBrowser {
     fn open(&self, _url: &str) -> bool {
         false
     }
-    fn is_available(&self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]
@@ -45,10 +36,9 @@ mod tests {
     use crate::issuance::test_support::CapturingBrowser;
 
     #[test]
-    fn nobrowser_reports_unavailable() {
+    fn nobrowser_opens_nothing() {
         let b = NoBrowser;
         assert!(!b.open("https://example.com"));
-        assert!(!b.is_available());
     }
 
     #[test]

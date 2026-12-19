@@ -254,7 +254,7 @@ fn retrieve_copy_source(
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
     crate::util::retrieve_secret(source_vault, source_project_id, name, || {
-        format!("Secret '{name}' not found in source vault")
+        format!("Secret '{name}' not found in source vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
 }
 
@@ -312,9 +312,12 @@ fn resolve_target(source_dir: &Path, target: &Path) -> Result<PathBuf> {
     } else {
         target.to_path_buf()
     };
-    candidate
-        .canonicalize()
-        .context("Target directory does not exist or cannot be safely resolved")
+    candidate.canonicalize().with_context(|| {
+        format!(
+            "Target directory {} does not exist or cannot be safely resolved. `phantom copy` only copies into an existing Phantom project: create it and run `phantom init --empty` inside it first, or pass a directory that already has a .phantom.toml",
+            target.display()
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

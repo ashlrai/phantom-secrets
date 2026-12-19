@@ -29,6 +29,10 @@ pub fn init_tracing() {
 /// This is the main entry-point used both by the standalone `phantom-mcp`
 /// binary and by `phantom mcp serve` inside the main `phantom` CLI.
 pub async fn run_stdio_server() -> anyhow::Result<()> {
+    // An MCP client talks over pipes, never a terminal. Turn Keychain UI off
+    // for the whole process before any tool can read the cloud token or a
+    // lease key, not only when a vault is opened.
+    phantom_vault::noninteractive::enforce();
     init_tracing();
 
     tracing::info!("Phantom MCP server starting...");

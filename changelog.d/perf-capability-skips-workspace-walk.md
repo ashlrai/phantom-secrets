@@ -1,0 +1,3 @@
+### Changed (`phantom_capability` and `phantom_do` no longer walk the project)
+
+- The MCP `phantom_capability` and `phantom_do` tools return only a workspace fingerprint, but each call walked the whole project tree and read and parsed every dotenv file in it to compute that fingerprint. They now hash the canonical root path directly, giving the same fingerprint. On this repository each call drops from about 11 ms to 0.3 ms, and the saving grows with the size of the project. A malformed nested dotenv no longer makes either tool fail; `phantom_setup_workspace`, which needs the full inspection, still refuses one.

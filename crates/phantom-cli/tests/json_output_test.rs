@@ -145,8 +145,8 @@ fn why_unknown_key_fails_and_names_the_cli_status_command() {
     assert!(!human.status.success(), "{human:?}");
     let stderr = String::from_utf8_lossy(&human.stderr);
     assert!(stderr.contains("NOPE not found"), "{stderr}");
-    assert!(stderr.contains("phantom status"), "{stderr}");
-    assert!(!stderr.contains("phantom_status"), "{stderr}");
+    assert!(stderr.contains("phantom list"), "{stderr}");
+    assert!(!stderr.contains("phantom_list_secrets"), "{stderr}");
 
     // --json stays a parseable report; its next step names the CLI command,
     // not the MCP tool.
@@ -157,6 +157,6 @@ fn why_unknown_key_fails_and_names_the_cli_status_command() {
     ));
     assert_eq!(report["found"], false);
     let step = report["next_step"].as_str().unwrap();
-    assert!(step.contains("`phantom status`"), "{step}");
-    assert!(!step.contains("phantom_status"), "{step}");
+    assert!(step.contains("`phantom list`"), "{step}");
+    assert!(!step.contains("phantom_list_secrets"), "{step}");
 }

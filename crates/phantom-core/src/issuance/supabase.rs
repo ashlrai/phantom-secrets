@@ -62,7 +62,7 @@ use crate::clock::now_unix;
 use crate::rotation_provider::{
     guard_mock_rotation, mock_rotation_allowed, redact_challenge_id, resolve_api_key,
     summarize_error_body, CleanupOutcome, CleanupSemantics, RotationProvider,
-    RotationProviderConfig, RotationProviderError, RotationSource,
+    RotationProviderConfig, RotationProviderError,
 };
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -387,12 +387,6 @@ impl RotationProvider for SupabaseManagementProvider {
                 .to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Custom {
-            provider_name: SUPABASE_MANAGEMENT_PROVIDER.to_string(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -623,10 +617,6 @@ mod tests {
     #[test]
     fn provider_identity_is_distinct_from_manual_supabase() {
         assert_eq!(SupabaseManagementProvider.name(), "supabase-management");
-        assert_eq!(
-            SupabaseManagementProvider.rotation_source().label(),
-            "supabase-management"
-        );
     }
 
     #[test]

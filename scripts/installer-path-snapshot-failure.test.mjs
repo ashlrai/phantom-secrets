@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // If the PATH-update snapshot (or candidate) temp file cannot be created, the
 // update must fail and leave the shell startup file byte-for-byte, mode, and
@@ -23,16 +24,6 @@ const shells = {
   zsh: { shell: '/bin/zsh', rc: (h) => join(h, '.zshrc') },
   fish: { shell: '/usr/bin/fish', rc: (h) => join(h, '.config', 'fish', 'config.fish') },
 };
-
-function extractFunction(source, name) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `locate end of ${name}`);
-  return source.slice(start, end + 3);
-}
 
 const harness = (source) => ['set -euo pipefail', 'umask 077',
   ...['say', 'file_identity', 'file_link_count', 'add_to_user_path'].map((n) => extractFunction(source, n)),

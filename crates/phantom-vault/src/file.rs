@@ -677,17 +677,6 @@ impl VaultBackend for FileVault {
         }
         Ok(true)
     }
-
-    fn store_with_expiry(&self, name: &str, value: &str, days_ttl: u64) -> Result<()> {
-        let locked = self.lock_view()?;
-        let LoadedVault { mut data, before } = self.load(&locked)?;
-        data.replace_value(name, value);
-        data.metadata
-            .insert(name.to_string(), SecretMetadata::with_expiry(days_ttl));
-        self.save(&locked, &data, before.as_ref())?;
-        phantom_core::audit::log("vault.store", Some(name));
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -1355,17 +1344,6 @@ mod tests {
     }
 
     #[test]
-    fn test_store_with_expiry() {
-        let (vault, _dir) = test_vault();
-        vault.store_with_expiry("EXP_KEY", "secret", 7).unwrap();
-        let meta = vault.get_metadata("EXP_KEY").unwrap().unwrap();
-        assert!(meta.expires_at.is_some());
-        assert!(!meta.is_expired(), "7-day TTL should not be expired yet");
-        let days = meta.days_remaining().unwrap();
-        assert!((6..=7).contains(&days), "days_remaining={days}");
-    }
-
-    #[test]
     fn test_set_rotation_policy() {
         let (vault, _dir) = test_vault();
         vault.store("KEY", "val").unwrap();
@@ -1390,7 +1368,10 @@ mod tests {
     #[test]
     fn test_list_with_metadata() {
         let (vault, _dir) = test_vault();
-        vault.store_with_expiry("A", "v1", 7).unwrap();
+        vault.store("A", "v1").unwrap();
+        vault
+            .set_metadata("A", SecretMetadata::with_expiry(7))
+            .unwrap();
         vault.store("B", "v2").unwrap();
         let entries = vault.list_with_metadata().unwrap();
         assert_eq!(entries.len(), 2);
@@ -1403,7 +1384,10 @@ mod tests {
     #[test]
     fn list_with_metadata_matches_per_secret_reads() {
         let (vault, _dir) = test_vault();
-        vault.store_with_expiry("A", "v1", 7).unwrap();
+        vault.store("A", "v1").unwrap();
+        vault
+            .set_metadata("A", SecretMetadata::with_expiry(7))
+            .unwrap();
         vault.store("B", "v2").unwrap();
         vault.store("C", "v3").unwrap();
         let expected: Vec<_> = vault
@@ -1496,7 +1480,10 @@ mod tests {
     #[test]
     fn test_ttl_serialization_survives_vault_round_trip() {
         let (vault, _dir) = test_vault();
-        vault.store_with_expiry("TOKEN", "sk-test", 7).unwrap();
+        vault.store("TOKEN", "sk-test").unwrap();
+        vault
+            .set_metadata("TOKEN", SecretMetadata::with_expiry(7))
+            .unwrap();
         // Force a full serialize/deserialize by reading back from disk
         let meta = vault.get_metadata("TOKEN").unwrap().unwrap();
         let json = serde_json::to_string(&meta).unwrap();
@@ -1567,26 +1554,14 @@ mod tests {
             None
         );
 
-        // store_with_expiry() overwrite
-        vault
-            .set_validation_metadata("API_KEY", verdict.clone())
-            .unwrap();
-        vault
-            .store_with_expiry("API_KEY", "fourth-value", 7)
-            .unwrap();
-        assert_eq!(
-            vault.get_validation_metadata_exact("API_KEY").unwrap(),
-            None
-        );
-
         // Rewriting the identical value keeps the verdict: the checked
         // credential is still the one stored.
         vault
             .set_validation_metadata("API_KEY", verdict.clone())
             .unwrap();
-        vault.store("API_KEY", "fourth-value").unwrap();
+        vault.store("API_KEY", "third-value").unwrap();
         assert!(vault
-            .compare_and_swap("API_KEY", Some("fourth-value"), Some("fourth-value"))
+            .compare_and_swap("API_KEY", Some("third-value"), Some("third-value"))
             .unwrap());
         assert_eq!(
             vault.get_validation_metadata_exact("API_KEY").unwrap(),

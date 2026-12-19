@@ -95,7 +95,7 @@ fn retrieve_revealed(
     name: &str,
 ) -> Result<Zeroizing<String>> {
     crate::util::retrieve_secret(vault, project_id, name, || {
-        format!("Secret '{name}' not found in vault")
+        format!("Secret '{name}' not found in vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
 }
 

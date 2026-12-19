@@ -463,7 +463,7 @@ pub fn list_items() -> Result<Vec<ItemMeta>, String> {
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()
-            .map_err(|e| format!("could not run security dump-keychain: {e}"))?;
+            .map_err(|e| format!("could not run security dump-keychain: {e}. The macOS `security` tool ({SECURITY}) must run in this session to read keychain metadata; run from a macOS user session where `security list-keychains` works, then retry"))?;
         inventory_result(output)
     }
     #[cfg(not(target_os = "macos"))]
@@ -475,7 +475,7 @@ pub fn list_items() -> Result<Vec<ItemMeta>, String> {
 #[cfg(target_os = "macos")]
 fn inventory_result(output: std::process::Output) -> Result<Vec<ItemMeta>, String> {
     if !output.status.success() {
-        return Err("Keychain inventory failed. Check access to the login keychain.".into());
+        return Err("Keychain inventory failed: `security dump-keychain` could not read the login keychain. Check the login keychain is present and unlocked (`security list-keychains`; `security unlock-keychain` if it is locked), then retry.".into());
     }
     Ok(parse_dump(&String::from_utf8_lossy(&output.stdout)))
 }

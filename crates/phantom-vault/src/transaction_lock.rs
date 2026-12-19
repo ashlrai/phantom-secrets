@@ -208,13 +208,7 @@ fn lock_anchor() -> PathBuf {
     let _environment = phantom_core::PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
-        .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join(".phantom")
-        })
+    crate::app_data_dir()
 }
 
 fn lock_paths_at(project_dir: &Path, anchor: &Path) -> Result<ProjectLockPaths> {
