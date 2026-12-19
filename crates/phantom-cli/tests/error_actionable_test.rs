@@ -245,3 +245,25 @@ fn exec_of_a_missing_command_names_the_path_checks() {
     }
     assert!(!stderr.contains("stack backtrace"), "{stderr}");
 }
+
+/// `phantom reveal --yes` is refused before any vault access; the message
+/// names the command that works instead.
+#[test]
+fn reveal_yes_names_the_interactive_command() {
+    assert_actionable(
+        &["reveal", "SOME_KEY", "--yes"],
+        &["--yes is no longer supported", "phantom reveal <NAME>"],
+        false,
+    );
+}
+
+/// A non-UTF-8 env import says nothing was imported and how to fix the file.
+#[test]
+fn import_env_non_utf8_names_the_fix() {
+    let dir = common::canonical_tempdir();
+    std::fs::write(dir.path().join("bad.env"), [0x4b, 0x3d, 0xff, 0xfe, 0x0a]).unwrap();
+    let stderr = stderr_of(&dir, &["import", "--from", "env", "bad.env"]);
+    assert!(stderr.contains("nothing was imported"), "{stderr}");
+    assert!(stderr.contains("phantom import"), "{stderr}");
+    assert!(!stderr.contains("stack backtrace"), "{stderr}");
+}

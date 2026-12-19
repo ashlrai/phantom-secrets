@@ -124,7 +124,7 @@ async fn run_async(
             .context("Failed to re-resolve the managed dotenv before provider access")?;
     if provider_edge.path != env_path {
         anyhow::bail!(
-            "Managed dotenv resolution changed after approval; no provider credential or network endpoint was accessed"
+            "Managed dotenv resolution changed after approval; no provider credential or network endpoint was accessed. Check `dotenv_path` in .phantom.toml and that no other process is editing it, then rerun `phantom pull`"
         );
     }
     let provider_env_before = crate::util::snapshot_regular_file(&provider_edge.path)?;
@@ -133,7 +133,7 @@ async fn run_async(
     )?;
     if provider_env_before != env_before {
         anyhow::bail!(
-            "Managed dotenv changed after approval; no provider credential or network endpoint was accessed"
+            "Managed dotenv changed after approval; no provider credential or network endpoint was accessed. Stop whatever is editing the dotenv, then rerun `phantom pull` and approve again"
         );
     }
 
@@ -225,7 +225,7 @@ async fn run_async(
             };
             eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
             return Err(error.context(
-                "Provider plaintext was fetched, but the local transaction did not commit",
+                "Provider plaintext was fetched, but the local transaction did not commit; local state was rolled back where verifiable. Run `phantom doctor` to check the vault and dotenv, then rerun `phantom pull`",
             ));
         }
     };
@@ -372,7 +372,7 @@ fn apply_platform_pull_transaction(
         .any(|name| !phantom_core::dotenv::is_canonical_env_name(name))
     {
         anyhow::bail!(
-            "Provider returned an unsafe environment-variable name; platform pull made no local mutation"
+            "Provider returned an unsafe environment-variable name; platform pull made no local mutation. Rename that variable in the provider project to letters, digits, and underscores (not starting with a digit), then rerun `phantom pull`"
         );
     }
     let dotenv = parse_pull_dotenv(env_before.as_deref()).context(
