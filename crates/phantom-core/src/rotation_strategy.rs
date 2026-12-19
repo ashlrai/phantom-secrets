@@ -89,7 +89,8 @@ pub enum Weekday {
 }
 
 impl Weekday {
-    /// ISO weekday number: Monday = 0 … Sunday = 6.
+    /// Zero-based weekday index, Monday = 0 … Sunday = 6 (ISO order, but ISO
+    /// itself numbers Monday 1).
     pub fn iso_index(self) -> u8 {
         match self {
             Self::Monday => 0,
