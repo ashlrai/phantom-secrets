@@ -9,7 +9,6 @@ mod common;
 use assert_cmd::Command;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 
 const VAULT_PASS: &str = "test-integration-passphrase-rejection-profile";
@@ -38,7 +37,7 @@ fn command_construction_keeps_profile_outside_project() {
     for folder in ["Roaming", "Local"] {
         assert!(profile.join("AppData").join(folder).is_dir());
     }
-    assert!(snapshot(project.path()).is_empty());
+    assert!(common::snapshot_tree(project.path()).is_empty());
 }
 
 fn init_project(project: &TempDir, home: &TempDir) {
@@ -47,43 +46,6 @@ fn init_project(project: &TempDir, home: &TempDir) {
         .args(["init", "--from", ".env"])
         .assert()
         .success();
-}
-
-/// Recursive content snapshot of a directory tree: relative path (a trailing
-/// `/` marks directories; a symlink maps to its target text) to file bytes.
-fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-        let mut entries: Vec<_> = fs::read_dir(dir)
-            .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
-            .map(|entry| entry.expect("directory entry"))
-            .collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let path = entry.path();
-            let relative = path
-                .strip_prefix(root)
-                .expect("child path")
-                .to_string_lossy()
-                .replace('\\', "/");
-            let file_type = fs::symlink_metadata(&path)
-                .unwrap_or_else(|error| panic!("stat {}: {error}", path.display()))
-                .file_type();
-            if file_type.is_symlink() {
-                let target = fs::read_link(&path).expect("read link");
-                files.insert(relative, target.to_string_lossy().into_owned().into_bytes());
-            } else if file_type.is_dir() {
-                files.insert(format!("{relative}/"), Vec::new());
-                walk(root, &path, files);
-            } else {
-                let bytes = fs::read(&path)
-                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-                files.insert(relative, bytes);
-            }
-        }
-    }
-    let mut files = BTreeMap::new();
-    walk(root, root, &mut files);
-    files
 }
 
 fn assert_unchanged(before: &BTreeMap<String, Vec<u8>>, after: &BTreeMap<String, Vec<u8>>) {
@@ -116,14 +78,14 @@ fn run_rejected(
     stdin: &str,
 ) -> std::process::Output {
     let mut command = phantom(project, home);
-    let home_before = snapshot(home.path());
+    let home_before = common::snapshot_tree(home.path());
     let output = command
         .args(args)
         .write_stdin(stdin.to_string())
         .output()
         .expect("run phantom");
     assert!(!output.status.success(), "expected a rejection: {output:?}");
-    assert_unchanged(&home_before, &snapshot(home.path()));
+    assert_unchanged(&home_before, &common::snapshot_tree(home.path()));
     output
 }
 
@@ -142,7 +104,7 @@ fn positional_value_rejection_leaves_project_and_profile_dirs_untouched() {
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("Positional secret values are disabled")
     );
-    assert!(snapshot(project.path()).is_empty());
+    assert!(common::snapshot_tree(project.path()).is_empty());
 }
 
 #[test]
@@ -158,7 +120,7 @@ fn invalid_name_rejection_leaves_project_and_profile_dirs_untouched() {
     );
 
     assert!(String::from_utf8_lossy(&output.stderr).contains("Invalid secret name"));
-    assert!(snapshot(project.path()).is_empty());
+    assert!(common::snapshot_tree(project.path()).is_empty());
 }
 
 #[test]
@@ -174,7 +136,7 @@ fn uninitialized_add_rejection_leaves_project_and_profile_dirs_untouched() {
     );
 
     assert!(String::from_utf8_lossy(&output.stderr).contains("phantom init --empty"));
-    assert!(snapshot(project.path()).is_empty());
+    assert!(common::snapshot_tree(project.path()).is_empty());
 }
 
 #[test]
@@ -189,7 +151,7 @@ fn flag_conflict_rejection_leaves_project_and_profile_dirs_untouched() {
         run_rejected(&project, &home, args, "");
     }
 
-    assert!(snapshot(project.path()).is_empty());
+    assert!(common::snapshot_tree(project.path()).is_empty());
 }
 
 /// A piped `phantom add KEY` (no `--stdin`) is refused before the vault is
@@ -200,12 +162,12 @@ fn non_tty_add_rejection_creates_no_profile_files() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
     init_project(&project, &home);
-    let project_before = snapshot(project.path());
+    let project_before = common::snapshot_tree(project.path());
 
     let output = run_rejected(&project, &home, &["add", "SOME_KEY"], "ignored\n");
 
     assert!(String::from_utf8_lossy(&output.stderr).contains("stdin is not a terminal"));
-    assert_unchanged(&project_before, &snapshot(project.path()));
+    assert_unchanged(&project_before, &common::snapshot_tree(project.path()));
 }
 
 /// A headless `phantom remove` is refused before the vault is opened for the
@@ -221,13 +183,13 @@ fn headless_remove_rejection_creates_no_profile_files() {
         .write_stdin("my-value\n")
         .assert()
         .success();
-    let project_before = snapshot(project.path());
+    let project_before = common::snapshot_tree(project.path());
 
     let output = run_rejected(&project, &home, &["remove", "MY_KEY"], "");
 
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("requires attached stdin, stdout, and stderr terminals"));
-    assert_unchanged(&project_before, &snapshot(project.path()));
+    assert_unchanged(&project_before, &common::snapshot_tree(project.path()));
 }
 
 /// A value-content rejection (`--stdin` carrying no usable bytes) opens the
@@ -239,10 +201,10 @@ fn stdin_content_rejection_writes_no_project_files() {
     let project = common::canonical_tempdir();
     let home = common::canonical_tempdir();
     init_project(&project, &home);
-    let project_before = snapshot(project.path());
+    let project_before = common::snapshot_tree(project.path());
 
     let output = run_rejected(&project, &home, &["add", "EMPTY_KEY", "--stdin"], "\n");
 
     assert!(String::from_utf8_lossy(&output.stderr).contains("empty value"));
-    assert_unchanged(&project_before, &snapshot(project.path()));
+    assert_unchanged(&project_before, &common::snapshot_tree(project.path()));
 }
