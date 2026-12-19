@@ -184,7 +184,7 @@ pub(super) fn validate_managed_dotenv_preflight(
 /// OS keychain, so absence cannot be established: the name may be in that
 /// file, and storing it would split the project's secrets across two vaults.
 fn ensure_secret_absent(vault: &dyn VaultBackend, project_id: &str, name: &str) -> Result<()> {
-    let vault_names = vault.list().context("Failed to list protected secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     crate::util::require_complete_inventory(vault, project_id, vault_names.len(), "add a secret")?;
     if vault_names.iter().any(|existing| existing == name) {
         anyhow::bail!(
@@ -228,7 +228,7 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
         return read_stdin_value(std::io::stdin().lock(), lines);
     }
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
-        .context("Failed to read secret interactively")?;
+        .context("Failed to read the secret from the terminal. Run `phantom add <NAME>` from an interactive terminal, or pipe the value in with `phantom add <NAME> --stdin`")?;
     if secret.is_empty() {
         anyhow::bail!(
             "Empty value; nothing was stored. Re-run `phantom add {name}` and type or paste the value at the hidden prompt."
@@ -256,7 +256,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
     reader
         .take(MAX_STDIN_VALUE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .context("Failed to read value from stdin")?;
+        .context("Failed to read the value from stdin. Check that the piped command succeeded, then retry `phantom add <NAME> --stdin`")?;
     if bytes.len() > MAX_STDIN_VALUE_BYTES {
         anyhow::bail!(
             "Value on stdin exceeds {} KiB, the limit for one secret; nothing was stored. Pipe only the value itself, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`, not a whole file or a command's full output.",
@@ -328,7 +328,7 @@ fn prepare_add_plan(
     name: &str,
     value: &str,
 ) -> Result<AddPlan> {
-    let vault_names = vault.list().context("Failed to list protected secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     if vault_names.iter().any(|existing| existing == name) {
         anyhow::bail!(
             "Secret '{name}' became protected during add preflight; refusing replacement"
@@ -402,12 +402,12 @@ impl std::error::Error for NotInitialized {}
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
     let (config, before) = PhantomConfig::read_regular(path)
         .map_err(phantom_core::error::PhantomError::from)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::LOAD_CONFIG_FIX)?
         .ok_or(NotInitialized)?;
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
-        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored");
+        anyhow::bail!(".phantom.toml changed while `phantom add` was checking it, so no secret was read or stored. Another process edited it; finish that edit, then re-run the same `phantom add` command.");
     }
     Ok((config, before))
 }

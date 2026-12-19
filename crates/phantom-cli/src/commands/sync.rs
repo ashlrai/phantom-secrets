@@ -129,7 +129,7 @@ async fn run_async(
     json: bool,
 ) -> Result<()> {
     if json && !dry_run {
-        anyhow::bail!("`phantom sync --json` is currently supported with `--dry-run` only.");
+        anyhow::bail!("`phantom sync --json` only works with a dry run, because a live sync prints no JSON report. Run `phantom sync --dry-run --json` for the preview.");
     }
     // Parsed before any config or vault access, and used for configured
     // targets too, where an unparsed string used to filter every target out.
@@ -138,8 +138,8 @@ async fn run_async(
     let project_dir = crate::util::project_dir()?;
     let config_path = project_dir.join(".phantom.toml");
 
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
+    let Some(config) =
+        crate::util::load_config_if_present(&config_path).context(crate::util::LOAD_CONFIG_FIX)?
     else {
         anyhow::bail!(
             "{}\n  {}",
@@ -150,7 +150,7 @@ async fn run_async(
     let vault = crate::util::open_vault(config.local_project_id())?;
 
     // Cheap precondition check before decrypting anything.
-    let secret_names = vault.list().context("Failed to list secrets")?;
+    let secret_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     // A locked file vault would otherwise read as "no secrets to sync".
     let note = crate::util::inventory_guard(
         vault.as_ref(),
@@ -171,10 +171,10 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets.");
+        anyhow::bail!("Sync dry run found no vault secrets for this project, so there is nothing to push. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `phantom sync --dry-run`.");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!("No secrets in the vault to sync for this project. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `phantom sync`.");
     }
 
     // Determine sync targets
@@ -252,7 +252,7 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!("No matching sync targets: the --platform filter excluded every [[sync]] entry in .phantom.toml. Run `phantom sync` without --platform, or pass a platform that appears in .phantom.toml (for example `--platform vercel`).");
     }
 
     if dry_run {
@@ -316,7 +316,7 @@ async fn run_async(
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
         anyhow::bail!(
-            "Live sync preflight failed before vault plaintext access or provider network calls."
+            "Live sync preflight failed before vault plaintext access or provider network calls. Fix the target problems listed in the stage_receipt above (token_env set? project_id correct?), preview with `phantom sync --dry-run`, then re-run `phantom sync`."
         );
     }
 
@@ -458,7 +458,7 @@ async fn run_async(
     eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
     if any_failure {
         anyhow::bail!(
-            "Live sync did not fully succeed. Successful remote effects are preserved in the stage receipt; reconcile them before retrying."
+            "Live sync did not fully succeed. Successful remote effects are preserved in the stage receipt; reconcile them before retrying: inspect the stage_receipt above, check those targets on the provider, then re-run `phantom sync --platform <PLATFORM>` for only the failed ones."
         );
     }
     Ok(())
@@ -598,7 +598,7 @@ fn run_dry_run(
     if report.exit_code == 0 {
         Ok(())
     } else {
-        anyhow::bail!("Sync dry run found one or more blocking target conditions.");
+        anyhow::bail!("Sync dry run found blocking target conditions (listed above). Fix the items marked blocked in .phantom.toml or the environment (for example, export the target's token_env variable), then re-run `phantom sync --dry-run`.");
     }
 }
 
