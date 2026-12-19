@@ -171,10 +171,10 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets.");
+        anyhow::bail!("Sync dry run found no vault secrets. Store one with `phantom add <NAME>` (or `phantom init` to protect an existing .env), then rerun `phantom sync --dry-run`.");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!("No secrets in vault to sync. Store one with `phantom add <NAME>` (or `phantom init` to protect an existing .env), then rerun `phantom sync`.");
     }
 
     // Determine sync targets
@@ -252,7 +252,7 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!("No matching sync targets. The --platform/--project filter matches nothing in .phantom.toml; run `phantom sync --dry-run` to list the configured targets, or drop the filter.");
     }
 
     if dry_run {
@@ -598,7 +598,7 @@ fn run_dry_run(
     if report.exit_code == 0 {
         Ok(())
     } else {
-        anyhow::bail!("Sync dry run found one or more blocking target conditions.");
+        anyhow::bail!("Sync dry run found one or more blocking target conditions. Fix the blocked targets listed above (add `--json` for detail), then rerun `phantom sync --dry-run`.");
     }
 }
 
