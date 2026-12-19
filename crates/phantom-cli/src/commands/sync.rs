@@ -129,7 +129,7 @@ async fn run_async(
     json: bool,
 ) -> Result<()> {
     if json && !dry_run {
-        anyhow::bail!("`phantom sync --json` is currently supported with `--dry-run` only.");
+        anyhow::bail!("`phantom sync --json` is currently supported with `--dry-run` only; a live sync prints no JSON. Run `phantom sync --dry-run --json` for the preview, or drop --json to sync.");
     }
     // Parsed before any config or vault access, and used for configured
     // targets too, where an unparsed string used to filter every target out.
@@ -171,10 +171,10 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets.");
+        anyhow::bail!("Sync dry run found no vault secrets, so there is nothing to push. Protect some first with `phantom add NAME` (or `phantom init`), confirm with `phantom list`, then rerun `phantom sync --dry-run`.");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!("No secrets in vault to sync; nothing was sent. Protect some first with `phantom add NAME` (or `phantom init`), confirm with `phantom list`, then rerun `phantom sync`.");
     }
 
     // Determine sync targets
@@ -189,7 +189,7 @@ async fn run_async(
             let token = Zeroizing::new(std::env::var(token_env).unwrap_or_default());
 
             let project_id = project_override.clone().context(
-                "No project ID specified. Use --project <id> or add [[sync]] to .phantom.toml",
+                "No project ID specified and no [[sync]] target in .phantom.toml to take one from. Pass it, for example `phantom sync --platform vercel --project <project-id>`, or add a [[sync]] block to .phantom.toml",
             )?;
 
             vec![SyncTargetSpec {
@@ -252,7 +252,7 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!("No matching sync targets: no [[sync]] entry in .phantom.toml uses the platform given to --platform. Drop --platform to use every configured target, pass the platform a [[sync]] entry names, or add a matching [[sync]] block.");
     }
 
     if dry_run {
@@ -316,7 +316,7 @@ async fn run_async(
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
         anyhow::bail!(
-            "Live sync preflight failed before vault plaintext access or provider network calls."
+            "Live sync preflight failed before vault plaintext access or provider network calls; nothing was sent. The stage_receipt above names the failing target; fix it (usually export the target's token env var), then rerun `phantom sync --dry-run` to check and `phantom sync` to apply."
         );
     }
 
@@ -458,7 +458,7 @@ async fn run_async(
     eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
     if any_failure {
         anyhow::bail!(
-            "Live sync did not fully succeed. Successful remote effects are preserved in the stage receipt; reconcile them before retrying."
+            "Live sync did not fully succeed. Successful remote effects are preserved in the stage receipt; reconcile them before retrying. Run `phantom sync --dry-run` to see each target's current state, then rerun `phantom sync`."
         );
     }
     Ok(())
@@ -598,7 +598,7 @@ fn run_dry_run(
     if report.exit_code == 0 {
         Ok(())
     } else {
-        anyhow::bail!("Sync dry run found one or more blocking target conditions.");
+        anyhow::bail!("Sync dry run found one or more blocking target conditions. Fix the targets marked above (usually export the target's token env var or correct its project_id in .phantom.toml), then rerun `phantom sync --dry-run`.");
     }
 }
 
