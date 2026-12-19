@@ -513,9 +513,27 @@ mod direct {
                     .stderr(Stdio::piped())
                     .kill_on_drop(true);
                 configure(&mut command, cwd, r.policy)?;
-                let mut child = command
-                    .spawn()
-                    .map_err(|e| ExecutionError::SpawnFailed(e.kind()))?;
+                // The fixtures write their script just before running it. If
+                // another test's spawn forks while that write is open, the
+                // forked child holds a writable descriptor to the script until
+                // it execs, and exec of the script fails with ETXTBSY. That
+                // window is brief, so retry only that error, a bounded number
+                // of times; any other spawn failure is returned at once.
+                let mut busy_retries = 0;
+                let mut child = loop {
+                    match command.spawn() {
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                                && busy_retries < 20 =>
+                        {
+                            busy_retries += 1;
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        result => {
+                            break result.map_err(|e| ExecutionError::SpawnFailed(e.kind()))?
+                        }
+                    }
+                };
                 let pid = child
                     .id()
                     .ok_or(ExecutionError::SpawnFailed(std::io::ErrorKind::Other))?;
