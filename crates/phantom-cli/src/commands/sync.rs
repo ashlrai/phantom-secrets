@@ -174,7 +174,12 @@ async fn run_async(
         anyhow::bail!("Sync dry run found no vault secrets for this project, so there is nothing to push. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `phantom sync --dry-run`.");
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in the vault to sync for this project. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `phantom sync`.");
+        let retry = if dry_run {
+            "phantom sync --dry-run"
+        } else {
+            "phantom sync"
+        };
+        anyhow::bail!("No secrets in the vault to sync for this project. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `{retry}`.");
     }
 
     // Determine sync targets
