@@ -9,6 +9,7 @@
 //!
 //! The `never` strategy disables automatic rotation.
 
+use crate::calendar::{civil_from_days, days_from_civil, days_in_month};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 
@@ -299,7 +300,10 @@ impl RotationSchedule {
     /// The monthly slot in the given calendar month, clamped to the month's
     /// last day and to the epoch.
     fn monthly_slot(&self, year: i64, month: u32) -> u64 {
-        let day = u32::from(self.day_of_month).clamp(1, days_in_month(year, month));
+        let day = u32::from(self.day_of_month).clamp(
+            1,
+            days_in_month(year, month).expect("monthly slots use months 1-12"),
+        );
         let slot_secs = (self.hour as i64) * 3600 + (self.minute as i64) * 60;
         let secs = days_from_civil(year, month, day)
             .saturating_mul(86_400)
@@ -592,38 +596,10 @@ pub fn next_rotation_after(schedule: &RotationSchedule, now_secs: u64) -> Option
 
 // ── Calendar helpers (UTC, proleptic Gregorian) ───────────────────────────────
 
-/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
 /// The UTC calendar year and month (1-12) containing `secs`.
 fn year_month_of(secs: u64) -> (i64, u32) {
-    let days = (secs / 86_400) as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month as u32)
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    let (next_year, next) = next_month(year, month);
-    (days_from_civil(next_year, next, 1) - days_from_civil(year, month, 1)) as u32
+    let (year, month, _) = civil_from_days((secs / DAY_SECS) as i64);
+    (year, month)
 }
 
 fn next_month(year: i64, month: u32) -> (i64, u32) {
@@ -861,9 +837,6 @@ mod tests {
             let days = days_from_civil(year, month, day);
             assert_eq!(year_month_of(days as u64 * 86_400 + 3_600), (year, month));
         }
-        assert_eq!(days_in_month(2100, 2), 28);
-        assert_eq!(days_in_month(2000, 2), 29);
-        assert_eq!(days_in_month(2026, 4), 30);
         // The far future saturates instead of overflowing.
         let monthly = RotationSchedule::from_strategy(RotationStrategy::Monthly);
         assert_eq!(next_rotation_after(&monthly, u64::MAX), None);

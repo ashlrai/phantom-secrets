@@ -386,7 +386,7 @@ pub fn run_analytics(
             std::collections::BTreeMap<String, u64>,
         > = std::collections::BTreeMap::new();
         for rec in &records {
-            let iso = phantom_core::analytics::unix_to_iso8601(rec.ts / 86400 * 86400);
+            let iso = phantom_core::calendar::unix_to_iso8601(rec.ts / 86400 * 86400);
             let day_key = iso[..10].to_string(); // YYYY-MM-DD
             *daily_buckets
                 .entry(rec.name.clone())
