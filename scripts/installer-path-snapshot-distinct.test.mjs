@@ -6,6 +6,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // Every add_to_user_path call must take its snapshot (.phantom-path.before.*)
 // at a fresh mktemp path, never a fixed or reused name. The harness runs the
@@ -18,16 +19,6 @@ const copies = {
 };
 
 // Same extraction as installer-path-snapshot-cleanup.test.mjs.
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + '\n}\n'.length);
-}
-
 for (const [file, installer] of Object.entries(copies)) {
   const source = readFileSync(installer, 'utf8');
   const harness = ['set -euo pipefail', 'umask 077',

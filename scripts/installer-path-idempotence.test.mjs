@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // Re-running the installer must never stack PATH entries. Each invocation of
 // the shipped add_to_user_path appends the `# phantom-secrets PATH` marker
@@ -27,31 +28,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-// add_to_user_path runs under `set -euo pipefail` in the installer and calls
-// these helpers; extract the exact same text so the exercised code is the
-// shipped code. Single-line helpers like say() end on their opening line.
-// Same extraction as installer-path-snapshot-spaces.test.mjs.
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  assert.ok(lineEnd > start, `${file}: locate end of ${name}`);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) {
-    return source.slice(start, lineEnd + 1);
-  }
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + '\n}\n'.length);
-}
-
-function pathUpdateHarness(source, file) {
-  return ['set -euo pipefail', 'umask 077',
-    ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-      .map((name) => extractFunction(source, name, file)),
-    'add_to_user_path "$1"',
-  ].join('\n');
-}
 
 const shells = {
   bash: {
