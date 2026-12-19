@@ -9,9 +9,10 @@ sidecar links for two architectures, an installer source link, a caveat, and
 one copyable command labeled “Download, verify, install, and check both
 binaries.”
 
-The blocks below are the command text displayed for the pinned release at the
-time of this document. The page is the source for current copyable commands;
-release identifiers and installer digests are defined in
+Choose your operating system below to install both binaries from the
+[v0.8.11 GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11).
+The page provides the current copyable commands. Release identifiers and
+installer digests are defined in
 [`public-release.ts`](../apps/web/src/lib/public-release.ts). The displayed
 `$` and `PS>` prompts are decorative and are not part of the copied text.
 Review the linked installer and the [installation guide](getting-started.md#exact-github-assets-macos-linux-and-windows) before running a command.
@@ -19,9 +20,10 @@ Review the linked installer and the [installation guide](getting-started.md#exac
 ## macOS
 
 The card lists Apple Silicon and Intel archives and says Keychain is used when
-available. It notes that the release is not notarized. The command uses a
-private temporary staging directory, verifies `install.sh` with `shasum`, runs
-it, and checks both installed binaries; its exit trap attempts cleanup.
+available. It notes that the release is not notarized. Run this v0.8.11
+command in a terminal. It uses a private temporary staging directory,
+verifies `install.sh` with `shasum`, runs it, and checks both installed
+binaries. The exit trap attempts cleanup.
 
 ```bash
 (
@@ -42,9 +44,9 @@ bash "$phantom_installer"
 
 The card lists ARM64 and x64 archives and says current-user Credential Manager
 is used when available. It notes that the archives are not Authenticode-signed.
-The PowerShell command downloads a unique temporary `install.ps1`, verifies it
-with `Get-FileHash`, runs it, and checks both installed executables; `finally`
-attempts to remove the temporary file.
+Run this v0.8.11 command in PowerShell. It downloads a unique temporary
+`install.ps1`, verifies it with `Get-FileHash`, runs it, and checks both
+installed executables. The `finally` block attempts to remove the temporary file.
 
 ```powershell
 & {
@@ -71,9 +73,9 @@ try {
 
 The card lists ARM64 and x64 GNU archives, with a glibc 2.35 symbol ceiling;
 musl and Alpine are not published. It identifies keyutils as the initial vault
-and warns that it is session-persistent, not reboot-persistent. The command
-uses the same staging approach as macOS but verifies `install.sh` with
-`sha256sum`. Its exit trap attempts cleanup.
+and warns that it is session-persistent, not reboot-persistent. Run this
+v0.8.11 command in a terminal. It verifies `install.sh` with `sha256sum` in
+a private staging directory. The exit trap attempts cleanup.
 
 ```bash
 (
@@ -102,7 +104,8 @@ After the selected card and installation note, both steps appear for every
 platform. Their receipts are illustrative, not actual command output.
 
 1. **Verify both v0.8.11 binaries:** check the versions on PATH. This is
-   separate from the installed-path checks inside the platform command.
+   separate from the installed-path checks inside the platform command. Both
+   commands should report `0.8.11`.
 
    ```bash
    phantom --version
