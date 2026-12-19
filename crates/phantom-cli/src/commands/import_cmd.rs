@@ -685,6 +685,19 @@ mod fail_closed_tests {
     /// restoring an old backup laundered an overdue value. The restore gate
     /// runs on every entry the restore would write, before the
     /// trusted-terminal challenge and before any vault write.
+    /// A non-UTF-8 env export says nothing was imported and how to fix the
+    /// file. The CLI refuses a headless `phantom import --from` before it
+    /// reads the file, so the parser is checked directly.
+    #[test]
+    fn non_utf8_env_source_says_nothing_was_imported_and_names_the_fix() {
+        let Err(error) = parse_env_source(&[0x4b, 0x3d, 0xff, 0xfe, 0x0a]) else {
+            panic!("non-UTF-8 env source parsed");
+        };
+        let message = error.to_string();
+        assert!(message.contains("nothing was imported"), "{message}");
+        assert!(message.contains("rerun `phantom import`"), "{message}");
+    }
+
     /// A backup that will not decrypt, and one that decrypts to something
     /// else, each say nothing was imported and name the command to rerun.
     #[test]
