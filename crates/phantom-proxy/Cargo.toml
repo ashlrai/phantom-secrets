@@ -19,8 +19,15 @@ path = "src/lib.rs"
 [dependencies]
 phantom-core = { workspace = true }
 tokio = { workspace = true }
-hyper = { version = "1", features = ["full"] }
-hyper-util = { version = "0.1", features = ["full"] }
+# HTTP/1.1 server side only: `hyper::server::conn::http1` and `service_fn`
+# (the `service` module needs no feature). `full` also enabled `client` and
+# `http2`/`h2`, none of which the proxy uses — outbound calls go through
+# reqwest, which asks hyper for `client` + `http1` itself.
+hyper = { version = "1", features = ["server", "http1"] }
+# Only `hyper_util::rt` (TokioIo/TokioTimer) is used; `full` also linked
+# client-proxy-system → system-configuration → SystemConfiguration.framework,
+# which dyld loaded on every invocation.
+hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
 tracing = { workspace = true }
@@ -28,7 +35,7 @@ zeroize = { workspace = true }
 memchr = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-reqwest = { version = "0.12", features = ["rustls-tls", "stream"], default-features = false }
+reqwest = { version = "0.13", features = ["rustls", "stream"], default-features = false }
 tokio-stream = "0.1"
 # Upstream TLS uses the aws-lc-rs provider so the client offers the X25519MLKEM768
 # hybrid group. Both crates are already in the lockfile (self_update pulls rustls

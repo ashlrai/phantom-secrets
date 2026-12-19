@@ -92,8 +92,9 @@ pub struct ProxyServer {
 }
 
 /// Upstream TLS client config: rustls with the aws-lc-rs provider and the
-/// webpki root store. Certificate verification is unchanged from the previous
-/// reqwest `rustls-tls` default; only the crypto provider differs.
+/// webpki root store. The proxy keeps the embedded Mozilla anchors through
+/// `use_preconfigured_tls` rather than the platform verifier reqwest's
+/// `rustls` feature uses by default.
 fn upstream_tls_config() -> rustls::ClientConfig {
     upstream_tls_config_with_extra_roots(&[])
 }
