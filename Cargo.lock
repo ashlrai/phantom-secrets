@@ -2441,7 +2441,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "phantom-secrets"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-authority"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "hex",
  "hmac",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-broker"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "fs2",
  "hex",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-core"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2557,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-locus-contract"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "phantom-secrets-authority",
  "serde",
@@ -2567,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-mcp"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-proxy"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-runtime"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "libc",
  "phantom-secrets-authority",
@@ -2635,7 +2635,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-vault"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "apple-native-keyring-store",
  "argon2",
@@ -2660,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "phantom-secrets-workspace"
-version = "0.8.26"
+version = "0.8.27"
 dependencies = [
  "chacha20poly1305",
  "fs2",

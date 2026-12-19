@@ -4,6 +4,16 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.27] - 2026-12-19
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.26 for the `phantom` CLI, the MCP server or the `phantom-secrets-*` crates. Existing installations require no migration. v0.8.26 was tagged but its release was refused by the full-suite CI gate, so this release also carries the [0.8.26 changes](https://github.com/ashlrai/phantom-secrets/blob/main/CHANGELOG.md#0826---2026-12-19).
+
+### Fixed (closed stdout on Windows)
+
+- On Windows, `phantom status | <reader that exits early>` (and any other command that writes to stdout with an explicit write) now ends quietly with exit 141 once the reader closes the pipe, as on macOS and Linux, instead of printing "The pipe is being closed. (os error 232)" and exiting 1. A broken pipe to anything other than stdout is still reported as an error.
+
 ## [0.8.26] - 2026-12-19
 
 ### Breaking changes and migration
@@ -5720,8 +5730,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.26...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.27...HEAD
 <!-- fresh:end -->
+[0.8.27]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.26...v0.8.27
 [0.8.26]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.25...v0.8.26
 [0.8.25]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.24...v0.8.25
 [0.8.24]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.13...v0.8.24
