@@ -12,7 +12,7 @@ pub(crate) use claude::{prepare_claude_settings, print_claude_changes, ClaudeSet
 use colored::Colorize;
 use global::{setup_codex, setup_cursor, setup_gemini, setup_windsurf};
 pub(crate) use runtime::mcp_command_spec;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Audit mode to configure via `phantom setup --audit-mode`.
 #[derive(Copy, Clone, Debug, ValueEnum, PartialEq, Eq)]
@@ -51,6 +51,26 @@ impl Client {
             Client::Windsurf => "Windsurf",
             Client::Codex => "Codex",
             Client::Gemini => "Gemini CLI",
+        }
+    }
+
+    pub(crate) fn global_config_relative_path(self) -> Option<&'static Path> {
+        match self {
+            Client::Cursor => Some(Path::new(".cursor/mcp.json")),
+            Client::Windsurf => Some(Path::new(".codeium/windsurf/mcp_config.json")),
+            Client::Gemini => Some(Path::new(".gemini/settings.json")),
+            Client::Codex => Some(Path::new(".codex/config.toml")),
+            Client::ClaudeCode => None,
+        }
+    }
+
+    pub(crate) fn global_config_display(self) -> Option<&'static str> {
+        match self {
+            Client::Cursor => Some("~/.cursor/mcp.json"),
+            Client::Windsurf => Some("~/.codeium/windsurf/mcp_config.json"),
+            Client::Gemini => Some("~/.gemini/settings.json"),
+            Client::Codex => Some("~/.codex/config.toml"),
+            Client::ClaudeCode => None,
         }
     }
 }
@@ -110,7 +130,7 @@ pub fn run(
     let client = client.unwrap_or(Client::ClaudeCode);
     if replace && client == Client::ClaudeCode {
         anyhow::bail!(
-            "--replace applies to Cursor, Windsurf, Gemini CLI and Codex; the Claude Code setup merges into its files and does not use it"
+            "--replace applies to Cursor, Windsurf, Gemini CLI and Codex; the Claude Code setup merges into its files and does not use it. Rerun without it: `phantom setup --client claude`"
         );
     }
     // Resolve the MCP executable before touching any client configuration. A
@@ -144,6 +164,24 @@ pub fn run(
     }
 }
 
+/// A client config file that parsed as JSON but is not an object (`[]`,
+/// `null`, a string): Phantom cannot merge its entry without discarding it.
+pub(crate) fn not_json_object_error(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} holds JSON that is not an object, so Phantom cannot add its MCP server entry; nothing was changed. Make the file a JSON object (an empty one is `{{}}`), or merge the entry by hand from `phantom setup --print --client <client>`, then re-run the command.",
+        path.display()
+    )
+}
+
+/// A client config whose `mcpServers` key is not an object: Phantom will not
+/// overwrite servers the user registered by hand.
+pub(crate) fn mcp_servers_not_object_error(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "\"mcpServers\" in {} is not a JSON object, so Phantom cannot add its entry without overwriting it; nothing was changed. Make it an object of named servers (`\"mcpServers\": {{}}`), or merge the entry by hand from `phantom setup --print --client <client>`, then re-run the command.",
+        path.display()
+    )
+}
+
 // ──────────────────────────── --print ──────────────────────────
 
 fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
@@ -159,10 +197,10 @@ fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
             });
             let target = match client {
                 Client::ClaudeCode => ".mcp.json (project; approve this server in Claude Code)",
-                Client::Cursor => "~/.cursor/mcp.json",
-                Client::Windsurf => "~/.codeium/windsurf/mcp_config.json",
                 Client::Gemini => "~/.gemini/settings.json (merge into mcpServers)",
-                _ => unreachable!(),
+                _ => client
+                    .global_config_display()
+                    .expect("global MCP config path"),
             };
             println!("# {} — {}", client.label(), target);
             println!("{}", serde_json::to_string_pretty(&body)?);
@@ -178,8 +216,6 @@ fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
     }
     Ok(())
 }
-
-// ─────────────────────────── Helpers ───────────────────────────
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Audit mode setup
@@ -222,17 +258,23 @@ fn audit_mode_profile_command(syntax: ShellSyntax) -> String {
         .to_string()
 }
 
-fn home_dir() -> Result<PathBuf> {
-    phantom_core::home::home_dir_with_platform_fallback().map_err(Into::into)
-}
-
-fn display(path: &Path) -> String {
-    phantom_core::home::display_home_relative(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refused before any client file or MCP runtime is touched.
+    #[test]
+    fn replace_with_claude_names_the_command_to_rerun() {
+        let error = run(Some(Client::ClaudeCode), false, None, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("does not use it"), "{error}");
+        assert!(
+            error.contains("Rerun without it: `phantom setup --client claude`"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn audit_mode_profile_command_uses_native_fish_syntax() {
         assert_eq!(

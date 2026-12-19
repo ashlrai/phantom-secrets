@@ -125,14 +125,14 @@ fn provider_name_for(secret_name: &str) -> Option<String> {
 fn load_policy() -> Result<OnLeak> {
     let path = crate::util::project_dir()?.join(".phantom.toml");
     let Some(config) = crate::util::load_config_if_present(&path)
-        .map_err(|e| anyhow::anyhow!("Cannot read .phantom.toml: {e}"))?
+        .map_err(|e| anyhow::anyhow!("Cannot read .phantom.toml: {e}. Fix the position it names, then run `phantom doctor` to re-check it."))?
     else {
         return Ok(OnLeak::default());
     };
     config
         .leak_response
         .effective()
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .map_err(|e| anyhow::anyhow!("Invalid [leak_response] policy in .phantom.toml: {e}. Fix that section, then re-run `phantom leaks plan`."))
 }
 
 /// Run `phantom leaks plan`. Reads incidents only; writes nothing.
@@ -175,11 +175,10 @@ pub fn run_plan(min_confidence: f64, json: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let engine = LeakCorrelationEngine::new()
-        .map_err(|e| anyhow::anyhow!("Cannot initialise leak correlation engine: {e}"))?;
+    let engine = crate::util::leak_engine()?;
     let view = engine
         .incident_view(min_confidence)
-        .map_err(|e| anyhow::anyhow!("Failed to read leak incidents: {e}"))?;
+        .map_err(crate::util::leak_incidents_error)?;
     let plan = build_plan(&view.persisted, provider_name_for);
     // The plan covers persisted incidents only. Say so when the audit log
     // holds leak events no backfill has persisted (stderr keeps --json clean).
@@ -295,6 +294,19 @@ mod tests {
         let plan = build_plan(&[inc("TOTALLY_UNRELATED_NAME", 0.9)], provider_name_for);
         assert_eq!(plan[0].manual_rotation_location, None);
         assert_eq!(plan[0].live_rotation, None);
+    }
+
+    #[test]
+    fn unreadable_config_names_the_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".phantom.toml"), "[phantom\nversion = ").unwrap();
+        let _project = crate::util::test_seam::TestProject::install(
+            dir.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        let error = load_policy().unwrap_err().to_string();
+        assert!(error.contains("Cannot read .phantom.toml"), "{error}");
+        assert!(error.contains("`phantom doctor`"), "{error}");
     }
 
     #[test]

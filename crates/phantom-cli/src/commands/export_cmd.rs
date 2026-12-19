@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 
 #[cfg(not(windows))]
@@ -9,18 +9,44 @@ use std::io::Read;
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use rand::RngCore;
-use sha2::{Digest, Sha256};
+use phantom_core::digest::{names_digest, sha256_hex};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_PASSPHRASE_BYTES: u64 = 4 * 1024;
 const MIN_PASSPHRASE_BYTES: usize = 12;
 pub(crate) const MAX_ENCRYPTED_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
-const TEMP_CREATE_ATTEMPTS: usize = 32;
 const MAX_CONSENT_NAMES: usize = 10_000;
 const MAX_CONSENT_NAME_BYTES: usize = 512;
 const MAX_CONSENT_SET_BYTES: usize = 32 * 1024;
 const MAX_CONSENT_TEXT_BYTES: usize = 256 * 1024;
+
+/// The hidden-prompt read failed even though terminal admission passed (the
+/// input stream was closed or exhausted mid-ceremony). The fix is a working
+/// interactive read; for import, `--passphrase-file` is the scripted
+/// alternative.
+const TERMINAL_PASSPHRASE_FIX: &str = "Failed to read the passphrase from the terminal; the \
+     hidden prompt needs a working terminal input — run the command interactively, or for \
+     import use --passphrase-file with a private regular file";
+
+/// The reviewed `.phantom.toml` snapshot did not parse: the cause names the
+/// syntax problem, this names the fix and the retry.
+const REVIEWED_CONFIG_PARSE_FIX: &str = "Failed to parse the reviewed .phantom.toml snapshot; \
+     fix the reported TOML problem or restore the file, then re-run the command";
+
+/// The vault's name listing could not be read for a backup. The fix is the
+/// value-free vault diagnosis plus a retry.
+const VAULT_NAMES_FIX: &str = "run `phantom doctor` to check the vault backend, then re-run \
+     `phantom export`";
+
+/// A machine failure inside the backup build itself (serialization or
+/// encryption), which no user state can fix: retry, then report.
+const INTERNAL_BACKUP_FIX: &str = "re-run `phantom export`; if it recurs, report it at \
+     https://github.com/ashlrai/phantom-secrets/issues";
+
+/// A disk-level write failure while publishing the backup file: almost
+/// always a full device or a directory that stopped being writable.
+const BACKUP_WRITE_FIX: &str = "check free disk space and that the --output directory is still \
+     writable by you, then re-run `phantom export`";
 #[cfg(any(windows, test))]
 const WINDOWS_PASSPHRASE_FILE_ERROR: &str = "--passphrase-file is disabled on Windows because Phantom cannot yet verify a no-reparse opened handle and its effective private ACL safely. Omit --passphrase-file and enter the passphrase at the hidden terminal prompt.";
 
@@ -95,7 +121,7 @@ pub(crate) fn acquire_passphrase(
         return read_passphrase_file(Path::new(path));
     }
 
-    if !terminals_attached() {
+    if !crate::util::terminals_attached() {
         #[cfg(windows)]
         anyhow::bail!(
             "A hidden passphrase prompt requires attached stdin, stdout, and stderr terminals. --passphrase-file is disabled on Windows; rerun from an attached trusted terminal."
@@ -107,18 +133,17 @@ pub(crate) fn acquire_passphrase(
     }
 
     let prompt = format!("Passphrase to {} backup: ", purpose.verb());
-    let passphrase = Zeroizing::new(
-        rpassword::prompt_password(prompt).context("Failed to read passphrase from terminal")?,
-    );
+    let passphrase =
+        Zeroizing::new(rpassword::prompt_password(prompt).context(TERMINAL_PASSPHRASE_FIX)?);
     validate_passphrase(passphrase.as_str())?;
 
     if matches!(purpose, PassphrasePurpose::Export) {
         let confirmation = Zeroizing::new(
             rpassword::prompt_password("Confirm backup passphrase: ")
-                .context("Failed to confirm passphrase from terminal")?,
+                .context(TERMINAL_PASSPHRASE_FIX)?,
         );
         if passphrase.as_str() != confirmation.as_str() {
-            anyhow::bail!("Backup passphrases did not match");
+            anyhow::bail!("Backup passphrases did not match, so nothing was written. Run `phantom export` again and type the same passphrase at both prompts.");
         }
     }
 
@@ -144,17 +169,22 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         );
     }
 
-    let before = std::fs::symlink_metadata(path)
-        .with_context(|| format!("Failed to inspect passphrase file: {}", path.display()))?;
+    let before = std::fs::symlink_metadata(path).with_context(|| {
+        format!(
+            "Failed to inspect passphrase file: {}. Check --passphrase-file names a readable \
+             regular file you own, then retry",
+            path.display()
+        )
+    })?;
     if before.file_type().is_symlink() || !before.is_file() {
         anyhow::bail!(
-            "Passphrase file must be a regular file and must not be a symlink: {}",
+            "Passphrase file must be a regular file and must not be a symlink: {}. Create a private one with `install -m 600 /dev/null <file>`, write the passphrase on one line, and retry.",
             path.display()
         );
     }
     if before.len() > MAX_PASSPHRASE_BYTES {
         anyhow::bail!(
-            "Passphrase file exceeds the {}-byte limit",
+            "Passphrase file exceeds the {}-byte limit. It should hold one passphrase on one line; shorten it and retry.",
             MAX_PASSPHRASE_BYTES
         );
     }
@@ -164,11 +194,20 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            anyhow::bail!("Passphrase file must not be a symlink: {}", path.display())
+            anyhow::bail!(
+                "Passphrase file must not be a symlink: {}. Point --passphrase-file at the regular file itself, with mode 0600 (`chmod 600 <file>`).",
+                path.display()
+            )
         }
         Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Failed to open passphrase file: {}", path.display()))
+            return Err(error).with_context(|| {
+                format!(
+                    "Failed to open passphrase file: {}. Check it is a regular file you can \
+                     read (`ls -l {}`), then retry",
+                    path.display(),
+                    path.display()
+                )
+            })
         }
     };
     ensure_opened_same_file(path, &before, &file.metadata()?)?;
@@ -177,10 +216,16 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
     Read::by_ref(&mut file)
         .take(MAX_PASSPHRASE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("Failed to read passphrase file: {}", path.display()))?;
+        .with_context(|| {
+            format!(
+                "Failed to read passphrase file: {}. Check it is still the same readable \
+                 regular file, then retry",
+                path.display()
+            )
+        })?;
     if bytes.len() as u64 > MAX_PASSPHRASE_BYTES {
         anyhow::bail!(
-            "Passphrase file exceeds the {}-byte limit",
+            "Passphrase file exceeds the {}-byte limit. It should hold one passphrase on one line; shorten it and retry.",
             MAX_PASSPHRASE_BYTES
         );
     }
@@ -192,10 +237,10 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         }
     }
     if bytes.contains(&b'\n') || bytes.contains(&b'\r') || bytes.contains(&0) {
-        anyhow::bail!("Passphrase file must contain exactly one text line without NUL bytes");
+        anyhow::bail!("Passphrase file must contain exactly one text line without NUL bytes. Rewrite it with `printf '%s\\n' '<passphrase>' > <file>` (or edit it down to one line), then retry.");
     }
 
-    let text = std::str::from_utf8(&bytes).context("Passphrase file is not valid UTF-8")?;
+    let text = std::str::from_utf8(&bytes).context("Passphrase file is not valid UTF-8. Re-save it as plain UTF-8 text on one line, then retry")?;
     validate_passphrase(text)?;
     Ok(Zeroizing::new(text.to_owned()))
 }
@@ -320,15 +365,17 @@ fn prepare_export(output: &str) -> Result<ExportPlan> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read .phantom.toml")?
+        .context(crate::util::LOAD_CONFIG_FIX)?
         .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+        .context(REVIEWED_CONFIG_PARSE_FIX)?;
     recheck_exact_file(&config_path, &config_before, ".phantom.toml")?;
     let local_project_id = config.local_project_id().to_string();
     let output_path = resolve_export_destination(&project_dir, output)?;
     let vault = crate::util::open_vault(&local_project_id)?;
-    let mut names = vault.list().context("Failed to list secrets")?;
+    let mut names = vault
+        .list()
+        .with_context(|| format!("Failed to list secrets; {VAULT_NAMES_FIX}"))?;
     // A backup taken from a keychain-only view would silently leave out every
     // secret in a locked encrypted-file vault.
     crate::util::require_complete_inventory(
@@ -347,11 +394,11 @@ fn prepare_export(output: &str) -> Result<ExportPlan> {
         vault.as_ref(),
         names.iter().map(String::as_str),
         EXPORT_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
-    let names_digest = digest_names(&names);
+    let names_digest = names_digest(b"", &names);
     let rendered_names = render_names(&names)?;
-    let config_digest = digest_bytes(&config_before);
+    let config_digest = sha256_hex(&config_before);
     let output_digest = digest_path(&output_path);
     let effect = format!(
         "Export {} secret name(s) (set sha256 {}) from project {} at {} to a new encrypted file {}. Exact secret-name set: {}. Passphrase source: hidden trusted-terminal entry only.",
@@ -380,16 +427,24 @@ fn verify_export_plan(plan: &ExportPlan) -> Result<()> {
     recheck_exact_file(&plan.config_path, &plan.config_before, ".phantom.toml")?;
     let current_output = resolve_export_destination(&plan.project_dir, &plan.output_request)?;
     if current_output != plan.output_path {
-        anyhow::bail!("Backup output identity changed after export review; no backup was written");
+        anyhow::bail!(
+            "Backup output identity changed after export review; no backup was written. \
+             Do not move, rename, or replace the output path while the export runs — \
+             re-run `phantom export`"
+        );
     }
     let vault = phantom_vault::try_create_vault(&plan.local_project_id)?;
-    let mut current_names = vault.list().context("Failed to recheck secret names")?;
+    let mut current_names = vault
+        .list()
+        .with_context(|| format!("Failed to recheck secret names; {VAULT_NAMES_FIX}"))?;
     current_names.sort();
     current_names.dedup();
     validate_consent_names(&current_names)?;
-    if digest_names(&current_names) != plan.names_digest || current_names != plan.names {
+    if names_digest(b"", &current_names) != plan.names_digest || current_names != plan.names {
         anyhow::bail!(
-            "Vault secret-name set changed after export review; no secret values were read"
+            "Vault secret-name set changed after export review; no secret values were read. \
+             Another `phantom add` or `phantom remove` ran at the same time — let it finish, \
+             then re-run `phantom export`"
         );
     }
     Ok(())
@@ -404,28 +459,28 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
     verify_export_plan(plan)?;
     let vault = phantom_vault::try_create_vault(&plan.local_project_id)?;
     let config = PhantomConfig::load_from_bytes(&plan.config_path, &plan.config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+        .context(REVIEWED_CONFIG_PARSE_FIX)?;
     super::rotation_gate::enforce_rotation_on_entries(
         &config,
         vault.as_ref(),
         plan.names.iter().map(String::as_str),
         EXPORT_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     let mut secrets = SecretMap(BTreeMap::new());
     for name in &plan.names {
         let value = vault
             .retrieve(name)
-            .with_context(|| format!("Failed to retrieve secret: {name}"))?;
+            .with_context(|| format!("Failed to retrieve secret {name}; {VAULT_NAMES_FIX}"))?;
         secrets.0.insert(name.clone(), String::from(value.as_str()));
     }
 
-    let json = Zeroizing::new(
-        serde_json::to_vec(&secrets.0).context("Failed to serialize secrets for backup")?,
-    );
+    let json = Zeroizing::new(serde_json::to_vec(&secrets.0).with_context(|| {
+        format!("Failed to serialize secrets for backup; {INTERNAL_BACKUP_FIX}")
+    })?);
     let encrypted = phantom_vault::crypto::encrypt(&json, passphrase)
-        .context("Failed to encrypt backup data")?;
+        .with_context(|| format!("Failed to encrypt backup data; {INTERNAL_BACKUP_FIX}"))?;
     if encrypted.len() as u64 > MAX_ENCRYPTED_BACKUP_BYTES {
         anyhow::bail!(
             "Encrypted backup exceeds the supported {}-byte recovery limit",
@@ -443,7 +498,9 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
 
     phantom_core::audit::log_result("vault.export_encrypted", None).with_context(|| {
         format!(
-            "Backup exists at {}, but its encrypted export audit event could not be written",
+            "Backup exists at {}, but its encrypted export audit event could not be written. \
+             Check that ~/.phantom is a writable directory you own (`phantom audit verify` \
+             reports log problems), then re-run `phantom export`",
             plan.output_path.display()
         )
     })?;
@@ -457,14 +514,8 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
     Ok(())
 }
 
-fn terminals_attached() -> bool {
-    std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-}
-
 pub(crate) fn require_attached_terminals(effect: &str) -> Result<()> {
-    if !terminals_attached() {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "{effect} requires stdin, stdout, and stderr attached to a trusted terminal before reading secret-bearing input or vault values"
         );
@@ -501,12 +552,13 @@ pub(crate) fn confirm_effect(
     validate_consent_text(challenge)?;
     writeln!(writer, "Secret transfer: {effect}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    write!(writer, "Type `{challenge}` to continue: ")?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{challenge}` to continue: "),
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Secret transfer cancelled: typed confirmation did not match");
+        anyhow::bail!("Secret transfer cancelled: typed confirmation did not match, so nothing was transferred. Re-run the command and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -533,18 +585,14 @@ pub(crate) fn validate_consent_names(names: &[String]) -> Result<()> {
                 || name.chars().any(char::is_control)
         })
     {
-        anyhow::bail!("Secret-name set is too large or contains unsafe consent text");
+        anyhow::bail!(
+            "Secret-name set is too large or contains unsafe consent text. Every stored name \
+             must be non-empty, at most {MAX_CONSENT_NAME_BYTES} bytes, and free of control \
+             characters — run `phantom list` to review them, remove an offending one with \
+             `phantom remove <NAME>`, then retry"
+        );
     }
     Ok(())
-}
-
-pub(crate) fn digest_names(names: &[String]) -> String {
-    let mut hasher = Sha256::new();
-    for name in names {
-        hasher.update((name.len() as u64).to_be_bytes());
-        hasher.update(name.as_bytes());
-    }
-    hex::encode(hasher.finalize())
 }
 
 pub(crate) fn render_names(names: &[String]) -> Result<String> {
@@ -552,15 +600,11 @@ pub(crate) fn render_names(names: &[String]) -> Result<String> {
     serde_json::to_string(names).context("Failed to render the value-blind secret-name set")
 }
 
-pub(crate) fn digest_bytes(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
 #[cfg(unix)]
 pub(crate) fn digest_path(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
 
-    digest_bytes(path.as_os_str().as_bytes())
+    sha256_hex(path.as_os_str().as_bytes())
 }
 
 #[cfg(windows)]
@@ -571,21 +615,25 @@ pub(crate) fn digest_path(path: &Path) -> String {
     for unit in path.as_os_str().encode_wide() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
-    digest_bytes(&bytes)
+    sha256_hex(&bytes)
 }
 
 #[cfg(all(not(unix), not(windows)))]
 pub(crate) fn digest_path(path: &Path) -> String {
-    digest_bytes(path.as_os_str().to_string_lossy().as_bytes())
+    sha256_hex(path.as_os_str().to_string_lossy().as_bytes())
 }
 
 fn recheck_exact_file(path: &Path, before: &[u8], label: &str) -> Result<()> {
-    if phantom_core::fs::read_regular_file(path)
-        .with_context(|| format!("Failed to safely recheck {label}"))?
-        .as_deref()
-        != Some(before)
-    {
-        anyhow::bail!("{label} changed during secret-transfer review; no transfer was committed");
+    if !phantom_core::fs::file_unchanged(path, Some(before)).with_context(|| {
+        format!(
+            "Failed to safely recheck {label}; check it is still a readable regular file \
+                 you own, then re-run the command"
+        )
+    })? {
+        anyhow::bail!(
+            "{label} changed during secret-transfer review; no transfer was committed. Another \
+             process or editor wrote to it — let that finish, then re-run the command"
+        );
     }
     Ok(())
 }
@@ -599,12 +647,12 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
     {
         anyhow::bail!(
-            "Backup output must be a relative path inside the current project without '..'"
+            "Backup output must be a relative path inside the current project without '..'. Pass a file path inside this project, e.g. `phantom export --output backups/phantom-backup.enc`"
         );
     }
     let file_name = relative
         .file_name()
-        .ok_or_else(|| anyhow::anyhow!("Backup output must name a file"))?;
+        .ok_or_else(|| anyhow::anyhow!("Backup output must name a file, not a directory. Pass a file name such as `--output phantom-backup.enc`."))?;
     let mut current = project_dir.to_path_buf();
     if let Some(parent) = relative.parent() {
         for component in parent.components() {
@@ -614,13 +662,13 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
             current.push(component);
             let metadata = std::fs::symlink_metadata(&current).with_context(|| {
                 format!(
-                    "Backup parent directory does not exist: {}",
+                    "Backup parent directory does not exist: {}. Create it with `mkdir -p <dir>`, or choose another --output path.",
                     current.display()
                 )
             })?;
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 anyhow::bail!(
-                    "Backup parent components must be real directories, not symlinks: {}",
+                    "Backup parent components must be real directories, not symlinks: {}. Choose a different --output path inside the project",
                     current.display()
                 );
             }
@@ -628,7 +676,7 @@ fn resolve_export_destination(project_dir: &Path, output: &str) -> Result<PathBu
     }
     let canonical_parent = current.canonicalize()?;
     if !canonical_parent.starts_with(project_dir) {
-        anyhow::bail!("Backup output must remain inside the current project");
+        anyhow::bail!("Backup output must remain inside the current project. Pick a path under the project directory, for example `phantom export --output backups/phantom.enc`.");
     }
     let path = canonical_parent.join(file_name);
     validate_new_destination(&path)?;
@@ -642,36 +690,38 @@ fn validate_new_destination(path: &Path) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
     let parent_meta = std::fs::metadata(parent).with_context(|| {
         format!(
-            "Backup parent directory does not exist: {}",
+            "Backup parent directory does not exist: {}. Create it with `mkdir -p <dir>`, or choose another --output path.",
             parent.display()
         )
     })?;
     if !parent_meta.is_dir() {
-        anyhow::bail!("Backup parent is not a directory: {}", parent.display());
+        anyhow::bail!(
+            "Backup parent is not a directory: {}. Choose --output inside a real directory, or rename the file in the way.",
+            parent.display()
+        );
     }
     if path.file_name().is_none() {
-        anyhow::bail!("Backup output must name a file");
+        anyhow::bail!("Backup output must name a file, not a directory. Pass a file name such as `--output phantom-backup.enc`.");
     }
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            anyhow::bail!("Refusing symlink backup target: {}", path.display())
+            anyhow::bail!(
+                "Refusing symlink backup target: {}. Remove the link or choose a different --output path.",
+                path.display()
+            )
         }
         Ok(_) => anyhow::bail!(
-            "Backup target already exists; refusing to overwrite it: {}",
+            "Backup target already exists; refusing to overwrite it: {}. Choose a new --output path, or move the old backup away first.",
             path.display()
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("Failed to inspect {}", path.display())),
-    }
-}
-
-struct TempBackup {
-    path: PathBuf,
-}
-
-impl Drop for TempBackup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "Failed to inspect {}; check the --output directory is one you can read, then \
+                 retry",
+                path.display()
+            )
+        }),
     }
 }
 
@@ -682,69 +732,43 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
-    let (mut file, temp) = create_private_temp(parent)?;
-    file.write_all(contents)
-        .context("Failed to write backup data")?;
-    file.sync_all().context("Failed to sync backup data")?;
-    drop(file);
+    let mut temp = tempfile::Builder::new()
+        .prefix(".phantom-backup-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
+        .with_context(|| {
+            format!(
+                "Failed to create private backup staging file in {}; check the --output \
+                 directory is writable by you, then re-run `phantom export`",
+                parent.display()
+            )
+        })?;
+    temp.write_all(contents)
+        .with_context(|| format!("Failed to write backup data; {BACKUP_WRITE_FIX}"))?;
+    temp.as_file()
+        .sync_all()
+        .with_context(|| format!("Failed to sync backup data; {BACKUP_WRITE_FIX}"))?;
 
-    std::fs::hard_link(&temp.path, path).map_err(|error| {
+    std::fs::hard_link(temp.path(), path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             anyhow::anyhow!(
-                "Backup target appeared during creation; refusing to overwrite it: {}",
+                "Backup target appeared during creation; refusing to overwrite it: {}. \
+                 Another process created it — move it away or choose a different --output \
+                 path, then retry",
                 path.display()
             )
         } else {
             anyhow::Error::new(error).context(format!(
-                "Failed to publish backup without overwriting {}",
+                "Failed to publish backup without overwriting {}; {BACKUP_WRITE_FIX}",
                 path.display()
             ))
         }
     })?;
 
-    std::fs::remove_file(&temp.path).context("Failed to remove backup staging link")?;
-    sync_directory(parent).context("Failed to sync backup directory")?;
-    Ok(())
-}
-
-fn create_private_temp(parent: &Path) -> Result<(File, TempBackup)> {
-    for _ in 0..TEMP_CREATE_ATTEMPTS {
-        let mut random = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut random);
-        let path = parent.join(format!(".phantom-backup-{}.tmp", hex::encode(random)));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&path) {
-            Ok(file) => return Ok((file, TempBackup { path })),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "Failed to create private backup staging file in {}",
-                        parent.display()
-                    )
-                })
-            }
-        }
-    }
-    anyhow::bail!("Unable to allocate a unique backup staging file")
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<()> {
-    File::open(path)?.sync_all()?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<()> {
-    // The file itself has already been flushed. Stable Rust does not expose a
-    // portable directory handle with which to durably flush the new link.
+    temp.close()
+        .with_context(|| format!("Failed to remove backup staging link; {BACKUP_WRITE_FIX}"))?;
+    phantom_core::fs::sync_parent_dir(parent)
+        .with_context(|| format!("Failed to sync backup directory; {BACKUP_WRITE_FIX}"))?;
     Ok(())
 }
 
@@ -848,16 +872,82 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match"));
+        assert!(error.to_string().contains("Re-run the command"), "{error}");
         let output = String::from_utf8(writer).unwrap();
         assert!(output.contains("same-user shell"));
         assert!(!output.contains("different challenge"));
+    }
+
+    /// Every refusal on the export path names the next command or flag, and
+    /// none echoes anything beyond the path the user supplied.
+    #[test]
+    fn export_destination_errors_name_the_fix() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+
+        let escape = resolve_export_destination(&project, "../escape.enc")
+            .unwrap_err()
+            .to_string();
+        assert!(escape.contains("relative path inside the current project"));
+
+        std::fs::write(project.join("taken.enc"), b"x").unwrap();
+        let taken = resolve_export_destination(&project, "taken.enc")
+            .unwrap_err()
+            .to_string();
+        assert!(taken.contains("Choose a new --output path"), "{taken}");
+
+        let missing = resolve_export_destination(&project, "nope/backup.enc")
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("mkdir -p"), "{missing}");
+
+        let not_dir = validate_new_destination(&project.join("taken.enc").join("b.enc"))
+            .unwrap_err()
+            .to_string();
+        assert!(not_dir.contains("--output"), "{not_dir}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn passphrase_file_errors_name_the_fix() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempdir().unwrap();
+
+        let target = dir.path().join("real");
+        std::fs::write(&target, b"one line\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("link");
+        symlink(&target, &link).unwrap();
+        let linked = read_passphrase_file(&link).unwrap_err().to_string();
+        assert!(linked.contains("must not be a symlink"), "{linked}");
+        assert!(
+            linked.contains("chmod 600") || linked.contains("install -m 600"),
+            "{linked}"
+        );
+
+        let multi = dir.path().join("multi");
+        std::fs::write(&multi, b"first\nsecond\n").unwrap();
+        std::fs::set_permissions(&multi, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let multi_error = read_passphrase_file(&multi).unwrap_err().to_string();
+        assert!(
+            multi_error.contains("exactly one text line"),
+            "{multi_error}"
+        );
+        assert!(multi_error.contains("one line"), "{multi_error}");
+        assert!(!multi_error.contains("second"), "{multi_error}");
     }
 
     #[test]
     fn export_destination_must_be_new_and_inside_project() {
         let dir = tempdir().unwrap();
         let project = dir.path().canonicalize().unwrap();
-        assert!(resolve_export_destination(&project, "../escape.enc").is_err());
+        let escape = resolve_export_destination(&project, "../escape.enc").unwrap_err();
+        assert!(
+            escape
+                .to_string()
+                .contains("--output backups/phantom-backup.enc"),
+            "{escape}"
+        );
         assert!(resolve_export_destination(&project, "/tmp/escape.enc").is_err());
 
         let nested = project.join("backups");
@@ -865,7 +955,17 @@ mod tests {
         let resolved = resolve_export_destination(&project, "backups/safe.enc").unwrap();
         assert_eq!(resolved, nested.canonicalize().unwrap().join("safe.enc"));
         std::fs::write(&resolved, b"existing").unwrap();
-        assert!(resolve_export_destination(&project, "backups/safe.enc").is_err());
+        let existing = resolve_export_destination(&project, "backups/safe.enc").unwrap_err();
+        assert!(
+            existing.to_string().contains("already exists"),
+            "{existing}"
+        );
+        assert!(
+            existing
+                .to_string()
+                .contains("move the old backup away first"),
+            "{existing}"
+        );
     }
 
     #[cfg(unix)]
@@ -879,19 +979,8 @@ mod tests {
         let project = dir.path().canonicalize().unwrap();
         let error = resolve_export_destination(&project, "linked/escape.enc").unwrap_err();
         assert!(error.to_string().contains("not symlinks"));
+        assert!(error.to_string().contains("--output"), "{error}");
         assert!(!outside.path().join("escape.enc").exists());
-    }
-
-    #[test]
-    fn name_digest_is_order_and_boundary_sensitive() {
-        assert_ne!(
-            digest_names(&["AB".to_string(), "C".to_string()]),
-            digest_names(&["A".to_string(), "BC".to_string()])
-        );
-        assert_ne!(
-            digest_names(&["A".to_string(), "B".to_string()]),
-            digest_names(&["B".to_string(), "A".to_string()])
-        );
     }
 
     #[cfg(not(windows))]
@@ -957,15 +1046,57 @@ mod tests {
         assert_no_staging_files(dir.path());
     }
 
+    /// Every export failure text must name the fix, not just what broke: the
+    /// constants keep the phrasing stable so the tests can pin it.
     #[test]
-    fn staging_guard_cleans_abandoned_file() {
+    fn export_failure_text_names_the_next_step() {
+        for (text, needles) in [
+            (
+                TERMINAL_PASSPHRASE_FIX,
+                ["run the command interactively", "--passphrase-file"].as_slice(),
+            ),
+            (
+                REVIEWED_CONFIG_PARSE_FIX,
+                ["fix the reported TOML problem", "re-run the command"].as_slice(),
+            ),
+            (
+                VAULT_NAMES_FIX,
+                ["phantom doctor", "re-run `phantom export`"].as_slice(),
+            ),
+            (
+                INTERNAL_BACKUP_FIX,
+                ["re-run `phantom export`", "issues"].as_slice(),
+            ),
+            (
+                BACKUP_WRITE_FIX,
+                ["disk space", "re-run `phantom export`"].as_slice(),
+            ),
+        ] {
+            for needle in needles {
+                assert!(text.contains(needle), "{text:?} missing {needle:?}");
+            }
+        }
+    }
+
+    /// A drift refusal during the review names what changed and the safe
+    /// retry, so a user who moved the file mid-export is not left guessing.
+    #[test]
+    fn drift_refusal_names_the_change_and_retry() {
         let dir = tempdir().unwrap();
-        let (file, staging) = create_private_temp(dir.path()).unwrap();
-        let path = staging.path.clone();
-        drop(file);
-        assert!(path.exists());
-        drop(staging);
-        assert!(!path.exists());
+        let path = dir.path().join("watched.toml");
+        let before = b"one";
+        std::fs::write(&path, before).unwrap();
+        std::fs::write(&path, b"two").unwrap();
+
+        let message = format!(
+            "{:#}",
+            recheck_exact_file(&path, before, ".phantom.toml").unwrap_err()
+        );
+        assert!(
+            message.contains("changed during secret-transfer review"),
+            "{message}"
+        );
+        assert!(message.contains("re-run the command"), "{message}");
     }
 
     fn assert_no_staging_files(dir: &Path) {

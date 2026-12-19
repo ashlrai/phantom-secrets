@@ -9,6 +9,7 @@ import { recordSnapshot } from "../scripts/record-star-snapshot.mjs";
 
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
+const stars = require("../src/lib/stars.js");
 const {
   collectPublicStars,
   deltaFor,
@@ -23,7 +24,7 @@ const {
   payloadFromHistory,
   payloadFromLive,
   upsertSnapshot,
-} = require("../src/lib/stars-core.js");
+} = stars;
 const web = path.resolve(import.meta.dirname, "..");
 const repo = path.resolve(web, "../..");
 
@@ -142,7 +143,7 @@ test("GitHub failures and foreign pagination links do not invent a total", async
     calls.push(url);
     return response([orgRepo("phantom", 5)], { link: '<https://evil.example/repos?page=2>; rel="next"' });
   }, "test-token");
-  assert.equal(limited.ok, true);
+  assert.deepEqual(limited, { ok: false, reason: "incomplete" });
   assert.equal(calls.length, 1);
   assert.match(calls[0], /^https:\/\/api\.github\.com\/orgs\/ashlrai\/repos/);
   const paged = [];
@@ -226,7 +227,6 @@ test("growth is reported only when positive and only on repositories counted bot
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
     fileName: "EcosystemStars.tsx",
   }).outputText;
-  const stars = require("../src/lib/stars-core.js");
   const exports = {};
   const localRequire = (specifier) => {
     if (specifier === "react") return React;
@@ -251,12 +251,56 @@ test("growth is reported only when positive and only on repositories counted bot
   assert.equal(html.includes('target="_blank"'), false);
   assert.match(html, /\+3 since Oct 12, 2026/);
   assert.doesNotMatch(html, /fewer than/);
+  for (const snapshots of [fall, flat]) {
+    const data = payloadFromHistory({ schemaVersion: 1, snapshots });
+    const output = renderToStaticMarkup(React.createElement(exports.EcosystemStarsView, { data }));
+    assert.doesNotMatch(output, /ecosystem-stars__delta|fewer|less star/i);
+  }
   const unavailable = renderToStaticMarkup(React.createElement(exports.EcosystemStarsView, { data: null }));
   assert.match(unavailable, /temporarily unavailable/);
   assert.equal(unavailable.includes("ecosystem-stars__number"), false);
   const initial = renderToStaticMarkup(React.createElement(exports.EcosystemStars));
   const history = parseHistory(JSON.parse(readFileSync(path.join(web, "src/lib/star-history.json"), "utf8")));
   assert.match(initial, new RegExp(`>${formatStarCount(history.snapshots.at(-1).total)}<`));
+});
+
+test("boundary validators reject malformed configs, repo arrays, and spoofed responses", () => {
+  assert.equal(parseConfig(null), null);
+  assert.equal(parseConfig([]), null);
+  assert.equal(parseConfig({ owner: "ashlrai", repos: [] }), null);
+  const sparse = new Array(2);
+  sparse[1] = "phantom";
+  assert.equal(parseConfig({ owner: "ashlrai", repos: sparse }), null);
+
+  assert.deepEqual(collectPublicStars(config, { not: "an array" }), { ok: false, reason: "github-shape" });
+  const mixed = collectPublicStars({ owner: "ashlrai", repos: "all-public" }, [
+    null,
+    "phantom",
+    [],
+    { name: "bad-stars", private: false, visibility: "public", stargazers_count: -1 },
+    orgRepo("phantom", 7),
+  ]);
+  assert.equal(mixed.ok, true);
+  if (mixed.ok) {
+    assert.equal(mixed.total, 7);
+    assert.deepEqual(mixed.repos.map((entry) => entry.name), ["phantom"]);
+  }
+
+  const valid = payloadFromHistory(older);
+  assert.ok(valid);
+  assert.equal(isStarsResponse(valid), true);
+  assert.equal(isStarsResponse([]), false);
+  assert.equal(isStarsResponse({ ...valid, delta: [] }), false);
+  assert.equal(
+    isStarsResponse({
+      ...valid,
+      repos: valid.repos.map((entry, index) => (index === 0
+        ? { ...entry, fullName: { toString: () => entry.fullName } }
+        : entry)),
+    }),
+    false,
+  );
+  assert.equal(isStarsResponse({ ...valid, repos: ["not-a-repo", ...valid.repos.slice(1)] }), false);
 });
 
 test("the history workflow publishes an exact branch ref and no credential", () => {

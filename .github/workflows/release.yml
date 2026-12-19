@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing annotated release tag whose GitHub Release is published
+        required: true
+        type: string
 
 # Tag pushes may build with read-only authority. Attestation and publication
 # opt into only the write capabilities required by their gated jobs.
@@ -17,6 +23,7 @@ concurrency:
 jobs:
   qualify:
     name: Qualify exact manual full CI
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -396,6 +403,96 @@ jobs:
           node ../scripts/release/qualify-full-ci.mjs verify
           npm publish --provenance --access public
 
+  npm-republish:
+    name: Republish missing npm packages for an existing release tag
+    # Manual recovery from protected main for a tag whose GitHub Release is
+    # already published but whose npm publish was refused. Uses this main
+    # revision's qualifier; package bytes and policy are read from the tag.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    environment:
+      name: release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: qualifier
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Use a pinned npm with trusted publishing support (11.19.0, >= 11.15)
+        run: |
+          set -euo pipefail
+          npm install --global npm@11.19.0
+          npm --version
+
+      - name: Require the tag's GitHub Release to be published and bind full CI evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag"; exit 1; }
+          if [ -n "${NODE_AUTH_TOKEN:-}" ] || [ -n "${NPM_TOKEN:-}" ]; then
+            echo "::error::token-based npm auth must not be configured"; exit 1
+          fi
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,publishedAt --jq 'select(.isDraft == false and .publishedAt != null) | .publishedAt' | grep -q . \
+            || { echo "::error::GitHub Release $RELEASE_TAG is not published"; exit 1; }
+          source=$(git -C source rev-parse HEAD)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/252681774/runs?event=workflow_dispatch&head_sha=$source&per_page=100" \
+            --jq "[.workflow_runs[] | select(.head_branch == \"$RELEASE_TAG\" and .status == \"completed\" and .conclusion == \"success\")] | sort_by(.id) | last")
+          if [ -z "$run" ] || [ "$run" = "null" ]; then echo "::error::no successful exact full CI run for $RELEASE_TAG"; exit 1; fi
+          echo "FULL_CI_RUN_ID=$(jq -r .id <<<"$run")" >> "$GITHUB_ENV"
+          echo "FULL_CI_ATTEMPT=$(jq -r .run_attempt <<<"$run")" >> "$GITHUB_ENV"
+          echo "FULL_CI_SOURCE=$source" >> "$GITHUB_ENV"
+
+      - name: Publish phantom-secrets-mcp with provenance if missing
+        working-directory: source/npm-mcp
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFY_POLICY_ROOT: ${{ github.workspace }}/source
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$RELEASE_TAG"
+          test "$(node -p "require('./package.json').name")" = "phantom-secrets-mcp"
+          if npm view "phantom-secrets-mcp@$version" version >/dev/null 2>&1; then
+            echo "phantom-secrets-mcp@$version is already published; skipping."
+            exit 0
+          fi
+          node "$GITHUB_WORKSPACE/qualifier/scripts/release/qualify-full-ci.mjs" verify
+          npm publish --provenance --access public
+
+      - name: Publish phantom-secrets with provenance if missing
+        working-directory: source/npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFY_POLICY_ROOT: ${{ github.workspace }}/source
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$RELEASE_TAG"
+          if npm view "phantom-secrets@$version" version >/dev/null 2>&1; then
+            echo "phantom-secrets@$version is already published; skipping."
+            exit 0
+          fi
+          node "$GITHUB_WORKSPACE/qualifier/scripts/release/qualify-full-ci.mjs" verify
+          npm publish --provenance --access public
+
   crates-publish:
     name: Publish crates.io packages (trusted publishing)
     # Release tags only, after qualify, the build, and attestation
@@ -456,10 +553,8 @@ jobs:
             phantom-secrets-authority
             phantom-secrets-core
             phantom-secrets-broker
-            phantom-secrets-evidence
             phantom-secrets-locus-contract
             phantom-secrets-proxy
-            phantom-secrets-session
             phantom-secrets-vault
             phantom-secrets-workspace
             phantom-secrets-runtime
@@ -512,3 +607,4 @@ jobs:
             wait_until_indexed "$crate" "$VERSION"
             echo "Published ${crate}@${VERSION}."
           done
+

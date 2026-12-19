@@ -72,30 +72,6 @@ pub fn read_active_env(project_dir: &Path) -> crate::error::Result<String> {
 /// the selector, so the remedy is a file edit.
 const SELECTOR_REMEDY: &str = "Replace it with a regular file holding one valid environment name (letters, digits, '-', '_'), or remove it to serve the default environment.";
 
-/// Write `env_name` as the active environment to `.phantom/env`.
-pub fn write_active_env(project_dir: &Path, env_name: &str) -> crate::error::Result<()> {
-    let env_file = project_dir.join(".phantom").join("env");
-    let before = crate::fs::read_regular_file(&env_file)?;
-    write_active_env_if_unchanged(project_dir, before.as_deref(), env_name)
-}
-
-/// Atomically write the active environment only when the selector still has
-/// the exact reviewed before-image. The shared filesystem primitive rejects
-/// symlink/reparse targets and unsafe parent components on every platform.
-pub fn write_active_env_if_unchanged(
-    project_dir: &Path,
-    expected_before: Option<&[u8]>,
-    env_name: &str,
-) -> crate::error::Result<()> {
-    let env_file = project_dir.join(".phantom").join("env");
-    crate::fs::atomic_write_if_unchanged(
-        &env_file,
-        expected_before,
-        format!("{env_name}\n").as_bytes(),
-    )?;
-    Ok(())
-}
-
 /// Resolve the effective environment: `--env` flag takes priority over the
 /// persisted value, which takes priority over the compiled-in default. The
 /// result always passes [`validate_env_name`]; see [`read_active_env`].
@@ -128,23 +104,14 @@ pub fn validate_env_name(name: &str) -> crate::error::Result<()> {
     Ok(())
 }
 
-/// Extract the list of known environments from vault keys (anything with the
-/// `<env>/` prefix), plus the persisted current env and `"default"`.
-pub fn known_envs_from_keys(keys: &[String], current_env: &str) -> Vec<String> {
-    let mut envs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    envs.insert(DEFAULT_ENV.to_string());
-    envs.insert(current_env.to_string());
-    for key in keys {
-        if let Some((env, _)) = split_key(key) {
-            envs.insert(env.to_string());
-        }
-    }
-    envs.into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_selector(dir: &Path, name: &str) {
+        std::fs::create_dir_all(dir.join(".phantom")).unwrap();
+        std::fs::write(dir.join(".phantom/env"), format!("{name}\n")).unwrap();
+    }
 
     #[test]
     fn namespaced_key_format() {
@@ -185,16 +152,6 @@ mod tests {
     }
 
     #[test]
-    fn known_envs_includes_default_and_current() {
-        let keys = vec!["dev/KEY".to_string(), "staging/KEY".to_string()];
-        let envs = known_envs_from_keys(&keys, "prod");
-        assert!(envs.contains(&"default".to_string()));
-        assert!(envs.contains(&"dev".to_string()));
-        assert!(envs.contains(&"staging".to_string()));
-        assert!(envs.contains(&"prod".to_string()));
-    }
-
-    #[test]
     fn read_active_env_returns_default_when_missing() {
         let dir = tempfile::TempDir::new().unwrap();
         assert_eq!(read_active_env(dir.path()).unwrap(), DEFAULT_ENV);
@@ -203,44 +160,16 @@ mod tests {
     #[test]
     fn write_and_read_active_env() {
         let dir = tempfile::TempDir::new().unwrap();
-        write_active_env(dir.path(), "staging").unwrap();
+        write_selector(dir.path(), "staging");
         assert_eq!(read_active_env(dir.path()).unwrap(), "staging");
     }
 
     #[test]
     fn resolve_env_flag_overrides_file() {
         let dir = tempfile::TempDir::new().unwrap();
-        write_active_env(dir.path(), "staging").unwrap();
+        write_selector(dir.path(), "staging");
         assert_eq!(resolve_env(dir.path(), Some("prod")).unwrap(), "prod");
         assert_eq!(resolve_env(dir.path(), None).unwrap(), "staging");
-    }
-
-    #[test]
-    fn exact_active_env_write_rejects_concurrent_change() {
-        let dir = tempfile::TempDir::new().unwrap();
-        write_active_env(dir.path(), "dev").unwrap();
-        let before = crate::fs::read_regular_file(&dir.path().join(".phantom/env"))
-            .unwrap()
-            .unwrap();
-        write_active_env(dir.path(), "concurrent").unwrap();
-
-        assert!(write_active_env_if_unchanged(dir.path(), Some(&before), "prod").is_err());
-        assert_eq!(read_active_env(dir.path()).unwrap(), "concurrent");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn active_env_write_rejects_symlink_target() {
-        use std::os::unix::fs::symlink;
-
-        let dir = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir(dir.path().join(".phantom")).unwrap();
-        let outside = dir.path().join("outside");
-        std::fs::write(&outside, "owner\n").unwrap();
-        symlink(&outside, dir.path().join(".phantom/env")).unwrap();
-
-        assert!(write_active_env(dir.path(), "prod").is_err());
-        assert_eq!(std::fs::read_to_string(outside).unwrap(), "owner\n");
     }
 
     #[test]

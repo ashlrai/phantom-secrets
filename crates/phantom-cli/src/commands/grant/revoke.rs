@@ -29,7 +29,9 @@ pub fn run_revoke(provider: &str, json_output: bool) -> Result<()> {
         .collect();
 
     if targets.is_empty() {
-        bail!("No grant found for provider '{provider}'.");
+        bail!(
+            "No grant found for provider '{provider}'. Run `phantom grant list` to see configured grants and their provider names."
+        );
     }
 
     let guidance = remote_revoke_guidance(&want);
@@ -85,5 +87,24 @@ mod tests {
         assert!(remote_revoke_guidance("github").contains("github.com/settings/apps"));
         assert!(remote_revoke_guidance("stripe").contains("Stripe Dashboard"));
         assert!(remote_revoke_guidance("unknown").contains("provider's control plane"));
+    }
+
+    #[test]
+    fn unknown_provider_names_grant_list() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".phantom.toml"),
+            "[phantom]\nversion = \"1\"\nproject_id = \"a\"\n",
+        )
+        .unwrap();
+        let _project = crate::util::test_seam::TestProject::install(
+            dir.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        let error = super::run_revoke("not-a-provider", false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("No grant found"), "{error}");
+        assert!(error.contains("`phantom grant list`"), "{error}");
     }
 }

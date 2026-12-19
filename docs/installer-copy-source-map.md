@@ -3,7 +3,8 @@
 Reviewed 2026-12-14 against the checked-in [repository installer](../scripts/install.sh)
 and [web installer](../apps/web/public/install.sh). This maps source files,
 not a deployed website or a release asset. Line links are a snapshot; update
-them and this comparison when either copy changes.
+them and this comparison when either copy changes. Other installer docs link
+here instead of citing line numbers, so this is the only map to update.
 
 | Purpose | Repository copy | Web copy |
 | --- | --- | --- |
@@ -17,7 +18,7 @@ them and this comparison when either copy changes.
 | PATH startup-file update function | [lines 305–428](../scripts/install.sh#L305-L428) | [lines 305–428](../apps/web/public/install.sh#L305-L428) |
 | PATH check and update call | [lines 554–556](../scripts/install.sh#L554-L556) | [lines 554–556](../apps/web/public/install.sh#L554-L556) |
 
-The complete files match except the candidate tag: the source installer pins `CANDIDATE_TAG="v0.8.22"` and the public copy pins `CANDIDATE_TAG="v0.8.11"`
+The complete files match except the candidate tag: the source installer pins `CANDIDATE_TAG="v0.8.25"` and the public copy pins `CANDIDATE_TAG="v0.8.11"`
 for the evidenced release. Both copies extract the
 release archive with `tar --no-same-owner` and carry the same explanatory
 comment, so a root-run install never keeps the release runner's uid on the
@@ -29,7 +30,7 @@ Both installers stage beside the resolved installation directory, check lock
 ownership around promotion, and attempt rollback and cleanup on ordinary
 failure. PATH setup occurs after promotion, uses separate temporary files, and
 warns on failure instead of rolling back the install. See the detailed
-[staging review](installer-staging.md), [PATH review](installer-path-review.md),
+[staging review](installer-staging.md), [PATH update steps](installer-path-update-steps.md),
 and [copy comparison](installer-copy-comparison.md) for behavior and limits.
 The web copy is tied to separately reviewed release evidence; this map does
 not authorize replacing it with the repository copy.

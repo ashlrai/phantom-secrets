@@ -29,10 +29,12 @@ describe("merge_group is affected-only", () => {
         }
     });
 
-    test("filterset Run tests step is the path for every non-full event", () => {
+    test("full Test job runs all targets with and without coverage", () => {
         const cond = stepIf("Run tests");
         assert.ok(cond.includes("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'"), cond);
         assert.ok(!cond.includes("merge_group"), cond);
+        const nightly = CI.slice(CI.indexOf("\n  test:\n"), CI.indexOf("\n  affected-tests:\n"));
+        assert.equal(nightly.match(/cargo nextest run --workspace --all-targets --locked --no-fail-fast -E 'all\(\)'/g)?.length, 2);
     });
 
     test("coverage job is not selected by merge_group", () => {

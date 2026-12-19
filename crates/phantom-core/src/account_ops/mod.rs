@@ -34,14 +34,14 @@ pub mod github_app;
 #[cfg(test)]
 mod tests;
 
+use crate::clock::now_unix;
+use crate::digest::sha256_hex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 /// Maximum length accepted for any value-free request field.
@@ -276,11 +276,6 @@ pub trait AccountProvider {
 
 // ── KILL switch ─────────────────────────────────────────────────────────────
 
-/// Default fleet stop file: `~/.ashlr/KILL`.
-pub fn default_kill_path() -> std::io::Result<PathBuf> {
-    Ok(crate::home::home_dir()?.join(".ashlr").join("KILL"))
-}
-
 /// Fail-closed KILL check. Any entry at `path` (file, directory or symlink,
 /// even a dangling one) stops the operation, and so does any error other than
 /// "not found".
@@ -340,13 +335,6 @@ pub struct LedgerEntry {
     pub scope: Option<String>,
     pub prev_sha256: String,
     pub sha256: String,
-}
-
-/// Default ledger path: `~/.phantom/account-ops.jsonl`.
-pub fn default_ledger_path() -> std::io::Result<PathBuf> {
-    Ok(crate::home::home_dir()?
-        .join(".phantom")
-        .join("account-ops.jsonl"))
 }
 
 /// Append-only, SHA-256 chained JSONL ledger. Each line's `sha256` covers the
@@ -436,7 +424,7 @@ impl OpsLedger {
         let mut unsigned = entry.clone();
         unsigned.sha256 = String::new();
         let bytes = serde_json::to_vec(&unsigned).unwrap_or_default();
-        hex::encode(Sha256::digest(&bytes))
+        sha256_hex(&bytes)
     }
 
     fn read_entries(file: &mut std::fs::File) -> std::io::Result<Vec<LedgerEntry>> {
@@ -580,13 +568,6 @@ impl OpsLedger {
 
 // ── Engine ──────────────────────────────────────────────────────────────────
 
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Replace an adapter or sink reason with a fixed string if it would echo the
 /// issued value. Defense in depth; adapters must already be value-free.
 fn scrub_reason(reason: String, value: &Zeroizing<String>) -> String {
@@ -705,14 +686,6 @@ impl AccountOps {
             ledger,
             providers: Vec::new(),
         }
-    }
-
-    /// Build an engine on `~/.ashlr/KILL` and `~/.phantom/account-ops.jsonl`.
-    pub fn with_default_paths() -> std::io::Result<Self> {
-        Ok(Self::new(
-            default_kill_path()?,
-            OpsLedger::new(default_ledger_path()?),
-        ))
     }
 
     /// Register an adapter.

@@ -72,7 +72,7 @@ export function AnthropicLogo(props: LogoProps) {
 
 export function XaiLogo(props: LogoProps) {
   return (
-    <svg viewBox="0 0 34 24" aria-label="xAI" {...props}>
+    <svg viewBox="0 4 33 16" aria-label="xAI" {...props}>
       <path
         d="M1 5h3l3.5 5L11 5h3l-5 7 5 7h-3l-3.5-5L4 19H1l5-7-5-7Zm17 0h3l6 14h-3l-1.2-3h-6.6L15 19h-3l6-14Zm1.6 3.8L17.3 14h4.6l-2.3-5.2ZM29 5h3v14h-3V5Z"
         fill="currentColor"
@@ -261,7 +261,7 @@ export function PineconeLogo(props: LogoProps) {
 /* ── Comms ───────────────────────────────────────────────────── */
 
 export function StripeLogo(props: LogoProps) {
-  return <SiStripe {...asIconProps(props, "#635bff")} />;
+  return <SiStripe {...asIconProps(props, "#968fff")} />;
 }
 
 export function TwilioLogo(props: LogoProps) {
@@ -324,7 +324,7 @@ export function NotionLogo(props: LogoProps) {
 }
 
 export function LinearLogo(props: LogoProps) {
-  return <SiLinear {...asIconProps(props, "#5e6ad2")} />;
+  return <SiLinear {...asIconProps(props, "#929bf5")} />;
 }
 
 export function FigmaLogo(props: LogoProps) {

@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-// These child processes are terminated by the code under test, not waited out.
+// These child processes and watchdog timers are terminated or cleared by the
+// test, not waited out on the passing path.
 const allow = new Map([
   ['crates/phantom-runtime/src/runtime.rs', new Set(['sleep 5', 'sleep 30'])],
   ['crates/phantom-cli/tests/exec_signal_test.rs', new Set(['sleep 30'])],
+  ['.github/tests/mcp-registry-publication.test.mjs', new Set(["setTimeout(() => reject(new Error('Cancellation did not settle')), 5_000)"])],
 ]);
 
 function waits(source) {

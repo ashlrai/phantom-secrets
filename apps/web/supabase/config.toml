@@ -7,8 +7,10 @@ project_id = "phantom-web-local"
 enabled = false
 
 [db]
-port = 54322
-shadow_port = 54320
+# Stay below the default Linux ephemeral port range to avoid collisions with
+# outbound connections on the CI runner.
+port = 15432
+shadow_port = 15430
 health_timeout = "2m"
 # Keep this explicit so a Supabase CLI default change cannot silently change the
 # Postgres compatibility target exercised by the migration workflow.

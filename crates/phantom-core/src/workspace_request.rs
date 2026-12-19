@@ -5,16 +5,16 @@
 //! workspace, plan digest, and pre-state digest. No bearer, credential locator,
 //! environment bytes, target path, or secret value is persisted or returned.
 
+use crate::clock::now_unix;
 use crate::fs::PrivateStateDir;
 use fs2::FileExt;
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -341,7 +341,7 @@ fn create_request_at(
     {
         return Err(WorkspaceRequestError::PendingLimit);
     }
-    let request_id = random_hex_32();
+    let request_id = crate::digest::random_hex::<32>();
     let mut record = AuthenticatedRecord {
         request_id: request_id.clone(),
         workspace_scope_hash,
@@ -393,23 +393,6 @@ pub fn claim_exact(
     )
 }
 
-pub fn complete_request(
-    request_id: &str,
-    workspace: &Path,
-    plan_id: &str,
-    pre_state_id: &str,
-) -> Result<WorkspaceRequestStatus> {
-    transition_with_receipt(
-        request_id,
-        workspace,
-        plan_id,
-        pre_state_id,
-        WorkspaceRequestState::Claimed,
-        WorkspaceRequestState::Applied,
-        None,
-    )
-}
-
 /// Mark a known-applied request terminal and persist value-free evidence in the
 /// same authenticated state transition. Callers must only invoke this after
 /// the durable transaction journal records an applied outcome.
@@ -429,23 +412,6 @@ pub fn complete_request_with_receipt(
         WorkspaceRequestState::Claimed,
         WorkspaceRequestState::Applied,
         Some(receipt),
-    )
-}
-
-pub fn fail_request(
-    request_id: &str,
-    workspace: &Path,
-    plan_id: &str,
-    pre_state_id: &str,
-) -> Result<WorkspaceRequestStatus> {
-    transition_with_receipt(
-        request_id,
-        workspace,
-        plan_id,
-        pre_state_id,
-        WorkspaceRequestState::Claimed,
-        WorkspaceRequestState::Failed,
-        None,
     )
 }
 
@@ -588,10 +554,11 @@ pub fn workspace_scope_hash(workspace: &Path) -> Result<String> {
     if !canonical.is_dir() {
         return Err(WorkspaceRequestError::InvalidWorkspace);
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.workspace-scope.v1\0");
-    digest.update(canonical.to_string_lossy().as_bytes());
-    Ok(hex::encode(digest.finalize()))
+    let canonical_text = canonical.to_string_lossy();
+    Ok(crate::digest::sha256_hex_parts(&[
+        b"phantom.workspace-scope.v1\0",
+        canonical_text.as_bytes(),
+    ]))
 }
 
 fn validate_digest(value: &str, field: &'static str) -> Result<()> {
@@ -649,13 +616,7 @@ fn request_file_name(request_id: &str) -> String {
 /// A refused (symlinked or non-directory) component keeps reporting
 /// `ErrorKind::InvalidData`, as this store always has.
 fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
-    crate::fs::ensure_private_dir(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::Other {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-        } else {
-            error
-        }
-    })
+    crate::fs::ensure_private_dir_strict(path)
 }
 
 /// The held request lock and the verified `~/.phantom` it lives in.
@@ -801,22 +762,10 @@ fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<Ve
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-fn random_hex_32() -> String {
-    let mut bytes = [0_u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_temp_home;
     use std::sync::{Arc, Barrier};
     use tempfile::{Builder, TempDir};
 
@@ -896,7 +845,7 @@ mod tests {
     }
 
     fn digest(label: &str) -> String {
-        hex::encode(Sha256::digest(label.as_bytes()))
+        crate::digest::sha256_hex(label.as_bytes())
     }
 
     fn summary() -> SanitizedActionSummary {
@@ -905,24 +854,6 @@ mod tests {
             WorkspaceActionKind::ProtectEnvironment,
             WorkspaceActionKind::ProtectEnvironment,
         ])
-    }
-
-    fn with_temp_home<F, T>(test: F) -> T
-    where
-        F: FnOnce(&TempDir) -> T,
-    {
-        let home = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os("HOME");
-        std::env::set_var("HOME", home.path());
-        let result = test(&home);
-        match previous {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-        result
     }
 
     #[test]
@@ -961,14 +892,26 @@ mod tests {
                 claim_exact(&request_id, workspace.path(), &plan, &pre),
                 Err(WorkspaceRequestError::StateConflict { .. })
             ));
+            let receipt = WorkspaceApplyReceipt {
+                receipt_digest: digest("receipt"),
+                file_change_count: 1,
+                fully_applied: true,
+                recorded_at: 1,
+            };
             assert_eq!(
-                complete_request(&request_id, workspace.path(), &plan, &pre)
-                    .unwrap()
-                    .state,
+                complete_request_with_receipt(
+                    &request_id,
+                    workspace.path(),
+                    &plan,
+                    &pre,
+                    receipt.clone()
+                )
+                .unwrap()
+                .state,
                 WorkspaceRequestState::Applied
             );
             assert!(matches!(
-                complete_request(&request_id, workspace.path(), &plan, &pre),
+                complete_request_with_receipt(&request_id, workspace.path(), &plan, &pre, receipt),
                 Err(WorkspaceRequestError::StateConflict { .. })
             ));
         });
@@ -1208,20 +1151,11 @@ mod tests {
     }
 
     #[test]
-    fn all_terminal_transitions_are_supported() {
+    fn claimed_request_can_roll_back() {
         with_temp_home(|_| {
             let workspace = TempDir::new().unwrap();
             let plan = digest("plan");
             let pre = digest("pre");
-            let failed = create_request(workspace.path(), &plan, &pre, summary()).unwrap();
-            claim_exact(&failed, workspace.path(), &plan, &pre).unwrap();
-            assert_eq!(
-                fail_request(&failed, workspace.path(), &plan, &pre)
-                    .unwrap()
-                    .state,
-                WorkspaceRequestState::Failed
-            );
-
             let rolled_back = create_request(workspace.path(), &plan, &pre, summary()).unwrap();
             claim_exact(&rolled_back, workspace.path(), &plan, &pre).unwrap();
             assert_eq!(
@@ -1383,7 +1317,7 @@ mod tests {
                 let contents = if entry == REQUEST_LOCK_FILE {
                     Vec::new()
                 } else {
-                    random_hex_32().into_bytes()
+                    crate::digest::random_hex::<32>().into_bytes()
                 };
                 std::fs::write(&shared, &contents).unwrap();
                 std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();

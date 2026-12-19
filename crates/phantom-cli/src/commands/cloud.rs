@@ -3,7 +3,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use colored::Colorize;
 use phantom_core::{auth, cloud, config::PhantomConfig};
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -27,7 +27,7 @@ fn gate_cloud_push(
         CLOUD_PUSH_ACTION,
         "Rotate or promote them before pushing to the cloud vault.",
         "No vault plaintext was read and nothing was sent to Phantom Cloud.",
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )
 }
 
@@ -334,9 +334,7 @@ fn cloud_consent_plan(
 }
 
 fn require_trusted_terminal_cloud(plan: &CloudConsentPlan) -> Result<()> {
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
+    let attached = crate::util::terminals_attached();
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     confirm_cloud_effect(plan, attached, &mut stdin.lock(), &mut stderr.lock())
@@ -358,12 +356,13 @@ fn confirm_cloud_effect(
         writer,
         "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony."
     )?;
-    write!(writer, "Type `{}` to continue: ", plan.challenge)?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{}` to continue: ", plan.challenge),
+    )?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match");
+        anyhow::bail!("Cloud effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom cloud` command and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -372,13 +371,11 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
     let path = project_dir.join(".phantom.toml");
     let before = phantom_core::fs::read_regular_file(&path)
         .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
+        .ok_or_else(|| crate::util::missing_config_error(project_dir))?;
     let config =
         PhantomConfig::load_from_bytes(&path, &before).context("Failed to load .phantom.toml")?;
-    if phantom_core::fs::read_regular_file(&path)
+    if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
-        .as_deref()
-        != Some(before.as_slice())
     {
         anyhow::bail!(
             ".phantom.toml changed during cloud preflight; no cloud effect was attempted"
@@ -387,32 +384,11 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
     Ok((path, before, config))
 }
 
-#[derive(serde::Deserialize)]
-struct ParsedCloudSecret(String);
-
-impl ParsedCloudSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedCloudSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 struct SensitiveCloudSecrets(BTreeMap<String, Zeroizing<String>>);
 
 impl SensitiveCloudSecrets {
     fn parse_json(bytes: &[u8]) -> serde_json::Result<Self> {
-        let parsed: BTreeMap<String, ParsedCloudSecret> = serde_json::from_slice(bytes)?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes).map(Self)
     }
 }
 
@@ -497,7 +473,7 @@ fn apply_cloud_pull_transaction(
         vault,
         written,
         CLOUD_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     update_cloud_reconciliation(&mut config, remote_version, skipped);
@@ -1218,6 +1194,19 @@ mod tests {
         assert!(error.to_string().contains("trusted terminal"));
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn cloud_challenge_mismatch_names_the_retry() {
+        let config = cloud_test_config(0);
+        let plan =
+            cloud_consent_plan("push", Path::new("/reviewed/project"), &config, false).unwrap();
+        let mut reader = std::io::Cursor::new(b"CLOUD SOMETHING ELSE\n");
+        let mut output = Vec::new();
+
+        let error = confirm_cloud_effect(&plan, true, &mut reader, &mut output).unwrap_err();
+        assert!(error.to_string().contains("did not match"), "{error}");
+        assert!(error.to_string().contains("phantom cloud"), "{error}");
     }
 }
 

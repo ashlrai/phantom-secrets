@@ -347,25 +347,6 @@ fn test_header_format_only_leak_is_medium() {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Status-line tests
-// ──────────────────────────────────────────────────────────────────────────────
-
-/// Secret in a forwarded HTTP status/reason phrase → StatusLine location.
-#[test]
-fn test_leak_in_status_line() {
-    let analyzer = analyzer_with_openai();
-    let status = "401 Unauthorized: invalid key sk-real-openai-key-abcdef1234567890";
-
-    let (scrubbed, events) = analyzer.analyze_status_line(status);
-
-    assert!(!scrubbed.contains("sk-real-openai-key-abcdef1234567890"));
-    assert!(!events.is_empty());
-    assert!(events
-        .iter()
-        .any(|e| e.location == LeakLocation::StatusLine));
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
 // Leak location label tests
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -418,16 +399,37 @@ fn test_leak_severity_as_str() {
 
 #[test]
 fn test_leak_event_emit_writes_audit_entry() {
-    use std::sync::{Mutex, OnceLock};
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let lock = ENV_LOCK.get_or_init(|| Mutex::new(()));
+    struct EnvRestore {
+        _guard: phantom_core::ProcessEnvGuard,
+        home: Option<std::ffi::OsString>,
+        audit: Option<std::ffi::OsString>,
+    }
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.home {
+                    Some(p) => std::env::set_var("HOME", p),
+                    None => std::env::remove_var("HOME"),
+                }
+                match &self.audit {
+                    Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
+                    None => std::env::remove_var("PHANTOM_AUDIT"),
+                }
+            }
+        }
+    }
 
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = tempdir_helper();
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
+    let tmp = tempfile::tempdir().expect("create temp home");
+    let guard = phantom_core::PROCESS_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvRestore {
+        _guard: guard,
+        home: std::env::var_os("HOME"),
+        audit: std::env::var_os("PHANTOM_AUDIT"),
+    };
     unsafe {
-        std::env::set_var("HOME", &tmp);
+        std::env::set_var("HOME", tmp.path());
         std::env::set_var("PHANTOM_AUDIT", "1");
     }
 
@@ -442,38 +444,11 @@ fn test_leak_event_emit_writes_audit_entry() {
     event.emit();
 
     // Verify audit.log was written with the right op
-    let log_path = std::path::PathBuf::from(&tmp)
-        .join(".phantom")
-        .join("audit.log");
+    let log_path = tmp.path().join(".phantom").join("audit.log");
     let content = std::fs::read_to_string(&log_path).expect("audit.log should exist");
     let found = content
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .any(|v| v["op"].as_str() == Some("proxy.response_leak"));
     assert!(found, "audit log should contain proxy.response_leak event");
-
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
-    }
-}
-
-fn tempdir_helper() -> String {
-    let dir = std::env::temp_dir().join(format!("phantom-leak-test-{}", rand_suffix()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.to_string_lossy().into_owned()
-}
-
-fn rand_suffix() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as u64 + d.as_secs())
-        .unwrap_or(0)
 }

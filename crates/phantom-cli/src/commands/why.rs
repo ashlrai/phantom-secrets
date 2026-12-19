@@ -143,10 +143,7 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
     }
 
     let Some(dotenv) = dotenv else {
-        anyhow::bail!(
-            "No .env file found in current directory.\n  {}",
-            crate::util::docs_url("getting-started")
-        );
+        anyhow::bail!("{}", crate::util::missing_dotenv_message());
     };
 
     dotenv
@@ -242,8 +239,8 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
                 ""
             };
             anyhow::bail!(
-                "{key} not found in the dotenv{public}.\n  Key names are case-sensitive; run {} to list the protected keys.",
-                "phantom status".cyan().bold()
+                "{key} not found in the dotenv{public}.\n  Key names are case-sensitive; run {} for the exact stored names. To protect it, run `phantom add {key}` from a trusted terminal.",
+                "phantom list".cyan().bold()
             );
         }
     }
@@ -284,12 +281,25 @@ mod tests {
         assert!(validate_key_argument("OPENAI_API_KEY").is_ok());
     }
 
+    /// Before any init or dotenv exists, `why` must name the setup command —
+    /// this is the first error a brand-new user sees.
+    #[test]
+    fn missing_dotenv_names_the_setup_command() {
+        let project = tempfile::tempdir().unwrap();
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), "OPENAI_API_KEY", false, false).unwrap_err()
+        );
+        assert!(error.contains("No .env file found"), "{error}");
+        assert!(error.contains("`phantom init --empty`"), "{error}");
+    }
+
     #[test]
     fn not_found_next_step_names_the_cli_command() {
         let dotenv = DotenvFile::parse_str("NODE_ENV=production\n");
         let report = phantom_core::why::why_report("MISSING_KEY", Some(&dotenv), None);
         let step = report["next_step"].as_str().unwrap();
-        assert!(step.contains("`phantom status`"), "{step}");
+        assert!(step.contains("phantom_list_secrets"), "{step}");
     }
 
     #[test]

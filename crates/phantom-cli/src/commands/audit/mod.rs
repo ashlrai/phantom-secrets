@@ -15,8 +15,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 mod alerts;
@@ -315,13 +314,19 @@ fn load_alerting_config_from_project_exact() -> Result<(
     phantom_core::leak_correlation::AlertingConfig,
 )> {
     let config_path = std::env::current_dir()?.join(".phantom.toml");
-    let before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read alerting configuration")?;
+    let before = phantom_core::fs::read_regular_file(&config_path).context(
+        "Failed to safely read the alerting configuration; check that .phantom.toml is a \
+         regular file readable by this user, then re-run the command",
+    )?;
     let alerting = match before.as_deref() {
         Some(bytes) => {
-            let text = std::str::from_utf8(bytes).context(".phantom.toml is not valid UTF-8")?;
+            let text = std::str::from_utf8(bytes).context(
+                ".phantom.toml is not valid UTF-8; re-save it as UTF-8 text, then re-run the command",
+            )?;
             toml::from_str::<phantom_core::config::PhantomConfig>(text)
-                .context("Failed to parse .phantom.toml")?
+                .context(
+                    "Failed to parse .phantom.toml; fix the reported TOML problem, then re-run the command",
+                )?
                 .alerting
         }
         None => phantom_core::leak_correlation::AlertingConfig::default(),
@@ -330,34 +335,26 @@ fn load_alerting_config_from_project_exact() -> Result<(
 }
 
 fn recheck_optional_regular_file(path: &std::path::Path, expected: Option<&[u8]>) -> Result<()> {
-    if phantom_core::fs::read_regular_file(path)
-        .context("Failed to recheck alerting configuration")?
-        .as_deref()
-        != expected
-    {
+    if !phantom_core::fs::file_unchanged(path, expected).context(
+        "Failed to recheck the alerting configuration; check that .phantom.toml is a \
+             readable regular file, then re-run the command",
+    )? {
         anyhow::bail!(
-            "Alerting configuration changed after terminal review; no alert dispatch was attempted"
+            "Alerting configuration changed after terminal review; no alert dispatch was attempted. Another process edited it — re-run the command to review the new configuration"
         );
     }
     Ok(())
 }
 
 fn exact_bytes_digest(bytes: Option<&[u8]>) -> String {
-    let mut hasher = Sha256::new();
     match bytes {
-        Some(bytes) => {
-            hasher.update(b"present\0");
-            hasher.update(bytes);
-        }
-        None => hasher.update(b"absent\0"),
+        Some(bytes) => phantom_core::digest::sha256_hex_parts(&[b"present\0", bytes]),
+        None => phantom_core::digest::sha256_hex_parts(&[b"absent\0"]),
     }
-    format!("{:x}", hasher.finalize())
 }
 
 fn require_trusted_terminal_audit_effect(plan: &serde_json::Value) -> Result<()> {
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
+    let attached = crate::util::terminals_attached();
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     confirm_audit_effect(plan, attached, &mut stdin.lock(), &mut stderr.lock())
@@ -376,17 +373,21 @@ fn confirm_audit_effect(
     }
     let plan_json = serde_json::to_string_pretty(plan)?;
     let challenge = format!(
-        "phantom audit authorize {:x}",
-        Sha256::digest(plan_json.as_bytes())
+        "phantom audit authorize {}",
+        phantom_core::digest::sha256_hex(plan_json.as_bytes())
     );
     writeln!(writer, "Audit effect plan:\n{plan_json}")?;
     writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    write!(writer, "Type `{challenge}` to continue: ")?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{challenge}` to continue: "),
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Audit effect cancelled: typed confirmation did not match");
+        anyhow::bail!(
+            "Audit effect cancelled: typed confirmation did not match. {}",
+            crate::util::challenge_retry("the same `phantom audit` command")
+        );
     }
     Ok(())
 }
@@ -410,19 +411,6 @@ impl phantom_core::leak_correlation::AlertDispatch for NullDispatch {
     }
 }
 
-/// Format a duration in seconds as a human-readable "X ago" string.
-fn human_age(secs: u64) -> String {
-    if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86400)
-    }
-}
-
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ──────────────────────────────────────────────────────────────────────────────
@@ -433,16 +421,46 @@ fn human_age(secs: u64) -> String {
 /// wait for the first event; a symlinked or non-regular log, or a symlinked
 /// `~/.phantom`, is refused rather than followed.
 fn open_log_for_follow(path: &std::path::Path) -> Result<BufReader<std::fs::File>> {
-    let file = phantom_core::audit::open_log_for_follow(path)
-        .map_err(|error| anyhow::anyhow!("Cannot open audit log {}: {error}", path.display()))?;
+    let file = phantom_core::audit::open_log_for_follow(path).map_err(|error| {
+        audit_log_error(
+            &format!("open audit log {}", path.display()),
+            error,
+            "phantom audit tail",
+        )
+    })?;
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::End(0))?;
     Ok(reader)
 }
 
 fn resolve_path() -> Result<PathBuf> {
-    phantom_core::audit::log_path()
-        .map_err(|e| anyhow::anyhow!("Could not resolve home directory to locate audit log: {e}"))
+    phantom_core::audit::log_path().map_err(|e| home_dir_error(Some(&e)))
+}
+
+/// The audit log could not be read or opened. The path is checked without
+/// following symlinks, so the likely fixes are local: a real `~/.phantom`
+/// directory and a log this user can read. `error` is the I/O failure, never
+/// log content; `retry` is the exact command to run once it is fixed.
+fn audit_log_error(action: &str, error: impl std::fmt::Display, retry: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Failed to {action}: {error}. Check that ~/.phantom is a real directory (not a symlink) and that the audit log is readable by this user, then run `{retry}` again."
+    )
+}
+
+/// Serialising an already-parsed report or alert list failed — the input was
+/// valid, so this is a Phantom defect rather than user state to repair.
+fn serialize_error(error: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Internal error serialising audit output: {error}. This is a Phantom bug — please file an issue at https://github.com/ashlrai/phantom-secrets/issues"
+    )
+}
+
+/// The home directory could not be resolved, so `~/.phantom` cannot be located.
+fn home_dir_error(detail: Option<&dyn std::fmt::Display>) -> anyhow::Error {
+    let detail = detail.map(|d| format!(" ({d})")).unwrap_or_default();
+    anyhow::anyhow!(
+        "Cannot resolve your home directory{detail}, so ~/.phantom cannot be located. Set HOME (USERPROFILE on Windows) to your user directory, then run the command again."
+    )
 }
 
 /// Audit lines that passed the filters, from a bounded window of the log.
@@ -565,38 +583,11 @@ fn write_event(line: &str, out: &mut dyn Write, err: &mut dyn Write) -> std::io:
     )
 }
 
-/// Format a Unix epoch (seconds) as `YYYY-MM-DD HH:MM:SS` using only std.
+/// Format a Unix epoch (seconds) as `YYYY-MM-DD HH:MM:SS` (UTC).
 fn format_unix_ts(secs: u64) -> String {
-    // Days since Unix epoch
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-
-    // Gregorian calendar computation (valid for dates after 1970)
-    let (year, month, day) = days_to_ymd(days);
-
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        year, month, day, hh, mm, ss
-    )
-}
-
-/// Convert days-since-Unix-epoch to (year, month, day).
-fn days_to_ymd(days: u64) -> (u32, u32, u32) {
-    // Algorithm from http://howardhinnant.github.io/date_algorithms.html
-    let z = days as i64 + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as u32, m as u32, d as u32)
+    let mut iso = phantom_core::calendar::unix_to_iso8601(secs);
+    iso.truncate(iso.len() - 1); // drop the trailing `Z`
+    iso.replace('T', " ")
 }
 
 #[cfg(test)]
@@ -606,5 +597,7 @@ use log::run_show_at;
 #[cfg(test)]
 use report::render_export_range;
 
+#[cfg(test)]
+mod report_tests;
 #[cfg(test)]
 mod tests;

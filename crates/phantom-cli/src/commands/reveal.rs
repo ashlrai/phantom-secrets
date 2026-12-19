@@ -24,7 +24,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     let config = crate::util::load_project_config(&project_dir)?;
 
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-        anyhow::bail!("Refusing to reveal a secret without attached stdin and stderr terminals");
+        anyhow::bail!("Refusing to reveal a secret without attached stdin and stderr terminals. Run `phantom reveal <NAME>` from an interactive terminal you control.");
     }
 
     eprintln!(
@@ -32,12 +32,13 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
         "!".yellow().bold(),
         name.bold()
     );
-    eprint!("Type `reveal {name}` to continue: ");
-    std::io::stderr().flush()?;
-    let mut confirmation = String::new();
-    std::io::stdin().read_line(&mut confirmation)?;
+    let confirmation = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        &format!("Type `reveal {name}` to continue: "),
+    )?;
     if confirmation.trim() != format!("reveal {name}") {
-        anyhow::bail!("Secret reveal cancelled: typed confirmation did not match");
+        anyhow::bail!("Secret reveal cancelled: typed confirmation did not match, so nothing was shown. Run `phantom reveal {name}` again and type the confirmation exactly as printed.");
     }
 
     let vault = phantom_vault::try_create_vault(config.local_project_id())?;
@@ -45,7 +46,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
         &config,
         vault.as_ref(),
         name,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     phantom_core::audit::log_result("vault.reveal", Some(name))
@@ -94,7 +95,7 @@ fn retrieve_revealed(
     name: &str,
 ) -> Result<Zeroizing<String>> {
     crate::util::retrieve_secret(vault, project_id, name, || {
-        format!("Secret '{name}' not found in vault")
+        format!("Secret '{name}' not found in vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
 }
 
@@ -102,14 +103,85 @@ fn require_clipboard_copy(copied: bool) -> Result<()> {
     if copied {
         Ok(())
     } else {
-        anyhow::bail!("Clipboard access failed; refusing to fall back to plaintext stdout")
+        anyhow::bail!("Clipboard access failed, so Phantom is refusing to fall back to printing the value. Check that a clipboard tool is available (pbcopy, wl-copy, xclip or xsel), or run the command in a desktop session, then retry")
     }
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
-    match arboard::Clipboard::new() {
-        Ok(mut clipboard) => clipboard.set_text(text.to_string()).is_ok(),
-        Err(_) => false,
+    SystemClipboard::new().is_ok_and(|mut clipboard| clipboard.set_text(text).is_ok())
+}
+
+/// The platform clipboard. macOS shells out to the system `pbcopy`/`pbpaste`
+/// instead of linking `arboard`: arboard pulls AppKit, CoreGraphics and
+/// Foundation into the binary, and dyld loads all of them on every launch of
+/// every command (about 5 ms of a 13 ms cold start), though only
+/// `reveal --copy` ever touches the clipboard. Absolute paths keep a
+/// hijacked `PATH` from receiving the value, which travels over a pipe.
+#[cfg(target_os = "macos")]
+struct SystemClipboard;
+
+#[cfg(target_os = "macos")]
+impl SystemClipboard {
+    fn new() -> Result<Self> {
+        Ok(Self)
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        let mut child = std::process::Command::new("/usr/bin/pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("Failed to start pbcopy")?;
+        let written = child
+            .stdin
+            .take()
+            .context("pbcopy did not provide an input pipe")?
+            .write_all(text.as_bytes());
+        let status = child.wait().context("Failed to wait for pbcopy")?;
+        written.context("Failed to write to pbcopy")?;
+        anyhow::ensure!(status.success(), "pbcopy failed");
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl ClipboardAccess for SystemClipboard {
+    fn read_text(&mut self) -> Result<String> {
+        // A non-text clipboard reads as empty, which differs from the copied
+        // value, so the conditional clear leaves it alone.
+        let output = std::process::Command::new("/usr/bin/pbpaste")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .context("Failed to read clipboard for conditional clear")?;
+        anyhow::ensure!(
+            output.status.success(),
+            "Failed to read clipboard for conditional clear"
+        );
+        String::from_utf8(output.stdout)
+            .context("Failed to read clipboard for conditional clear: not UTF-8")
+    }
+
+    fn clear_text(&mut self) -> Result<()> {
+        self.set_text("")
+            .context("Failed to conditionally clear clipboard")
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+struct SystemClipboard(arboard::Clipboard);
+
+#[cfg(not(target_os = "macos"))]
+impl SystemClipboard {
+    fn new() -> Result<Self> {
+        Ok(Self(
+            arboard::Clipboard::new().context("Failed to access clipboard")?,
+        ))
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        Ok(self.0.set_text(text.to_string())?)
     }
 }
 
@@ -234,14 +306,17 @@ trait ClipboardAccess {
     fn clear_text(&mut self) -> Result<()>;
 }
 
-impl ClipboardAccess for arboard::Clipboard {
+#[cfg(not(target_os = "macos"))]
+impl ClipboardAccess for SystemClipboard {
     fn read_text(&mut self) -> Result<String> {
-        self.get_text()
+        self.0
+            .get_text()
             .context("Failed to read clipboard for conditional clear")
     }
 
     fn clear_text(&mut self) -> Result<()> {
-        self.clear()
+        self.0
+            .clear()
             .context("Failed to conditionally clear clipboard")
     }
 }
@@ -263,7 +338,7 @@ fn clear_if_unchanged(
 }
 
 fn clear_system_clipboard_if_unchanged(expected: &str) -> Result<ClearOutcome> {
-    let mut clipboard = arboard::Clipboard::new().context("Failed to access clipboard")?;
+    let mut clipboard = SystemClipboard::new()?;
     clear_if_unchanged(&mut clipboard, expected)
 }
 
@@ -389,7 +464,9 @@ mod tests {
     #[test]
     fn clipboard_failure_never_falls_back_to_stdout() {
         let error = require_clipboard_copy(false).unwrap_err();
-        assert!(error.to_string().contains("refusing to fall back"));
+        let text = error.to_string();
+        assert!(text.contains("refusing to fall back"));
+        assert!(text.contains("pbcopy"), "names a fix: {text}");
     }
 
     #[test]

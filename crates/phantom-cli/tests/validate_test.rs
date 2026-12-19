@@ -7,11 +7,21 @@
 mod common;
 
 use phantom_core::validator::{
-    default_validators, run_validation_pipeline, run_validation_pipeline_parallel,
-    AnthropicValidator, GenericHttpValidator, GitHubValidator, OpenAiValidator, SecretValidator,
-    StripeValidator, ValidationMetadata, ValidationReport, ValidationResult, ValidationStatus,
-    DEFAULT_STALE_SECS,
+    default_validators, run_validation_pipeline, AnthropicValidator, GenericHttpValidator,
+    GitHubValidator, OpenAiValidator, SecretValidator, StripeValidator, ValidationEntry,
+    ValidationMetadata, ValidationReport, ValidationResult, ValidationStatus, DEFAULT_STALE_SECS,
 };
+
+fn entries_with_status(
+    report: &ValidationReport,
+    status: ValidationStatus,
+) -> Vec<&ValidationEntry> {
+    report
+        .entries
+        .iter()
+        .filter(|e| e.status == status)
+        .collect()
+}
 use phantom_vault::VaultBackend;
 use std::time::Duration;
 
@@ -269,6 +279,19 @@ fn generic_http_validator_multiple_patterns() {
 
 // ── Pipeline integration tests ────────────────────────────────────────────────
 
+/// Run a validation pipeline test with `PHANTOM_AUDIT` cleared under the
+/// process-wide env lock so it never races `pipeline_emits_audit_events_when_enabled`
+/// (which temporarily points `HOME` at a tempdir with `PHANTOM_AUDIT=1`).
+fn run_pipeline_audit_disabled(
+    secrets: Vec<(String, zeroize::Zeroizing<String>)>,
+    validators: &[Box<dyn SecretValidator>],
+    jobs: usize,
+    timeout: Duration,
+) -> ValidationReport {
+    let _env = common::ScopedEnv::new(&[("PHANTOM_AUDIT", None)]);
+    run_validation_pipeline(secrets, validators, jobs, timeout)
+}
+
 #[test]
 fn pipeline_all_valid_report() {
     let secrets = vec![
@@ -281,15 +304,15 @@ fn pipeline_all_valid_report() {
         mock_valid("stripe", "STRIPE"),
         mock_valid("github", "GITHUB"),
     ];
-    let report = run_validation_pipeline(secrets, &validators, 4, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 4, Duration::from_secs(5));
     assert_eq!(report.total, 3);
     assert_eq!(report.valid, 3);
     assert_eq!(report.invalid, 0);
     assert_eq!(report.unreachable, 0);
     assert_eq!(report.not_checked, 0);
-    assert!(report.invalid_entries().is_empty());
-    assert!(report.unreachable_entries().is_empty());
-    assert!(report.not_checked_entries().is_empty());
+    assert!(entries_with_status(&report, ValidationStatus::Invalid).is_empty());
+    assert!(entries_with_status(&report, ValidationStatus::Unreachable).is_empty());
+    assert!(entries_with_status(&report, ValidationStatus::NotChecked).is_empty());
 }
 
 #[test]
@@ -304,11 +327,11 @@ fn pipeline_one_invalid_others_continue() {
         mock_valid("stripe", "STRIPE"),
         mock_valid("github", "GITHUB"),
     ];
-    let report = run_validation_pipeline(secrets, &validators, 2, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 2, Duration::from_secs(5));
     assert_eq!(report.total, 3);
     assert_eq!(report.invalid, 1);
     assert_eq!(report.valid, 2);
-    let inv = report.invalid_entries();
+    let inv = entries_with_status(&report, ValidationStatus::Invalid);
     assert_eq!(inv.len(), 1);
     assert_eq!(inv[0].name, "OPENAI_API_KEY");
     assert!(inv[0].reason.as_deref().unwrap().contains("401"));
@@ -324,12 +347,12 @@ fn pipeline_unreachable_does_not_affect_others() {
         mock_unreachable("github", "GITHUB", "connection refused: 111"),
         mock_valid("openai", "OPENAI"),
     ];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_secs(5));
     assert_eq!(report.total, 2);
     assert_eq!(report.unreachable, 1);
     assert_eq!(report.valid, 1);
     assert_eq!(report.invalid, 0);
-    let un = report.unreachable_entries();
+    let un = entries_with_status(&report, ValidationStatus::Unreachable);
     assert_eq!(un.len(), 1);
     assert_eq!(un[0].name, "GITHUB_TOKEN");
     assert!(un[0]
@@ -346,11 +369,11 @@ fn pipeline_no_validator_matches() {
         ("ANOTHER_RANDOM_SECRET".to_string(), zs("some_other_value")),
     ];
     let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_secs(5));
     assert_eq!(report.total, 2);
     assert_eq!(report.not_checked, 2);
     assert_eq!(report.valid, 0);
-    let nc = report.not_checked_entries();
+    let nc = entries_with_status(&report, ValidationStatus::NotChecked);
     assert_eq!(nc.len(), 2);
 }
 
@@ -358,7 +381,7 @@ fn pipeline_no_validator_matches() {
 fn pipeline_empty_vault() {
     let secrets: Vec<(String, zeroize::Zeroizing<String>)> = vec![];
     let validators: Vec<Box<dyn SecretValidator>> = default_validators();
-    let report = run_validation_pipeline(secrets, &validators, 4, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 4, Duration::from_secs(5));
     assert_eq!(report.total, 0);
     assert_eq!(report.valid, 0);
     assert_eq!(report.invalid, 0);
@@ -371,7 +394,7 @@ fn pipeline_empty_vault() {
 fn pipeline_empty_validators() {
     let secrets = vec![("OPENAI_API_KEY".to_string(), zs("sk-test"))];
     let validators: Vec<Box<dyn SecretValidator>> = vec![];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_secs(5));
     assert_eq!(report.total, 1);
     assert_eq!(report.not_checked, 1);
     assert_eq!(report.valid, 0);
@@ -391,7 +414,7 @@ fn pipeline_partial_failure_all_entries_recorded() {
         mock_unreachable("github", "GITHUB", "timeout after 10s"),
         mock_valid("anthropic", "ANTHROPIC"),
     ];
-    let report = run_validation_pipeline(secrets, &validators, 4, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 4, Duration::from_secs(5));
     assert_eq!(report.total, 4);
     assert_eq!(report.valid, 2);
     assert_eq!(report.invalid, 1);
@@ -426,7 +449,7 @@ fn pipeline_timeout_resilience() {
 
     let secrets = vec![("SLOW_API_KEY".to_string(), zs("value"))];
     let validators: Vec<Box<dyn SecretValidator>> = vec![Box::new(SlowValidator)];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_millis(1));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_millis(1));
     assert_eq!(report.unreachable, 1);
     assert_eq!(report.valid, 0);
 }
@@ -438,13 +461,13 @@ fn pipeline_jobs_parameter_respected() {
         .map(|i| (format!("OPENAI_API_KEY_{i}"), zs("sk-test")))
         .collect();
     let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
-    let report = run_validation_pipeline(secrets, &validators, 10, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 10, Duration::from_secs(5));
     assert_eq!(report.total, 3);
     assert_eq!(report.valid, 3);
 }
 
 #[test]
-fn pipeline_parallel_variant_all_valid() {
+fn pipeline_multi_job_all_valid() {
     let secrets = vec![
         ("OPENAI_API_KEY".to_string(), zs("sk-valid")),
         ("STRIPE_SECRET_KEY".to_string(), zs("sk_live_valid")),
@@ -453,14 +476,14 @@ fn pipeline_parallel_variant_all_valid() {
         mock_valid("openai", "OPENAI"),
         mock_valid("stripe", "STRIPE"),
     ];
-    let report = run_validation_pipeline_parallel(secrets, &validators, 4, Duration::from_secs(5));
+    let report = run_validation_pipeline(secrets, &validators, 4, Duration::from_secs(5));
     assert_eq!(report.total, 2);
     assert_eq!(report.valid, 2);
     assert_eq!(report.invalid, 0);
 }
 
 #[test]
-fn pipeline_parallel_variant_invalid_detected() {
+fn pipeline_multi_job_invalid_detected() {
     let secrets = vec![
         ("OPENAI_API_KEY".to_string(), zs("sk-revoked")),
         ("STRIPE_SECRET_KEY".to_string(), zs("sk_live_valid")),
@@ -469,7 +492,7 @@ fn pipeline_parallel_variant_invalid_detected() {
         mock_invalid("openai", "OPENAI", "401"),
         mock_valid("stripe", "STRIPE"),
     ];
-    let report = run_validation_pipeline_parallel(secrets, &validators, 2, Duration::from_secs(5));
+    let report = run_validation_pipeline(secrets, &validators, 2, Duration::from_secs(5));
     assert_eq!(report.total, 2);
     assert_eq!(report.invalid, 1);
     assert_eq!(report.valid, 1);
@@ -483,7 +506,7 @@ fn pipeline_report_timestamps_are_recent() {
         .as_secs();
     let secrets = vec![("OPENAI_API_KEY".to_string(), zs("sk-test"))];
     let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_secs(5));
     let now_after = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -649,19 +672,12 @@ fn file_vault_validation_metadata_survives_reload() {
 
 #[test]
 fn pipeline_emits_audit_events_when_enabled() {
-    use std::sync::Mutex;
-
     // Set up a temp HOME with audit enabled so events get written.
     let dir = common::canonical_tempdir();
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-
-    unsafe {
-        std::env::set_var("HOME", dir.path());
-        std::env::set_var("PHANTOM_AUDIT", "1");
-    }
+    let _env = common::ScopedEnv::new(&[
+        ("HOME", Some(dir.path().as_os_str())),
+        ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+    ]);
 
     let secrets = vec![
         ("OPENAI_API_KEY".to_string(), zs("sk-test")),
@@ -690,23 +706,12 @@ fn pipeline_emits_audit_events_when_enabled() {
         !content.contains("sk_test"),
         "audit log must not contain secret values"
     );
-
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
-    }
 }
 
 // ── Report structure tests ────────────────────────────────────────────────────
 
 #[test]
-fn report_invalid_entries_helper() {
+fn report_entries_filter_by_status() {
     let report = ValidationReport {
         generated_at: 0,
         total: 3,
@@ -739,18 +744,33 @@ fn report_invalid_entries_helper() {
             },
         ],
     };
-    assert_eq!(report.invalid_entries().len(), 1);
-    assert_eq!(report.unreachable_entries().len(), 1);
-    assert_eq!(report.not_checked_entries().len(), 0);
-    assert_eq!(report.invalid_entries()[0].name, "B");
-    assert_eq!(report.unreachable_entries()[0].name, "C");
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Invalid).len(),
+        1
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Unreachable).len(),
+        1
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::NotChecked).len(),
+        0
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Invalid)[0].name,
+        "B"
+    );
+    assert_eq!(
+        entries_with_status(&report, ValidationStatus::Unreachable)[0].name,
+        "C"
+    );
 }
 
 #[test]
 fn report_serialization_is_complete() {
     let secrets = vec![("OPENAI_API_KEY".to_string(), zs("sk-test"))];
     let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_secs(5));
     let json = serde_json::to_string_pretty(&report).unwrap();
     // Check all top-level fields are present
     assert!(json.contains("\"total\""));
@@ -807,7 +827,7 @@ fn not_applicable_falls_through_to_next_validator() {
         Box::new(NotApplicableFirst),
         mock_valid("openai-fallback", "OPENAI"),
     ];
-    let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
+    let report = run_pipeline_audit_disabled(secrets, &validators, 1, Duration::from_secs(5));
     assert_eq!(report.valid, 1, "fallback validator should handle the key");
     assert_eq!(report.not_checked, 0);
 }

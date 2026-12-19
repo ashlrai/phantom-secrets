@@ -36,30 +36,14 @@
 //! prior leak incident for the same name), subsequent calls to
 //! `active_incidents()` exclude incidents whose `secret_name` has a
 //! `vault.store` event newer than the incident's `last_seen_ts`.
-//!
-//! ## Contextual Leak Profiles (Adaptive Scrubbing)
-//!
-//! [`ContextualLeakProfileStore`] tracks `(secret_name, json_path,
-//! content_type, status_code)` tuples observed across real leak events.
-//! When a combination is seen ≥ `PROFILE_CONFIDENCE_THRESHOLD` times its
-//! confidence reaches 1.0 and the response scrubber uses it for
-//! **aggressive path-targeted redaction** — catching secrets even when
-//! the exact vault value isn't present (e.g. rotated keys that share
-//! the same structural location).
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Contextual Leak Profiles — Adaptive Scrubbing Intelligence
-// ──────────────────────────────────────────────────────────────────────────────
-
-/// Minimum observation count before a (secret, path) combination is considered
-/// a high-confidence leak profile and triggers aggressive path-targeted scrubbing.
-pub const PROFILE_CONFIDENCE_THRESHOLD: u32 = 3;
+use crate::home::home_dir;
 
 /// Check a caller-supplied `min_confidence` filter. Confidence scores lie in
 /// 0.0..=1.0, so a value above 1.0 hides every incident and reads as "no
@@ -71,372 +55,6 @@ pub fn check_min_confidence(value: f64) -> Result<f64, String> {
         Err(format!(
             "min_confidence must be between 0.0 and 1.0 (got {value}); 0.5 is one leak event, 0.95 a repeated leak"
         ))
-    }
-}
-
-/// HTTP request metadata captured alongside each proxy response for enriching
-/// leak profiles.  This is passed by the proxy on every response scrub.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub struct RequestContext {
-    /// HTTP method of the originating request (e.g. "POST", "GET").
-    pub method: String,
-    /// URL path of the originating request (e.g. "/v1/chat/completions").
-    pub url_path: String,
-    /// Value of the Content-Type response header (e.g. "application/json").
-    pub content_type: String,
-    /// HTTP response status code (e.g. 200, 401, 500).
-    pub status_code: u16,
-}
-
-impl RequestContext {
-    pub fn new(method: &str, url_path: &str, content_type: &str, status_code: u16) -> Self {
-        Self {
-            method: method.to_uppercase(),
-            url_path: url_path.to_string(),
-            content_type: content_type.to_string(),
-            status_code,
-        }
-    }
-}
-
-/// A single observation that a secret leaked at a specific JSON path inside a
-/// response from a specific endpoint.
-///
-/// JSON paths use a simplified dot-notation: `.data.live_key`, `.error.message`,
-/// `.[]` for array elements, etc.  The path is extracted by the adaptive
-/// scrubber when it detects a vault value inside a parsed JSON tree.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct LeakPathObservation {
-    /// The secret name (e.g. `STRIPE_KEY`). Never the value.
-    pub secret_name: String,
-    /// Dot-notation JSON path where the leak was observed (e.g. `.data.live_key`).
-    pub json_path: String,
-    /// Content-Type of the response at the time of observation.
-    pub content_type: String,
-    /// HTTP status code of the response at the time of observation.
-    pub status_code: u16,
-    /// Number of times this exact `(secret_name, json_path, content_type, status_code)`
-    /// combination has been observed.
-    pub observation_count: u32,
-    /// Confidence score in [0.0, 1.0] — rises to 1.0 at `PROFILE_CONFIDENCE_THRESHOLD` observations.
-    pub confidence: f64,
-    /// Unix timestamp of the first observation.
-    pub first_seen_ts: u64,
-    /// Unix timestamp of the most recent observation.
-    pub last_seen_ts: u64,
-}
-
-impl LeakPathObservation {
-    fn new(
-        secret_name: String,
-        json_path: String,
-        content_type: String,
-        status_code: u16,
-        ts: u64,
-    ) -> Self {
-        Self {
-            secret_name,
-            json_path,
-            content_type,
-            status_code,
-            observation_count: 1,
-            confidence: confidence_from_count(1),
-            first_seen_ts: ts,
-            last_seen_ts: ts,
-        }
-    }
-
-    fn record_observation(&mut self, ts: u64) {
-        self.observation_count += 1;
-        self.confidence = confidence_from_count(self.observation_count);
-        self.last_seen_ts = ts;
-    }
-
-    /// Returns true when confidence is high enough for aggressive redaction.
-    pub fn is_high_confidence(&self) -> bool {
-        self.confidence >= 0.95
-    }
-}
-
-/// Confidence from observation count:
-/// - 1 observation  → 0.40
-/// - 2 observations → 0.70
-/// - ≥3 observations → 0.95+ (capped at 1.0)
-fn confidence_from_count(count: u32) -> f64 {
-    match count {
-        0 => 0.0,
-        1 => 0.40,
-        2 => 0.70,
-        c => {
-            let extra = (c - 2) as f64 * 0.10;
-            (0.90 + extra).min(1.0)
-        }
-    }
-}
-
-/// In-memory + file-backed store of contextual leak path observations.
-///
-/// The store is keyed by `(secret_name, json_path, content_type, status_code)`.
-/// Observations are persisted to `~/.phantom/leak-profiles.jsonl` so they
-/// survive across proxy restarts.
-///
-/// ## Usage by the adaptive scrubber
-///
-/// After each scrub the scrubber calls [`record_leak`] with the secret name,
-/// observed JSON path, and request context.  On subsequent responses the
-/// scrubber calls [`high_confidence_paths_for`] to obtain paths known to
-/// leak a given secret, then applies aggressive redaction to any value at
-/// those paths regardless of exact token match.
-pub struct ContextualLeakProfileStore {
-    profiles_path: PathBuf,
-    /// In-memory observations. Key: (secret_name, json_path, content_type, status_code).
-    observations: HashMap<(String, String, String, u16), LeakPathObservation>,
-}
-
-impl ContextualLeakProfileStore {
-    /// Create using default path derived from `HOME`.
-    pub fn new() -> std::io::Result<Self> {
-        let home = home_dir()?;
-        Ok(Self::with_path(
-            home.join(".phantom").join("leak-profiles.jsonl"),
-        ))
-    }
-
-    /// Create with a custom path (used in tests).
-    pub fn with_path(profiles_path: PathBuf) -> Self {
-        Self {
-            profiles_path,
-            observations: HashMap::new(),
-        }
-    }
-
-    /// Load persisted profiles from disk into memory.
-    pub fn load(&mut self) -> std::io::Result<()> {
-        // `/dev/null` is the ephemeral store used in tests: nothing to load.
-        if self.profiles_path == std::path::Path::new("/dev/null") {
-            return Ok(());
-        }
-        // Regular files only: a symlink or device at the path is refused.
-        let Some(bytes) = crate::fs::read_regular_file(&self.profiles_path)? else {
-            return Ok(());
-        };
-        let reader = std::io::BufReader::new(bytes.as_slice());
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(obs) = serde_json::from_str::<LeakPathObservation>(trimmed) {
-                let key = (
-                    obs.secret_name.clone(),
-                    obs.json_path.clone(),
-                    obs.content_type.clone(),
-                    obs.status_code,
-                );
-                self.observations.insert(key, obs);
-            }
-        }
-        Ok(())
-    }
-
-    /// Record a new observation of `secret_name` leaking at `json_path` in a
-    /// response with the given `ctx`.  Persists the updated observation to disk.
-    pub fn record_leak(
-        &mut self,
-        secret_name: &str,
-        json_path: &str,
-        ctx: &RequestContext,
-    ) -> std::io::Result<()> {
-        let ts = now_unix();
-        let key = (
-            secret_name.to_string(),
-            json_path.to_string(),
-            ctx.content_type.clone(),
-            ctx.status_code,
-        );
-        let is_new = !self.observations.contains_key(&key);
-        let obs = self.observations.entry(key).or_insert_with(|| {
-            LeakPathObservation::new(
-                secret_name.to_string(),
-                json_path.to_string(),
-                ctx.content_type.clone(),
-                ctx.status_code,
-                ts,
-            )
-        });
-        // Only call record_observation for subsequent hits (first hit was
-        // constructed with count=1 above via or_insert_with).
-        if !is_new {
-            obs.record_observation(ts);
-        }
-        // Clone to avoid borrow-checker conflict with &self in persist_observation.
-        let obs_clone = obs.clone();
-        self.persist_observation_cloned(&obs_clone)
-    }
-
-    /// Return all high-confidence path observations for a given secret name.
-    /// The caller uses these to perform aggressive path-targeted redaction.
-    pub fn high_confidence_paths_for(&self, secret_name: &str) -> Vec<&LeakPathObservation> {
-        self.observations
-            .values()
-            .filter(|obs| obs.secret_name == secret_name && obs.is_high_confidence())
-            .collect()
-    }
-
-    /// Return ALL observations for a given secret name (any confidence).
-    pub fn all_paths_for(&self, secret_name: &str) -> Vec<&LeakPathObservation> {
-        self.observations
-            .values()
-            .filter(|obs| obs.secret_name == secret_name)
-            .collect()
-    }
-
-    /// Return all observations in the store (used by `phantom doctor`).
-    pub fn all_observations(&self) -> Vec<&LeakPathObservation> {
-        let mut obs: Vec<_> = self.observations.values().collect();
-        obs.sort_by(|a, b| {
-            b.confidence
-                .partial_cmp(&a.confidence)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.secret_name.cmp(&b.secret_name))
-                .then(a.json_path.cmp(&b.json_path))
-        });
-        obs
-    }
-
-    /// Return the number of distinct observations in the store.
-    pub fn len(&self) -> usize {
-        self.observations.len()
-    }
-
-    /// True if the store is empty.
-    pub fn is_empty(&self) -> bool {
-        self.observations.is_empty()
-    }
-
-    // ── Private ───────────────────────────────────────────────────────────────
-
-    fn persist_observation_cloned(&self, _obs: &LeakPathObservation) -> std::io::Result<()> {
-        // Skip persistence for /dev/null paths (ephemeral stores used in tests).
-        if self.profiles_path == std::path::Path::new("/dev/null") {
-            return Ok(());
-        }
-        // The profiles live in Phantom's private state directory: create and
-        // judge it, then retain it by descriptor so the replacement below is
-        // staged and renamed relative to the verified directory, never by
-        // re-walking a path that could have been swapped after the check.
-        let (Some(parent), Some(name)) = (
-            self.profiles_path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty()),
-            self.profiles_path
-                .file_name()
-                .and_then(|name| name.to_str()),
-        ) else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "leak profile store path must name a file inside a directory",
-            ));
-        };
-        crate::fs::ensure_private_dir(parent)?;
-        let directory = crate::fs::PrivateStateDir::ensure(parent)?;
-        // Rewrite the entire file with merged observations.
-        // For typical deployment (tens to low hundreds of profiles) this is
-        // acceptable; a future optimisation could use a keyed update.
-        let mut lines: Vec<Vec<u8>> = Vec::new();
-        for existing in self.observations.values() {
-            let mut line = serde_json::to_vec(existing)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-            line.push(b'\n');
-            lines.push(line);
-        }
-        // replace_file stages a 0600 file and renames it over the target, so
-        // a symlink at the name is replaced, never written through.
-        directory.replace_file(name, &lines.concat())
-    }
-}
-
-/// Extract a simplified dot-notation JSON path for the position of `needle`
-/// within `json_value`.
-///
-/// Traverses the JSON tree depth-first and returns the first path at which
-/// `needle` appears as a string value. Returns `None` if not found.
-///
-/// Examples:
-/// - `{"data": {"live_key": "sk_live_xxx"}}` with needle `"sk_live_xxx"` → `.data.live_key`
-/// - `{"keys": ["sk_live_xxx"]}` with needle `"sk_live_xxx"` → `.keys[0]`
-pub fn extract_json_path(json_value: &serde_json::Value, needle: &str) -> Option<String> {
-    extract_json_path_inner(json_value, needle, "")
-}
-
-fn extract_json_path_inner(
-    value: &serde_json::Value,
-    needle: &str,
-    current_path: &str,
-) -> Option<String> {
-    match value {
-        serde_json::Value::String(s) => {
-            if s.contains(needle) {
-                Some(current_path.to_string())
-            } else {
-                None
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (key, child) in map {
-                let child_path = format!("{}.{}", current_path, key);
-                if let Some(found) = extract_json_path_inner(child, needle, &child_path) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        serde_json::Value::Array(arr) => {
-            for (idx, child) in arr.iter().enumerate() {
-                let child_path = format!("{}[{}]", current_path, idx);
-                if let Some(found) = extract_json_path_inner(child, needle, &child_path) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-/// For a high-confidence profile, extract the string value at the given
-/// dot-notation JSON path from `json_value`.  Returns `None` if the path
-/// does not exist or the value is not a string.
-pub fn value_at_json_path<'a>(json_value: &'a serde_json::Value, path: &str) -> Option<&'a str> {
-    // Walk the path segments.  We handle `.key`, `[idx]`, and combinations.
-    let mut current = json_value;
-    let mut remaining = path;
-
-    loop {
-        if remaining.is_empty() {
-            return current.as_str();
-        }
-        if remaining.starts_with('.') {
-            remaining = &remaining[1..];
-            // Find the next `.` or `[` to get the key name.
-            let end = remaining.find(['.', '[']).unwrap_or(remaining.len());
-            let key = &remaining[..end];
-            remaining = &remaining[end..];
-            current = current.get(key)?;
-        } else if remaining.starts_with('[') {
-            // Array index.
-            let close = remaining.find(']')?;
-            let idx_str = &remaining[1..close];
-            remaining = &remaining[close + 1..];
-            let idx: usize = idx_str.parse().ok()?;
-            current = current.get(idx)?;
-        } else {
-            return None;
-        }
     }
 }
 
@@ -499,18 +117,11 @@ const INCIDENT_WINDOW_SECS: u64 = 24 * 3600;
 /// bounded by the window's leak events plus one entry per stored name; no
 /// other line is retained.
 #[derive(Debug, Default)]
-pub struct AuditLeakScan {
+struct AuditLeakScan {
     now: u64,
     events: Vec<RawLeakEvent>,
     rotation_ts: HashMap<String, u64>,
     audit_log_present: bool,
-}
-
-impl AuditLeakScan {
-    /// Whether the audit log existed when it was scanned.
-    pub fn audit_log_present(&self) -> bool {
-        self.audit_log_present
-    }
 }
 
 /// Everything a read-only incident query reports, from one audit-log parse.
@@ -596,18 +207,13 @@ impl LeakCorrelationEngine {
         Ok(new_incidents)
     }
 
-    /// Return all incidents stored in `~/.phantom/leak-incidents.jsonl` whose
+    /// The active-incident list [`Self::incident_view`] returns as `persisted`,
+    /// against an audit log already parsed by [`Self::scan_audit_log`]:
+    /// incidents stored in `~/.phantom/leak-incidents.jsonl` whose
     /// `first_seen_ts` is within the last 24 h and whose secret has not been
     /// rotated (no `vault.store` event newer than the incident's `last_seen_ts`
     /// exists in the audit log).
-    pub fn active_incidents(&self, min_confidence: f64) -> std::io::Result<Vec<LeakIncident>> {
-        let scan = self.scan_audit_log()?;
-        self.active_incidents_in(&scan, min_confidence)
-    }
-
-    /// [`Self::active_incidents`] against an audit log already parsed by
-    /// [`Self::scan_audit_log`].
-    pub fn active_incidents_in(
+    fn active_incidents_in(
         &self,
         scan: &AuditLeakScan,
         min_confidence: f64,
@@ -627,10 +233,12 @@ impl LeakCorrelationEngine {
             .collect())
     }
 
-    /// Correlate the last 24 h of `proxy.response_leak` audit events in
-    /// memory and return the incidents that [`Self::run`] would persist but
-    /// that are not in the incident store yet, filtered exactly like
-    /// [`Self::active_incidents`].
+    /// The not-yet-persisted list [`Self::incident_view`] returns as
+    /// `uncorrelated`, against an audit log already parsed by
+    /// [`Self::scan_audit_log`]: correlate the last 24 h of
+    /// `proxy.response_leak` audit events in memory and return the incidents
+    /// that [`Self::run`] would persist but that are not in the incident
+    /// store yet, filtered exactly like [`Self::active_incidents_in`].
     ///
     /// The proxy only appends `proxy.response_leak` audit events; incidents
     /// are persisted by an explicit, approval-gated backfill. Without this, a
@@ -638,17 +246,7 @@ impl LeakCorrelationEngine {
     /// events sit in the audit log. Read-only: it never writes the incident
     /// store and never prints. An incident already persisted whose hour
     /// bucket gained more events since is not reported again here.
-    pub fn uncorrelated_incidents(
-        &self,
-        min_confidence: f64,
-    ) -> std::io::Result<Vec<LeakIncident>> {
-        let scan = self.scan_audit_log()?;
-        self.uncorrelated_incidents_in(&scan, min_confidence)
-    }
-
-    /// [`Self::uncorrelated_incidents`] against an audit log already parsed
-    /// by [`Self::scan_audit_log`].
-    pub fn uncorrelated_incidents_in(
+    fn uncorrelated_incidents_in(
         &self,
         scan: &AuditLeakScan,
         min_confidence: f64,
@@ -686,7 +284,7 @@ impl LeakCorrelationEngine {
     /// Parse the audit log once, keeping only the last 24 h of
     /// `proxy.response_leak` events and each secret's latest `vault.store`
     /// time. A missing log is an empty scan.
-    pub fn scan_audit_log(&self) -> std::io::Result<AuditLeakScan> {
+    fn scan_audit_log(&self) -> std::io::Result<AuditLeakScan> {
         let now = now_unix();
         let mut scan = AuditLeakScan {
             now,
@@ -918,14 +516,13 @@ fn correlate(events: Vec<RawLeakEvent>, _now: u64) -> Vec<LeakIncident> {
 // ──────────────────────────────────────────────────────────────────────────────
 
 fn compute_incident_id(secret_name: &str, location_label: &str, hour_bucket: u64) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(secret_name.as_bytes());
-    hasher.update(b"\x00");
-    hasher.update(location_label.as_bytes());
-    hasher.update(b"\x00");
-    hasher.update(hour_bucket.to_le_bytes());
-    hex::encode(hasher.finalize())
+    crate::digest::sha256_hex_parts(&[
+        secret_name.as_bytes(),
+        b"\x00",
+        location_label.as_bytes(),
+        b"\x00",
+        &hour_bucket.to_le_bytes(),
+    ])
 }
 
 fn build_remediation(secret_name: &str) -> String {
@@ -939,17 +536,6 @@ fn build_remediation(secret_name: &str) -> String {
             secret_name
         )
     }
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn home_dir() -> std::io::Result<PathBuf> {
-    crate::home::home_dir()
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1209,7 +795,7 @@ fn pagerduty_payload(incident: &LeakIncident, integration_key: &str) -> serde_js
             ),
             "severity": if incident.confidence >= 0.9 { "critical" } else { "error" },
             "source": "phantom-secrets",
-            "timestamp": chrono_like_iso(incident.first_seen_ts),
+            "timestamp": crate::calendar::unix_to_iso8601(incident.first_seen_ts),
             "custom_details": {
                 "secret_name": incident.secret_name,
                 "location_label": incident.location_label,
@@ -1236,28 +822,6 @@ fn webhook_payload(incident: &LeakIncident) -> serde_json::Value {
         "remediation": incident.remediation,
         "alerted_at": now_unix()
     })
-}
-
-/// Minimal ISO-8601 timestamp from a Unix epoch (no external crates).
-fn chrono_like_iso(secs: u64) -> String {
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-
-    let z = days as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, hh, mm, ss)
 }
 
 /// Listens to leak incidents and emits alerts to configured backends,
@@ -1308,11 +872,19 @@ impl LeakIncidentAlerter {
     ///
     /// Returns the list of newly emitted alerts.
     pub fn process_incidents(&self, incidents: &[LeakIncident]) -> std::io::Result<Vec<LeakAlert>> {
+        self.process_incidents_at(incidents, now_unix())
+    }
+
+    fn process_incidents_at(
+        &self,
+        incidents: &[LeakIncident],
+        now: u64,
+    ) -> std::io::Result<Vec<LeakAlert>> {
         if !self.config.enabled || self.config.backends.is_empty() {
             return Ok(vec![]);
         }
 
-        let alerted_ids = self.load_alerted_incident_ids()?;
+        let alerted_ids = self.load_alerted_incident_ids_at(now)?;
         let mut new_alerts = Vec::new();
 
         for incident in incidents {
@@ -1370,7 +942,7 @@ impl LeakIncidentAlerter {
                 location_label: incident.location_label.clone(),
                 confidence: incident.confidence,
                 event_count: incident.event_count,
-                alerted_at: now_unix(),
+                alerted_at: now,
                 backends_notified,
                 remediation: incident.remediation.clone(),
             };
@@ -1380,29 +952,6 @@ impl LeakIncidentAlerter {
         }
 
         Ok(new_alerts)
-    }
-
-    /// Load all alerts persisted in `~/.phantom/leak-alerts.jsonl`.
-    pub fn load_all_alerts(&self) -> std::io::Result<Vec<LeakAlert>> {
-        let Some(bytes) = crate::fs::read_regular_file(&self.alerts_path)? else {
-            return Ok(vec![]);
-        };
-        let reader = std::io::BufReader::new(bytes.as_slice());
-        let mut alerts = Vec::new();
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(alert) = serde_json::from_str::<LeakAlert>(trimmed) {
-                alerts.push(alert);
-            }
-        }
-        Ok(alerts)
     }
 
     /// The newest `last` alerts (by `alerted_at`, then file order) in
@@ -1475,13 +1024,15 @@ impl LeakIncidentAlerter {
 
     // ── Private ───────────────────────────────────────────────────────────────
 
-    fn load_alerted_incident_ids(&self) -> std::io::Result<std::collections::HashSet<String>> {
+    fn load_alerted_incident_ids_at(
+        &self,
+        now: u64,
+    ) -> std::io::Result<std::collections::HashSet<String>> {
         let mut ids = std::collections::HashSet::new();
         let Some(bytes) = crate::fs::read_regular_file(&self.alerts_path)? else {
             return Ok(ids);
         };
         let reader = std::io::BufReader::new(bytes.as_slice());
-        let now = now_unix();
         let hour_start = (now / 3600) * 3600;
 
         for line in reader.lines() {
@@ -1660,55 +1211,8 @@ mod tests {
     use std::io::Write;
     use tempfile::tempdir;
 
-    #[cfg(unix)]
-    #[test]
-    fn leak_profiles_state_dir_and_file_are_private() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempdir().unwrap();
-        let state = tmp.path().join(".phantom");
-        let path = state.join("leak-profiles.jsonl");
-        let mut store = ContextualLeakProfileStore::with_path(path.clone());
-        let ctx = RequestContext::new("POST", "/v1/x", "application/json", 200);
-        store
-            .record_leak("SAMPLE_NAME", ".data.field", &ctx)
-            .unwrap();
-        let dir_mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
-        assert_eq!(dir_mode, 0o700);
-        let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(file_mode, 0o600);
-
-        // An existing state dir the user owns is tightened.
-        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
-        store
-            .record_leak("SAMPLE_NAME", ".data.other", &ctx)
-            .unwrap();
-        let dir_mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
-        assert_eq!(dir_mode, 0o700);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn leak_profiles_never_follow_a_symlink() {
-        let tmp = tempdir().unwrap();
-        let state = tmp.path().join(".phantom");
-        std::fs::create_dir(&state).unwrap();
-        let victim = tmp.path().join("victim");
-        std::fs::write(&victim, b"keep").unwrap();
-        let path = state.join("leak-profiles.jsonl");
-        std::os::unix::fs::symlink(&victim, &path).unwrap();
-
-        // The reader refuses the link instead of reading through it.
-        let mut store = ContextualLeakProfileStore::with_path(path.clone());
-        assert!(store.load().is_err());
-
-        // The writer never writes through the link.
-        let ctx = RequestContext::new("POST", "/v1/x", "application/json", 200);
-        let _ = store.record_leak("SAMPLE_NAME", ".data.field", &ctx);
-        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
-    }
-
     // Mutex so concurrent test threads don't step on each other's HOME env var.
-    use crate::test_support::ENV_LOCK;
+    use crate::test_support::env_lock;
 
     /// Write a fake audit.log with the given (ts, op, name_opt) entries.
     fn write_audit_log(path: &std::path::Path, entries: &[(u64, &str, Option<&str>)]) {
@@ -1741,7 +1245,7 @@ mod tests {
 
     #[test]
     fn single_leak_detected_and_stored() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
 
@@ -1768,7 +1272,7 @@ mod tests {
         );
 
         // active_incidents should return it.
-        let active = engine.active_incidents(0.0).unwrap();
+        let active = engine.incident_view(0.0).unwrap().persisted;
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].secret_name, "OPENAI_API_KEY");
     }
@@ -1777,11 +1281,11 @@ mod tests {
 
     #[test]
     fn multiple_same_secret_leaks_cluster_to_high_confidence() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
-        // 4 events within the same hour for the same secret.
-        let base = (now / 3600) * 3600; // start of current hour
+        // 4 events within the same past hour bucket (never future timestamps).
+        let base = (now / 3600 - 1) * 3600;
         let engine = make_engine(tmp.path());
         write_audit_log(
             &engine.audit_log_path,
@@ -1809,7 +1313,7 @@ mod tests {
 
     #[test]
     fn different_secrets_not_clustered() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1835,7 +1339,7 @@ mod tests {
 
     #[test]
     fn old_incidents_not_reported_by_active_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1866,7 +1370,7 @@ mod tests {
         };
         engine.append_incident(&recent_inc).unwrap();
 
-        let active = engine.active_incidents(0.0).unwrap();
+        let active = engine.incident_view(0.0).unwrap().persisted;
         assert_eq!(active.len(), 1, "only the recent incident should be active");
         assert_eq!(active[0].secret_name, "RECENT_KEY");
     }
@@ -1875,7 +1379,7 @@ mod tests {
 
     #[test]
     fn rotation_clears_related_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1899,7 +1403,7 @@ mod tests {
             &[(now - 100, "vault.store", Some("SECRET_KEY"))],
         );
 
-        let active = engine.active_incidents(0.0).unwrap();
+        let active = engine.incident_view(0.0).unwrap().persisted;
         assert!(
             active.is_empty(),
             "after rotation, incident should be cleared"
@@ -1910,7 +1414,7 @@ mod tests {
 
     #[test]
     fn uncorrelated_incidents_reports_unpersisted_events_without_writing() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1932,9 +1436,9 @@ mod tests {
         );
 
         // Nothing persisted yet: the read-only query sees no incident...
-        assert!(engine.active_incidents(0.0).unwrap().is_empty());
+        assert!(engine.incident_view(0.0).unwrap().persisted.is_empty());
         // ...but the uncorrelated view does, and writes nothing.
-        let pending = engine.uncorrelated_incidents(0.0).unwrap();
+        let pending = engine.incident_view(0.0).unwrap().uncorrelated;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].secret_name, "OPENAI_API_KEY");
         assert_eq!(pending[0].event_count, 2);
@@ -1944,17 +1448,17 @@ mod tests {
         );
 
         // The same min_confidence filter as active_incidents applies.
-        assert!(engine.uncorrelated_incidents(0.9).unwrap().is_empty());
+        assert!(engine.incident_view(0.9).unwrap().uncorrelated.is_empty());
 
         // After a backfill persists it, it is active and no longer pending.
         engine.run().unwrap();
-        assert_eq!(engine.active_incidents(0.0).unwrap().len(), 1);
-        assert!(engine.uncorrelated_incidents(0.0).unwrap().is_empty());
+        assert_eq!(engine.incident_view(0.0).unwrap().persisted.len(), 1);
+        assert!(engine.incident_view(0.0).unwrap().uncorrelated.is_empty());
     }
 
     #[test]
     fn uncorrelated_incidents_honours_window_and_rotation_clearing() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -1972,7 +1476,7 @@ mod tests {
             ],
         );
 
-        let pending = engine.uncorrelated_incidents(0.0).unwrap();
+        let pending = engine.incident_view(0.0).unwrap().uncorrelated;
         let names: Vec<&str> = pending.iter().map(|i| i.secret_name.as_str()).collect();
         assert_eq!(names, vec!["LIVE_KEY"]);
     }
@@ -1982,7 +1486,7 @@ mod tests {
     #[test]
     fn incident_view_parses_the_audit_log_once() {
         use std::sync::atomic::Ordering;
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -2018,10 +1522,10 @@ mod tests {
             "one query, one audit-log parse"
         );
         assert!(view.audit_log_present);
-        assert_eq!(view.persisted, engine.active_incidents(0.0).unwrap());
+        assert_eq!(view.persisted, engine.incident_view(0.0).unwrap().persisted);
         assert_eq!(
             view.uncorrelated,
-            engine.uncorrelated_incidents(0.0).unwrap()
+            engine.incident_view(0.0).unwrap().uncorrelated
         );
         let persisted: Vec<&str> = view
             .persisted
@@ -2039,10 +1543,10 @@ mod tests {
 
     #[test]
     fn uncorrelated_incidents_without_audit_log_is_empty() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let engine = make_engine(tmp.path());
-        assert!(engine.uncorrelated_incidents(0.0).unwrap().is_empty());
+        assert!(engine.incident_view(0.0).unwrap().uncorrelated.is_empty());
         assert!(!engine.incidents_path.exists());
     }
 
@@ -2050,7 +1554,7 @@ mod tests {
 
     #[test]
     fn deduplication_prevents_duplicate_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -2137,7 +1641,7 @@ mod tests {
     // Test 1: alerter disabled → no calls emitted
     #[test]
     fn alerter_disabled_emits_no_calls() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2157,7 +1661,7 @@ mod tests {
     // Test 2: single high-confidence incident → webhook called once
     #[test]
     fn alerter_calls_webhook_for_high_confidence_incident() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2183,7 +1687,7 @@ mod tests {
     // Test 3: confidence below min_confidence → not alerted
     #[test]
     fn alerter_skips_low_confidence_incidents() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2203,7 +1707,7 @@ mod tests {
     // Test 4: Slack backend calls send_slack with correct payload structure
     #[test]
     fn alerter_calls_slack_backend() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2229,7 +1733,7 @@ mod tests {
     // Test 5: PagerDuty backend calls send_pagerduty with correct payload
     #[test]
     fn alerter_calls_pagerduty_backend() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2256,10 +1760,11 @@ mod tests {
         );
     }
 
-    // Test 6: alert deduplication — same incident processed twice in same hour → only one alert
+    // Test 6: alert deduplication — same incident processed twice in same hour → only one alert,
+    // and deduplication expires in the next hour window.
     #[test]
     fn alerter_deduplicates_same_incident_same_hour() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2271,23 +1776,37 @@ mod tests {
         };
         let alerter = make_alerter_with_spy(tmp.path(), config, spy.clone());
         let inc = make_incident("DUP_KEY", 0.95, 4);
+        // Fixed timestamp within one calendar hour (never races a wall-clock hour boundary).
+        let t = 1_700_000_000_u64;
 
         let first = alerter
-            .process_incidents(std::slice::from_ref(&inc))
+            .process_incidents_at(std::slice::from_ref(&inc), t)
             .unwrap();
         assert_eq!(first.len(), 1, "first call should produce one alert");
 
-        let second = alerter.process_incidents(&[inc]).unwrap();
-        assert_eq!(second.len(), 0, "second call should be deduplicated");
+        let second = alerter
+            .process_incidents_at(std::slice::from_ref(&inc), t + 1)
+            .unwrap();
+        assert_eq!(
+            second.len(),
+            0,
+            "second call in same hour should be deduplicated"
+        );
 
-        // Webhook called only once total
+        // Webhook called only once within the hour
         assert_eq!(spy.webhook_calls.lock().unwrap().len(), 1);
+
+        // Next calendar hour window allows a new alert for the incident
+        let next_hour = ((t / 3600) + 1) * 3600;
+        let third = alerter.process_incidents_at(&[inc], next_hour).unwrap();
+        assert_eq!(third.len(), 1, "next hour window should emit a fresh alert");
+        assert_eq!(spy.webhook_calls.lock().unwrap().len(), 2);
     }
 
     // Test 7: alert persisted to disk
     #[test]
     fn alerter_persists_alert_to_disk() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2308,34 +1827,10 @@ mod tests {
         assert!(content.contains("webhook"));
     }
 
-    // Test 8: load_all_alerts returns persisted alerts
-    #[test]
-    fn alerter_load_all_alerts_round_trip() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempdir().unwrap();
-        let spy = SpyDispatch::default();
-        let config = AlertingConfig {
-            enabled: true,
-            min_confidence: 0.5,
-            backends: vec![AlertBackendConfig::Slack {
-                url: "https://hooks.slack.com/test".to_string(),
-            }],
-        };
-        let alerter = make_alerter_with_spy(tmp.path(), config, spy);
-        let inc1 = make_incident("KEY_A", 0.95, 4);
-        let inc2 = make_incident("KEY_B", 0.65, 2);
-        alerter.process_incidents(&[inc1, inc2]).unwrap();
-        let all = alerter.load_all_alerts().unwrap();
-        assert_eq!(all.len(), 2);
-        let names: Vec<&str> = all.iter().map(|a| a.secret_name.as_str()).collect();
-        assert!(names.contains(&"KEY_A"));
-        assert!(names.contains(&"KEY_B"));
-    }
-
     // Test 9: scan_recent_alerts returns last N in chronological order
     #[test]
     fn alerter_scan_recent_alerts_limit() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let config = AlertingConfig {
             enabled: true,
@@ -2464,7 +1959,7 @@ mod tests {
     // Test 10: multiple backends called for same incident
     #[test]
     fn alerter_notifies_all_backends() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2500,10 +1995,10 @@ mod tests {
     // Test 11: integration test — 4 proxy leaks → correlate → alert → slack called once with 0.95
     #[test]
     fn integration_four_leaks_trigger_one_slack_alert_at_0_95() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
-        let base = (now / 3600) * 3600;
+        let base = (now / 3600 - 1) * 3600;
 
         // Write 4 proxy leak events to audit log
         let engine = make_engine(tmp.path());
@@ -2552,7 +2047,7 @@ mod tests {
         );
 
         // Verify alert persisted
-        let all_alerts = alerter.load_all_alerts().unwrap();
+        let all_alerts = alerter.scan_recent_alerts(10).unwrap().alerts;
         assert_eq!(all_alerts.len(), 1);
         assert_eq!(all_alerts[0].secret_name, "INTEGRATION_KEY");
         assert!((all_alerts[0].confidence - 0.95).abs() < 1e-9);
@@ -2561,7 +2056,7 @@ mod tests {
     // Test 12: webhook payload structure
     #[test]
     fn webhook_payload_has_required_fields() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("WH_KEY", 0.95, 4);
         let payload = webhook_payload(&inc);
         assert_eq!(payload["event"].as_str().unwrap(), "phantom.leak_incident");
@@ -2575,7 +2070,7 @@ mod tests {
     // Test 13: Slack payload has blocks + text fields
     #[test]
     fn slack_payload_has_blocks_and_text() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("SLACK_KEY", 0.95, 4);
         let payload = slack_payload(&inc);
         assert!(payload.get("text").is_some());
@@ -2587,7 +2082,7 @@ mod tests {
     // Test 14: PagerDuty payload severity critical for confidence >= 0.9
     #[test]
     fn pagerduty_payload_critical_severity_high_confidence() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("PD_KEY", 0.95, 4);
         let payload = pagerduty_payload(&inc, "key123");
         let severity = payload["payload"]["severity"].as_str().unwrap();
@@ -2597,7 +2092,7 @@ mod tests {
     // Test 15: PagerDuty payload severity error for confidence < 0.9
     #[test]
     fn pagerduty_payload_error_severity_moderate_confidence() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let inc = make_incident("PD_KEY2", 0.75, 2);
         let payload = pagerduty_payload(&inc, "key456");
         let severity = payload["payload"]["severity"].as_str().unwrap();
@@ -2616,7 +2111,7 @@ mod tests {
     // Test 17: process_incidents with no backends → no alerts even if enabled
     #[test]
     fn alerter_no_backends_emits_no_alerts() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let config = AlertingConfig {
             enabled: true,
@@ -2629,28 +2124,10 @@ mod tests {
         assert!(alerts.is_empty());
     }
 
-    // Test 18: chrono_like_iso produces valid ISO-8601 format
-    #[test]
-    fn chrono_like_iso_format() {
-        let s = chrono_like_iso(1_705_314_645); // 2024-01-15T10:30:45Z
-        assert_eq!(s, "2024-01-15T10:30:45Z");
-    }
-
-    // Test 19: load_all_alerts on missing file returns empty
-    #[test]
-    fn load_all_alerts_missing_file_returns_empty() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempdir().unwrap();
-        let config = AlertingConfig::default();
-        let alerter = make_alerter_with_spy(tmp.path(), config, SpyDispatch::default());
-        let alerts = alerter.load_all_alerts().unwrap();
-        assert!(alerts.is_empty());
-    }
-
     // Test 20: backends_notified reflects which backends succeeded
     #[test]
     fn alert_records_notified_backends() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let spy = SpyDispatch::default();
         let config = AlertingConfig {
@@ -2677,7 +2154,7 @@ mod tests {
 
     #[test]
     fn active_incidents_min_confidence_filter() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = env_lock();
         let tmp = tempdir().unwrap();
         let now = now_unix();
         let engine = make_engine(tmp.path());
@@ -2707,7 +2184,7 @@ mod tests {
             })
             .unwrap();
 
-        let filtered = engine.active_incidents(0.7).unwrap();
+        let filtered = engine.incident_view(0.7).unwrap().persisted;
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].secret_name, "HIGH_KEY");
     }

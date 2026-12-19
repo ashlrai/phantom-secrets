@@ -11,6 +11,10 @@ const KNOWN_DOTENV_NAMES: &[&str] = &[
     ".env.development.local",
 ];
 
+/// What [`resolve_dotenv`] and `phantom env` refuse when the protected file
+/// cannot be found: launching against a dotenv that holds real values.
+pub const UNPROTECTED_DIRECT_LAUNCH: &str = "an unprotected direct launch";
+
 #[derive(Debug)]
 pub struct ResolvedDotenv {
     pub path: PathBuf,
@@ -39,7 +43,9 @@ pub fn dotenv_basename(project_dir: &Path, env_path: &Path) -> Result<String> {
         .canonicalize()
         .context("Failed to resolve Phantom project directory")?;
     if parent != project {
-        anyhow::bail!("dotenv must be stored beside .phantom.toml");
+        anyhow::bail!(
+            "dotenv must be stored beside .phantom.toml: Phantom manages one dotenv in the project root so repository config cannot point it elsewhere. Run `phantom init` from the directory that holds the file, or move the file next to .phantom.toml"
+        );
     }
     validate_dotenv_basename(
         env_path
@@ -64,7 +70,7 @@ pub fn validate_dotenv_basename(name: &str) -> Result<String> {
         || !(name == ".env" || name.starts_with(".env.") || name.ends_with(".env"))
     {
         anyhow::bail!(
-            "invalid phantom.dotenv_path: expected one safe filename beside .phantom.toml"
+            "invalid phantom.dotenv_path: expected one safe filename beside .phantom.toml, named `.env`, `.env.<name>` or `<name>.env` (no directories). Set `dotenv_path = \".env\"` under [phantom] in .phantom.toml, or rerun `phantom init --from <file>`, then run `phantom doctor`"
         );
     }
     Ok(name.to_string())
@@ -92,7 +98,49 @@ pub fn parse_regular_dotenv(project_dir: &Path, name: &str) -> Result<Option<Dot
 }
 
 fn refuse_non_regular(shown: &str) -> anyhow::Error {
-    anyhow::anyhow!("Refusing dotenv path that is not a regular, non-symlink file: {shown}")
+    anyhow::anyhow!("{}", non_regular_dotenv_message("path", shown))
+}
+
+/// The refusal for a dotenv that is a symlink, directory, or other non-regular
+/// file. `role` says which check refused it ("path", "scan target", ...).
+/// Shared so every reader gives the same reason and the same portable fix.
+pub fn non_regular_dotenv_message(role: &str, shown: &str) -> String {
+    format!(
+        "Refusing dotenv {role} that is not a regular, non-symlink file: {shown}. Phantom reads dotenv files only as plain files so a link cannot redirect it to a file outside the project. Replace it with a regular file (for a symlink: `cp -L {shown} {shown}.tmp && mv {shown}.tmp {shown}`), then rerun the command"
+    )
+}
+
+// Refusals shared by every managed-dotenv resolver: this module, `phantom env`,
+// `phantom rotate` and the MCP server each resolve under their own lock, but
+// a user sees one wording and one fix whichever surface refused. `name` is the
+// dotenv basename, never an absolute path; `refusing` names what was refused.
+
+/// `.phantom.toml` names a dotenv that is not there.
+pub fn missing_configured_dotenv_message(name: &str) -> String {
+    format!(
+        "Configured protected dotenv does not exist: {name}. .phantom.toml names it as the file that holds this project's phantom tokens, so Phantom will not fall back to another file. Restore {name}, or record the file you use now with `phantom init --from <file>`, then run `phantom doctor`"
+    )
+}
+
+/// The vault protects secrets, but the managed dotenv holds no phantom token.
+pub fn tokenless_protected_dotenv_message(name: &str, refusing: &str) -> String {
+    format!(
+        "Protected vault/config state exists, but {name} contains no phantom tokens; refusing {refusing}. The vault holds secrets for this project, so a token-free {name} usually means real values were written back over the tokens. Re-protect it with `phantom init --from {name}`, then run `phantom doctor`"
+    )
+}
+
+/// A legacy config (no `dotenv_path`) and more than one token-bearing file.
+pub fn ambiguous_legacy_dotenv_message(count: usize) -> String {
+    format!(
+        "Legacy config has {count} token-bearing dotenv files, and .phantom.toml does not say which one is managed, so Phantom will not guess. Rerun `phantom init --from <file>` with the file your app loads (for example `phantom init --from .env.local`) to persist one explicit filename"
+    )
+}
+
+/// Protected state, and no conventional dotenv holds a phantom token.
+pub fn unresolved_protected_dotenv_message(refusing: &str) -> String {
+    format!(
+        "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing {refusing}. None of .env, .env.local, .env.development or .env.development.local holds a phantom token. Rerun `phantom init --from <file>` to persist the protected filename, then run `phantom doctor`"
+    )
 }
 
 /// Open `path` read-only without following a final symlink, judged on the
@@ -175,9 +223,7 @@ pub fn scanned_dotenv_paths(project_dir: &Path, configured: Option<&str>) -> Res
         // `parse_regular_dotenv`, which re-checks on the opened handle.
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                anyhow::bail!(
-                    "Refusing dotenv scan target that is not a regular, non-symlink file: {name}"
-                )
+                anyhow::bail!("{}", non_regular_dotenv_message("scan target", &name))
             }
             Ok(_) => paths.push(path),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -224,10 +270,11 @@ pub fn resolve_dotenv(
         let name = validate_dotenv_basename(configured)?;
         let path = project_dir.join(&name);
         let file = parse_regular_dotenv(project_dir, &name)?
-            .ok_or_else(|| anyhow::anyhow!("Configured protected dotenv does not exist: {name}"))?;
+            .ok_or_else(|| anyhow::anyhow!("{}", missing_configured_dotenv_message(&name)))?;
         if protected_state && !has_tokens(&file) {
             anyhow::bail!(
-                "Protected vault/config state exists, but {name} contains no phantom tokens; refusing an unprotected direct launch"
+                "{}",
+                tokenless_protected_dotenv_message(&name, UNPROTECTED_DIRECT_LAUNCH)
             );
         }
         return Ok(ResolvedDotenv {
@@ -257,14 +304,13 @@ pub fn resolve_dotenv(
                 file: Some(file),
             });
         }
-        count if count > 1 => anyhow::bail!(
-            "Legacy config has {count} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename"
-        ),
+        count if count > 1 => anyhow::bail!("{}", ambiguous_legacy_dotenv_message(count)),
         _ => {}
     }
     if protected_state {
         anyhow::bail!(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing an unprotected direct launch. Rerun `phantom init --from <file>` to persist the protected filename"
+            "{}",
+            unresolved_protected_dotenv_message(UNPROTECTED_DIRECT_LAUNCH)
         );
     }
     let (path, file) = existing
@@ -313,6 +359,101 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("refusing an unprotected direct launch"));
+    }
+
+    /// Each resolver refusal says what happened, why, and the exact command
+    /// that fixes it, and names the file by basename, never by absolute path.
+    #[test]
+    fn resolver_refusals_name_the_cause_and_the_fixing_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let shown = dir.path().display().to_string();
+        let protected = ["default/OPENAI_API_KEY".to_string()];
+        let resolve = |config: &PhantomConfig| {
+            format!(
+                "{:#}",
+                resolve_dotenv(dir.path(), config, &protected).unwrap_err()
+            )
+        };
+
+        // Nothing token-bearing at all.
+        let legacy = PhantomConfig::new_with_defaults("a".repeat(64));
+        let error = resolve(&legacy);
+        assert!(error.contains("no token-bearing dotenv file could be resolved"));
+        assert!(error.contains("None of .env, .env.local"));
+        assert!(error.contains("`phantom init --from <file>`"));
+
+        // Two token-bearing conventional files and no `dotenv_path`.
+        let token = format!("phm_{}", "b".repeat(64));
+        std::fs::write(dir.path().join(".env"), format!("A={token}\n")).unwrap();
+        std::fs::write(dir.path().join(".env.local"), format!("A={token}\n")).unwrap();
+        let error = resolve(&legacy);
+        assert!(error.contains("2 token-bearing dotenv files"));
+        assert!(error.contains("will not guess"));
+        assert!(error.contains("`phantom init --from .env.local`"));
+
+        // A configured file that is missing.
+        let mut configured = PhantomConfig::new_with_defaults("a".repeat(64));
+        configured.phantom.dotenv_path = Some(".env.production".to_string());
+        let error = resolve(&configured);
+        assert!(error.starts_with("Configured protected dotenv does not exist: .env.production."));
+        assert!(error.contains("will not fall back"));
+        assert!(error.contains("`phantom init --from <file>`"));
+        assert!(error.contains("`phantom doctor`"));
+
+        // A configured file whose tokens were replaced by real values.
+        std::fs::write(dir.path().join(".env.production"), "OPENAI_API_KEY=x\n").unwrap();
+        let error = resolve(&configured);
+        assert!(error.contains(".env.production contains no phantom tokens"));
+        assert!(error.contains("real values were written back"));
+        assert!(error.contains("`phantom init --from .env.production`"));
+
+        for error in [
+            resolve(&configured),
+            missing_configured_dotenv_message(".env"),
+            ambiguous_legacy_dotenv_message(3),
+            unresolved_protected_dotenv_message("rotation"),
+        ] {
+            assert!(!error.contains(&shown), "absolute path leaked: {error}");
+        }
+    }
+
+    #[test]
+    fn invalid_dotenv_names_explain_the_accepted_shape_and_the_fix() {
+        let error = validate_dotenv_basename("nested/.env")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`.env`, `.env.<name>` or `<name>.env`"));
+        assert!(error.contains("dotenv_path = \".env\""));
+        assert!(error.contains("`phantom init --from <file>`"));
+
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let error = dotenv_basename(project.path(), &elsewhere.path().join(".env"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("dotenv must be stored beside .phantom.toml"));
+        assert!(error.contains("Run `phantom init` from the directory that holds the file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_dotenv_refusal_gives_a_portable_replacement_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("shared.env"), "PORT=1\n").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("shared.env"), dir.path().join(".env"))
+            .unwrap();
+
+        let read = format!(
+            "{:#}",
+            parse_regular_dotenv(dir.path(), ".env").unwrap_err()
+        );
+        assert!(read.contains("not a regular, non-symlink file: .env."));
+        assert!(read.contains("`cp -L .env .env.tmp && mv .env.tmp .env`"));
+
+        let scan = format!("{:#}", scanned_dotenv_paths(dir.path(), None).unwrap_err());
+        assert!(scan.starts_with("Refusing dotenv scan target"));
+        assert!(scan.contains("`cp -L .env .env.tmp && mv .env.tmp .env`"));
     }
 
     #[test]
@@ -372,7 +513,7 @@ mod tests {
         );
         assert!(message.contains("non-symlink"), "{message}");
         // Named relative to the project, never by absolute path.
-        assert!(message.ends_with(": .env"), "{message}");
+        assert!(message.contains(": .env. "), "{message}");
         assert!(
             !message.contains(&*dir.path().to_string_lossy()),
             "{message}"
@@ -511,7 +652,10 @@ mod tests {
             "{:#}",
             resolve_dotenv(dir.path(), &config, &[]).unwrap_err()
         );
-        assert!(missing.ends_with("does not exist: custom.env"), "{missing}");
+        assert!(
+            missing.contains("does not exist: custom.env. "),
+            "{missing}"
+        );
 
         std::fs::write(dir.path().join("custom.env"), "PORT=1\n").unwrap();
         let names = vec!["OPENAI_API_KEY".to_string()];

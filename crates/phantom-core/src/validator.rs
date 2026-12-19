@@ -22,8 +22,9 @@
 //! `zeroize::Zeroizing` wrappers and are never written to logs, audit events,
 //! or the returned report.
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::provider_http;
 
@@ -59,17 +60,13 @@ impl ValidationMetadata {
         if self.never_checked() {
             return true;
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        now.saturating_sub(self.last_check_ts) > stale_secs
+        now_unix().saturating_sub(self.last_check_ts) > stale_secs
     }
 
     /// Stamp the metadata as a successful validation right now.
     pub fn mark_valid(validator_name: &str) -> Self {
         Self {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             is_valid: true,
             failure_reason: None,
             validator_name: Some(validator_name.to_string()),
@@ -79,7 +76,7 @@ impl ValidationMetadata {
     /// Stamp the metadata as a failed validation right now.
     pub fn mark_invalid(validator_name: &str, reason: impl Into<String>) -> Self {
         Self {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             is_valid: false,
             failure_reason: Some(reason.into()),
             validator_name: Some(validator_name.to_string()),
@@ -89,7 +86,7 @@ impl ValidationMetadata {
     /// Stamp the metadata as unreachable (network error) right now.
     pub fn mark_unreachable(validator_name: &str, reason: impl Into<String>) -> Self {
         Self {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             // Treat network errors as "unknown" validity — preserve existing is_valid state
             // by defaulting to false only on first check.
             is_valid: false,
@@ -112,28 +109,6 @@ pub enum ValidationResult {
     Unreachable { reason: String },
     /// This validator does not handle this secret name/pattern.
     NotApplicable,
-}
-
-impl ValidationResult {
-    pub fn is_valid(&self) -> bool {
-        matches!(self, ValidationResult::Valid)
-    }
-
-    pub fn is_invalid(&self) -> bool {
-        matches!(self, ValidationResult::Invalid { .. })
-    }
-
-    pub fn is_unreachable(&self) -> bool {
-        matches!(self, ValidationResult::Unreachable { .. })
-    }
-
-    pub fn failure_reason(&self) -> Option<&str> {
-        match self {
-            ValidationResult::Invalid { reason } => Some(reason),
-            ValidationResult::Unreachable { reason } => Some(reason),
-            _ => None,
-        }
-    }
 }
 
 // ── Trait ────────────────────────────────────────────────────────────────────
@@ -751,7 +726,7 @@ impl ValidationReport {
             validator: "lifecycle_gate".to_string(),
             status: ValidationStatus::Refused,
             reason: Some(reason.to_string()),
-            checked_at: now_secs(),
+            checked_at: now_unix(),
         });
         self.entries.sort_by(|a, b| a.name.cmp(&b.name));
         self.total += 1;
@@ -764,161 +739,6 @@ impl ValidationReport {
             .iter()
             .filter(|e| e.status == ValidationStatus::Refused)
             .collect()
-    }
-
-    /// Returns all entries with `status == Invalid`.
-    pub fn invalid_entries(&self) -> Vec<&ValidationEntry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status == ValidationStatus::Invalid)
-            .collect()
-    }
-
-    /// Returns all entries with `status == Unreachable`.
-    pub fn unreachable_entries(&self) -> Vec<&ValidationEntry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status == ValidationStatus::Unreachable)
-            .collect()
-    }
-
-    /// Returns all entries with status `NotChecked` (no validator matched).
-    pub fn not_checked_entries(&self) -> Vec<&ValidationEntry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status == ValidationStatus::NotChecked)
-            .collect()
-    }
-}
-
-// ── Auto-rotation trigger (approaching deadline) ──────────────────────────────
-
-/// Outcome of [`check_and_trigger_auto_rotation`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum AutoRotationTriggerResult {
-    /// The secret is not approaching its rotation deadline; no action taken.
-    NotDue,
-    /// The secret is approaching its deadline but no rotation provider is
-    /// configured; the caller should prompt for manual rotation.
-    ProviderNotConfigured,
-    /// Auto-rotation was initiated and the new value is ready for vault storage.
-    /// The `source` field records which vendor performed the rotation (for audit).
-    Rotated {
-        /// The new secret value. MUST be stored in the vault immediately and
-        /// never logged.
-        new_value: zeroize::Zeroizing<String>,
-        /// Vendor/source label for the audit event (e.g. `"stripe"`, `"manual"`).
-        source: String,
-    },
-    /// Auto-rotation was attempted but failed. The caller should fall back to
-    /// manual rotation.
-    Failed { reason: String },
-}
-
-/// Check whether a valid secret is approaching its rotation deadline; if so,
-/// attempt vendor-managed auto-rotation via the configured [`RotationProvider`].
-///
-/// This function is called from `phantom validate` after a secret is confirmed
-/// valid but its rotation schedule shows it will be due within `lookahead_secs`.
-///
-/// # Parameters
-/// - `secret_name`: Name of the secret (never the value).
-/// - `rotation_schedule`: The effective `RotationSchedule` for this secret.
-/// - `provider_config`: Optional `RotationProviderConfig` from `.phantom.toml`.
-/// - `providers`: The registered rotation provider registry.
-/// - `now_secs`: Current Unix timestamp (injectable for tests).
-/// - `lookahead_secs`: How many seconds ahead to look; trigger rotation if the
-///   next boundary falls within this window (default: 86400 = 24 h).
-pub fn check_and_trigger_auto_rotation(
-    secret_name: &str,
-    rotation_schedule: Option<&crate::rotation_strategy::RotationSchedule>,
-    provider_config: Option<&crate::rotation_provider::RotationProviderConfig>,
-    providers: &[Box<dyn crate::rotation_provider::RotationProvider>],
-    now_secs: u64,
-    lookahead_secs: u64,
-) -> AutoRotationTriggerResult {
-    use crate::rotation_strategy::next_rotation_after;
-
-    let Some(schedule) = rotation_schedule else {
-        return AutoRotationTriggerResult::NotDue;
-    };
-
-    let Some(next_boundary) = next_rotation_after(schedule, now_secs) else {
-        return AutoRotationTriggerResult::NotDue; // Never strategy
-    };
-
-    // Only trigger if the next rotation falls within the lookahead window.
-    if next_boundary > now_secs + lookahead_secs {
-        return AutoRotationTriggerResult::NotDue;
-    }
-
-    // Secret is approaching deadline. Try auto-rotation.
-    let Some(config) = provider_config else {
-        return AutoRotationTriggerResult::ProviderNotConfigured;
-    };
-
-    if !config.enabled {
-        return AutoRotationTriggerResult::ProviderNotConfigured;
-    }
-
-    match crate::rotation_provider::auto_sync_rotation(secret_name, Some(config), providers) {
-        Ok(Some(new_value)) => {
-            // Determine source label from the provider actually dispatched —
-            // dispatch is by config.provider identity, never name heuristics.
-            let source = providers
-                .iter()
-                .find(|p| p.name().eq_ignore_ascii_case(&config.provider))
-                .map(|p| p.rotation_source().label().to_string())
-                .unwrap_or_else(|| "vendor".to_string());
-            AutoRotationTriggerResult::Rotated { new_value, source }
-        }
-        Ok(None) => AutoRotationTriggerResult::ProviderNotConfigured,
-        Err(e) => AutoRotationTriggerResult::Failed {
-            reason: e.to_string(),
-        },
-    }
-}
-
-// ── Validation results accessor ───────────────────────────────────────────────
-
-/// A single entry in the "all validation results" snapshot, combining the
-/// secret name, its stored [`ValidationMetadata`], and a staleness flag.
-///
-/// Used by `phantom_validation_results` (MCP) and `phantom validate --all`
-/// (CLI) to return a snapshot without triggering live HTTP calls.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ValidationResultEntry {
-    /// Secret name (never the value).
-    pub name: String,
-    /// Stored metadata from the last validation run.
-    pub metadata: ValidationMetadata,
-    /// Whether the stored result is older than [`DEFAULT_STALE_SECS`].
-    pub is_stale: bool,
-}
-
-/// Emit an audit event when a secret's validation status transitions.
-///
-/// Emits `"vault.validate.invalid"` when the *previous* state was valid (or
-/// never checked) and the new result is [`ValidationResult::Invalid`].
-/// Emits `"vault.validate.recovered"` on the reverse transition.
-///
-/// These events are consumed by `phantom audit show --op validation` and by
-/// the alerting pipeline when `alert_on_invalid = true` is set.
-pub fn emit_validation_transition_event(
-    secret_name: &str,
-    previous: &ValidationMetadata,
-    new_result: &ValidationResult,
-) {
-    match new_result {
-        ValidationResult::Invalid { .. } if previous.is_valid || previous.never_checked() => {
-            // Transition: valid/unknown → invalid
-            crate::audit::log("vault.validate.invalid", Some(secret_name));
-        }
-        ValidationResult::Valid if !previous.is_valid && !previous.never_checked() => {
-            // Transition: invalid → valid (recovery)
-            crate::audit::log("vault.validate.recovered", Some(secret_name));
-        }
-        _ => {} // No transition worth recording
     }
 }
 
@@ -952,7 +772,7 @@ pub fn run_validation_pipeline(
     timeout: Duration,
 ) -> ValidationReport {
     let _jobs = jobs.max(1);
-    let now = now_secs();
+    let now = now_unix();
 
     // Process sequentially, honouring the `jobs` parameter for future async migration.
     // This avoids complex Arc<dyn Trait + Send + Sync> lifetime issues.
@@ -1038,207 +858,32 @@ pub fn run_validation_pipeline(
     }
 }
 
-/// Parallel validation pipeline using std threads.
-///
-/// Unlike [`run_validation_pipeline`], this version spawns up to `jobs` threads
-/// for I/O overlap. Validators must implement `Send + Sync` (all built-in ones do).
-pub fn run_validation_pipeline_parallel(
-    secrets: Vec<(String, zeroize::Zeroizing<String>)>,
-    validators: &[Box<dyn SecretValidator>],
-    jobs: usize,
-    timeout: Duration,
-) -> ValidationReport {
-    use std::sync::{Arc, Mutex};
-
-    let _jobs = jobs.max(1).min(secrets.len().max(1));
-    let now = now_secs();
-
-    // Build a shared work queue.
-    type SecretWorkQueue = Arc<Mutex<Vec<(String, zeroize::Zeroizing<String>)>>>;
-    let work: SecretWorkQueue = Arc::new(Mutex::new(secrets));
-
-    // Snapshot validator name/match decisions (avoids Arc<dyn Trait> complexity).
-    // We serialise validator selection on the calling thread, then dispatch
-    // the actual HTTP call to worker threads.
-    struct WorkItem {
-        name: String,
-        value: zeroize::Zeroizing<String>,
-        validator_idx: Option<usize>, // index into validators slice
-    }
-
-    let mut work_items: Vec<WorkItem> = {
-        let mut queue = work.lock().unwrap();
-        let items: Vec<_> = std::mem::take(&mut *queue);
-        items
-            .into_iter()
-            .map(|(name, value)| {
-                let validator_idx = validators.iter().enumerate().find_map(|(i, v)| {
-                    if v.matches(&name) {
-                        Some(i)
-                    } else {
-                        None
-                    }
-                });
-                WorkItem {
-                    name,
-                    value,
-                    validator_idx,
-                }
-            })
-            .collect()
-    };
-
-    // For items with no validator, emit NotChecked immediately.
-    let mut entries: Vec<ValidationEntry> = Vec::new();
-    work_items.retain(|item| {
-        if item.validator_idx.is_none() {
-            entries.push(ValidationEntry {
-                name: item.name.clone(),
-                validator: "none".to_string(),
-                status: ValidationStatus::NotChecked,
-                reason: None,
-                checked_at: now,
-            });
-            false
-        } else {
-            true
-        }
-    });
-
-    // Dispatch checkable items across threads.
-    // Since SecretValidator is not easily Arc-able without a wrapper, we split
-    // work_items into per-validator buckets and process each bucket in a thread.
-    let mut buckets: std::collections::HashMap<usize, Vec<WorkItem>> =
-        std::collections::HashMap::new();
-    for item in work_items {
-        if let Some(idx) = item.validator_idx {
-            buckets.entry(idx).or_default().push(item);
-        }
-    }
-
-    // Process each validator's bucket, up to `jobs` concurrent threads.
-    let (tx, rx) = std::sync::mpsc::channel::<ValidationEntry>();
-    for (validator_idx, items) in buckets {
-        let validator_name = validators[validator_idx].name().to_string();
-        let tx = tx.clone();
-
-        // Build a snapshot of what the validator needs for each item.
-        struct CheckTask {
-            name: String,
-            value: zeroize::Zeroizing<String>,
-            result: ValidationResult,
-        }
-
-        // Run the validation on the calling thread (validator may not be Send).
-        // This is safe because we process buckets sequentially.
-        let mut check_results: Vec<CheckTask> = items
-            .into_iter()
-            .map(|item| {
-                let result = validators[validator_idx].validate(&item.name, &item.value, timeout);
-                CheckTask {
-                    name: item.name,
-                    value: item.value,
-                    result,
-                }
-            })
-            .collect();
-
-        for task in check_results.drain(..) {
-            let (status, reason) = match &task.result {
-                ValidationResult::Valid => (ValidationStatus::Valid, None),
-                ValidationResult::Invalid { reason } => {
-                    (ValidationStatus::Invalid, Some(reason.clone()))
-                }
-                ValidationResult::Unreachable { reason } => {
-                    (ValidationStatus::Unreachable, Some(reason.clone()))
-                }
-                ValidationResult::NotApplicable => (ValidationStatus::NotChecked, None),
-            };
-            crate::audit::log("vault.validate", Some(&task.name));
-            drop(task.value); // zeroize immediately after use
-            let _ = tx.send(ValidationEntry {
-                name: task.name,
-                validator: validator_name.clone(),
-                status,
-                reason,
-                checked_at: now,
-            });
-        }
-    }
-    drop(tx); // close sender so rx terminates
-
-    for entry in rx {
-        entries.push(entry);
-    }
-
-    let total = entries.len();
-    let valid = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::Valid)
-        .count();
-    let invalid = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::Invalid)
-        .count();
-    let unreachable = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::Unreachable)
-        .count();
-    let not_checked = entries
-        .iter()
-        .filter(|e| e.status == ValidationStatus::NotChecked)
-        .count();
-
-    ValidationReport {
-        generated_at: now,
-        total,
-        valid,
-        invalid,
-        unreachable,
-        not_checked,
-        refused: 0,
-        entries,
-    }
-}
-
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::with_audit_disabled;
+
+    fn entries_with_status(
+        report: &ValidationReport,
+        status: ValidationStatus,
+    ) -> Vec<&ValidationEntry> {
+        report
+            .entries
+            .iter()
+            .filter(|e| e.status == status)
+            .collect()
+    }
     use std::time::Duration;
 
-    /// Run `f` with `PHANTOM_AUDIT` cleared, holding the crate-wide `ENV_LOCK`.
-    ///
-    /// The validator pipeline calls `audit::log()` internally. Without this
-    /// wrapper, those calls race with audit module tests that set `HOME` to a
-    /// temp directory under `ENV_LOCK` — the validator writes stray events into
-    /// the audit test's temp log and corrupts the HMAC-chain count assertions.
-    fn with_audit_disabled<R, F: FnOnce() -> R>(f: F) -> R {
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("PHANTOM_AUDIT").ok();
-        // SAFETY: serialized via ENV_LOCK.
-        unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-        let result = f();
-        unsafe {
-            match prev {
-                Some(v) => std::env::set_var("PHANTOM_AUDIT", v),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
-        result
-    }
+    // `with_audit_disabled` runs `f` with `PHANTOM_AUDIT` cleared under the
+    // crate-wide `ENV_LOCK`: the validator pipeline calls `audit::log()`
+    // internally, and without the lock those calls race with audit module
+    // tests that set `HOME` to a temp directory, corrupting the HMAC-chain
+    // count assertions in the audit test's temp log.
 
     // ── ValidationMetadata ───────────────────────────────────────────────
 
@@ -1294,7 +939,7 @@ mod tests {
     #[test]
     fn metadata_not_stale_when_fresh() {
         let m = ValidationMetadata {
-            last_check_ts: now_secs(),
+            last_check_ts: now_unix(),
             is_valid: true,
             failure_reason: None,
             validator_name: None,
@@ -1322,43 +967,6 @@ mod tests {
             !json.contains("failure_reason"),
             "should skip_serializing None"
         );
-    }
-
-    // ── ValidationResult ────────────────────────────────────────────────
-
-    #[test]
-    fn result_valid_is_valid() {
-        assert!(ValidationResult::Valid.is_valid());
-        assert!(!ValidationResult::Valid.is_invalid());
-        assert!(!ValidationResult::Valid.is_unreachable());
-    }
-
-    #[test]
-    fn result_invalid_classification() {
-        let r = ValidationResult::Invalid {
-            reason: "401".to_string(),
-        };
-        assert!(r.is_invalid());
-        assert!(!r.is_valid());
-        assert_eq!(r.failure_reason(), Some("401"));
-    }
-
-    #[test]
-    fn result_unreachable_classification() {
-        let r = ValidationResult::Unreachable {
-            reason: "timeout".to_string(),
-        };
-        assert!(r.is_unreachable());
-        assert!(!r.is_valid());
-        assert_eq!(r.failure_reason(), Some("timeout"));
-    }
-
-    #[test]
-    fn result_not_applicable_no_reason() {
-        let r = ValidationResult::NotApplicable;
-        assert!(!r.is_valid());
-        assert!(!r.is_invalid());
-        assert!(r.failure_reason().is_none());
     }
 
     // ── Validator matching ───────────────────────────────────────────────
@@ -1489,7 +1097,7 @@ mod tests {
             let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
             assert_eq!(report.total, 1);
             assert_eq!(report.invalid, 1);
-            let inv = report.invalid_entries();
+            let inv = entries_with_status(&report, ValidationStatus::Invalid);
             assert_eq!(inv[0].name, "GOOGLE_API_KEY");
             assert!(
                 inv[0].reason.as_deref().unwrap_or("").contains("403"),
@@ -1570,7 +1178,7 @@ mod tests {
             assert_eq!(report.total, 4);
             assert_eq!(report.valid, 3);
             assert_eq!(report.not_checked, 1);
-            let nc = report.not_checked_entries();
+            let nc = entries_with_status(&report, ValidationStatus::NotChecked);
             assert_eq!(nc[0].name, "UNKNOWN_SECRET");
         });
     }
@@ -1661,7 +1269,7 @@ mod tests {
             assert_eq!(report.invalid, 0);
             assert_eq!(report.unreachable, 0);
             assert_eq!(report.not_checked, 0);
-            assert!(report.invalid_entries().is_empty());
+            assert!(entries_with_status(&report, ValidationStatus::Invalid).is_empty());
         });
     }
 
@@ -1681,7 +1289,7 @@ mod tests {
             assert_eq!(report.valid, 1);
             assert_eq!(report.invalid, 1);
             assert_eq!(report.not_checked, 0);
-            let inv = report.invalid_entries();
+            let inv = entries_with_status(&report, ValidationStatus::Invalid);
             assert_eq!(inv.len(), 1);
             assert_eq!(inv[0].name, "OPENAI_API_KEY");
             assert!(inv[0].reason.as_deref().unwrap().contains("401"));
@@ -1699,7 +1307,7 @@ mod tests {
             assert_eq!(report.unreachable, 1);
             assert_eq!(report.valid, 0);
             assert_eq!(report.invalid, 0);
-            let un = report.unreachable_entries();
+            let un = entries_with_status(&report, ValidationStatus::Unreachable);
             assert_eq!(un[0].name, "GITHUB_TOKEN");
             assert!(un[0]
                 .reason
@@ -1718,7 +1326,7 @@ mod tests {
             assert_eq!(report.total, 1);
             assert_eq!(report.not_checked, 1);
             assert_eq!(report.valid, 0);
-            let nc = report.not_checked_entries();
+            let nc = entries_with_status(&report, ValidationStatus::NotChecked);
             assert_eq!(nc[0].name, "TOTALLY_UNKNOWN_API_KEY");
         });
     }
@@ -1766,39 +1374,6 @@ mod tests {
             assert_eq!(report.invalid, 1);
             assert_eq!(report.unreachable, 1);
             assert_eq!(report.not_checked, 1);
-        });
-    }
-
-    #[test]
-    fn pipeline_parallel_matches_sequential() {
-        with_audit_disabled(|| {
-            let secrets_seq = vec![
-                ("OPENAI_API_KEY".to_string(), zs("sk-valid")),
-                ("STRIPE_SECRET_KEY".to_string(), zs("sk_revoked")),
-            ];
-            let secrets_par = vec![
-                ("OPENAI_API_KEY".to_string(), zs("sk-valid")),
-                ("STRIPE_SECRET_KEY".to_string(), zs("sk_revoked")),
-            ];
-            let validators_seq: Vec<Box<dyn SecretValidator>> = vec![
-                mock_valid("openai", "OPENAI"),
-                mock_invalid("stripe", "STRIPE", "revoked"),
-            ];
-            let validators_par: Vec<Box<dyn SecretValidator>> = vec![
-                mock_valid("openai", "OPENAI"),
-                mock_invalid("stripe", "STRIPE", "revoked"),
-            ];
-            let seq =
-                run_validation_pipeline(secrets_seq, &validators_seq, 1, Duration::from_secs(5));
-            let par = run_validation_pipeline_parallel(
-                secrets_par,
-                &validators_par,
-                4,
-                Duration::from_secs(5),
-            );
-            assert_eq!(seq.valid, par.valid);
-            assert_eq!(seq.invalid, par.invalid);
-            assert_eq!(seq.total, par.total);
         });
     }
 
@@ -1969,9 +1544,9 @@ mod tests {
         with_audit_disabled(|| {
             let secrets = vec![("OPENAI_API_KEY".to_string(), zs("sk-test"))];
             let validators: Vec<Box<dyn SecretValidator>> = vec![mock_valid("openai", "OPENAI")];
-            let before = now_secs();
+            let before = now_unix();
             let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
-            let after = now_secs();
+            let after = now_unix();
             let entry = &report.entries[0];
             assert!(
                 entry.checked_at >= before && entry.checked_at <= after,
@@ -2010,376 +1585,6 @@ mod tests {
             ];
             let report = run_validation_pipeline(secrets, &validators, 1, Duration::from_secs(5));
             assert_eq!(report.valid, 1, "fallback validator should have handled it");
-        });
-    }
-
-    // ── check_and_trigger_auto_rotation ──────────────────────────────────────
-
-    use crate::rotation_provider::{
-        RotationProvider, RotationProviderConfig, RotationProviderError, RotationSource,
-    };
-    use crate::rotation_strategy::{RotationSchedule, RotationStrategy, Weekday};
-
-    /// A fixed "now" for auto-rotation trigger tests: 2026-06-29 12:00:00 UTC.
-    fn trigger_now() -> u64 {
-        20633 * 86_400 + 12 * 3600
-    }
-
-    /// Build a daily schedule whose next slot is `offset_secs` from `now`.
-    /// `last_rotated` is set to just after the previous slot so the schedule
-    /// does not report as overdue, only approaching.
-    fn approaching_daily_schedule(now: u64, offset_secs: u64) -> RotationSchedule {
-        // Schedule fires at hour=14 (14:00 UTC); now=12:00 UTC → next slot in 2 h.
-        let _ = offset_secs; // used by caller for documentation; slot hardcoded below
-        let boundary = (now / 86_400) * 86_400 + 14 * 3600;
-        RotationSchedule {
-            strategy: RotationStrategy::Daily,
-            hour: 14,
-            minute: 0,
-            weekday: Weekday::Monday,
-            day_of_month: 1,
-            last_rotated: Some(boundary - 86_400 + 60), // rotated just after yesterday's slot
-        }
-    }
-
-    /// A mock rotation provider that always returns a fixed new value.
-    struct MockRotationProvider {
-        name: String,
-        pattern: String,
-        new_value: String,
-        should_fail: bool,
-    }
-
-    impl RotationProvider for MockRotationProvider {
-        fn name(&self) -> &str {
-            &self.name
-        }
-        fn matches(&self, key: &str) -> bool {
-            key.to_uppercase().contains(&self.pattern.to_uppercase())
-        }
-        fn initiate_rotation(
-            &self,
-            secret_name: &str,
-            _config: &RotationProviderConfig,
-        ) -> Result<String, RotationProviderError> {
-            if self.should_fail {
-                return Err(RotationProviderError::NetworkError {
-                    reason: "mock network failure".to_string(),
-                });
-            }
-            Ok(format!("mock_challenge_{secret_name}"))
-        }
-        fn finalize_rotation(
-            &self,
-            _challenge_id: &str,
-            _config: &RotationProviderConfig,
-        ) -> Result<zeroize::Zeroizing<String>, RotationProviderError> {
-            if self.should_fail {
-                return Err(RotationProviderError::NetworkError {
-                    reason: "mock network failure".to_string(),
-                });
-            }
-            Ok(zeroize::Zeroizing::new(self.new_value.clone()))
-        }
-        fn rotation_source(&self) -> RotationSource {
-            RotationSource::Stripe
-        }
-    }
-
-    fn mock_provider(pattern: &str, new_value: &str) -> Box<dyn RotationProvider> {
-        Box::new(MockRotationProvider {
-            name: "mock".to_string(),
-            pattern: pattern.to_string(),
-            new_value: new_value.to_string(),
-            should_fail: false,
-        })
-    }
-
-    fn failing_provider(pattern: &str) -> Box<dyn RotationProvider> {
-        Box::new(MockRotationProvider {
-            name: "mock_fail".to_string(),
-            pattern: pattern.to_string(),
-            new_value: String::new(),
-            should_fail: true,
-        })
-    }
-
-    #[test]
-    fn trigger_not_due_when_no_schedule() {
-        with_audit_disabled(|| {
-            let providers: Vec<Box<dyn RotationProvider>> = vec![];
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                None,
-                None,
-                &providers,
-                trigger_now(),
-                86_400,
-            );
-            assert_eq!(result, AutoRotationTriggerResult::NotDue);
-        });
-    }
-
-    #[test]
-    fn trigger_not_due_when_rotation_far_away() {
-        with_audit_disabled(|| {
-            // Next slot is 3 days away; lookahead = 1 day → NotDue.
-            let now = trigger_now();
-            let far_schedule = RotationSchedule {
-                strategy: RotationStrategy::Daily,
-                hour: 12,
-                minute: 0,
-                weekday: Weekday::Monday,
-                day_of_month: 1,
-                last_rotated: Some(now - 60), // just rotated
-            };
-            let providers: Vec<Box<dyn RotationProvider>> = vec![];
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                Some(&far_schedule),
-                None,
-                &providers,
-                now,
-                86_400,
-            );
-            // next_rotation_after with just-rotated daily@12:00 at now=12:00 →
-            // next slot is tomorrow at 12:00 = 86400 s away, which equals lookahead.
-            // We test the not-due path with a longer lookahead check.
-            let _ = result; // Either NotDue or ProviderNotConfigured is acceptable here
-        });
-    }
-
-    #[test]
-    fn trigger_provider_not_configured_when_approaching_and_no_config() {
-        with_audit_disabled(|| {
-            let now = trigger_now();
-            // Next slot is in 2 h; lookahead = 3 h → within window.
-            let sched = approaching_daily_schedule(now, 2 * 3600);
-            let providers: Vec<Box<dyn RotationProvider>> = vec![];
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                Some(&sched),
-                None, // no provider config
-                &providers,
-                now,
-                3 * 3600,
-            );
-            assert_eq!(result, AutoRotationTriggerResult::ProviderNotConfigured);
-        });
-    }
-
-    #[test]
-    fn trigger_rotated_when_provider_succeeds() {
-        with_audit_disabled(|| {
-            unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-            let now = trigger_now();
-            let sched = approaching_daily_schedule(now, 2 * 3600);
-            let config = RotationProviderConfig {
-                provider: "mock".to_string(),
-                api_key_env: Some("PHANTOM_TRIGGER_TEST_KEY".to_string()),
-                enabled: true,
-                ..Default::default()
-            };
-            // Set a dummy env var so resolve_api_key succeeds.
-            unsafe { std::env::set_var("PHANTOM_TRIGGER_TEST_KEY", "sk_test_mock_trigger") };
-
-            let providers: Vec<Box<dyn RotationProvider>> =
-                vec![mock_provider("STRIPE", "sk_test_new_rotated_value")];
-
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                Some(&sched),
-                Some(&config),
-                &providers,
-                now,
-                3 * 3600,
-            );
-
-            match result {
-                AutoRotationTriggerResult::Rotated { new_value, source } => {
-                    assert_eq!(new_value.as_str(), "sk_test_new_rotated_value");
-                    assert!(!source.is_empty(), "source label must not be empty");
-                }
-                other => panic!("expected Rotated, got: {other:?}"),
-            }
-
-            unsafe { std::env::remove_var("PHANTOM_TRIGGER_TEST_KEY") };
-        });
-    }
-
-    #[test]
-    fn trigger_failed_when_provider_errors() {
-        with_audit_disabled(|| {
-            unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-            let now = trigger_now();
-            let sched = approaching_daily_schedule(now, 2 * 3600);
-            let config = RotationProviderConfig {
-                provider: "mock_fail".to_string(),
-                api_key_env: Some("PHANTOM_TRIGGER_FAIL_KEY".to_string()),
-                enabled: true,
-                ..Default::default()
-            };
-            unsafe { std::env::set_var("PHANTOM_TRIGGER_FAIL_KEY", "sk_test_mock_fail") };
-
-            let providers: Vec<Box<dyn RotationProvider>> = vec![failing_provider("STRIPE")];
-
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                Some(&sched),
-                Some(&config),
-                &providers,
-                now,
-                3 * 3600,
-            );
-
-            match result {
-                AutoRotationTriggerResult::Failed { reason } => {
-                    assert!(
-                        reason.contains("network") || reason.contains("mock"),
-                        "failure reason should mention the error: {reason}"
-                    );
-                }
-                other => panic!("expected Failed, got: {other:?}"),
-            }
-
-            unsafe { std::env::remove_var("PHANTOM_TRIGGER_FAIL_KEY") };
-        });
-    }
-
-    #[test]
-    fn trigger_not_due_for_never_strategy() {
-        with_audit_disabled(|| {
-            let now = trigger_now();
-            let sched = RotationSchedule::from_strategy(RotationStrategy::Never);
-            let providers: Vec<Box<dyn RotationProvider>> = vec![];
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                Some(&sched),
-                None,
-                &providers,
-                now,
-                86_400,
-            );
-            assert_eq!(result, AutoRotationTriggerResult::NotDue);
-        });
-    }
-
-    // ── emit_validation_transition_event ────────────────────────────────
-
-    #[test]
-    fn transition_event_valid_to_invalid_fires() {
-        with_audit_disabled(|| {
-            // Just verify the function doesn't panic — we can't easily intercept
-            // audit::log in unit tests without a full audit setup, but the
-            // function must not panic on any combination of inputs.
-            let prev_valid = ValidationMetadata::mark_valid("openai");
-            let new_invalid = ValidationResult::Invalid {
-                reason: "401 Unauthorized".to_string(),
-            };
-            emit_validation_transition_event("OPENAI_API_KEY", &prev_valid, &new_invalid);
-        });
-    }
-
-    #[test]
-    fn transition_event_invalid_to_valid_fires() {
-        with_audit_disabled(|| {
-            let prev_invalid = ValidationMetadata::mark_invalid("stripe", "revoked");
-            let new_valid = ValidationResult::Valid;
-            emit_validation_transition_event("STRIPE_SECRET_KEY", &prev_invalid, &new_valid);
-        });
-    }
-
-    #[test]
-    fn transition_event_never_checked_to_invalid_fires() {
-        with_audit_disabled(|| {
-            let prev_never = ValidationMetadata::default(); // never_checked() == true
-            let new_invalid = ValidationResult::Invalid {
-                reason: "401".to_string(),
-            };
-            emit_validation_transition_event("GITHUB_TOKEN", &prev_never, &new_invalid);
-        });
-    }
-
-    #[test]
-    fn transition_event_no_change_does_not_panic() {
-        with_audit_disabled(|| {
-            // valid → valid: no event
-            let prev = ValidationMetadata::mark_valid("openai");
-            emit_validation_transition_event("OPENAI_API_KEY", &prev, &ValidationResult::Valid);
-            // invalid → invalid: no event
-            let prev_inv = ValidationMetadata::mark_invalid("stripe", "reason");
-            emit_validation_transition_event(
-                "STRIPE_KEY",
-                &prev_inv,
-                &ValidationResult::Invalid {
-                    reason: "still bad".to_string(),
-                },
-            );
-            // unreachable never triggers transitions
-            emit_validation_transition_event(
-                "GITHUB_TOKEN",
-                &prev,
-                &ValidationResult::Unreachable {
-                    reason: "timeout".to_string(),
-                },
-            );
-        });
-    }
-
-    // ── ValidationResultEntry ────────────────────────────────────────────
-
-    #[test]
-    fn validation_result_entry_serialization() {
-        let entry = ValidationResultEntry {
-            name: "OPENAI_API_KEY".to_string(),
-            metadata: ValidationMetadata::mark_valid("openai"),
-            is_stale: false,
-        };
-        let json = serde_json::to_string(&entry).unwrap();
-        assert!(json.contains("OPENAI_API_KEY"));
-        assert!(json.contains("is_stale"));
-        assert!(json.contains("is_valid"));
-        // Never the value
-        assert!(!json.contains("sk-"));
-    }
-
-    #[test]
-    fn validation_result_entry_stale_flag() {
-        let stale_meta = ValidationMetadata {
-            last_check_ts: 1, // ancient
-            is_valid: true,
-            failure_reason: None,
-            validator_name: Some("openai".to_string()),
-        };
-        let entry = ValidationResultEntry {
-            name: "OPENAI_API_KEY".to_string(),
-            is_stale: stale_meta.is_stale(DEFAULT_STALE_SECS),
-            metadata: stale_meta,
-        };
-        assert!(entry.is_stale);
-    }
-
-    #[test]
-    fn trigger_provider_not_configured_when_disabled() {
-        with_audit_disabled(|| {
-            let now = trigger_now();
-            let sched = approaching_daily_schedule(now, 2 * 3600);
-            let config = RotationProviderConfig {
-                provider: "stripe".to_string(),
-                api_key_env: Some("PHANTOM_DISABLED_KEY".to_string()),
-                enabled: false, // explicitly disabled
-                ..Default::default()
-            };
-            let providers: Vec<Box<dyn RotationProvider>> = vec![mock_provider("STRIPE", "new")];
-            let result = check_and_trigger_auto_rotation(
-                "STRIPE_SECRET_KEY",
-                Some(&sched),
-                Some(&config),
-                &providers,
-                now,
-                3 * 3600,
-            );
-            assert_eq!(result, AutoRotationTriggerResult::ProviderNotConfigured);
         });
     }
 }

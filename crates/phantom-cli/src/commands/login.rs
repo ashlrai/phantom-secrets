@@ -2,9 +2,9 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use indicatif::{ProgressBar, ProgressStyle};
 use phantom_core::auth;
-use rand::RngCore;
+#[cfg(test)]
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
 use std::time::Duration;
 
@@ -47,7 +47,7 @@ pub fn run() -> Result<()> {
     // Initiate device flow
     let flow = rt
         .block_on(auth::initiate_device_flow(&api_base))
-        .map_err(|_| anyhow::anyhow!("Failed to start the Phantom login flow"))?;
+        .map_err(|_| anyhow::anyhow!("Failed to start the Phantom login flow. Check your network and proxy settings, then run `phantom login` again."))?;
     let schedule = validate_device_flow(&flow)?;
     let browser_plan = LoginBrowserPlan {
         operation: "open-device-verification-and-poll",
@@ -259,18 +259,10 @@ fn validate_device_flow(flow: &auth::DeviceFlowResponse) -> Result<PollSchedule>
 }
 
 fn require_trusted_terminal_login(plan: &impl Serialize, phase: &str) -> Result<()> {
-    let nonce = fresh_confirmation_nonce();
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    prompt_login(plan, phase, &nonce, &mut reader, &mut stdout, &mut stderr)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    let nonce = crate::util::fresh_confirmation_nonce();
+    crate::challenge::with_terminal_handles(|reader, prompt, diagnostic| {
+        prompt_login(plan, phase, &nonce, reader, prompt, diagnostic)
+    })
 }
 
 fn prompt_login(
@@ -281,19 +273,15 @@ fn prompt_login(
     prompt: &mut dyn Write,
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
-    let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
-    let expected = format!("login {phase} {nonce} {digest}");
+    let (plan_json, expected) =
+        crate::challenge::plan_challenge(plan, &format!("login {phase}"), nonce)?;
     writeln!(
         diagnostic,
         "Phantom login opens an external verification page, polls Phantom Cloud, and can persist an approved bearer in the OS keychain. Terminal attachment does not prove that an AI agent is absent; continue only from a terminal you exclusively control.\nExact login plan:\n{plan_json}\nType this exact challenge to continue:\n{expected}"
     )?;
-    write!(prompt, "> ")?;
-    prompt.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(reader, prompt, "> ")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Login cancelled: the fresh exact challenge did not match");
+        anyhow::bail!("Login cancelled: the fresh exact challenge did not match, so nothing was stored. Run `phantom login` again and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -362,6 +350,27 @@ mod tests {
     }
 
     #[test]
+    fn login_challenge_mismatch_names_the_retry() {
+        let plan = serde_json::json!({"phase": "browser", "nonce": "abc"});
+        let mut reader = std::io::Cursor::new(b"login wrong\n");
+        let mut prompt = Vec::new();
+        let mut diagnostic = Vec::new();
+
+        let error = prompt_login(
+            &plan,
+            "browser",
+            "nonce-value",
+            &mut reader,
+            &mut prompt,
+            &mut diagnostic,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom login`"), "{error}");
+    }
+
+    #[test]
     fn keychain_persistence_precedes_success_claim() {
         let source = include_str!("login.rs");
         assert!(
@@ -427,11 +436,11 @@ mod tests {
             normalized_https_destination: "https://evil.invalid/device",
             ..reviewed.clone()
         };
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let reviewed_json = serde_json::to_string_pretty(&reviewed).unwrap();
         let expected = format!(
             "login open-and-poll {nonce} {}",
-            hex::encode(Sha256::digest(reviewed_json.as_bytes()))
+            sha256_hex(reviewed_json.as_bytes())
         );
 
         assert!(prompt_login(
@@ -443,6 +452,22 @@ mod tests {
             &mut Vec::new()
         )
         .is_err());
+    }
+
+    #[test]
+    fn wrong_login_challenge_says_nothing_was_stored_and_how_to_retry() {
+        let error = prompt_login(
+            &serde_json::json!({"operation": "open-and-poll"}),
+            "open-and-poll",
+            "nonce",
+            &mut std::io::Cursor::new("nope\n"),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("nothing was stored"), "{error}");
+        assert!(error.contains("`phantom login`"), "{error}");
     }
 
     #[test]

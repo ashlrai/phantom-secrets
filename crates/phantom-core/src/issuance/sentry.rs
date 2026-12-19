@@ -41,14 +41,16 @@
 //! (RFC 9700), the loopback is `127.0.0.1`-only, and the CSRF `state` is checked
 //! before any exchange.
 
+use crate::clock::now_unix;
 use std::time::Duration;
 
 use serde::Serialize;
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    guard_test_only_issuance, query_string, random_state, ConsentEngine, GrantType, IssuanceDeps,
+    IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial,
+    MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -62,9 +64,6 @@ pub const SENTRY_APP_JWT_SEED_NAME: &str = "SENTRY_APP_JWT_SEED";
 pub const SENTRY_CLIENT_ID_NAME: &str = "SENTRY_CLIENT_ID";
 /// Vault name the minted 8-hour org token lands under (the rotation target).
 pub const SENTRY_ORG_TOKEN_NAME: &str = "SENTRY_ORG_TOKEN";
-
-/// Sentry installation **access** tokens expire after 8 hours.
-pub const SENTRY_ORG_TOKEN_TTL_SECS: u64 = 8 * 3_600;
 
 /// Consent window for the "Accept & Install" click (matches the other engines).
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -332,12 +331,6 @@ pub fn pack_seed(client_id: &str, client_secret: &str) -> Zeroizing<String> {
     Zeroizing::new(format!("{client_id}\x00{client_secret}"))
 }
 
-/// Split a packed seed back into `(client_id, client_secret)`. Returns `None`
-/// when the NUL separator is absent (a malformed / legacy value).
-pub fn unpack_seed(seed: &str) -> Option<(&str, &str)> {
-    seed.split_once('\x00')
-}
-
 // ── URL helpers ───────────────────────────────────────────────────────────────
 
 /// The installation authorization endpoint for `installation_id` under `origin`.
@@ -363,97 +356,21 @@ fn sentry_origin(token_url: &str) -> String {
 /// Build the `external-install` URL: `{origin}/sentry-apps/{slug}/external-install/?…`.
 fn build_install_url(origin: &str, slug: &str, params: &[(&str, &str)]) -> String {
     let base = format!("{origin}/sentry-apps/{slug}/external-install/");
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
+    // Always `?`: the query follows the fixed `external-install/` path.
+    let query = query_string(params);
     if query.is_empty() {
         return base;
     }
-    format!("{base}?{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// Current unix time in seconds (0 on a pre-epoch clock).
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    format!("{base}?{query}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issuance::browser::BrowserOpener;
     use crate::issuance::endpoints::Endpoints;
     use crate::issuance::loopback::{MockLoopbackListener, MockStateMode};
-    use std::sync::Mutex;
-
-    /// Serialize env/audit-touching issuance tests: `guard_mock_issuance` emits a
-    /// `grant.issuance.mock` event to the ambient audit log, which an audit test
-    /// that repointed `HOME`/`PHANTOM_AUDIT` would otherwise miscount. Same idiom
-    /// the pkce/device/vercel tests use; poison-tolerant so one panicking test
-    /// never cascades into the rest of the suite.
-    fn issue_audit_guard() -> crate::ProcessEnvGuard {
-        crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Capturing browser: records the install URL for assertions.
-    struct CapturingBrowser {
-        urls: Mutex<Vec<String>>,
-    }
-    impl BrowserOpener for CapturingBrowser {
-        fn open(&self, url: &str) -> bool {
-            self.urls.lock().unwrap().push(url.to_string());
-            true
-        }
-    }
-
-    /// Dependency-free single-response HTTP stub on 127.0.0.1:0. Records the raw
-    /// request text so tests can assert what the engine sent, then closes.
-    fn spawn_stub(status: u16, body: &'static str) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
-        let seen_c = seen.clone();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                seen_c
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        (base, seen)
-    }
+    use crate::issuance::test_support::{spawn_stub, CapturingBrowser};
+    use crate::test_support::env_lock;
 
     /// Endpoints whose token origin points at `stub_origin` (so the derived
     /// Sentry API base reaches the stub). `overridden` exercises the mock gate.
@@ -484,16 +401,14 @@ mod tests {
 
     #[test]
     fn install_flow_vaults_app_identity_and_org_token() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let (base, seen) = spawn_stub(
             200,
             r#"{"token":"sntrys_orgtoken_MOCK","refreshToken":"sntrys_refresh_MOCK","expiresAt":"2026-01-01T00:00:00Z","scopes":["org:read"]}"#,
         );
         let ep = endpoints(&base);
         let http = reqwest::blocking::Client::new();
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("install_code_123", MockStateMode::Echo)
             .with_extra_param("installationId", "install-uuid-abc");
         let deps = IssuanceDeps {
@@ -516,9 +431,10 @@ mod tests {
             .find(|m| m.phm_name == SENTRY_APP_JWT_SEED_NAME)
             .expect("seed material");
         assert!(seed.sensitive);
-        let (cid, csec) = unpack_seed(seed.value.as_str()).unwrap();
-        assert_eq!(cid, "phantom_sentry_client");
-        assert_eq!(csec, "sentry_client_secret_MOCK");
+        assert_eq!(
+            seed.value.as_str(),
+            "phantom_sentry_client\x00sentry_client_secret_MOCK"
+        );
 
         // client id vaulted separately, non-sensitive.
         let idm = outcome
@@ -578,7 +494,7 @@ mod tests {
 
     #[test]
     fn missing_installation_id_is_unexpected_response() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         // No stub is contacted: without an installationId there is no URL to hit.
         let ep = endpoints("http://127.0.0.1:0");
         let http = reqwest::blocking::Client::new();
@@ -597,7 +513,7 @@ mod tests {
 
     #[test]
     fn state_mismatch_is_csrf_denied_without_exchange() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let ep = endpoints("http://127.0.0.1:0");
         let http = reqwest::blocking::Client::new();
         let browser = super::super::browser::NoBrowser;
@@ -615,7 +531,7 @@ mod tests {
 
     #[test]
     fn missing_client_id_is_not_supported() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let ep = endpoints("http://127.0.0.1:0");
         let http = reqwest::blocking::Client::new();
         let browser = super::super::browser::NoBrowser;
@@ -636,7 +552,7 @@ mod tests {
 
     #[test]
     fn non_2xx_exchange_surfaces_summarized_error() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let (base, _seen) = spawn_stub(
             403,
             r#"{"detail":"sntrys_FAKE_0123456789abcdefghij","type":"error"}"#,
@@ -677,13 +593,6 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(payload["iss"], "phantom_client");
         assert!(!jwt.contains("shhh_secret"));
-    }
-
-    #[test]
-    fn seed_round_trips() {
-        let seed = pack_seed("cid", "csecret");
-        assert_eq!(unpack_seed(seed.as_str()), Some(("cid", "csecret")));
-        assert_eq!(unpack_seed("no-separator"), None);
     }
 
     #[test]

@@ -22,7 +22,7 @@ fn run_in(
 ) -> Result<()> {
     let output_path = validated_output_path(project_dir, output)?;
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+        .context("Failed to acquire the project transaction lock; another phantom command may be writing to this project — wait for it to finish, then retry")?;
     after_lock();
     let output_target = transaction_lock.target(&output_path)?;
     if output_target
@@ -31,7 +31,7 @@ fn run_in(
         .is_some()
     {
         anyhow::bail!(
-            "Refusing to overwrite existing output {}. This command has no overwrite policy; choose a new filename.",
+            "Refusing to overwrite existing output {}. This command never replaces an existing file; pass a different name with `phantom env --output <FILE>`, or move the existing file aside, then retry.",
             output_path.display()
         );
     }
@@ -41,7 +41,7 @@ fn run_in(
         .read_regular()?
         .map(|bytes| PhantomConfig::load_from_bytes(&config_path, bytes.bytes()))
         .transpose()
-        .context("Failed to load .phantom.toml; no .env.example was written")?;
+        .context("Failed to load .phantom.toml; no .env.example was written. Fix or restore it, then retry (`phantom doctor` shows the parse problem)")?;
     let (_env_path, dotenv) = match config.as_ref() {
         Some(config) => resolve_dotenv_anchored(&transaction_lock, project_dir, config)?,
         None => {
@@ -49,25 +49,16 @@ fn run_in(
             let bytes = transaction_lock
                 .target(&path)?
                 .read_regular()?
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "No .env file found in current directory.\n  {}",
-                        crate::util::docs_url("getting-started")
-                    )
-                })?;
+                .ok_or_else(|| anyhow::anyhow!("{}", crate::util::missing_dotenv_message()))?;
             let content = std::str::from_utf8(bytes.bytes()).context("Failed to read .env")?;
             (path, Some(DotenvFile::parse_str(content)))
         }
     };
-    let dotenv = dotenv.ok_or_else(|| {
-        anyhow::anyhow!(
-            "No .env file found in current directory.\n  {}",
-            crate::util::docs_url("getting-started")
-        )
-    })?;
-    dotenv
-        .validate_for_mutation()
-        .context("Managed dotenv is malformed; no example was written")?;
+    let dotenv =
+        dotenv.ok_or_else(|| anyhow::anyhow!("{}", crate::util::missing_dotenv_message()))?;
+    dotenv.validate_for_mutation().context(
+        "Managed dotenv is malformed; no example was written. Fix the reported line, then retry (`phantom doctor` lists the problems)",
+    )?;
     let entries = dotenv.entries();
 
     if entries.is_empty() {
@@ -89,7 +80,7 @@ fn run_in(
     // Use shared generation logic from phantom-core
     let content = dotenv
         .generate_example_content(config.as_ref())
-        .context("Managed dotenv is malformed; no example was written")?;
+        .context("Managed dotenv is malformed; no example was written. Fix the reported line, then retry (`phantom doctor` lists the problems)")?;
     let (durability_verified, warnings) = match output_target
         .replace_if_exact(None, content.as_bytes())?
     {
@@ -104,7 +95,8 @@ fn run_in(
             durability_signal(true, EXAMPLE_DURABILITY_WARNING.to_string())
         }
         phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => anyhow::bail!(
-            "{} was created, but durability could not be verified: {error}",
+            "{} was created, but durability could not be verified: {error}. Verify its contents (`cat {}`) before relying on it, or delete it and rerun `phantom env`",
+            output_path.display(),
             output_path.display()
         ),
     };
@@ -192,11 +184,14 @@ pub(super) fn resolve_dotenv_anchored(
     let protected_state = !config.phantom.secrets.is_empty();
     if let Some(name) = config.phantom.dotenv_path.as_deref() {
         let name = phantom_core::managed_dotenv::validate_dotenv_basename(name)?;
-        let (path, dotenv) = read_dotenv_anchored(lock, project_dir.join(name))?;
+        let (path, dotenv) = read_dotenv_anchored(lock, project_dir.join(&name), &name)?;
         if protected_state && !has_tokens(&dotenv) {
             anyhow::bail!(
-                "Protected vault/config state exists, but {} contains no phantom tokens; refusing an unprotected direct launch",
-                path.display()
+                "{}",
+                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
+                    &name,
+                    phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
+                )
             );
         }
         return Ok((path, Some(dotenv)));
@@ -232,13 +227,16 @@ pub(super) fn resolve_dotenv_anchored(
     }
     if token_bearing.len() > 1 {
         anyhow::bail!(
-            "Legacy config has {} token-bearing dotenv files; rerun `phantom init --from <file>` to persist one explicit filename",
-            token_bearing.len()
+            "{}",
+            phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(token_bearing.len())
         );
     }
     if protected_state {
         anyhow::bail!(
-            "Protected vault/config state exists, but no token-bearing dotenv file could be resolved; refusing an unprotected direct launch. Rerun `phantom init --from <file>` to persist the protected filename"
+            "{}",
+            phantom_core::managed_dotenv::unresolved_protected_dotenv_message(
+                phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
+            )
         );
     }
     Ok(existing
@@ -258,11 +256,12 @@ fn has_tokens(dotenv: &DotenvFile) -> bool {
 fn read_dotenv_anchored(
     lock: &phantom_vault::ProjectTransactionLock,
     path: std::path::PathBuf,
+    name: &str,
 ) -> Result<(std::path::PathBuf, DotenvFile)> {
     let bytes = lock.target(&path)?.read_regular()?.ok_or_else(|| {
         anyhow::anyhow!(
-            "Configured protected dotenv does not exist: {}",
-            path.display()
+            "{}",
+            phantom_core::managed_dotenv::missing_configured_dotenv_message(name)
         )
     })?;
     let content = std::str::from_utf8(bytes.bytes())
@@ -274,8 +273,9 @@ fn validated_output_path(
     project_dir: &std::path::Path,
     output: &str,
 ) -> Result<std::path::PathBuf> {
-    phantom_core::fs::validate_project_filename(output)
-        .context("Invalid env-example output path")?;
+    phantom_core::fs::validate_project_filename(output).context(
+        "Invalid env-example output path; pass one filename in the project directory, like `.env.example`, then retry",
+    )?;
     Ok(project_dir.join(output))
 }
 
@@ -318,6 +318,43 @@ mod tests {
         for invalid in ["../owner", "nested/file", "nested\\file", "/tmp/owner"] {
             assert!(validated_output_path(root, invalid).is_err());
         }
+        let error = format!("{:#}", validated_output_path(root, "../owner").unwrap_err());
+        assert!(error.contains("Invalid env-example output path"), "{error}");
+        assert!(error.contains("`.env.example`"), "{error}");
+    }
+
+    /// Every refusal a user hits in `phantom env` names the next command, not
+    /// just the cause.
+    #[test]
+    fn env_failures_name_the_next_command() {
+        // No .env at all: name the setup command.
+        let project = tempfile::tempdir().unwrap();
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), ".env.example", false, || {}).unwrap_err()
+        );
+        assert!(error.contains("No .env file found"), "{error}");
+        assert!(error.contains("`phantom init --empty`"), "{error}");
+
+        // An existing output file: name the flag that picks a new name.
+        std::fs::write(project.path().join(".env"), "PORT=3000\n").unwrap();
+        std::fs::write(project.path().join(".env.example"), "exists\n").unwrap();
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), ".env.example", false, || {}).unwrap_err()
+        );
+        assert!(error.contains("Refusing to overwrite"), "{error}");
+        assert!(error.contains("`phantom env --output <FILE>`"), "{error}");
+
+        // A malformed dotenv: name the inspection command.
+        std::fs::remove_file(project.path().join(".env.example")).unwrap();
+        std::fs::write(project.path().join(".env"), "BROKEN_RECORD\n").unwrap();
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), ".env.example", false, || {}).unwrap_err()
+        );
+        assert!(error.contains("malformed"), "{error}");
+        assert!(error.contains("`phantom doctor`"), "{error}");
     }
 
     #[test]

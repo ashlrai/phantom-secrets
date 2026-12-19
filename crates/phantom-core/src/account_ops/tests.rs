@@ -185,9 +185,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let env = crate::test_support::ENV_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let env = crate::test_support::env_lock();
     let dir = tempfile::tempdir().unwrap();
     let kill = dir.path().join("ashlr").join("KILL");
     std::fs::create_dir_all(kill.parent().unwrap()).unwrap();
@@ -854,18 +852,9 @@ impl HttpTransport for FakeGithub {
 }
 
 fn test_pem() -> Zeroizing<String> {
-    use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
-    static PEM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    Zeroizing::new(
-        PEM.get_or_init(|| {
-            let mut rng = rand::thread_rng();
-            let key = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen");
-            key.to_pkcs1_pem(LineEnding::LF)
-                .expect("serialize PKCS#1 PEM")
-                .to_string()
-        })
-        .clone(),
-    )
+    static PEM: std::sync::OnceLock<Zeroizing<String>> = std::sync::OnceLock::new();
+    PEM.get_or_init(crate::issuance::github_app::generate_test_pem)
+        .clone()
 }
 
 fn narrow_scope() -> GithubTokenScope {

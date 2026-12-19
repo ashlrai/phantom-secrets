@@ -10,10 +10,10 @@ Phantom Secrets replaces managed secrets in `.env` with `phm_` placeholders. Age
 [![CI](https://img.shields.io/github/actions/workflow/status/ashlrai/phantom-secrets/ci.yml?style=for-the-badge&label=CI&logo=github&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/actions/workflows/ci.yml)
 <!-- fresh:begin readme-release-badges -->
 [![Verified GitHub release](https://img.shields.io/badge/verified_GitHub_release-v0.8.11-2f81f7?style=for-the-badge&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11)
-[![Source version](https://img.shields.io/badge/source_version-v0.8.22-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0822---2026-12-15)
+[![Source version](https://img.shields.io/badge/source_version-v0.8.25-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0825---2026-12-17)
 <!-- fresh:end -->
 
-The independently verified GitHub release is `v0.8.11`. Source version `0.8.22` is the release candidate and is not yet a verified public release.
+The independently verified GitHub release is `v0.8.11`. Source version `0.8.25` is the release candidate and is not yet a verified public release.
 
 [![Pinned toolchain: Rust 1.95](https://img.shields.io/badge/pinned_toolchain-Rust_1.95-CE412B?style=for-the-badge&logo=rust&labelColor=0b0b14)](rust-toolchain.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=for-the-badge&labelColor=0b0b14)](LICENSE)
@@ -41,7 +41,7 @@ Five steps. Phantom itself never prints a secret value in these steps; step 5 ru
 
 ### Get started
 
-1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-11-24, the public Homebrew tap still serves v0.7.9, which lacks `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
+1. **Install.** Download the archive for your OS from the [v0.8.11 release assets](#exact-v0811-github-assets), check its `.sha256`, and put `phantom` and `phantom-mcp` on your `PATH`. Check it with `phantom --help`, which lists the commands. As of 2026-12-18, the public Homebrew tap serves v0.8.24; installs from the older v0.7.9 formula lack `phantom agent doctor --json`. Other channels and their limits are in [distribution status](docs/distribution-status.md).
 2. **Protect your `.env`.** In your project folder, run `phantom init`. You should see `Found N secret(s) to protect:` followed by one line per key name. Each value moves into the local vault, and `.env` keeps a `phm_` placeholder in its place. No `.env` yet? Run `phantom init --empty`.
 3. **Check the result.** Run `phantom list`, which prints secret names only. Then run `phantom agent doctor`, which rates the repo from `unsafe` to `compliance-ready`.
 4. **Connect your AI client.** Run `phantom setup --client claude`. Use `cursor`, `windsurf`, `codex`, or `gemini` for other clients. Restart the client, then ask it to call `phantom_status` and `phantom_list_secrets`. Do not ask it to reveal values.
@@ -64,7 +64,7 @@ phantom why OPENAI_API_KEY --json
 
 `phantom check --log` reads one agent transcript or log and reports the file, the line, and the credential shape. It does not print the secret. The same scan is the MCP tool `phantom_check` with `log_path`.
 
-`phantom status --json`, `phantom list --json`, and `phantom why OPENAI_API_KEY --json` are value-free. `phantom setup` writes that client's MCP config. Install both verified `v0.8.11` binaries first. As of 2026-11-24, the public Homebrew tap still serves `v0.7.9`, which does not support `phantom agent doctor --json`. Version `0.8.11` has no network package-runner fallback and fails closed when neither local runtime is executable.
+`phantom status --json`, `phantom list --json`, and `phantom why OPENAI_API_KEY --json` are value-free. `phantom setup` writes that client's MCP config; [MCP Integration](#mcp-integration-claude-code-cursor-windsurf-codex-gemini-cli) covers what it records and when it fails closed.
 
 Machine-readable docs for agents:
 
@@ -183,7 +183,7 @@ no live grant flow runs in current releases. **Authority grant** means the inact
 authority type in `phantom-authority`. A provider grant cannot be reinterpreted
 as an authority grant, Locus credential, broker lease, or execution permit. See
 the [design-era grant lifecycle specification](docs/grants-spec.md); the
-[issuance contract](ISSUANCE_CONTRACT.md) is the original design contract and
+[issuance contract](docs/design/issuance-contract.md) is the original design contract and
 retains design-era status language.
 
 ## MCP Integration (Claude Code, Cursor, Windsurf, Codex, Gemini CLI)
@@ -361,8 +361,8 @@ $ phantom team vault-pull <team_id>   # on a teammate's machine
 
 ### Experimental: X-Wing hybrid team share
 
-The `pq-hybrid` cargo feature adds an experimental X-Wing (X25519 + ML-KEM-768)
-team key share. It is off by default and does not change default behavior: the
+The `pq-hybrid` cargo feature of the `phantom-secrets-core` crate adds an
+experimental X-Wing (X25519 + ML-KEM-768) team key share. It is off by default and does not change default behavior: the
 default build keeps the X25519 share described above. The X-Wing share is local
 only. phm.dev does not accept it yet, because the hosted team key route takes
 32-byte public keys and an X-Wing public key is 1216 bytes. The `x-wing` and
@@ -388,16 +388,18 @@ dashboard is designed to show team memberships and member lists.
 
 ## Command Reference
 
+Global flags work on every command: `-v`/`--verbose` enables debug logging, `--debug` also prints each error's numbered causes and a stack backtrace (the default `Error:` / `Caused by:` output stays short), `-q`/`--quiet` suppresses progress from `exec`, `wrap` and `unwrap`, and `--json` selects machine-readable output where a command supports it. After a `--`, flags belong to the wrapped command.
+
 | Command | Description |
 |---------|-------------|
-| `phantom init` | Import `.env` secrets into vault and rewrite with phantom tokens. `--from PATH` / `-f PATH` reads a different dotenv file (default `.env`; `.env.local` and `.env.development` are auto-detected). Use `--empty` to initialize a new project before its first `phantom add`; `add` does not auto-create project state. `--all <DIR>` processes eligible repositories found by the bounded five-level scan; discovery stops below the first matching repository. Use `--dry-run` to inspect the exact set and `--jobs N` / `-j N` to control parallelism. An existing `.env.example` is left unchanged. |
+| `phantom init` | Import `.env` secrets into vault and rewrite with phantom tokens. `--from PATH` / `-f PATH` reads a different dotenv file (default `.env`; `.env.local` and `.env.development` are auto-detected). Use `--empty` to initialize a new project before its first `phantom add`; `add` does not auto-create project state. `--all <DIR>` processes eligible repositories found by the bounded five-level scan; discovery stops below the first matching repository. `--dry-run` reports the keys and files init would write without changing anything (with `--all`, the exact repository set); `--jobs N` / `-j N` controls `--all` parallelism. An existing `.env.example` is left unchanged. |
 | `phantom exec -- <cmd>` | Start an authenticated proxy and run a command with secret injection. `--bind-source <CHECKOUT>` opts a linked git worktree into its source checkout's custody namespace; it is accepted only when both share a git common dir and a byte-identical `.phantom.toml` |
 | `phantom exec --scrub-output -- <cmd>` | Also scrub child stdout/stderr for active managed values and recognized credential formats |
 | `NAME=secret://NAME phantom exec --refs-only -- <cmd>` | Serve only the referenced names: other dotenv names get no session token, no base-URL override and no proxy route |
 | `phantom start` | Run an explicitly supervised foreground proxy; keep its trusted terminal open and press Ctrl-C there to stop |
 | `phantom start --daemon` / `phantom stop` | Detached start fails closed; stop is a TTY-only legacy-state diagnostic that never kills or deletes, not current process control |
 | `phantom list` | Show secret names stored in vault (never values; `--json` for machine-readable output; `--scope dev`, `--scope staging`, or `--scope prod` to filter an exact environment; `--show-expiry` adds each TTL countdown; `--min-anomaly-score N` keeps secrets at or above an audit-log anomaly score of 0, 1, or 2, and an unreadable or tampered log is an error) |
-| `phantom add <KEY>` | Create a new secret name transactionally in an initialized project through a hidden terminal prompt or trusted `--stdin` producer (64 KiB cap; input with more than one line needs `--multiline` to keep every line or `--first-line` to keep only the first), or locally generate a 256-bit random value with `--generate` (prints only a value-free name/fingerprint receipt); existing names are denied before any value read and are never replaced |
+| `phantom add <KEY>` | Create a new secret name transactionally in an initialized project through a hidden terminal prompt or trusted `--stdin` producer (64 KiB cap; input with more than one line needs `--multiline` to keep every line or `--first-line` to keep only the first), or locally generate a 256-bit random value with `--generate` (prints only a value-free name/fingerprint receipt); `--dry-run` reports the key and files the add would write without reading a value; existing names are denied before any value read and are never replaced |
 | `phantom remove <KEY>` | After exact trusted-terminal confirmation, transactionally remove the vault value, lifecycle config, and exact managed-dotenv mapping; headless use fails before value access or mutation. `--dry-run` reports the key and files the removal would write without deleting anything |
 | `phantom reveal <KEY>` | From an attached trusted terminal, review and type the exact challenge before printing one value or copying it (`--clipboard` / `-c`) for an auto-cleared 30-second clipboard window |
 | `phantom git-credential get`, `phantom git-credential store`, `phantom git-credential erase` | Supply the selected project vault credential (`--secret NAME`, default `GITHUB_TOKEN`) only to a pipe for HTTPS github.com; terminals and files are refused. See [GitHub credential helper](docs/git-credential.md) for setup and the plaintext handoff boundary. |
@@ -410,12 +412,12 @@ dashboard is designed to show team memberships and member lists.
 | `phantom agent report` | Emit a read-only AI-agent readiness report (`--json` for automation). Reports `unsafe`, `protected`, `verified`, `team-ready`, or `compliance-ready` |
 | `phantom agent doctor` | Human-readable agent readiness view backed by the same policy engine; `--json` emits the value-free [preflight contract](docs/agent-preflight-contract.md) (`--vault` to probe the vault, `--strict` for verdict exit codes) |
 | `phantom agent status` | Read-only, value-free view of MCP approval state (`--json`) |
-| `phantom agent setup` | Preview or apply safe defaults for agent use (`--dry-run` first, `--apply` to write changes). It does not support `--json` |
+| `phantom agent setup` | Preview or apply safe defaults for agent use (`--dry-run` first, `--apply` to write changes). `--json` is accepted only to refuse with an explicit error; run it without `--json` |
 | `phantom workspace plan [--json]` | Build an exact sealed setup plan and create a value-free pending request; does not change the workspace or vault |
 | `phantom workspace apply --request <ID>` | Recompute and claim the exact request in an attached trusted terminal, require typed confirmation, then apply transactionally with rollback on failure |
 | `phantom workspace status --request <ID> [--json]` | Read authenticated, value-free request state |
 | `phantom vault doctor` | Count Phantom keychain items by metadata only (no values, no prompts): live, orphaned and unmapped namespaces, and secret names duplicated across projects. See docs/vault-hygiene.md |
-| `phantom vault gc` | Delete orphaned Phantom keychain items by service and account. Dry run unless `--apply`; `--manifest` records deleted service names, never values |
+| `phantom vault gc` | Delete orphaned Phantom keychain items by service and account. Dry run unless `--apply`; `--include-superseded` also retires older copies of live checkouts that the shared namespace covers; `--manifest` records each delete's outcome and service name, never values |
 | `phantom vault migrate-linux` | From an attached trusted terminal on a headed Linux desktop, copy and exactly verify this project's keyutils credentials in Secret Service, retain the source entries, and publish the private backend marker last |
 | `phantom check` | Scan for unprotected secrets (pre-commit hook, `--staged`, `--runtime`, `--log PATH`) |
 | `phantom redact --stream` | Scrub known credential shapes from stdin to stdout, flushing each line; no vault access. Rejects lines over 1 MiB; shape detection cannot cover arbitrary or encoded secrets. |
@@ -589,11 +591,11 @@ $ brew trust --formula ashlrai/phantom/phantom
 $ brew install ashlrai/phantom/phantom
 ```
 
-As of 2026-11-24, the public
+As of 2026-12-18, the public
 [`ashlrai/homebrew-phantom`](https://github.com/ashlrai/homebrew-phantom) tap
-still installs both `phantom` and `phantom-mcp` from the immutable
-[`v0.7.9` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.7.9).
-The tap was bumped from `v0.7.8` to `v0.7.9` in ashlrai/homebrew-phantom#7. A `v0.7.8` Homebrew install wrote
+installs both `phantom` and `phantom-mcp` from the
+[`v0.8.24` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.24).
+The tap previously served `v0.7.9` (bumped from `v0.7.8` in ashlrai/homebrew-phantom#7). A `v0.7.8` Homebrew install wrote
 Claude Code MCP registration to the legacy location; see the
 [Claude Code guide](docs/claude-code.md) for the manual `.mcp.json` step.
 This repository's formula mirror now points at the verified `v0.8.11` archives
@@ -697,8 +699,6 @@ The Rust workspace is organized as product crates plus fail-closed execution-ker
 | Inactive foundation | `phantom-locus-contract` | Value-free compatibility contract describing requirements for a future Phantom/Locus integration. |
 | Inactive foundation | `phantom-broker` | Bounded broker protocol and durable replay/accounting primitives. No active transport, lease issuer, or runtime connection. |
 | Inactive foundation | `phantom-runtime` | Closed engineering action schemas with a deny-all production executor. |
-| Inactive foundation | `phantom-session` | Crash-explicit session journal. Not wired into active execution. |
-| Inactive foundation | `phantom-evidence` | Value-free evidence and receipt primitives. Not externally anchored or wired into active execution. |
 
 Project-local effects resolve from the retained root acquired with the project
 transaction lock; global editor configuration is separately bounded beneath a

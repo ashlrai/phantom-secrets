@@ -1,14 +1,17 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
-use rand::RngCore;
+#[cfg(test)]
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Write};
 
 /// Resolve a friendly target through the closed, reviewed browser catalog.
 fn resolve_target(target: &str) -> Result<&'static str> {
     if target.chars().any(char::is_control) {
-        anyhow::bail!("Browser target contains control characters");
+        anyhow::bail!(
+            "Browser target contains control characters; use a single reviewed alias such as \
+             dashboard, docs, or github"
+        );
     }
     match target {
         // Default — most common reason to run `phantom open`.
@@ -26,7 +29,7 @@ fn resolve_target(target: &str) -> Result<&'static str> {
             )
         }
         _ => anyhow::bail!(
-            "Unknown browser alias. Use one of: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home)"
+            "Unknown browser alias: `phantom open` only opens a fixed set of reviewed Phantom pages. Use one of: dashboard, billing, team (or teams), docs, pricing, github (or repo), issues, site (or home)"
         ),
     }
 }
@@ -45,7 +48,13 @@ pub fn run(target: &str) -> Result<()> {
         ambient_auth_context_may_be_sent: true,
     };
     require_trusted_terminal_open(&plan)?;
-    open::that(url).with_context(|| format!("Failed to open browser for {url}"))?;
+    open::that(url).with_context(|| {
+        format!(
+            "Failed to open a browser for {url}; check that a default browser is installed \
+             and reachable (BROWSER on Linux, or the system default handler), then re-run \
+             `phantom open`"
+        )
+    })?;
     println!("{}  Opened {}", "ok".green().bold(), url);
     Ok(())
 }
@@ -76,18 +85,10 @@ fn validate_open_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()
 }
 
 fn require_trusted_terminal_open(plan: &OpenPlan<'_>) -> Result<()> {
-    let nonce = fresh_confirmation_nonce();
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    prompt_open(plan, &nonce, &mut reader, &mut stdout, &mut stderr)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    let nonce = crate::util::fresh_confirmation_nonce();
+    crate::challenge::with_terminal_handles(|reader, prompt, diagnostic| {
+        prompt_open(plan, &nonce, reader, prompt, diagnostic)
+    })
 }
 
 fn prompt_open(
@@ -97,19 +98,17 @@ fn prompt_open(
     prompt: &mut dyn Write,
     diagnostic: &mut dyn Write,
 ) -> Result<()> {
-    let plan_json = serde_json::to_string_pretty(plan)?;
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
-    let expected = format!("open {nonce} {digest}");
+    let (plan_json, expected) = crate::challenge::plan_challenge(plan, "open", nonce)?;
     writeln!(
         diagnostic,
         "Opening an external page can send ambient browser authentication to its exact HTTPS origin. Terminal attachment does not prove that an AI agent is absent; continue only from a terminal you exclusively control.\nExact browser plan:\n{plan_json}\nType this exact challenge to continue:\n{expected}"
     )?;
-    write!(prompt, "> ")?;
-    prompt.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(reader, prompt, "> ")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Browser open cancelled: the fresh exact challenge did not match");
+        anyhow::bail!(
+            "Browser open cancelled: the fresh exact challenge did not match. {}",
+            crate::util::challenge_retry("phantom open <TARGET>")
+        );
     }
     Ok(())
 }
@@ -228,21 +227,21 @@ mod tests {
             normalized_https_destination: "https://github.com/ashlrai/phantom-secrets",
             ..reviewed.clone()
         };
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let reviewed_json = serde_json::to_string_pretty(&reviewed).unwrap();
-        let expected = format!(
-            "open {nonce} {}",
-            hex::encode(Sha256::digest(reviewed_json.as_bytes()))
-        );
+        let expected = format!("open {nonce} {}", sha256_hex(reviewed_json.as_bytes()));
         let mut reader = std::io::Cursor::new(format!("{expected}\n"));
 
-        assert!(prompt_open(
+        let error = prompt_open(
             &changed,
             &nonce,
             &mut reader,
             &mut Vec::new(),
-            &mut Vec::new()
+            &mut Vec::new(),
         )
-        .is_err());
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom open <TARGET>`"), "{error}");
     }
 }

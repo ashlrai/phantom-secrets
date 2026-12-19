@@ -4,32 +4,8 @@
 mod common;
 
 use assert_cmd::Command;
-use std::collections::BTreeMap;
+use phantom_core::clock::now_unix;
 use std::path::Path;
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(&p, root, out);
-            } else {
-                let rel = p.strip_prefix(root).unwrap().display().to_string();
-                out.insert(rel, std::fs::read(&p).unwrap());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
 
 fn seed(home: &Path, secret: &str, confidence: f64) {
     let dir = home.join(".phantom");
@@ -62,7 +38,7 @@ fn plan(home: &Path, extra: &[&str]) -> String {
 fn plan_json_is_dry_run_and_writes_nothing() {
     let tmp = common::canonical_tempdir();
     seed(tmp.path(), "STRIPE_SECRET_KEY", 0.95);
-    let before = snapshot(tmp.path());
+    let before = common::snapshot_tree(tmp.path());
 
     let stdout = plan(tmp.path(), &["--json"]);
     let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -79,14 +55,18 @@ fn plan_json_is_dry_run_and_writes_nothing() {
 
     assert!(!stdout.contains("rk_live_value_that_must_not_be_printed"));
 
-    assert_eq!(before, snapshot(tmp.path()), "plan must not write files");
+    assert_eq!(
+        before,
+        common::snapshot_tree(tmp.path()),
+        "plan must not write files"
+    );
 }
 
 #[test]
 fn plan_text_low_confidence_is_review_and_writes_nothing() {
     let tmp = common::canonical_tempdir();
     seed(tmp.path(), "SOME_UNKNOWN_NAME", 0.5);
-    let before = snapshot(tmp.path());
+    let before = common::snapshot_tree(tmp.path());
 
     let stdout = plan(tmp.path(), &[]);
     assert!(stdout.contains("Dry run: nothing was changed"));
@@ -94,7 +74,7 @@ fn plan_text_low_confidence_is_review_and_writes_nothing() {
     assert!(stdout.contains("review"));
     assert!(!stdout.contains("revoke_and_rotate"));
 
-    assert_eq!(before, snapshot(tmp.path()));
+    assert_eq!(before, common::snapshot_tree(tmp.path()));
 }
 
 #[test]
@@ -102,7 +82,7 @@ fn plan_with_no_incidents_says_nothing_to_plan() {
     let tmp = common::canonical_tempdir();
     let stdout = plan(tmp.path(), &[]);
     assert!(stdout.contains("Nothing to plan"));
-    assert!(snapshot(tmp.path()).is_empty());
+    assert!(common::snapshot_tree(tmp.path()).is_empty());
 }
 
 #[test]
@@ -205,10 +185,10 @@ fn on_leak_revoke_opted_in_still_only_plans() {
         proj.path(),
         "[leak_response]\non_leak = \"revoke\"\nallow_revoke = true\n",
     );
-    let before = snapshot(tmp.path());
+    let before = common::snapshot_tree(tmp.path());
     let out = plan_in(tmp.path(), proj.path(), &[]).success();
     let stdout = String::from_utf8_lossy(&out.get_output().stdout).to_string();
     assert!(stdout.contains("live revoke is disabled in this build"));
     assert!(stdout.contains("Dry run: nothing was changed"));
-    assert_eq!(before, snapshot(tmp.path()));
+    assert_eq!(before, common::snapshot_tree(tmp.path()));
 }

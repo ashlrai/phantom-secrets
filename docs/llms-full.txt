@@ -74,7 +74,7 @@ Connection strings such as DATABASE_URL can be detected, vaulted, and replaced i
 - `phantom agent doctor` — Human-readable view of the same readiness policy. Status values: unsafe, protected, verified, team-ready, compliance-ready. `compliance-ready` is a local readiness label meaning its configured predicates passed; it is not regulatory compliance, certification, centralized retention, or an independent audit.
 - `phantom agent doctor --json --strict` exits 2 unless the verdict is `ready` (`degraded`, `blocked`, and `unknown` share that code). Without `--strict` the JSON exit stays 0. Key on `schema` (`phantom.agent.doctor.v1`). `schema_version` and `kind` stay for older readers. By default, `--json` checks project files and environment variables. Add `--vault` to also probe the vault and cloud login, which can access the OS keychain.
 - `phantom agent status [--json]`. Read-only, value-free view of MCP approval state.
-- `phantom agent setup --dry-run|--apply` — Preview or apply safe defaults for agent use, including MCP wiring and .env.example generation. It prints a human report and does not support `--json`.
+- `phantom agent setup --dry-run` / `phantom agent setup --apply` — Preview or apply safe defaults for agent use, including MCP wiring and .env.example generation. `--json` is accepted only to refuse with an explicit error; run the command without `--json`.
 - `phantom exec -- <cmd>`. Start an authenticated proxy, run the command, and shut down the proxy on exit. `--scrub-output` scrubs managed values and recognized credential formats from the child's piped stdout/stderr. Piping changes terminal detection and may affect child buffering. `--bind-source <SOURCE_CHECKOUT>` opts in to that source checkout's custody namespace and is accepted only from a linked git worktree of it (same git common dir) with a byte-identical `.phantom.toml`.
 - `phantom login` — After separate hosted commissioning and entitlement, from attached stdin/stdout/stderr approve an exact network plan, then separately approve browser opening/polling and OS-keychain persistence for the GitHub device flow. The public hosted service is not currently commissioned for authenticated use.
 - `phantom logout` — From attached stdin/stdout/stderr, approve the exact deletion of persistent cloud authorization from the OS keychain.
@@ -182,7 +182,7 @@ inspect the generated entry.
 
 ## MCP Server — Multi-IDE Support
 
-Phantom includes a native MCP server (`phantom-secrets-mcp`) with 54 tools enforced by the release schema smoke test.
+Phantom includes a native MCP server (`phantom mcp serve`, with a local `phantom-mcp` fallback) and 54 tools enforced by the release schema smoke test.
 
 ### Setup by IDE
 
@@ -370,7 +370,7 @@ Phantom automatically identifies secrets vs config values using heuristics:
 - phantom-proxy: authenticated HTTP reverse proxy with fixed route-owned auth-header injection, inert client headers/bodies, bounded request acceptance, response scrubbing, and SSE/streaming response support
 - phantom-cli: clap CLI with agent readiness, proxy lifecycle, audit, import/export, sync, and team workflows
 - phantom-mcp: MCP server via rmcp SDK (stdio transport, 54 release-checked tools)
-- phantom-authority, phantom-locus-contract, phantom-broker, phantom-runtime, phantom-evidence, phantom-session, phantom-workspace: fail-closed authority, compatibility, lease, execution-denial, evidence, session, and setup foundations
+- phantom-authority, phantom-locus-contract, phantom-broker, phantom-runtime, phantom-workspace: fail-closed authority, compatibility, lease, execution-denial, and setup foundations
 - apps/web: Vercel-targeted Next.js source (Supabase + Stripe, device auth,
   vault API, billing); repository presence is not deployment or commissioning
 
@@ -378,7 +378,7 @@ The immutable `v0.8.11` GitHub release proves publication, checksums, the six-ro
 native release matrix, and release attestations for exact source
 `2c93e578d8d1a8097b32c1cd89292e339681b77c`. It does not prove web deployment,
 hosted commissioning, native credential-store acceptance, or customer acceptance. Locus,
-broker, runtime, session, and externally trusted evidence remain inactive and
+broker, runtime, and externally trusted evidence remain inactive and
 fail closed; enterprise packaging remains a separately commissioned plan.
 
 Rama upstream main snapshot
@@ -401,7 +401,7 @@ changes but not the Rust test suite, so contributors run the tests locally.
 5. **Provider-backed machine setup**: `phantom pull --from vercel --project prj_xxx` (requires Vercel credentials)
 6. **Vault backup**: from a terminal outside agent authority, run `phantom export --output backup.enc`, review/type its exact challenge, and enter a hidden passphrase. Export rejects passphrase files. Import requires its own exact terminal ceremony; only non-Windows import may read a bounded private passphrase file.
 6b. **Migrate from Doppler/Infisical/dotenvx/1Password**: `phantom import --from doppler --file dump.json`
-6c. **Local audit support**: `PHANTOM_AUDIT=1` + `phantom audit show/tail/verify` can aid troubleshooting and forensics; it is not compliance evidence by itself
+6c. **Local audit support**: `PHANTOM_AUDIT=1` + `phantom audit show`, `phantom audit tail` and `phantom audit verify` can aid troubleshooting and forensics; it is not compliance evidence by itself
 7. **Team onboarding**: `phantom env` generates .env.example with placeholders
 8. **CI/CD**: Use `phantom check` as a bounded dotenv/key-prefix gate and pair it with a broader repository scanner; preview selected provider sync targets before applying
 9. **Pre-commit safety**: Add `phantom check --staged` to hooks while remembering hooks can be skipped or bypassed

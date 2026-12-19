@@ -1,0 +1,7 @@
+### Fixed (more user-facing errors name the exact next step)
+
+- `phantom status`, `phantom start`, and `phantom stop` proxy-lifecycle failures now name the blocked lock path, the `ls -l`/`ls -ld` check, and the retry; a malformed `project_id` names `.phantom.toml` and `phantom init`.
+- `phantom export` failures now name the fix: `--passphrase-file`/interactive terminal for passphrase reads, `phantom doctor` for vault and config problems, `.phantom.toml` repair for parse failures, disk/permissions for backup writes, and `phantom list`/`phantom remove` when the consent name set is too large.
+- `phantom workspace` failures now name the recovery step: `phantom workspace plan` for a fresh plan, `phantom workspace apply <REQUEST>` to retry recovery, `phantom doctor` for vault/dotenv checks, and `cd` for a removed working directory.
+- `phantom audit` failures now name the fix: `--format csv`/`--format json` for bad formats, `.phantom.toml` alerting-section repair for unsafe or unreadable configuration, audit-log readability checks via the shared audit-log message, and an issue link for internal serialisation failures.
+- `phantom check --log` names the `--log` path check and retry, `phantom mcp-approve` explains expired/unreadable nonces and unwritable approval storage, `phantom open` names the reviewed aliases and browser-setup checks, and `phantom doctor`'s internal pre-commit panic reports itself as a bug with an issue link.

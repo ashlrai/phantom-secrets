@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // An unrelated shell conditional in the startup file must survive the PATH
 // update byte-for-byte, compared as raw Buffers (not decoded text): nested
@@ -22,16 +23,6 @@ const shells = {
   fish: { shell: '/usr/bin/fish', rc: (h) => join(h, '.config', 'fish', 'config.fish'),
     cond: 'if test -f ~/.localrc.fish\n\tsource ~/.localrc.fish\nelse if status is-interactive\n\techo hi\nend' },
 };
-
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + 3);
-}
 
 for (const [file, installer] of Object.entries(copies)) {
   const source = readFileSync(installer, 'utf8');

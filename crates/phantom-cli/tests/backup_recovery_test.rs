@@ -1,8 +1,6 @@
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use tempfile::TempDir;
@@ -39,28 +37,6 @@ fn combined_output(output: &std::process::Output) -> String {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
-}
-
-fn snapshot_regular_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn visit(root: &Path, current: &Path, snapshot: &mut BTreeMap<PathBuf, Vec<u8>>) {
-        for entry in fs::read_dir(current).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            let metadata = fs::symlink_metadata(&path).unwrap();
-            if metadata.is_dir() {
-                visit(root, &path, snapshot);
-            } else if metadata.is_file() {
-                snapshot.insert(
-                    path.strip_prefix(root).unwrap().to_path_buf(),
-                    fs::read(path).unwrap(),
-                );
-            }
-        }
-    }
-
-    let mut snapshot = BTreeMap::new();
-    visit(root, root, &mut snapshot);
-    snapshot
 }
 
 #[test]
@@ -116,7 +92,7 @@ fn export_passphrase_file_is_denied_before_path_access() {
 #[test]
 fn headless_export_fails_before_backup_or_vault_mutation() {
     let source = setup_secret();
-    let before = snapshot_regular_files(source.path());
+    let before = common::snapshot_tree(source.path());
 
     let output = command(&source)
         .args(["export", "--output", "backup.enc"])
@@ -127,7 +103,7 @@ fn headless_export_fails_before_backup_or_vault_mutation() {
     assert!(message.contains("stdin, stdout, and stderr attached to a trusted terminal"));
     assert!(!message.contains(SECRET_VALUE));
     assert!(!source.path().join("backup.enc").exists());
-    assert_eq!(snapshot_regular_files(source.path()), before);
+    assert_eq!(common::snapshot_tree(source.path()), before);
 }
 
 #[test]
@@ -135,7 +111,7 @@ fn headless_import_fails_before_source_read_or_vault_mutation() {
     let target = setup_secret();
     let source_path = target.path().join("unreadable.enc");
     fs::write(&source_path, b"not actually encrypted").unwrap();
-    let before = snapshot_regular_files(target.path());
+    let before = common::snapshot_tree(target.path());
 
     let output = command(&target)
         .arg("import")
@@ -148,5 +124,5 @@ fn headless_import_fails_before_source_read_or_vault_mutation() {
     assert!(message.contains("stdin, stdout, and stderr attached to a trusted terminal"));
     assert!(!message.contains(SECRET_VALUE));
     assert!(!message.contains("wrong passphrase"));
-    assert_eq!(snapshot_regular_files(target.path()), before);
+    assert_eq!(common::snapshot_tree(target.path()), before);
 }

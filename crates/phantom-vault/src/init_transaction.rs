@@ -302,20 +302,20 @@ impl InitReceipt {
 
 #[derive(Debug, thiserror::Error)]
 pub enum InitTransactionError {
-    #[error("init preflight failed at {target}: {reason}")]
+    #[error("init preflight failed at {target}: {reason}. Nothing was changed; fix that target, then re-run the command (`phantom doctor` shows vault and config state).")]
     Preflight { target: String, reason: String },
-    #[error("init state changed concurrently at {target}; no changes were committed")]
+    #[error("init state changed concurrently at {target}; no changes were committed. Another phantom process or an editor changed it: let that finish, then re-run the command.")]
     ConcurrentChange { target: String },
     #[error("copy source {source_name} changed after its value and protection were read (rotated, removed, demoted, or given a new expiry); no copy was committed, retry the copy")]
     SourceChanged { source_name: String },
-    #[error("init commit failed at {target}: {reason}; all changes were restored")]
+    #[error("init commit failed at {target}: {reason}; all changes were restored. Fix the cause named, then re-run the command.")]
     Commit { target: String, reason: String },
     /// A copy source changed after the commit's first write and every change
     /// was restored. The message is the one [`Self::Commit`] carried for this
     /// case before it had its own variant.
     #[error("init commit failed at {target}: copy source {source_name} changed after its value and protection were read (rotated, removed, demoted, or given a new expiry); no copy was committed, retry the copy; all changes were restored")]
     SourceChangedDuringCommit { target: String, source_name: String },
-    #[error("init commit failed at {target}, and rollback could not safely restore every target")]
+    #[error("init commit failed at {target}, and rollback could not safely restore every target. Run `phantom doctor` to see which differ, fix or remove them, then re-run the command.")]
     RollbackIncomplete { target: String },
 }
 
@@ -1414,6 +1414,38 @@ fn restore_validation(vault: &dyn VaultBackend, snapshot: &SecretSnapshot) -> bo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn init_errors_name_the_fix() {
+        let cases = [
+            (
+                InitTransactionError::Preflight {
+                    target: "T".into(),
+                    reason: "R".into(),
+                },
+                "Nothing was changed",
+            ),
+            (
+                InitTransactionError::ConcurrentChange { target: "T".into() },
+                "re-run the command",
+            ),
+            (
+                InitTransactionError::Commit {
+                    target: "T".into(),
+                    reason: "R".into(),
+                },
+                "re-run the command",
+            ),
+            (
+                InitTransactionError::RollbackIncomplete { target: "T".into() },
+                "`phantom doctor`",
+            ),
+        ];
+        for (error, needle) in cases {
+            let text = error.to_string();
+            assert!(text.contains(needle), "{text}");
+        }
+    }
+
     use super::*;
     use crate::file::FileVault;
     use phantom_core::error::Result as PhantomResult;

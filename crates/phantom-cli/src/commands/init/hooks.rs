@@ -23,7 +23,7 @@ impl PreparedHook {
                 plan,
                 self.authorization.as_ref(),
             )
-            .map_err(|error| anyhow::anyhow!("Pre-commit hook setup failed: {error}"))?,
+            .map_err(hook_setup_error)?,
         );
         Ok(())
     }
@@ -44,15 +44,22 @@ impl PreparedHook {
     }
 }
 
+/// A hook failure with the Git commands that show which hook file Git uses
+/// and where `core.hooksPath` points it, since that is the usual cause.
+pub(super) fn hook_setup_error(error: precommit_hook::HookError) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Pre-commit hook setup failed: {error}. Git chooses the hook file: `git rev-parse --git-path hooks/pre-commit` prints it and `git config --show-origin --get core.hooksPath` shows any override. Fix that path or unset the override, then re-run the command."
+    )
+}
+
 /// Resolve and fully prepare the effective hook without mutating it.
 pub fn prepare_precommit_hook(project_dir: &Path) -> anyhow::Result<PreparedHook> {
-    let plan = precommit_hook::prepare_install_plan(project_dir)
-        .map_err(|error| anyhow::anyhow!("Pre-commit hook setup failed: {error}"))?;
+    let plan = precommit_hook::prepare_install_plan(project_dir).map_err(hook_setup_error)?;
     let authorization = if plan.as_ref().is_some_and(|plan| {
         plan.change() != HookChange::Unchanged && plan.authority().is_external()
     }) {
         precommit_hook::authorize_external_install_from_terminal(project_dir)
-            .map_err(|error| anyhow::anyhow!("Pre-commit hook setup failed: {error}"))?
+            .map_err(hook_setup_error)?
     } else {
         None
     };
@@ -65,31 +72,32 @@ pub fn prepare_precommit_hook(project_dir: &Path) -> anyhow::Result<PreparedHook
     })
 }
 
-/// Install a pre-commit hook that scans for unprotected secrets.
-#[cfg(test)]
-pub fn install_precommit_hook(project_dir: &Path) -> anyhow::Result<Option<HookChange>> {
-    let change = precommit_hook::install(project_dir)
-        .map_err(|error| anyhow::anyhow!("Pre-commit hook setup failed: {error}"))?;
-    let Some(change) = change else {
-        return Ok(None);
-    };
-    let message = match change {
-        HookChange::Installed => Some("Installed pre-commit hook (scans for leaked secrets)"),
-        HookChange::Repaired => {
-            Some("Repaired pre-commit hook to use the installed local phantom binary")
-        }
-        HookChange::Unchanged => None,
-    };
-    if let Some(message) = message {
-        println!("{} {}", "ok".green().bold(), message);
-    }
-    Ok(Some(change))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn hook_setup_error_names_the_git_commands_to_fix_it() {
+        let error = hook_setup_error(precommit_hook::HookError::UnsafeTarget {
+            path: "blocked/hooks/pre-commit".into(),
+        })
+        .to_string();
+        assert!(
+            error.starts_with("Pre-commit hook setup failed: "),
+            "{error}"
+        );
+        assert!(error.contains("blocked/hooks/pre-commit"), "{error}");
+        assert!(
+            error.contains("`git rev-parse --git-path hooks/pre-commit`"),
+            "{error}"
+        );
+        assert!(
+            error.contains("`git config --show-origin --get core.hooksPath`"),
+            "{error}"
+        );
+        assert!(error.contains("re-run the command"), "{error}");
+    }
 
     fn init_git(project: &Path) {
         let output = std::process::Command::new("git")
@@ -106,6 +114,11 @@ mod tests {
         assert!(output.status.success());
     }
 
+    fn install(project_dir: &Path) {
+        let mut prepared = prepare_precommit_hook(project_dir).unwrap();
+        prepared.commit().unwrap();
+    }
+
     #[test]
     fn install_repairs_legacy_npx_hook_without_losing_existing_commands() {
         let project = TempDir::new().unwrap();
@@ -118,7 +131,7 @@ mod tests {
         )
         .unwrap();
 
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
 
         let installed = std::fs::read_to_string(hook).unwrap();
         assert!(precommit_hook::is_current(&installed));
@@ -131,11 +144,11 @@ mod tests {
     fn install_is_idempotent() {
         let project = TempDir::new().unwrap();
         init_git(project.path());
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
         let hook = project.path().join(".git/hooks/pre-commit");
         let first = std::fs::read_to_string(&hook).unwrap();
 
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
 
         assert_eq!(std::fs::read_to_string(hook).unwrap(), first);
     }
@@ -147,7 +160,7 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         init_git(project.path());
-        install_precommit_hook(project.path()).unwrap();
+        install(project.path());
         let hook = project.path().join(".git/hooks/pre-commit");
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
 

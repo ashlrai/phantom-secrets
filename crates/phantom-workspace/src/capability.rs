@@ -1,4 +1,3 @@
-use crate::WorkspaceInspection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -61,7 +60,7 @@ pub struct CapabilityCard {
 /// private Locus broker exists.
 /// Only workspace setup currently has a real governed request object. Future
 /// verbs remain hard denied until their corresponding workflows exist.
-pub fn build_capability_card(inspection: &WorkspaceInspection) -> CapabilityCard {
+pub fn build_capability_card(workspace_fingerprint: &str) -> CapabilityCard {
     CapabilityCard {
         schema_version: CAPABILITY_SCHEMA_VERSION,
         scope: CapabilityScope::ConversationFacadeV1,
@@ -71,7 +70,7 @@ pub fn build_capability_card(inspection: &WorkspaceInspection) -> CapabilityCard
             mutation_gate: "legacy_confirm_plus_out_of_band_local_approval".to_string(),
             warning: "Advanced compatibility tools have separate legacy approval gates and are not governed by this facade capability card.".to_string(),
         },
-        workspace_fingerprint: inspection.workspace_fingerprint.clone(),
+        workspace_fingerprint: workspace_fingerprint.to_string(),
         place: None,
         authority: AuthorityState::NoLocusSeal,
         seal_id: None,
@@ -141,4 +140,65 @@ fn unsealed_hard_nos() -> BTreeSet<HardNo> {
         reason: reason.to_string(),
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The serialized card is the wire contract agents consume. Field names,
+    /// enum spellings, and absent-when-empty fields are pinned so a rename is
+    /// a deliberate version bump, never a silent drift.
+    #[test]
+    fn serialized_card_is_the_agent_facing_contract() {
+        let card = build_capability_card(&"b".repeat(64));
+        let json = serde_json::to_value(&card).unwrap();
+
+        assert_eq!(json["schema_version"], 1);
+        assert_eq!(json["scope"], "conversation_facade_v1");
+        assert_eq!(json["authority"], "no_locus_seal");
+        assert_eq!(json["workspace_fingerprint"], "b".repeat(64));
+        assert_eq!(
+            json["compatibility_catalog"]["mutation_gate"],
+            "legacy_confirm_plus_out_of_band_local_approval"
+        );
+        assert!(json["compatibility_catalog"]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("separate legacy approval gates"));
+
+        // No authority fields exist until a verified seal can be witnessed:
+        // an agent must see their absence, not nulls or placeholders.
+        let object = json.as_object().unwrap();
+        for absent in ["place", "seal_id", "expires_at"] {
+            assert!(!object.contains_key(absent), "unexpected key {absent}");
+        }
+    }
+
+    #[test]
+    fn card_carries_the_workspace_fingerprint_verbatim() {
+        let card = build_capability_card(&"c".repeat(64));
+        assert_eq!(card.workspace_fingerprint, "c".repeat(64));
+    }
+
+    /// Hard denials arrive sorted by verb so agents can diff versions, and
+    /// every denial carries a reason — a bare verb list would invite guessing.
+    #[test]
+    fn hard_nos_are_sorted_by_verb_and_each_explains_itself() {
+        let card = build_capability_card(&"b".repeat(64));
+        let verbs: Vec<&str> = card.hard_nos.iter().map(|no| no.verb.as_str()).collect();
+        let mut sorted = verbs.clone();
+        sorted.sort_unstable();
+        assert_eq!(verbs, sorted);
+        assert!(card.hard_nos.iter().all(|no| !no.reason.is_empty()));
+        // Real secret values are never on the table, even as a requestable verb.
+        assert!(card
+            .hard_nos
+            .iter()
+            .any(|no| no.verb == "secret_reveal" && no.reason.contains("never")));
+        for verb in &verbs {
+            assert!(!card.allowed_verbs.iter().any(|v| v == verb));
+            assert!(!card.requestable_verbs.iter().any(|v| v == verb));
+        }
+    }
 }

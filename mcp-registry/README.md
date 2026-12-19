@@ -22,13 +22,15 @@ Today, `server.json` names the same version as the workspace `Cargo.toml` and
 both npm wrappers, and its npm package entry points at the matching
 `phantom-secrets-mcp` wrapper. `scripts/release/check-version-parity.mjs`
 enforces that match. The version is this tree's source candidate identity, not a
-publication claim. The newest qualified release is
+publication claim. The current verified GitHub release is
 [`v0.8.11`](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11),
-published on 2026-11-06: all six native archive targets passed acceptance, and
-both exact npm `0.8.7` packages had verified registry signatures and source
-provenance. This repository records no MCP Registry query after the snapshot
-below. [Distribution status](../docs/distribution-status.md) holds the dated
-evidence for every channel.
+verified on 2026-11-16 at source commit
+`2c93e578d8d1a8097b32c1cd89292e339681b77c`: its 19 assets and all six native
+acceptance rows are bound to that immutable release by
+[workflow 43947823026](https://github.com/ashlrai/phantom-secrets/actions/runs/43947823026).
+This repository records no MCP Registry query after the snapshot below.
+[Distribution status](../docs/distribution-status.md) holds the dated evidence
+for every channel.
 
 The exact 2026-09-29 registry snapshot, kept as history, is:
 
@@ -58,7 +60,7 @@ an unpinned npm or package-runner command to configure the current runtime.
 
 Install both current binaries from the
 [`v0.8.11` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11).
-The macOS trusted formula is separately reviewed (observed at `v0.7.9` after the tap bump):
+The macOS trusted formula is separately reviewed (observed at `v0.8.24` on 2026-12-18):
 
 ```bash
 brew tap ashlrai/phantom

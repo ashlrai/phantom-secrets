@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkAgentQuickstart, checkDocs, checkGuide, checkReadmeSurface, checkVersion, pageAnchors, quickstartCommands, quickstartSurfaces } from './check-docs-distribution.mjs';
+import { checkAgentQuickstart, checkDocs, checkGuide, checkReadmeSurface, checkRequiredFacts, checkVersion, pageAnchors, quickstartCommands, quickstartSurfaces } from './check-docs-distribution.mjs';
 
 test('reader guides agree on dated distribution evidence and local links exist', () => {
   assert.deepEqual(checkDocs(), []);
@@ -93,4 +93,8 @@ test('agent quickstart install matches its JSON doctor command', () => {
   assert.match(guide, /v0\.8\.11.*archive/);
   assert.match(guide, /v0\.7\.9.*does not accept `--json`/);
   assert.doesNotMatch(guide, /brew install/);
+});
+
+test('required release facts stay aligned in key docs', () => {
+  assert.deepEqual(checkRequiredFacts(), []);
 });

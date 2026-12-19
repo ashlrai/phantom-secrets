@@ -41,8 +41,9 @@
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -104,7 +105,7 @@ impl ConsentEngine for VercelIntegrationFlow {
         // 2. Open the hosted install page. Vercel redirects the one-time code
         //    back to the loopback `/callback`. The URL carries a `state` (CSRF)
         //    and the loopback `redirect_uri`, no secret.
-        let install_url = build_install_url(
+        let install_url = build_query_url(
             &deps.endpoints.authorize,
             &[
                 ("state", state.as_str()),
@@ -241,92 +242,13 @@ fn build_integration_outcome(
     })
 }
 
-/// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
-fn build_install_url(base: &str, params: &[(&str, &str)]) -> String {
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
-    if query.is_empty() {
-        return base.to_string();
-    }
-    format!("{base}{sep}{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issuance::browser::BrowserOpener;
     use crate::issuance::endpoints::Endpoints;
     use crate::issuance::loopback::{MockLoopbackListener, MockStateMode};
-    use std::sync::Mutex;
-
-    /// Serialize env/audit-touching issuance tests: `guard_mock_issuance` emits a
-    /// `grant.issuance.mock` event to the ambient audit log, which an audit test
-    /// that repointed `HOME`/`PHANTOM_AUDIT` would otherwise miscount. Same idiom
-    /// the pkce/device/audit tests use; poison-tolerant so one panicking test
-    /// never cascades into the rest of the suite.
-    fn issue_audit_guard() -> crate::ProcessEnvGuard {
-        crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Capturing browser: records the install URL for assertions.
-    struct CapturingBrowser {
-        urls: Mutex<Vec<String>>,
-    }
-    impl BrowserOpener for CapturingBrowser {
-        fn open(&self, url: &str) -> bool {
-            self.urls.lock().unwrap().push(url.to_string());
-            true
-        }
-    }
-
-    /// Dependency-free single-response HTTP stub on 127.0.0.1:0. Records the raw
-    /// request text so tests can assert what the engine sent, then closes.
-    fn spawn_stub(status: u16, body: &'static str) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
-        let seen_c = seen.clone();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                seen_c
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        (base, seen)
-    }
+    use crate::issuance::test_support::{spawn_stub, CapturingBrowser};
+    use crate::test_support::env_lock;
 
     fn endpoints(token: String) -> Endpoints {
         Endpoints {
@@ -356,9 +278,7 @@ mod tests {
     fn run(req: &IssuanceRequest, token_url: String) -> (IssuanceOutcome, Vec<String>) {
         let http = reqwest::blocking::Client::new();
         let ep = endpoints(token_url);
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("vercel_code_123", MockStateMode::Echo);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -373,7 +293,7 @@ mod tests {
 
     #[test]
     fn team_install_vaults_scoped_token_and_plumbs_team_id() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let (base, seen) = spawn_stub(
             200,
             r#"{"access_token":"vercel_scoped_MOCK","token_type":"Bearer","team_id":"team_abc123","installation_id":"icfg_xyz"}"#,
@@ -423,7 +343,7 @@ mod tests {
 
     #[test]
     fn explicit_team_overrides_response_team() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let (base, _seen) = spawn_stub(
             200,
             r#"{"access_token":"vercel_scoped_MOCK","team_id":"team_from_body"}"#,
@@ -439,7 +359,7 @@ mod tests {
 
     #[test]
     fn personal_install_has_no_team_id() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         // Personal account: team_id is null in the body.
         let (base, _seen) = spawn_stub(
             200,
@@ -453,13 +373,11 @@ mod tests {
 
     #[test]
     fn state_mismatch_is_csrf_denied_without_exchange() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         // No stub is contacted: a CSRF mismatch must refuse before the exchange.
         let http = reqwest::blocking::Client::new();
         let ep = endpoints("http://127.0.0.1:0/v2/oauth/access_token".to_string());
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("code", MockStateMode::Tamper);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -475,7 +393,7 @@ mod tests {
 
     #[test]
     fn missing_client_id_is_not_supported() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let http = reqwest::blocking::Client::new();
         let ep = endpoints("https://api.vercel.com/v2/oauth/access_token".to_string());
         let browser = super::super::browser::NoBrowser;
@@ -496,7 +414,7 @@ mod tests {
 
     #[test]
     fn non_2xx_exchange_surfaces_summarized_error() {
-        let _g = issue_audit_guard();
+        let _g = env_lock();
         let (base, _seen) = spawn_stub(
             400,
             r#"{"error":"invalid_grant","error_description":"vercel_FAKE_0123456789abcdefghij"}"#,
@@ -527,21 +445,5 @@ mod tests {
             serde_json::from_str(r#"{"token_type":"Bearer","team_id":"team_x"}"#).unwrap();
         let err = build_integration_outcome(&request(None), &body).unwrap_err();
         assert!(matches!(err, IssuanceError::UnexpectedResponse { .. }));
-    }
-
-    #[test]
-    fn install_url_encodes_and_appends_query() {
-        let url = build_install_url(
-            "https://vercel.com/integrations/phantom/new",
-            &[
-                ("state", "ab+c/d"),
-                ("redirect_uri", "http://127.0.0.1:5000/callback"),
-                ("empty", ""),
-            ],
-        );
-        assert!(url.contains("state=ab%2Bc%2Fd"));
-        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback"));
-        assert!(!url.contains("empty="));
-        assert!(url.starts_with("https://vercel.com/integrations/phantom/new?"));
     }
 }

@@ -40,7 +40,14 @@ function policyEvidence() { return {
 const input = { tag: TAG, source: C, policySha: P };
 
 test('only the exact tag-push release context qualifies and the qualifier has no OIDC', () => {
-  assert.deepEqual(releaseEnvironment(env, 'qualify'), { tag: TAG, policySha: C });
+  assert.deepEqual(releaseEnvironment(env, 'qualify'), { tag: TAG, policySha: C, mainDispatch: false });
+  const dispatch = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/release.yml@refs/heads/main` };
+  assert.equal(releaseEnvironment(dispatch, 'verify').mainDispatch, true);
+  for (const patch of [{ GITHUB_REF: 'refs/heads/other' }, { GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/other.yml@refs/heads/main` },
+    { GITHUB_REPOSITORY: 'fork/secrets' }]) {
+    assert.throws(() => releaseEnvironment({ ...dispatch, ...patch }, 'verify'));
+  }
   for (const patch of [{ GITHUB_REPOSITORY: 'fork/secrets' }, { GITHUB_EVENT_NAME: 'workflow_dispatch' },
     { GITHUB_REF: 'refs/heads/main' }, { GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/other.yml@refs/tags/${TAG}` },
     { GITHUB_SHA: 'not-sha' }, { RELEASE_TAG: 'v01.8.5' }, { ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'FAKE_UNUSABLE_TEST_VALUE' },
@@ -66,9 +73,9 @@ test('every repository/workflow/manual tag/source/current-attempt binding is man
     assert.throws(() => validateRun({ ...run(), ...patch }, C, TAG, RUN, ATTEMPT, true));
   }
 });
-test('every exact role is complete; only the known pull-request-only roles may be skipped', () => {
+test('every exact role is complete and only affected tests may be skipped', () => {
   const total = REQUIRED_JOBS.length + SKIPPED_JOBS.length;
-  assert.equal(total, 27);
+  assert.equal(total, 26);
   assert.equal(validateJobs(jobs(), RUN, ATTEMPT).length, total);
   for (let index = 0; index < total; index++) {
     for (const change of [doc => { doc.jobs.splice(index, 1); doc.total_count--; },
@@ -98,8 +105,8 @@ test('success cannot hide missing, skipped, duplicated or failed critical full s
   }
 });
 test('the actual failed 084 installer step is ineligible even behind a forged green job/run', () => {
-  const doc = jobs(); const linux = doc.jobs.find(job => job.name === 'Test (ubuntu-latest)');
-  linux.steps.find(step => step.name === 'Run direct installer offline tests').conclusion = 'failure';
+  const doc = jobs(); const lint = doc.jobs.find(job => job.name === 'Lint');
+  lint.steps.find(step => step.name === 'Run direct installer offline tests').conclusion = 'failure';
   assert.throws(() => validateJobs(doc, RUN, ATTEMPT));
   for (const name of ['Run tests with coverage', 'Run ignored tests (real OS keychain)']) {
     const doc = jobs(); for (const job of doc.jobs) job.steps = job.steps.filter(step => step.name !== name);
@@ -115,9 +122,14 @@ test('protected benign main advances pass but revoked protection, ancestry or an
     e => { e.ancestry[C].status = 'diverged'; }, e => { e.ancestry[P].merge_base_commit.sha = C; }]) {
     const e = policyEvidence(); change(e); assert.throws(() => validatePolicy(input, e, hashes));
   }
-  for (const path of POLICY_FILES) for (const index of [0, 1, 2]) {
+  for (const path of POLICY_FILES) for (const index of [0, 1]) {
     const e = policyEvidence(); e.files[path][index] = 'f'.repeat(64);
     assert.throws(() => validatePolicy(input, e, hashes));
+  }
+  // Current main may carry later policy edits; the tag's own policy still governs.
+  for (const path of POLICY_FILES) {
+    const e = policyEvidence(); e.files[path][2] = 'f'.repeat(64);
+    assert.doesNotThrow(() => validatePolicy(input, e, hashes));
   }
   const e = policyEvidence(); delete e.files[POLICY_FILES[0]];
   assert.throws(() => validatePolicy(input, e, hashes));
@@ -306,7 +318,7 @@ test('critical evidence steps are bound to the actual owning CI jobs and manual-
   }
   assert.match(jobBlock(ci, 'test-ignored'), /inputs\.validation_scope != 'windows-native-diagnostics' && \(github\.event_name == 'workflow_dispatch'\)/);
   assert.match(jobBlock(ci, 'test'), /cargo nextest run --workspace --all-targets --locked --no-fail-fast/);
-  assert.match(jobBlock(ci, 'test'), /node --test\n\s+scripts\/installer-copy-byte-consistency\.test\.mjs/);
+  assert.match(jobBlock(ci, 'lint'), /node --test\n\s+scripts\/installer-copy-byte-consistency\.test\.mjs/);
   assert.match(jobBlock(ci, 'coverage'), /github\.event_name == 'workflow_dispatch'/);
 });
 

@@ -12,6 +12,19 @@ pub enum ReadinessStatus {
     ComplianceReady,
 }
 
+impl ReadinessStatus {
+    /// The label used in JSON output and the docs (`team-ready`, not `TeamReady`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unsafe => "unsafe",
+            Self::Protected => "protected",
+            Self::Verified => "verified",
+            Self::TeamReady => "team-ready",
+            Self::ComplianceReady => "compliance-ready",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskLevel {
@@ -20,6 +33,19 @@ pub enum RiskLevel {
     Medium,
     Low,
     None,
+}
+
+impl RiskLevel {
+    /// The label used in JSON output (`high`, not `High`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Critical => "critical",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+            Self::None => "none",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +117,26 @@ struct Signals {
 }
 
 pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, None)
+}
+
+/// [`build_report`] with the vault probe resolved lazily: `probe` runs only
+/// when every discovered dotenv parsed, so a malformed dotenv never spends
+/// the vault unlock — and the report needs no throwaway first pass to gate
+/// it. An explicit `options.vault` result still wins.
+pub fn build_report_with_vault_probe<'a>(
+    project_dir: &'a Path,
+    options: AgentReadinessOptions,
+    probe: impl FnOnce() -> Option<VaultProbe> + 'a,
+) -> AgentReadinessReport {
+    build_report_inner(project_dir, options, Some(Box::new(probe)))
+}
+
+fn build_report_inner<'a>(
+    project_dir: &'a Path,
+    mut options: AgentReadinessOptions,
+    probe: Option<Box<dyn FnOnce() -> Option<VaultProbe> + 'a>>,
+) -> AgentReadinessReport {
     let mut files = Vec::new();
     let mut findings = Vec::new();
     let mut fixes = Vec::new();
@@ -194,6 +240,15 @@ pub fn build_report(project_dir: &Path, options: AgentReadinessOptions) -> Agent
     let package_json = project_dir.join("package.json");
     if package_json.exists() {
         files.push(rel(project_dir, &package_json));
+    }
+
+    // A lazy probe resolves only after every dotenv parsed — a malformed
+    // file means env-parse-error findings already and no vault open at all,
+    // which is the same vault-None report a caller-built base report gives.
+    if options.vault.is_none() && malformed_dotenvs.is_empty() && unreadable_dotenvs.is_empty() {
+        if let Some(probe) = probe {
+            options.vault = probe();
+        }
     }
 
     let (has_precommit, precommit_error) = match crate::precommit_hook::inspect(project_dir) {
@@ -715,7 +770,7 @@ fn toml_mcp_command(entry: toml::Value) -> Option<(String, Vec<String>)> {
 
 fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
     let command_path = Path::new(command);
-    if !command_path.is_absolute() || !is_runnable_file(command_path) {
+    if !command_path.is_absolute() || !crate::fs::is_runnable_file(command_path) {
         return false;
     }
 
@@ -733,24 +788,6 @@ fn local_mcp_command_is_canonical(command: &str, args: &[String]) -> bool {
         .and_then(|name| name.to_str())
         .is_some_and(|name| name == expected_name)
         && args.is_empty()
-}
-
-fn is_runnable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
 }
 
 /// Whether `phantom wrap`, with its default selection, would wrap at least
@@ -775,6 +812,30 @@ fn package_has_scripts_to_wrap(path: &Path) -> bool {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The human `phantom agent doctor` view prints `as_str()`; the docs and
+    /// JSON use the serde spelling. Keep them identical.
+    #[test]
+    fn human_labels_match_the_json_spelling() {
+        for status in [
+            ReadinessStatus::Unsafe,
+            ReadinessStatus::Protected,
+            ReadinessStatus::Verified,
+            ReadinessStatus::TeamReady,
+            ReadinessStatus::ComplianceReady,
+        ] {
+            assert_eq!(serde_json::json!(status), status.as_str());
+        }
+        for risk in [
+            RiskLevel::Critical,
+            RiskLevel::High,
+            RiskLevel::Medium,
+            RiskLevel::Low,
+            RiskLevel::None,
+        ] {
+            assert_eq!(serde_json::json!(risk), risk.as_str());
+        }
+    }
 
     #[test]
     fn claude_wiring_requires_the_supported_project_registration_file() {
@@ -803,6 +864,11 @@ mod tests {
             vec!["config", "core.hooksPath", "effective-hooks"],
         ] {
             let output = std::process::Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
                 .args(&args)
                 .current_dir(dir)
                 .output()
@@ -968,9 +1034,12 @@ mod tests {
         std::fs::write(dir.path().join(".env"), "OPENAI_API_KEY=phm_test\n").unwrap();
         std::fs::write(dir.path().join(".env.example"), "OPENAI_API_KEY=<secret>\n").unwrap();
         std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
+        let plan = crate::precommit_hook::prepare_install_plan(dir.path())
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            crate::precommit_hook::install(dir.path()).unwrap(),
-            Some(crate::precommit_hook::HookChange::Installed)
+            crate::precommit_hook::commit_prepared_install(dir.path(), &plan, None).unwrap(),
+            crate::precommit_hook::HookChange::Installed
         );
         std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
         let current_exe = std::env::current_exe().unwrap();
@@ -1308,5 +1377,263 @@ mod tests {
             }
         }
         assert!(mismatches.is_empty(), "{mismatches:#?}");
+    }
+
+    /// A project that satisfies every local check: valid config carrying one
+    /// sync target, canonical MCP wiring, and an installed pre-commit hook.
+    /// With `cloud_logged_in` and `audit_enabled` set, nothing remains to
+    /// report — the only way to reach `risk_level: none`.
+    fn equipped_project(dir: &Path, wired: bool) {
+        let _hook = init_git_with_custom_hooks(dir);
+        let mut config = PhantomConfig::new_with_defaults(PhantomConfig::project_id_from_path(
+            &std::fs::canonicalize(dir).unwrap(),
+        ));
+        config.sync.push(crate::sync::SyncTarget {
+            platform: crate::sync::Platform::Vercel,
+            token_env: "VERCEL_TOKEN".to_string(),
+            project_id: "prj_equipped".to_string(),
+            targets: vec!["production".to_string()],
+            service_id: None,
+            environment_id: None,
+            only: Vec::new(),
+        });
+        std::fs::write(
+            dir.join(".phantom.toml"),
+            toml::to_string_pretty(&config).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::precommit_hook::commit_prepared_install(
+                dir,
+                &crate::precommit_hook::prepare_install_plan(dir)
+                    .unwrap()
+                    .unwrap(),
+                None,
+            )
+            .unwrap(),
+            crate::precommit_hook::HookChange::Installed
+        );
+        if wired {
+            std::fs::write(
+                dir.join(".mcp.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "mcpServers": {"phantom": {
+                        "command": std::env::current_exe().unwrap(),
+                        "args": ["mcp", "serve"]
+                    }}
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    fn ready_options(cloud_logged_in: bool, audit_enabled: bool) -> AgentReadinessOptions {
+        AgentReadinessOptions {
+            vault: Some(VaultProbe {
+                accessible: true,
+                backend: Some("file".to_string()),
+                secret_count: Some(1),
+                error: None,
+            }),
+            cloud_logged_in,
+            audit_enabled,
+            vault_probe_skipped: false,
+        }
+    }
+
+    /// The readiness ladder above `protected`: `verified` is the local ceiling
+    /// (MCP wiring and a pre-commit hook, zero warnings), `team-ready` adds
+    /// cloud login plus a sync target, and `compliance-ready` adds audit. A
+    /// project that satisfies all of it reports no findings at all.
+    #[test]
+    fn the_ready_project_climbs_verified_team_ready_and_compliance_ready() {
+        let dir = TempDir::new().unwrap();
+        equipped_project(dir.path(), true);
+
+        let local = build_report(dir.path(), ready_options(false, false));
+        assert_eq!(local.status, ReadinessStatus::Verified);
+        assert_eq!(local.risk_level, RiskLevel::Low);
+        assert_eq!(local.exit_code, 0);
+        // Only informational findings remain — but `phantom login` is an
+        // operator-gated fix, so the report still requires approval.
+        assert_eq!(
+            local
+                .findings
+                .iter()
+                .map(|f| f.id.as_str())
+                .collect::<Vec<_>>(),
+            ["cloud-not-authenticated", "audit-disabled"]
+        );
+        assert!(local.requires_approval);
+
+        let team = build_report(dir.path(), ready_options(true, false));
+        assert_eq!(team.status, ReadinessStatus::TeamReady);
+        assert_eq!(team.risk_level, RiskLevel::Low);
+
+        let compliance = build_report(dir.path(), ready_options(true, true));
+        assert_eq!(compliance.status, ReadinessStatus::ComplianceReady);
+        assert_eq!(compliance.risk_level, RiskLevel::None);
+        assert_eq!(compliance.exit_code, 0);
+        assert!(compliance.findings.is_empty());
+        assert!(!compliance.requires_approval);
+    }
+
+    /// Warnings block `verified` — local controls must be clean to earn it —
+    /// but the team tiers tolerate them: cloud + sync (plus audit for
+    /// compliance) short-circuit before the warning count is consulted.
+    #[test]
+    fn warnings_cap_local_readiness_at_protected_but_not_the_team_tiers() {
+        let dir = TempDir::new().unwrap();
+        equipped_project(dir.path(), false);
+
+        let local = build_report(dir.path(), ready_options(false, false));
+        assert_eq!(local.status, ReadinessStatus::Protected);
+        assert_eq!(local.risk_level, RiskLevel::Medium);
+
+        let team = build_report(dir.path(), ready_options(true, false));
+        assert_eq!(team.status, ReadinessStatus::TeamReady);
+        assert_eq!(team.risk_level, RiskLevel::Medium);
+        assert!(team.findings.iter().any(|f| f.id == "mcp-not-wired"));
+
+        let compliance = build_report(dir.path(), ready_options(true, true));
+        assert_eq!(compliance.status, ReadinessStatus::ComplianceReady);
+        assert_eq!(compliance.risk_level, RiskLevel::Medium);
+    }
+
+    /// An information-level gap in the local controls — here the missing
+    /// pre-commit hook — cannot hold a project at `verified`, yet drops no
+    /// further than `protected` with `risk_level: low`.
+    #[test]
+    fn info_only_findings_hold_at_protected_with_low_risk() {
+        let dir = TempDir::new().unwrap();
+        let mut config = PhantomConfig::new_with_defaults(PhantomConfig::project_id_from_path(
+            &std::fs::canonicalize(dir.path()).unwrap(),
+        ));
+        config.sync.push(crate::sync::SyncTarget {
+            platform: crate::sync::Platform::Vercel,
+            token_env: "VERCEL_TOKEN".to_string(),
+            project_id: "prj_equipped".to_string(),
+            targets: vec!["production".to_string()],
+            service_id: None,
+            environment_id: None,
+            only: Vec::new(),
+        });
+        std::fs::write(
+            dir.path().join(".phantom.toml"),
+            toml::to_string_pretty(&config).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(".mcp.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "mcpServers": {"phantom": {
+                    "command": std::env::current_exe().unwrap(),
+                    "args": ["mcp", "serve"]
+                }}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let report = build_report(dir.path(), ready_options(false, false));
+
+        assert_eq!(report.status, ReadinessStatus::Protected);
+        assert_eq!(report.risk_level, RiskLevel::Low);
+        assert_eq!(report.exit_code, 0);
+        assert!(report
+            .findings
+            .iter()
+            .all(|f| f.severity == FindingSeverity::Info));
+    }
+
+    /// `requires_approval` is true exactly when at least one finding needs an
+    /// operator-gated fix — here `phantom init` for the missing config.
+    #[test]
+    fn requires_approval_tracks_the_gated_findings() {
+        let dir = TempDir::new().unwrap();
+        let report = build_report(dir.path(), no_vault());
+        assert_eq!(report.status, ReadinessStatus::Unsafe);
+        assert_eq!(report.risk_level, RiskLevel::High);
+        assert_eq!(report.exit_code, 1);
+        assert!(report.requires_approval);
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.id == "missing-config" && f.requires_approval));
+    }
+
+    /// The report's `files`, `fixes` and `commands` lists are sorted and free
+    /// of duplicates: two findings that prescribe `phantom init` surface the
+    /// command once.
+    #[test]
+    fn report_lists_are_sorted_and_deduplicated() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join(".env"), "OPENAI_API_KEY=sk-test\n").unwrap();
+
+        let report = build_report(dir.path(), no_vault());
+
+        assert_eq!(report.files, [".env"]);
+        let mut sorted = report.commands.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(report.commands, sorted);
+        let mut sorted = report.fixes.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(report.fixes, sorted);
+        assert_eq!(
+            report
+                .commands
+                .iter()
+                .filter(|command| *command == "phantom init")
+                .count(),
+            1,
+            "missing-config and unprotected-env-secrets share one init command"
+        );
+    }
+
+    /// The doctor scans exactly the documented dotenv shapes — `.env`,
+    /// `.env.<name>` and `<name>.env` — never `.env.example` and never a
+    /// framework-local name like `dev.env.local`, which only the wider
+    /// `phantom check` scan list covers.
+    #[test]
+    fn dotenv_discovery_uses_the_documented_name_shapes() {
+        let dir = TempDir::new().unwrap();
+        PhantomConfig::new_with_defaults(PhantomConfig::project_id_from_path(
+            &std::fs::canonicalize(dir.path()).unwrap(),
+        ))
+        .save(&dir.path().join(".phantom.toml"))
+        .unwrap();
+        for name in [".env", ".env.local", ".env.staging", "prod.env"] {
+            std::fs::write(dir.path().join(name), "OPENAI_API_KEY=sk-test\n").unwrap();
+        }
+        std::fs::write(dir.path().join(".env.example"), "OPENAI_API_KEY=sk-test\n").unwrap();
+        std::fs::write(dir.path().join("dev.env.local"), "OPENAI_API_KEY=sk-test\n").unwrap();
+        std::fs::write(dir.path().join("env"), "OPENAI_API_KEY=sk-test\n").unwrap();
+
+        let report = build_report(dir.path(), no_vault());
+
+        assert_eq!(
+            report.files,
+            [
+                ".env",
+                ".env.example",
+                ".env.local",
+                ".env.staging",
+                ".phantom.toml",
+                "prod.env"
+            ]
+        );
+        let unprotected = report
+            .findings
+            .iter()
+            .find(|f| f.id == "unprotected-env-secrets")
+            .expect("the discovered dotenvs are reported");
+        for shown in [".env:", ".env.local:", ".env.staging:", "prod.env:"] {
+            assert!(unprotected.message.contains(shown), "{shown}");
+        }
+        assert!(!unprotected.message.contains(".env.example"));
+        assert!(!unprotected.message.contains("dev.env.local"));
     }
 }

@@ -1,6 +1,6 @@
 //! Stable checkout identity for machine-local namespaces.
 //!
-//! Every machine-local namespace (vault items, shadow state, scheduler state)
+//! Every machine-local namespace (vault items, scheduler state)
 //! is keyed by a hash of the canonical checkout directory. Before this module a
 //! `git worktree` of a repository hashed to a *different* namespace than the
 //! repository it was created from, so each worktree (and each fleet agent
@@ -55,9 +55,12 @@ fn main_worktree_of(dir: &Path) -> Option<PathBuf> {
         return None; // bare or separate-git-dir layouts: do not guess.
     }
 
-    // Back-pointer: the admin dir must name this exact worktree.
+    // Back-pointer: the admin dir must name this exact worktree. With
+    // `git worktree add --relative-paths` it is relative to the admin dir
+    // itself, never to the process working directory; joining an absolute
+    // back-pointer keeps it as is.
     let back = std::fs::read_to_string(gitdir.join("gitdir")).ok()?;
-    let back = std::fs::canonicalize(back.trim()).ok()?;
+    let back = std::fs::canonicalize(gitdir.join(back.trim())).ok()?;
     if back != std::fs::canonicalize(&dot_git).ok()? {
         return None;
     }
@@ -147,5 +150,29 @@ mod tests {
         let dir = fs::canonicalize(tmp.path()).unwrap();
         fs::write(dir.join(".git"), "not a gitdir pointer\n").unwrap();
         assert_eq!(checkout_identity_root(&dir), dir);
+    }
+
+    /// `git worktree add --relative-paths` writes both pointers relative: the
+    /// `.git` file to the worktree, the back-pointer to the admin directory.
+    #[test]
+    fn relative_path_worktrees_share_the_main_checkout_identity() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let main = make_main(tmp.path());
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let wt = base.join("wt-rel");
+        let admin = main.join(".git").join("worktrees").join("wt-rel");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(wt.join(".git"), "gitdir: ../main/.git/worktrees/wt-rel\n").unwrap();
+        // admin -> worktrees -> .git -> main -> base
+        fs::write(admin.join("gitdir"), "../../../../wt-rel/.git\n").unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        assert_eq!(checkout_identity_root(&wt), main);
+
+        // A relative back-pointer naming a different worktree is still refused.
+        fs::write(admin.join("gitdir"), "../../../../elsewhere/.git\n").unwrap();
+        fs::create_dir_all(base.join("elsewhere")).unwrap();
+        fs::write(base.join("elsewhere/.git"), "gitdir: x\n").unwrap();
+        assert_eq!(checkout_identity_root(&wt), wt);
     }
 }

@@ -18,46 +18,22 @@ use phantom_core::audit::{
     verify_log_with_context, verify_sidecar_event, AuditContext, AuditEventEncryption,
     SidecarEvent,
 };
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared test infrastructure
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// A single process-wide lock so tests that mutate env vars don't race.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
 /// Run `f` with `HOME=tmp_dir`, `PHANTOM_AUDIT=1`, and the given encryption mode.
 fn with_encrypt_env<F: FnOnce(&std::path::Path)>(enc: &str, f: F) {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = common::canonical_tempdir();
-    let prev_home = std::env::var("HOME").ok();
-    let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-    let prev_enc = std::env::var("PHANTOM_AUDIT_ENCRYPTION").ok();
-    unsafe {
-        std::env::set_var("HOME", tmp.path());
-        std::env::set_var("PHANTOM_AUDIT", "1");
-        if enc.is_empty() {
-            std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION");
-        } else {
-            std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", enc);
-        }
-    }
+    let enc_val = (!enc.is_empty()).then_some(std::ffi::OsStr::new(enc));
+    let _env = common::ScopedEnv::new(&[
+        ("HOME", Some(tmp.path().as_os_str())),
+        ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+        ("PHANTOM_AUDIT_ENCRYPTION", enc_val),
+    ]);
     f(tmp.path());
-    unsafe {
-        match prev_home {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        match prev_audit {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-            None => std::env::remove_var("PHANTOM_AUDIT"),
-        }
-        match prev_enc {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", p),
-            None => std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION"),
-        }
-    }
 }
 
 fn with_audit_env<F: FnOnce(&std::path::Path)>(f: F) {
@@ -70,76 +46,53 @@ fn with_audit_env<F: FnOnce(&std::path::Path)>(f: F) {
 
 #[test]
 fn encryption_disabled_by_default() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev = std::env::var("PHANTOM_AUDIT_ENCRYPTION").ok();
-    unsafe { std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION") };
+    let _env = common::ScopedEnv::new(&[("PHANTOM_AUDIT_ENCRYPTION", None)]);
     assert_eq!(
         AuditEventEncryption::from_env(),
         AuditEventEncryption::Disabled
     );
-    unsafe {
-        match prev {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", p),
-            None => std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION"),
-        }
-    }
 }
 
 #[test]
 fn encryption_local_from_env() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev = std::env::var("PHANTOM_AUDIT_ENCRYPTION").ok();
     for val in &["local", "LOCAL", "local-only", "LOCAL-ONLY"] {
-        unsafe { std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", val) };
+        let _env = common::ScopedEnv::new(&[(
+            "PHANTOM_AUDIT_ENCRYPTION",
+            Some(std::ffi::OsStr::new(val)),
+        )]);
         assert_eq!(
             AuditEventEncryption::from_env(),
             AuditEventEncryption::LocalOnly,
             "expected LocalOnly for '{val}'"
         );
     }
-    unsafe {
-        match prev {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", p),
-            None => std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION"),
-        }
-    }
 }
 
 #[test]
 fn encryption_cloud_signed_from_env() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev = std::env::var("PHANTOM_AUDIT_ENCRYPTION").ok();
     for val in &["cloud-signed", "CLOUD-SIGNED", "cloud_signed"] {
-        unsafe { std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", val) };
+        let _env = common::ScopedEnv::new(&[(
+            "PHANTOM_AUDIT_ENCRYPTION",
+            Some(std::ffi::OsStr::new(val)),
+        )]);
         assert_eq!(
             AuditEventEncryption::from_env(),
             AuditEventEncryption::CloudSigned,
             "expected CloudSigned for '{val}'"
         );
     }
-    unsafe {
-        match prev {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", p),
-            None => std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION"),
-        }
-    }
 }
 
 #[test]
 fn encryption_unknown_value_gives_disabled() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev = std::env::var("PHANTOM_AUDIT_ENCRYPTION").ok();
-    unsafe { std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", "foobar") };
+    let _env = common::ScopedEnv::new(&[(
+        "PHANTOM_AUDIT_ENCRYPTION",
+        Some(std::ffi::OsStr::new("foobar")),
+    )]);
     assert_eq!(
         AuditEventEncryption::from_env(),
         AuditEventEncryption::Disabled
     );
-    unsafe {
-        match prev {
-            Some(p) => std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", p),
-            None => std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION"),
-        }
-    }
 }
 
 #[test]
@@ -734,48 +687,38 @@ fn log_result_required_with_encryption() {
 #[test]
 fn mixed_encrypted_and_plain_events_verify_clean() {
     // Write 3 events: plain, encrypted, plain — verify HMAC chain stays clean.
-    // We do this in two separate env setups since ENV_LOCK is not re-entrant.
     let tmp = common::canonical_tempdir();
 
     // Step 1: Write one plain event (no encryption)
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("PHANTOM_AUDIT", "1");
-            std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION");
-        }
+        let _env = common::ScopedEnv::new(&[
+            ("HOME", Some(tmp.path().as_os_str())),
+            ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+            ("PHANTOM_AUDIT_ENCRYPTION", None),
+        ]);
         log("vault.store", Some("PLAIN_KEY"));
-        unsafe {
-            std::env::remove_var("HOME");
-            std::env::remove_var("PHANTOM_AUDIT");
-        }
     }
 
     // Step 2: Write one encrypted event
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("PHANTOM_AUDIT", "1");
-            std::env::set_var("PHANTOM_AUDIT_ENCRYPTION", "local");
-        }
+        let _env = common::ScopedEnv::new(&[
+            ("HOME", Some(tmp.path().as_os_str())),
+            ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+            (
+                "PHANTOM_AUDIT_ENCRYPTION",
+                Some(std::ffi::OsStr::new("local")),
+            ),
+        ]);
         log("vault.retrieve", Some("PLAIN_KEY"));
-        unsafe {
-            std::env::remove_var("HOME");
-            std::env::remove_var("PHANTOM_AUDIT");
-            std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION");
-        }
     }
 
-    // Step 3: Write another plain event
+    // Step 3: Write another plain event and verify
     {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("PHANTOM_AUDIT", "1");
-            std::env::remove_var("PHANTOM_AUDIT_ENCRYPTION");
-        }
+        let _env = common::ScopedEnv::new(&[
+            ("HOME", Some(tmp.path().as_os_str())),
+            ("PHANTOM_AUDIT", Some(std::ffi::OsStr::new("1"))),
+            ("PHANTOM_AUDIT_ENCRYPTION", None),
+        ]);
         log("cloud.push", None);
 
         let report = verify_log().expect("verify_log should not error");
@@ -788,11 +731,6 @@ fn mixed_encrypted_and_plain_events_verify_clean() {
         assert!(events[0].context.is_none());
         assert!(events[1].context.is_some()); // encrypted
         assert!(events[2].context.is_none());
-
-        unsafe {
-            std::env::remove_var("HOME");
-            std::env::remove_var("PHANTOM_AUDIT");
-        }
     }
 }
 

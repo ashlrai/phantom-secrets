@@ -198,10 +198,7 @@ fn get_or_create_cloud_passphrase_in(entry: &keyring_core::Entry) -> Result<Stri
     }
 
     // Generate new passphrase
-    use rand::RngCore;
-    let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    let passphrase = hex::encode(bytes);
+    let passphrase = crate::digest::random_hex::<32>();
 
     entry
         .set_password(&passphrase)
@@ -320,6 +317,124 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("`phantom login` again"), "{message}");
+    }
+
+    use crate::cloud_http::test_http::serve_once;
+
+    const ECHOED: &str = "server-echoed-secret-value";
+
+    #[tokio::test]
+    async fn device_flow_initiation_returns_the_code_the_user_must_enter() {
+        let (base, request) = serve_once(
+            "200 OK",
+            r#"{"device_code":"dc","user_code":"ABCD-1234","verification_uri":"https://phm.dev/device","interval":5,"expires_in":600}"#,
+        );
+        let flow = initiate_device_flow(&base).await.unwrap();
+        assert_eq!(flow.user_code, "ABCD-1234");
+        assert_eq!(flow.verification_uri, "https://phm.dev/device");
+        assert_eq!((flow.interval, flow.expires_in), (5, 600));
+        let request = request.join().unwrap();
+        assert!(
+            request.starts_with("POST /auth/device/initiate "),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn device_flow_rejections_report_the_status_and_never_echo_the_body() {
+        let (base, _) = serve_once("503 Service Unavailable", ECHOED);
+        let message = initiate_device_flow(&base).await.unwrap_err().to_string();
+        assert!(message.contains("HTTP 503"), "{message}");
+        assert!(
+            message.contains("Device authorization initiation"),
+            "{message}"
+        );
+        assert!(!message.contains(ECHOED), "{message}");
+
+        let (base, _) = serve_once("200 OK", ECHOED);
+        let message = initiate_device_flow(&base).await.unwrap_err().to_string();
+        assert!(message.contains("invalid JSON"), "{message}");
+        assert!(!message.contains(ECHOED), "{message}");
+    }
+
+    #[tokio::test]
+    async fn polling_sends_the_device_code_and_reads_the_approved_token_and_user() {
+        let (base, request) = serve_once(
+            "200 OK",
+            r#"{"status":"approved","access_token":"tok","user":{"email":null,"github_login":"octo","plan":"free","vaults_count":2}}"#,
+        );
+        let poll = poll_for_token(&base, "dc-123").await.unwrap();
+        assert_eq!(poll.status, "approved");
+        assert_eq!(poll.access_token.as_deref(), Some("tok"));
+        let user = poll.user.unwrap();
+        assert_eq!(
+            (user.github_login.as_str(), user.plan.as_str()),
+            ("octo", "free")
+        );
+        assert_eq!((user.email, user.vaults_count), (None, Some(2)));
+        let request = request.join().unwrap();
+        assert!(request.starts_with("POST /auth/device/poll "), "{request}");
+        assert!(request.contains(r#""device_code":"dc-123""#), "{request}");
+    }
+
+    #[tokio::test]
+    async fn a_pending_poll_carries_no_token() {
+        let (base, _) = serve_once("200 OK", r#"{"status":"pending"}"#);
+        let poll = poll_for_token(&base, "dc").await.unwrap();
+        assert_eq!(poll.status, "pending");
+        assert!(poll.access_token.is_none() && poll.user.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_rejected_poll_reports_the_status_and_never_echoes_the_body() {
+        let (base, _) = serve_once("429 Too Many Requests", ECHOED);
+        let message = poll_for_token(&base, "dc").await.unwrap_err().to_string();
+        assert!(message.contains("HTTP 429"), "{message}");
+        assert!(message.contains("Device authorization poll"), "{message}");
+        assert!(!message.contains(ECHOED), "{message}");
+    }
+
+    #[tokio::test]
+    async fn account_lookup_sends_the_bearer_token_and_parses_the_user() {
+        let (base, request) = serve_once(
+            "200 OK",
+            r#"{"email":"a@example.com","github_login":"octo","plan":"pro","vaults_count":null}"#,
+        );
+        let user = get_user_info(&base, "the-bearer").await.unwrap();
+        assert_eq!(user.github_login, "octo");
+        assert_eq!(user.plan, "pro");
+        assert_eq!(user.email.as_deref(), Some("a@example.com"));
+        let request = request.join().unwrap();
+        assert!(request.starts_with("GET /me "), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer the-bearer"),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_expired_token_asks_the_user_to_log_in_again() {
+        let (base, _) = serve_once("401 Unauthorized", ECHOED);
+        let error = get_user_info(&base, "stale").await.unwrap_err();
+        assert!(matches!(error, PhantomError::AuthRequired), "{error:?}");
+        assert!(error.to_string().contains("phantom login"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn account_lookup_failures_are_cloud_errors_without_the_body() {
+        let (base, _) = serve_once("500 Internal Server Error", ECHOED);
+        let error = get_user_info(&base, "t").await.unwrap_err();
+        assert!(
+            matches!(error, PhantomError::CloudError { status: 500, .. }),
+            "{error:?}"
+        );
+        assert!(!error.to_string().contains(ECHOED), "{error}");
+
+        let (base, _) = serve_once("200 OK", r#"{"plan":"pro"}"#);
+        let error = get_user_info(&base, "t").await.unwrap_err();
+        assert!(error.to_string().contains("invalid JSON"), "{error}");
     }
 
     fn mock_entry() -> keyring_core::Entry {

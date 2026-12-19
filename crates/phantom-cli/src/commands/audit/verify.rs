@@ -1,12 +1,7 @@
 use super::*;
 
-/// The audit log could not be inspected. The path is checked without following
-/// symlinks, so the likely fixes are local: a real `~/.phantom` directory and a
-/// log this user can read. The error text is the I/O failure, never log content.
 fn audit_log_read_error(error: impl std::fmt::Display) -> anyhow::Error {
-    anyhow::anyhow!(
-        "Failed to verify audit log: {error}. Check that ~/.phantom is a real directory (not a symlink) and that the audit log is readable by this user, then run `phantom audit verify` again."
-    )
+    audit_log_error("verify audit log", error, "phantom audit verify")
 }
 
 pub fn run_verify(with_context: bool, json: bool) -> Result<()> {

@@ -26,12 +26,15 @@
 //! | `vault.delete` | medium |
 //! | everything else | low |
 
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use crate::analytics::{csv_escape, unix_to_iso8601};
+use crate::analytics::csv_escape;
+use crate::calendar::{self, unix_to_iso8601};
+use crate::home::home_dir;
 use crate::leak_correlation::LeakIncident;
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -281,19 +284,20 @@ impl AuditExporter {
     ///
     /// Decrypts `encrypted_context` to populate `hostname` when the HMAC key
     /// is available. Falls back to `"unknown"` otherwise.
+    ///
+    /// A missing log is an empty export. Like the other audit readers, a
+    /// symlinked log (dangling or not), a non-regular file, or a symlinked
+    /// log directory is an error, never followed and never read as empty.
     pub fn export_rows(&self, filter: &ExportFilter) -> std::io::Result<Vec<AuditExportRow>> {
-        if !self.audit_log_path.exists() {
+        if !crate::audit::log_present(&self.audit_log_path)? {
             return Ok(vec![]);
         }
-
-        let file = std::fs::File::open(&self.audit_log_path)?;
-        let reader = std::io::BufReader::new(file);
+        let content = crate::fs::read_regular_file(&self.audit_log_path)?.unwrap_or_default();
         let mut rows: Vec<AuditExportRow> = Vec::new();
 
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
+        for line in content.split(|byte| *byte == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else {
+                continue;
             };
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -466,25 +470,6 @@ impl AuditExporter {
         reports.sync()?;
 
         Ok(path)
-    }
-
-    /// List all saved reports under `~/.phantom/reports/`.
-    pub fn list_reports(&self) -> std::io::Result<Vec<PathBuf>> {
-        if !self.reports_dir.exists() {
-            return Ok(vec![]);
-        }
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(&self.reports_dir)?
-            .filter_map(|entry| entry.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().is_some_and(|ext| ext == "json")
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("report-"))
-            })
-            .collect();
-        paths.sort();
-        Ok(paths)
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
@@ -773,41 +758,12 @@ fn load_hmac_key(audit_log_path: &Path) -> std::io::Result<Vec<u8>> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
 }
 
-fn home_dir() -> std::io::Result<PathBuf> {
-    crate::home::home_dir()
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// Parse `YYYY-MM-DD` into a Unix timestamp at midnight UTC.
-/// Returns 0 on parse failure or empty string.
-pub fn parse_date_to_ts(s: &str) -> u64 {
-    if s.is_empty() {
-        return 0;
-    }
-    parse_date_inner(s).unwrap_or(0)
-}
-
-/// Parse `YYYY-MM-DD` into a Unix timestamp at 23:59:59 UTC (end of day).
-/// Returns 0 on parse failure or empty string.
-pub fn parse_date_to_ts_end(s: &str) -> u64 {
-    if s.is_empty() {
-        return 0;
-    }
-    parse_date_inner(s).map(|ts| ts + 86399).unwrap_or(0)
-}
-
 /// Parse an optional `from`/`to` pair of `YYYY-MM-DD` dates into
 /// `(from_ts, to_ts)` bounds, where an empty string means unbounded (0).
 ///
-/// Unlike [`parse_date_to_ts`], a malformed date or a `from` after `to` is an
-/// error: silently treating "2026-13-45" as "no bound" turns a scoped audit
-/// export or compliance report into a whole-history one.
+/// A malformed date or a `from` after `to` is an error: silently treating
+/// `"2026-13-45"` as "no bound" would turn a scoped audit export or compliance
+/// report into a whole-history one.
 pub fn parse_date_range(from: &str, to: &str) -> Result<(u64, u64), String> {
     let bound = |label: &str, s: &str| -> Result<Option<u64>, String> {
         if s.is_empty() {
@@ -835,28 +791,14 @@ fn parse_date_inner(s: &str) -> Option<u64> {
         return None;
     }
     let year: i64 = parts[0].parse().ok()?;
-    let month: i64 = parts[1].parse().ok()?;
-    let day: i64 = parts[2].parse().ok()?;
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let days_in_month = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if !(1..=days_in_month).contains(&day) {
+    // Unsigned parses reject every negative month or day, which were never
+    // valid dates anyway.
+    let month: u32 = parts[1].parse().ok()?;
+    let day: u32 = parts[2].parse().ok()?;
+    if !(1..=calendar::days_in_month(year, month)?).contains(&day) {
         return None;
     }
-    // Algorithm: http://howardhinnant.github.io/date_algorithms.html (ymd_to_days)
-    let y = if month <= 2 { year - 1 } else { year };
-    let m = month;
-    let d = day;
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
+    let days = calendar::days_from_civil(year, month, day);
     if days < 0 {
         return None;
     }
@@ -1194,47 +1136,18 @@ mod tests {
         );
     }
 
-    // ── Test 10: parse_date_to_ts round-trip ──────────────────────────────────
-
-    #[test]
-    fn parse_date_to_ts_known_value() {
-        // 2023-11-14 midnight UTC = 1699920000
-        let ts = parse_date_to_ts("2023-11-14");
-        // 1700000000 is 2023-11-14T22:13:20Z, so midnight = 1699920000
-        assert_eq!(ts, 1_699_920_000, "2023-11-14 midnight UTC");
-    }
-
-    #[test]
-    fn parse_date_to_ts_end_is_end_of_day() {
-        let ts_start = parse_date_to_ts("2023-11-14");
-        let ts_end = parse_date_to_ts_end("2023-11-14");
-        assert_eq!(
-            ts_end - ts_start,
-            86399,
-            "end-of-day should be 86399s after start"
-        );
-    }
-
-    #[test]
-    fn parse_date_empty_returns_zero() {
-        assert_eq!(parse_date_to_ts(""), 0);
-        assert_eq!(parse_date_to_ts_end(""), 0);
-    }
+    // ── Test 10: parse_date_range ─────────────────────────────────────────────
 
     #[test]
     fn parse_date_range_rejects_malformed_and_inverted_bounds() {
         assert_eq!(parse_date_range("", ""), Ok((0, 0)));
+        // 2023-11-14 midnight UTC = 1699920000; end of day = +86399
         assert_eq!(
             parse_date_range("2023-11-14", "2023-11-14"),
-            Ok((
-                parse_date_to_ts("2023-11-14"),
-                parse_date_to_ts_end("2023-11-14")
-            ))
+            Ok((1_699_920_000, 1_699_920_000 + 86_399))
         );
-        assert_eq!(
-            parse_date_range("2024-02-29", ""),
-            Ok((parse_date_to_ts("2024-02-29"), 0))
-        );
+        // 2024-02-29 (leap day) midnight UTC = 1709164800
+        assert_eq!(parse_date_range("2024-02-29", ""), Ok((1_709_164_800, 0)));
         for bad in [
             "notadate",
             "2026-13-01",
@@ -1271,10 +1184,7 @@ mod tests {
 
         assert!(path.exists(), "report file should exist");
         assert!(path.extension().is_some_and(|e| e == "json"));
-
-        let listed = ex.list_reports().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0], path);
+        assert_eq!(path.parent(), Some(ex.reports_dir.as_path()));
     }
 
     #[test]

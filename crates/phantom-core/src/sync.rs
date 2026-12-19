@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 use crate::provider_http;
+use crate::secret_json::SecretValue;
 
 /// Supported deployment platforms for secret syncing.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -338,7 +339,7 @@ struct VercelEnvVar {
     #[serde(default, rename = "gitBranch")]
     git_branch: Option<String>,
     #[serde(default)]
-    value: Option<PulledSecret>,
+    value: Option<SecretValue>,
 }
 
 #[derive(Deserialize)]
@@ -641,7 +642,7 @@ fn parse_vercel_pull_response(
         let environments = environments.to_vec();
         let value = env_var
             .value
-            .map(PulledSecret::into_zeroizing)
+            .map(SecretValue::into_zeroizing)
             .filter(|value| !value.is_empty());
         by_key
             .entry(env_var.key)
@@ -749,22 +750,6 @@ pub async fn pull_from_railway(
 }
 
 #[derive(Deserialize)]
-struct PulledSecret(String);
-
-impl PulledSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for PulledSecret {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.0.zeroize();
-    }
-}
-
-#[derive(Deserialize)]
 struct RailwayPullResponse {
     #[serde(default)]
     data: Option<RailwayPullData>,
@@ -774,7 +759,7 @@ struct RailwayPullResponse {
 
 #[derive(Deserialize)]
 struct RailwayPullData {
-    variables: BTreeMap<String, PulledSecret>,
+    variables: BTreeMap<String, SecretValue>,
 }
 
 fn parse_railway_pull_response(
@@ -1148,5 +1133,143 @@ mod tests {
         let value: &Zeroizing<String> = pulled.get("API_KEY").unwrap();
         assert_eq!(value.as_str(), "secret-value");
         assert!(!pulled.contains_key("EMPTY"));
+    }
+
+    /// `phantom sync --platform` and `SyncParams.platform` reach `from_str`:
+    /// the platform names are the wire spelling, matched case-insensitively,
+    /// and anything else is refused naming the supported set.
+    #[test]
+    fn platform_parsing_is_case_insensitive_and_names_the_supported_set() {
+        use std::str::FromStr;
+        assert_eq!(Platform::from_str("vercel").unwrap(), Platform::Vercel);
+        assert_eq!(Platform::from_str("VERCEL").unwrap(), Platform::Vercel);
+        assert_eq!(Platform::from_str("Railway").unwrap(), Platform::Railway);
+        let error = Platform::from_str("heroku").unwrap_err().to_string();
+        assert!(error.contains("heroku"));
+        assert!(error.contains("vercel") && error.contains("railway"));
+        // No trimming: whitespace around a name is not a supported platform.
+        assert!(Platform::from_str(" vercel").is_err());
+        assert!(Platform::from_str("").is_err());
+    }
+
+    /// Platform names are lowercase in both directions: `platform = "vercel"`
+    /// in `[[sync]]` and `Display`/JSON output agree.
+    #[test]
+    fn platform_uses_lowercase_wire_names() {
+        assert_eq!(Platform::Vercel.to_string(), "vercel");
+        assert_eq!(Platform::Railway.to_string(), "railway");
+        assert_eq!(
+            serde_json::to_value(Platform::Vercel).unwrap(),
+            serde_json::json!("vercel")
+        );
+        assert_eq!(
+            serde_json::to_value(Platform::Railway).unwrap(),
+            serde_json::json!("railway")
+        );
+    }
+
+    /// A `[[sync]]` table must name platform, token env var and project; the
+    /// deployment environments default to production and preview, `only`
+    /// starts empty, and an undeclared key is refused instead of ignored.
+    #[test]
+    fn sync_target_toml_requires_the_basics_and_denies_unknown_fields() {
+        let target: SyncTarget = toml::from_str(
+            r#"platform = "vercel"
+token_env = "VERCEL_TOKEN"
+project_id = "prj_1"
+"#,
+        )
+        .unwrap();
+        assert_eq!(target.platform, Platform::Vercel);
+        assert_eq!(target.targets, ["production", "preview"]);
+        assert!(target.only.is_empty());
+        assert!(target.service_id.is_none() && target.environment_id.is_none());
+
+        for bad in [
+            // Unknown keys are not silently dropped.
+            r#"platform = "vercel"
+token_env = "VERCEL_TOKEN"
+project_id = "prj_1"
+environments = ["production"]
+"#,
+            // Missing platform.
+            r#"token_env = "VERCEL_TOKEN"
+project_id = "prj_1""#,
+            // Missing token env var name.
+            r#"platform = "vercel"
+project_id = "prj_1""#,
+            // Missing project id.
+            r#"platform = "vercel"
+token_env = "VERCEL_TOKEN""#,
+        ] {
+            assert!(
+                toml::from_str::<SyncTarget>(bad).is_err(),
+                "accepted: {bad}"
+            );
+        }
+    }
+
+    /// `phantom pull` reads every environment any `[[sync]]` entry for the
+    /// project names, unioned in first-declared order without duplicates.
+    #[test]
+    fn vercel_pull_targets_union_entries_for_the_same_project_in_order() {
+        let entry = |targets: &[&str]| SyncTarget {
+            platform: Platform::Vercel,
+            token_env: "VERCEL_TOKEN".to_string(),
+            project_id: "prj_web".to_string(),
+            targets: targets.iter().map(|target| target.to_string()).collect(),
+            service_id: None,
+            environment_id: None,
+            only: Vec::new(),
+        };
+        let configured = vec![
+            entry(&["production", "staging"]),
+            entry(&["staging", "preview"]),
+        ];
+        assert_eq!(
+            vercel_pull_targets(&configured, "prj_web"),
+            ["production", "staging", "preview"]
+        );
+    }
+
+    /// `filter_by_only` treats a glob it cannot parse as no filter at all —
+    /// never as a match — while every parseable pattern still filters.
+    /// `phantom sync` surfaces the invalid pattern separately via
+    /// `validate_only_patterns` preflight.
+    #[test]
+    fn filter_by_only_ignores_globs_it_cannot_parse() {
+        let secrets = make_secrets(&["STRIPE_KEY", "OPENAI_KEY"]);
+        let mixed = filter_by_only(&secrets, &["[".to_string(), "STRIPE_*".to_string()]);
+        assert_eq!(mixed.len(), 1);
+        assert!(mixed.contains_key("STRIPE_KEY"));
+        // Only invalid patterns: nothing parses, so nothing matches — unlike
+        // the empty-pattern case, which passes everything through.
+        let none_valid = filter_by_only(&secrets, &["[".to_string()]);
+        assert!(none_valid.is_empty());
+    }
+
+    /// The `only` globs are standard glob syntax: `?` and character classes
+    /// match a single position, so `_KEY` suffixes need `*_KEY`, not `?_KEY`.
+    #[test]
+    fn filter_by_only_supports_question_mark_and_character_classes() {
+        let secrets = make_secrets(&["KEY_A", "KEY_B", "TOKEN_X", "STRIPE_KEY"]);
+        let filtered = filter_by_only(&secrets, &["KEY_?".to_string()]);
+        assert_eq!(filtered.len(), 2);
+        let classes = filter_by_only(&secrets, &["[KT]*".to_string()]);
+        assert_eq!(classes.len(), 3);
+        assert!(!classes.contains_key("STRIPE_KEY"));
+    }
+
+    /// The human sync output renders `SyncStatus` by Display: per-key lines
+    /// read `created`, `updated`, `unchanged`, or `error: <detail>`.
+    #[test]
+    fn sync_status_display_is_the_human_label() {
+        assert_eq!(SyncStatus::Created.to_string(), "created");
+        assert_eq!(SyncStatus::Updated.to_string(), "updated");
+        assert_eq!(SyncStatus::Unchanged.to_string(), "unchanged");
+        assert_eq!(
+            SyncStatus::Error("HTTP 429".to_string()).to_string(),
+            "error: HTTP 429"
+        );
     }
 }

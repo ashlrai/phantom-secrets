@@ -25,15 +25,6 @@ function getProperty(value: unknown, key: string): unknown {
   return isRecord(value) ? value[key] : undefined;
 }
 
-function getNestedProperty(value: unknown, path: readonly string[]): unknown {
-  let current: unknown = value;
-  for (const key of path) {
-    current = getProperty(current, key);
-    if (current === undefined) return undefined;
-  }
-  return current;
-}
-
 function getNumberProperty(value: unknown, key: string): number | null {
   const property = getProperty(value, key);
   return typeof property === "number" ? property : null;
@@ -48,17 +39,15 @@ function getSubscriptionPeriodEnd(sub: Stripe.Subscription): number | null {
 
 // API 2025-04-30.basil moved subscription off Invoice onto parent.subscription_details.
 function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
-  const direct = getProperty(invoice, "subscription");
-  if (direct !== undefined) return getExpandableId(direct);
-  return getExpandableId(
-    getNestedProperty(invoice, ["parent", "subscription_details", "subscription"]),
+  return (
+    getExpandableId(getProperty(invoice, "subscription")) ??
+    getExpandableId(invoice.parent?.subscription_details?.subscription)
   );
 }
 
 function getExpandableId(value: unknown): string | null {
-  if (typeof value === "string") return value;
-  const id = getProperty(value, "id");
-  return typeof id === "string" ? id : null;
+  const id = typeof value === "string" ? value : getProperty(value, "id");
+  return typeof id === "string" && id.length > 0 ? id : null;
 }
 
 function billingEventInput(event: Stripe.Event): BillingEventInput | null {

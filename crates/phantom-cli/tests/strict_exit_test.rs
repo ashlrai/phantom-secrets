@@ -34,15 +34,8 @@ fn code(output: &Output) -> i32 {
     output.status.code().expect("process exited by signal")
 }
 
-fn text(output: &Output) -> (String, String) {
-    (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
-
 fn assert_canary_absent(output: &Output) {
-    let (stdout, stderr) = text(output);
+    let (stdout, stderr) = common::streams(output);
     assert!(
         !stdout.contains(CANARY),
         "stdout contained the planted value"
@@ -51,15 +44,6 @@ fn assert_canary_absent(output: &Output) {
         !stderr.contains(CANARY),
         "stderr contained the planted value"
     );
-}
-
-fn json_stdout(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-        panic!(
-            "stdout is not JSON ({error}): {}",
-            String::from_utf8_lossy(&output.stdout)
-        )
-    })
 }
 
 fn unprotected_project() -> tempfile::TempDir {
@@ -83,15 +67,18 @@ fn doctor_strict_exits_on_issues_for_human_and_json_and_keeps_the_report() {
 
     assert_eq!(code(&human), 0);
     assert_eq!(code(&human_strict), 2);
-    assert_eq!(text(&human).0, text(&human_strict).0);
-    assert_eq!(text(&json).0, text(&json_strict).0);
-    assert_eq!(text(&json_strict).0, text(&global_json).0);
+    assert_eq!(common::streams(&human).0, common::streams(&human_strict).0);
+    assert_eq!(common::streams(&json).0, common::streams(&json_strict).0);
+    assert_eq!(
+        common::streams(&json_strict).0,
+        common::streams(&global_json).0
+    );
 
     assert_eq!(code(&json), 0);
     assert_eq!(code(&json_strict), 2);
     assert_eq!(code(&global_json), 2);
 
-    let report = json_stdout(&json_strict);
+    let report = common::json_stdout(&json_strict);
     assert_eq!(report["schema"], "phantom.doctor.v1");
     assert_eq!(report["ok"], false);
     assert!(report["issues"].as_u64().unwrap() > 0);
@@ -122,7 +109,7 @@ fn doctor_strict_keeps_exit_zero_when_the_report_has_no_issues() {
     for _ in 0..5 {
         let output = phantom(dir.path(), &["doctor", "--fix", "--json"]);
         assert_eq!(code(&output), 0, "doctor --fix should keep exit 0");
-        issues = json_stdout(&output)["issues"].as_u64().unwrap();
+        issues = common::json_stdout(&output)["issues"].as_u64().unwrap();
         if issues == 0 {
             break;
         }
@@ -139,7 +126,7 @@ fn doctor_strict_keeps_exit_zero_when_the_report_has_no_issues() {
         assert_eq!(code(&output), 0, "{args:?}");
         assert_canary_absent(&output);
     }
-    let report = json_stdout(&phantom(dir.path(), &["doctor", "--json", "--strict"]));
+    let report = common::json_stdout(&phantom(dir.path(), &["doctor", "--json", "--strict"]));
     assert_eq!(report["ok"], true);
     assert_eq!(report["issues"], 0);
 }
@@ -158,11 +145,14 @@ fn why_strict_exits_when_the_key_is_unprotected_and_stays_quiet_about_the_value(
     assert_eq!(code(&json), 0);
     assert_eq!(code(&json_strict), 2);
     assert_eq!(code(&global_json), 2);
-    assert_eq!(text(&human).0, text(&human_strict).0);
-    assert_eq!(text(&json).0, text(&json_strict).0);
-    assert_eq!(text(&json_strict).0, text(&global_json).0);
+    assert_eq!(common::streams(&human).0, common::streams(&human_strict).0);
+    assert_eq!(common::streams(&json).0, common::streams(&json_strict).0);
+    assert_eq!(
+        common::streams(&json_strict).0,
+        common::streams(&global_json).0
+    );
 
-    let report = json_stdout(&json_strict);
+    let report = common::json_stdout(&json_strict);
     assert_eq!(report["schema"], "phantom.why.v1");
     assert_eq!(report["key"], KEY);
     assert_eq!(report["found"], true);
@@ -184,9 +174,9 @@ fn why_strict_exits_when_the_key_is_missing_without_changing_the_json_report() {
     assert_eq!(code(&human_strict), 1);
     assert_eq!(code(&json), 0);
     assert_eq!(code(&json_strict), 2);
-    assert_eq!(text(&human).1, text(&human_strict).1);
-    assert_eq!(text(&json).0, text(&json_strict).0);
-    let report = json_stdout(&json_strict);
+    assert_eq!(common::streams(&human).1, common::streams(&human_strict).1);
+    assert_eq!(common::streams(&json).0, common::streams(&json_strict).0);
+    let report = common::json_stdout(&json_strict);
     assert_eq!(report["found"], false);
     assert_eq!(report["protected"], false);
     for output in [&human, &human_strict, &json, &json_strict] {
@@ -207,11 +197,11 @@ fn why_strict_keeps_exit_zero_when_the_key_is_protected() {
     ] {
         let output = phantom(dir.path(), args);
         assert_eq!(code(&output), 0, "{args:?}");
-        let (stdout, stderr) = text(&output);
+        let (stdout, stderr) = common::streams(&output);
         assert!(!stdout.contains(TOKEN), "{args:?} printed the token");
         assert!(!stderr.contains(TOKEN), "{args:?} printed the token");
     }
-    let report = json_stdout(&phantom(dir.path(), &["why", KEY, "--json", "--strict"]));
+    let report = common::json_stdout(&phantom(dir.path(), &["why", KEY, "--json", "--strict"]));
     assert_eq!(report["protected"], true);
     assert_eq!(report["found"], true);
 }
@@ -268,7 +258,7 @@ fn doctor_output_file_strict_writes_the_report_and_exits_on_issues() {
         fs::read(&json_strict_path).unwrap()
     );
 
-    let summary = text(&strict).0;
+    let summary = common::streams(&strict).0;
     assert!(summary.starts_with("Doctor: "), "{summary}");
     assert!(summary.contains("Full report: "), "{summary}");
     assert_eq!(summary.lines().count(), 1, "{summary}");
@@ -295,8 +285,8 @@ fn strict_is_named_in_doctor_and_why_help() {
     let why = phantom(dir.path(), &["why", "--help"]);
     assert_eq!(code(&doctor), 0);
     assert_eq!(code(&why), 0);
-    let doctor_help = text(&doctor).0;
-    let why_help = text(&why).0;
+    let doctor_help = common::streams(&doctor).0;
+    let why_help = common::streams(&why).0;
     assert!(doctor_help.contains("--strict"));
     assert!(doctor_help.contains("any issue"));
     assert!(doctor_help.contains("Exit 2"));

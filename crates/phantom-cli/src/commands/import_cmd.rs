@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use phantom_core::importers::Importer;
-use zeroize::{Zeroize, Zeroizing};
+use phantom_core::fs;
+use zeroize::Zeroizing;
 
 use super::export_cmd::{self, PassphrasePurpose, MAX_ENCRYPTED_BACKUP_BYTES};
 
@@ -34,12 +34,7 @@ pub fn run(
     let passphrase = export_cmd::acquire_passphrase(passphrase_file, PassphrasePurpose::Import)?;
     let source = read_import_source(Path::new(file), "encrypted backup")?;
 
-    // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
-    let decrypted = phantom_vault::crypto::decrypt(&source.bytes, passphrase.as_str())
-        .context("Failed to decrypt import file — wrong passphrase or corrupt data")?;
-
-    let secrets = ImportedSecrets::parse(&decrypted)
-        .context("Failed to parse import data — file may be corrupt")?;
+    let secrets = decrypt_backup(&source.bytes, passphrase.as_str())?;
 
     if secrets.0.is_empty() {
         println!("{} No secrets found in import file.", "!".yellow().bold());
@@ -64,7 +59,7 @@ pub fn run(
         vault.as_ref(),
         destination_names.iter().map(String::as_str),
         RESTORE_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let consent = import_consent_plan(
         "encrypted-backup",
@@ -111,35 +106,23 @@ pub fn run(
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
-struct ParsedImportedSecret(String);
-
-impl ParsedImportedSecret {
-    fn into_zeroizing(mut self) -> Zeroizing<String> {
-        Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl Drop for ParsedImportedSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 struct ImportedSecrets(BTreeMap<String, Zeroizing<String>>);
+
+/// The secrets in an encrypted `phantom export` backup. Both refusals say
+/// nothing was imported and what to rerun; neither carries backup content.
+fn decrypt_backup(encrypted: &[u8], passphrase: &str) -> Result<ImportedSecrets> {
+    // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
+    let decrypted = phantom_vault::crypto::decrypt(encrypted, passphrase)
+        .context("Could not decrypt the backup, so nothing was imported: the passphrase is not the one given to `phantom export`, or the file is damaged or is not a Phantom backup. Rerun the same `phantom import` command with the export passphrase")?;
+    ImportedSecrets::parse(&decrypted)
+        .context("The backup decrypted, but its contents are not a Phantom secret export, so nothing was imported. Create a fresh backup with `phantom export`, then rerun `phantom import`")
+}
 
 impl ImportedSecrets {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        let parsed: BTreeMap<String, ParsedImportedSecret> = serde_json::from_slice(bytes)
-            .map_err(|error| {
-                anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error))
-            })?;
-        Ok(Self(
-            parsed
-                .into_iter()
-                .map(|(name, value)| (name, value.into_zeroizing()))
-                .collect(),
-        ))
+        phantom_core::secret_json::parse_secret_map(bytes)
+            .map(Self)
+            .map_err(|error| anyhow::anyhow!(phantom_core::error::value_blind_json_error(&error)))
     }
 }
 
@@ -160,7 +143,7 @@ struct ImportSource {
 fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     // Open the authoritative handle first with no-follow semantics. Metadata
     // obtained before open cannot identify which bytes are ultimately read.
-    let mut file = match open_encrypted_backup(path) {
+    let mut file = match fs::open_nofollow(path) {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
@@ -171,13 +154,24 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
                 .with_context(|| format!("Failed to open {label}: {}", path.display()))
         }
     };
-    ensure_opened_backup_is_safe(path, &file)?;
+    // The refusal says "Encrypted backup" for either kind of source.
+    if !fs::handle_is_plain_file(&file)? {
+        let refusal = if cfg!(unix) {
+            "must be a regular non-symlink file"
+        } else if cfg!(windows) {
+            "is a reparse point or is not a regular file"
+        } else {
+            "changed while it was being opened"
+        };
+        anyhow::bail!("Encrypted backup {refusal}: {}", path.display());
+    }
     let opened_metadata = file.metadata()?;
     if opened_metadata.len() > MAX_ENCRYPTED_BACKUP_BYTES {
-        anyhow::bail!(
-            "Import source exceeds the {}-byte safety limit",
-            MAX_ENCRYPTED_BACKUP_BYTES
-        );
+        return Err(phantom_core::importers::too_large_error(
+            label,
+            path,
+            MAX_ENCRYPTED_BACKUP_BYTES,
+        ));
     }
 
     let identity = opened_source_identity(&file)?;
@@ -187,16 +181,33 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
         .read_to_end(&mut bytes)
         .with_context(|| format!("Failed to read {label}: {}", path.display()))?;
     if bytes.len() as u64 > MAX_ENCRYPTED_BACKUP_BYTES {
+        return Err(phantom_core::importers::too_large_error(
+            label,
+            path,
+            MAX_ENCRYPTED_BACKUP_BYTES,
+        ));
+    }
+    let reopened = fs::open_nofollow(path).with_context(|| {
+        let purpose = if cfg!(windows) {
+            " for identity verification"
+        } else {
+            ""
+        };
+        format!(
+            "Failed to re-open encrypted backup{purpose}: {}",
+            path.display()
+        )
+    })?;
+    if !fs::reopened_is_same_file(&file, &reopened)? {
         anyhow::bail!(
-            "Import source exceeds the {}-byte safety limit",
-            MAX_ENCRYPTED_BACKUP_BYTES
+            "Encrypted backup path changed while it was being read: {}",
+            path.display()
         );
     }
-    ensure_backup_path_still_names_open_file(path, &file)?;
     let canonical_path = path
         .canonicalize()
         .with_context(|| format!("Failed to canonicalize {label}: {}", path.display()))?;
-    let digest = export_cmd::digest_bytes(&bytes);
+    let digest = phantom_core::digest::sha256_hex(&bytes);
     Ok(ImportSource {
         requested_path: path.to_path_buf(),
         canonical_path,
@@ -229,7 +240,7 @@ fn opened_source_identity(opened: &File) -> Result<String> {
 
 #[cfg(windows)]
 fn opened_source_identity(opened: &File) -> Result<String> {
-    let information = windows_file_information(opened)?;
+    let information = fs::windows_file_information(opened)?;
     Ok(format!(
         "windows:{}:{}:{}",
         information.dwVolumeSerialNumber, information.nFileIndexHigh, information.nFileIndexLow
@@ -242,143 +253,16 @@ fn opened_source_identity(opened: &File) -> Result<String> {
     Ok(format!("portable:{}", metadata.len()))
 }
 
-#[cfg(unix)]
-fn open_encrypted_backup(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).custom_flags(libc::O_NOFOLLOW);
-    options.open(path)
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn open_encrypted_backup(path: &Path) -> std::io::Result<File> {
-    File::open(path)
-}
-
-#[cfg(windows)]
-fn open_encrypted_backup(path: &Path) -> std::io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    let mut options = std::fs::OpenOptions::new();
-    options
-        .read(true)
-        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    options.open(path)
-}
-
-#[cfg(unix)]
-fn ensure_opened_backup_is_safe(path: &Path, opened: &File) -> Result<()> {
-    let opened = opened.metadata()?;
-    if !opened.is_file() {
-        anyhow::bail!(
-            "Encrypted backup must be a regular non-symlink file: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn ensure_opened_backup_is_safe(path: &Path, opened: &File) -> Result<()> {
-    let info = windows_file_information(opened)?;
-    if info.dwFileAttributes & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-        || !opened.metadata()?.is_file()
-    {
-        anyhow::bail!(
-            "Encrypted backup is a reparse point or is not a regular file: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn ensure_opened_backup_is_safe(path: &Path, opened: &File) -> Result<()> {
-    if !opened.metadata()?.is_file() {
-        anyhow::bail!(
-            "Encrypted backup changed while it was being opened: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn ensure_backup_path_still_names_open_file(path: &Path, opened: &File) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    let original = opened.metadata()?;
-    let current = open_encrypted_backup(path)
-        .with_context(|| format!("Failed to re-open encrypted backup: {}", path.display()))?;
-    let current = current.metadata()?;
-    if original.dev() != current.dev() || original.ino() != current.ino() {
-        anyhow::bail!(
-            "Encrypted backup path changed while it was being read: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(all(not(unix), not(windows)))]
-fn ensure_backup_path_still_names_open_file(_path: &Path, _opened: &File) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(windows)]
-fn ensure_backup_path_still_names_open_file(path: &Path, opened: &File) -> Result<()> {
-    let original = windows_file_information(opened)?;
-    let current = open_encrypted_backup(path).with_context(|| {
-        format!(
-            "Failed to re-open encrypted backup for identity verification: {}",
-            path.display()
-        )
-    })?;
-    let current = windows_file_information(&current)?;
-    if current.dwFileAttributes
-        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-        || original.dwVolumeSerialNumber != current.dwVolumeSerialNumber
-        || original.nFileIndexHigh != current.nFileIndexHigh
-        || original.nFileIndexLow != current.nFileIndexLow
-    {
-        anyhow::bail!(
-            "Encrypted backup path changed while it was being read: {}",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn windows_file_information(
-    file: &File,
-) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-
-    let mut information = unsafe { std::mem::zeroed() };
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-            file.as_raw_handle(),
-            &mut information,
-        )
-    };
-    if result == 0 {
-        return Err(std::io::Error::last_os_error())
-            .context("GetFileInformationByHandle failed for encrypted backup");
-    }
-    Ok(information)
-}
-
 /// Competitor-format import: `phantom import --from <source> --file <path>`.
 ///
 /// Supported sources: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
 pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
+    // A typo in --from fails before the terminal gate and any file read.
+    let parse = competitor_parser(source)?;
     export_cmd::require_attached_terminals("Competitor secret import")?;
     let project = load_import_project_exact()?;
     let source_snapshot = read_import_source(Path::new(file), "competitor import source")?;
-    let secrets = parse_competitor_source(source, &source_snapshot.bytes)
+    let secrets = parse(&source_snapshot.bytes)
         .with_context(|| format!("Failed to parse {source} export file: {file}"))?;
 
     if secrets.is_empty() {
@@ -419,7 +303,7 @@ pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
         vault.as_ref(),
         destination_names.iter().map(String::as_str),
         IMPORT_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let consent = import_consent_plan(
         source,
@@ -496,21 +380,22 @@ fn managed_dotenv_has_plaintext(project_dir: &Path, env_path: &Path) -> bool {
     )
 }
 
+/// The parser for `--from <source>`. `env` goes through the CLI's dotenv
+/// parser, which also validates the file for mutation; every other source
+/// uses the shared importer.
+fn competitor_parser(source: &str) -> Result<phantom_core::importers::SourceParser> {
+    if source == "env" {
+        return Ok(parse_env_source);
+    }
+    phantom_core::importers::parser_for(source)
+}
+
+#[cfg(test)]
 fn parse_competitor_source(
     source: &str,
     bytes: &[u8],
 ) -> Result<BTreeMap<String, Zeroizing<String>>> {
-    match source {
-        "doppler" => phantom_core::importers::doppler::DopplerImporter::parse(bytes),
-        "infisical" => phantom_core::importers::infisical::InfisicalImporter::parse(bytes),
-        "dotenvx" => phantom_core::importers::dotenvx::DotenvxImporter::parse(bytes),
-        "1password" => phantom_core::importers::onepassword::OnePasswordImporter::parse(bytes),
-        "env" => parse_env_source(bytes),
-        other => anyhow::bail!(
-            "Unknown import source '{}'. Supported: doppler, infisical, dotenvx, 1password, env",
-            other
-        ),
-    }
+    competitor_parser(source)?(bytes)
 }
 
 fn parse_env_source(bytes: &[u8]) -> Result<BTreeMap<String, Zeroizing<String>>> {
@@ -546,11 +431,7 @@ struct ImportConsentPlan {
 fn load_import_project_exact() -> Result<ImportProject> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
-    let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the reviewed .phantom.toml snapshot")?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv before import")?;
     if let Some(dotenv) = managed.file.as_ref() {
@@ -604,7 +485,7 @@ fn recheck_project(project: &ImportProject) -> Result<()> {
         != Some(project.config_before.as_slice())
     {
         anyhow::bail!(
-            ".phantom.toml changed during import review; no destination mutation was committed"
+            ".phantom.toml changed during import review; nothing was imported. Rerun the same `phantom import` command."
         );
     }
     Ok(())
@@ -671,17 +552,17 @@ fn import_consent_plan(
     ] {
         export_cmd::validate_consent_names(names)?;
     }
-    let incoming_digest = export_cmd::digest_names(incoming_names);
-    let destination_digest = export_cmd::digest_names(destination_names);
-    let overwrite_digest = export_cmd::digest_names(overwrite_names);
-    let skipped_digest = export_cmd::digest_names(skipped_names);
+    let incoming_digest = phantom_core::digest::names_digest(b"", incoming_names);
+    let destination_digest = phantom_core::digest::names_digest(b"", destination_names);
+    let overwrite_digest = phantom_core::digest::names_digest(b"", overwrite_names);
+    let skipped_digest = phantom_core::digest::names_digest(b"", skipped_names);
     let rendered_incoming = export_cmd::render_names(incoming_names)?;
     let rendered_destinations = export_cmd::render_names(destination_names)?;
     let rendered_overwrites = export_cmd::render_names(overwrite_names)?;
     let rendered_skipped = export_cmd::render_names(skipped_names)?;
-    let config_digest = export_cmd::digest_bytes(&project.config_before);
+    let config_digest = phantom_core::digest::sha256_hex(&project.config_before);
     let source_path_digest = export_cmd::digest_path(&source.canonical_path);
-    let source_binding = export_cmd::digest_bytes(
+    let source_binding = phantom_core::digest::sha256_hex(
         format!(
             "{}\0{}\0{}",
             source_path_digest, source.identity, source.digest
@@ -804,11 +685,49 @@ mod fail_closed_tests {
     /// restoring an old backup laundered an overdue value. The restore gate
     /// runs on every entry the restore would write, before the
     /// trusted-terminal challenge and before any vault write.
+    /// A backup that will not decrypt, and one that decrypts to something
+    /// else, each say nothing was imported and name the command to rerun.
+    #[test]
+    fn an_unusable_backup_says_nothing_was_imported_and_what_to_rerun() {
+        let passphrase = "backup-refusal-fixture-passphrase";
+        let Err(error) = decrypt_backup(b"not a phantom backup", passphrase) else {
+            panic!("garbage decrypted");
+        };
+        assert!(
+            error.to_string().starts_with(
+                "Could not decrypt the backup, so nothing was imported: the passphrase is not the one given to `phantom export`, or the file is damaged or is not a Phantom backup. Rerun the same `phantom import` command"
+            ),
+            "{error}"
+        );
+
+        let marker = "not-a-secret-export-marker";
+        let encrypted =
+            phantom_vault::crypto::encrypt(format!("[\"{marker}\"]").as_bytes(), passphrase)
+                .unwrap();
+        let Err(error) = decrypt_backup(&encrypted, "another-passphrase") else {
+            panic!("wrong passphrase decrypted");
+        };
+        assert!(error
+            .to_string()
+            .starts_with("Could not decrypt the backup"));
+        let Err(error) = decrypt_backup(&encrypted, passphrase) else {
+            panic!("a JSON array parsed as a secret export");
+        };
+        let rendered = format!("{error:#}");
+        assert!(
+            rendered.starts_with(
+                "The backup decrypted, but its contents are not a Phantom secret export, so nothing was imported. Create a fresh backup with `phantom export`, then rerun `phantom import`"
+            ),
+            "{rendered}"
+        );
+        assert!(!rendered.contains(marker), "refusal echoed backup content");
+    }
+
     #[test]
     fn backup_restore_gates_rotation_before_the_challenge() {
         let source = include_str!("import_cmd.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        let run = &run[..run.find("struct ParsedImportedSecret").unwrap()];
+        let run = &run[..run.find("struct ImportedSecrets").unwrap()];
         let gate = run
             .find("RESTORE_ACTION")
             .expect("backup restore must gate rotation");
@@ -979,15 +898,19 @@ mod fail_closed_tests {
         assert!(!debug.contains("plaintext-never-print"));
     }
 
+    /// The Windows handle-bound open, reparse refusal and identity re-check
+    /// live in `phantom_core::fs`, which pins that contract; the source reader
+    /// must go through those helpers rather than open the path itself.
     #[test]
-    fn windows_backup_open_contract_is_handle_bound_and_reparse_safe() {
+    fn source_reader_opens_and_rechecks_through_the_shared_nofollow_helpers() {
         let source = include_str!("import_cmd.rs");
-        assert!(source.contains("FILE_FLAG_OPEN_REPARSE_POINT"));
-        assert!(source.contains("GetFileInformationByHandle"));
-        assert!(source.contains("dwVolumeSerialNumber"));
-        assert!(source.contains("nFileIndexHigh"));
-        assert!(source.contains("nFileIndexLow"));
-        assert!(source.contains("FILE_ATTRIBUTE_REPARSE_POINT"));
+        let reader = &source[source.find("fn read_import_source(").unwrap()..];
+        let reader = &reader[..reader.find("fn verify_import_source(").unwrap()];
+        assert_eq!(reader.matches("fs::open_nofollow(path)").count(), 2);
+        assert!(reader.contains("fs::handle_is_plain_file(&file)"));
+        assert!(reader.contains("fs::reopened_is_same_file(&file, &reopened)"));
+        assert!(!reader.contains("File::open"));
+        assert!(!reader.contains("OpenOptions"));
     }
 
     #[test]
@@ -1182,10 +1105,7 @@ mod locked_vault_tests {
 mod error_redaction_tests {
     #[test]
     fn encrypted_restore_type_error_does_not_retain_decrypted_value() {
-        use rand::RngCore;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::digest::random_hex::<24>();
         let plaintext = format!("\"{canary}\"");
         let error = super::ImportedSecrets::parse(plaintext.as_bytes())
             .err()

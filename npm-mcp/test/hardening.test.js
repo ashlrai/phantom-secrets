@@ -470,16 +470,16 @@ async function assertDownloadStopsAfterSettlement() {
 
     const heartbeatOwner = await acquireInstallLock(paths.lockPath, {
       waitMs: 20,
-      staleMs: 40,
-      heartbeatMs: 5,
+      staleMs: 150,
+      heartbeatMs: 15,
       pollMs: 2,
     });
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 70));
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 200));
     await assert.rejects(
       acquireInstallLock(paths.lockPath, {
         waitMs: 15,
-        staleMs: 40,
-        heartbeatMs: 5,
+        staleMs: 150,
+        heartbeatMs: 15,
         pollMs: 2,
       }),
       /timed out/

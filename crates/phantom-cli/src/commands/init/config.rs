@@ -16,9 +16,10 @@ pub fn load_or_create(
     let config = if let Some(before) = config_before {
         println!("{} Loading existing .phantom.toml", "->".blue().bold());
         let config = PhantomConfig::load_from_bytes(config_path, before)?;
-        let after = phantom_core::fs::read_regular_file(config_path)?;
-        if after.as_deref() != config_before {
-            anyhow::bail!(".phantom.toml changed while init was reading it; no changes were made");
+        if !phantom_core::fs::file_unchanged(config_path, config_before)? {
+            anyhow::bail!(
+                ".phantom.toml changed while init was reading it; no changes were made. Another process or an editor wrote to it: let that finish, then rerun `phantom init`"
+            );
         }
         config
     } else {

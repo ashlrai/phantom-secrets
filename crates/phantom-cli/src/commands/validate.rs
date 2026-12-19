@@ -9,7 +9,7 @@
 //! secret according to its per-secret schedule (from `.phantom.toml`) and writes
 //! results to `~/.phantom/validation-report.json` for MCP tools to consume.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::validation_scheduler::{record_run, state_file_path, ValidationRunRecord};
@@ -18,9 +18,7 @@ use phantom_core::validator::{
     ValidationStatus,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -45,7 +43,7 @@ fn gate_validation(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> ValidationGate {
-    let now = super::rotation_gate::now_secs();
+    let now = phantom_core::clock::now_unix();
     let mut gate = ValidationGate::default();
     for name in names {
         match super::rotation_gate::enforce_lifecycle_on_propagation(
@@ -120,8 +118,7 @@ fn retrieve_validation_values(
 
 /// Path to the validation report file written by `--watch`.
 pub fn watch_report_path() -> PathBuf {
-    let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join(".phantom").join("validation-report.json")
+    phantom_core::home::phantom_dir().join("validation-report.json")
 }
 
 /// The validation report written to disk by `--watch` (and readable by MCP tools).
@@ -155,15 +152,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
 
-    let config_before = crate::util::read_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Not initialized. Run `phantom init` first (no .phantom.toml in {}).",
-                project_dir.display()
-            )
-        })?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
+    let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let project_id = config.local_project_id().to_string();
 
     if watch {
@@ -242,7 +231,7 @@ fn run_inner(check_all: bool, jobs: Option<usize>, json: bool, watch: bool) -> R
         }
 
         let validators = default_validators();
-        validated_from = (sending > 0).then(phantom_vault::metadata::now_secs);
+        validated_from = (sending > 0).then(phantom_core::clock::now_unix);
         let report = run_validation_pipeline(secrets, &validators, n_jobs, timeout);
         persist_validation_metadata(vault.as_ref(), &report, &metadata_before)?;
         report
@@ -379,7 +368,10 @@ fn run_watch_loop(
             );
         }
 
-        // Determine which secrets are due for a re-check.
+        // Determine which secrets are due for a re-check. One read of the
+        // stored records; an unreadable store counts every secret as never
+        // checked, as a per-name read error did.
+        let stored_checks = vault.list_validation_metadata().unwrap_or_default();
         let mut due_names = Vec::new();
 
         for name in &names {
@@ -392,10 +384,10 @@ fn run_watch_loop(
                 .unwrap_or_default();
 
             // Load the last check timestamp from vault metadata.
-            let last_check_ts = vault
-                .get_validation_metadata(name)
-                .unwrap_or_default()
-                .last_check_ts;
+            let last_check_ts = stored_checks
+                .get(name)
+                .map(|meta| meta.last_check_ts)
+                .unwrap_or_default();
 
             if val_cfg.is_due(last_check_ts) {
                 due_names.push(name.clone());
@@ -409,10 +401,7 @@ fn run_watch_loop(
             // demoted mid-watch ends the watch instead of being sent.
             gate_validation(config, vault.as_ref(), &due_names).require_all()?;
             let due_secrets = retrieve_validation_values(vault.as_ref(), &due_names)?;
-            let now_ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+            let now_ts = phantom_core::clock::now_unix();
 
             let timeout = Duration::from_secs(watch_timeout_secs);
             let validators = default_validators();
@@ -503,10 +492,11 @@ fn snapshot_validation_metadata(
     vault: &dyn phantom_vault::VaultBackend,
     names: &[String],
 ) -> Result<BTreeMap<String, Option<ValidationMetadata>>> {
-    names
+    let mut stored = vault.list_validation_metadata()?;
+    Ok(names
         .iter()
-        .map(|name| Ok((name.clone(), vault.get_validation_metadata_exact(name)?)))
-        .collect()
+        .map(|name| (name.clone(), stored.remove(name)))
+        .collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -519,25 +509,21 @@ fn require_trusted_terminal_validation(
     timeout_secs: u64,
     watch: bool,
 ) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made"
         );
     }
-    let mut digest = Sha256::new();
-    digest.update(b"phantom-validation-authority-v1\0");
-    digest.update(config_before);
+    let jobs_le = jobs.to_le_bytes();
+    let timeout_le = timeout_secs.to_le_bytes();
+    let watch_flag = [u8::from(watch)];
+    let mut parts: Vec<&[u8]> = vec![b"phantom-validation-authority-v1\0", config_before];
     for name in names {
-        digest.update(b"\0");
-        digest.update(name.as_bytes());
+        parts.push(b"\0");
+        parts.push(name.as_bytes());
     }
-    digest.update(jobs.to_le_bytes());
-    digest.update(timeout_secs.to_le_bytes());
-    digest.update([u8::from(watch)]);
-    let digest = hex::encode(digest.finalize());
+    parts.extend([&jobs_le[..], &timeout_le[..], &watch_flag[..]]);
+    let digest = phantom_core::digest::sha256_hex_parts(&parts);
     let mode = if watch { "WATCH" } else { "ONCE" };
     let challenge = format!(
         "VALIDATE {mode} {} SECRETS IN {} ID {} JOBS {} TIMEOUT {} DIGEST {}",
@@ -558,13 +544,15 @@ fn require_trusted_terminal_validation(
         names.len(),
         challenge
     );
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin().read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "validation confirmation did not match exactly; no credential was retrieved and no provider request was made"
+            "validation confirmation did not match exactly; no credential was retrieved and no provider request was made. {}",
+            crate::util::challenge_retry("phantom validate --check-all")
         );
     }
     Ok(())
@@ -578,12 +566,7 @@ fn validate_consent_names(names: &[String]) -> Result<()> {
         anyhow::bail!("validation name set is too large to authorize safely");
     }
     for name in names {
-        let mut bytes = name.bytes();
-        if name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
+        if name.len() > MAX_NAME_BYTES || !phantom_core::dotenv::is_canonical_env_name(name) {
             anyhow::bail!(
                 "vault contains a name that cannot be represented safely in validation authority"
             );
@@ -668,10 +651,7 @@ fn print_report_human(report: &ValidationReport) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn format_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let secs = phantom_core::clock::now_unix();
     // Simple relative formatting — good enough for a watch-mode status line.
     format!("t={secs}")
 }
@@ -756,10 +736,7 @@ mod tests {
 
     #[test]
     fn headless_validation_authority_fails_before_effects() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_validation(
                 std::path::Path::new("/tmp/project"),
                 "local-id",
@@ -814,7 +791,6 @@ mod lifecycle_gate_tests {
         demoted_vault, metadata_unreadable_vault, SeamProject, TestProject,
     };
     use phantom_vault::VaultBackend;
-    use std::io::IsTerminal;
 
     fn refusal(result: anyhow::Result<()>) -> String {
         result
@@ -974,10 +950,7 @@ mod lifecycle_gate_tests {
     /// trusted-terminal consent (which a headless test cannot pass).
     #[test]
     fn validate_all_continues_past_a_refused_entry_to_consent() {
-        if std::io::stdin().is_terminal()
-            && std::io::stdout().is_terminal()
-            && std::io::stderr().is_terminal()
-        {
+        if crate::util::terminals_attached() {
             return;
         }
         let _project = SeamProject::new(partly_demoted_vault);
@@ -1147,5 +1120,14 @@ mod lifecycle_gate_tests {
         assert!(watch.find("gate_validation(").unwrap() < consent);
         let round = &watch[watch.find("loop {").unwrap()..read];
         assert!(round.contains("gate_validation("));
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("validate.rs");
+        assert!(source.contains(
+            "validation confirmation did not match exactly; no credential was retrieved and no provider request was made. {}"
+        ));
+        assert!(source.contains("challenge_retry(\"phantom validate --check-all\")"));
     }
 }

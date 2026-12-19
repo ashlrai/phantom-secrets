@@ -11,43 +11,22 @@ use std::process::{Command, Output};
 
 const VAULT_PASS: &str = "exec-bind-source-integration-passphrase";
 
-fn phantom_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_phantom"))
-}
-
 fn phantom_command(dir: &Path, home: &Path) -> Command {
-    let mut command = Command::new(phantom_binary());
+    let mut command = common::phantom_command(dir, home, VAULT_PASS);
     command
-        .current_dir(dir)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
         .env("NO_COLOR", "1")
         .env_remove("OPENAI_BASE_URL")
-        .env_remove("OPENAI_API_KEY")
-        .env("PHANTOM_VAULT_PASSPHRASE", VAULT_PASS);
+        .env_remove("OPENAI_API_KEY");
     command
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let status = common::isolated_git(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
         .status()
         .unwrap();
     assert!(status.success(), "git {args:?}");
-}
-
-fn ok(output: &Output, action: &str) {
-    assert!(
-        output.status.success(),
-        "{action} failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Obviously fake key, built at runtime.
@@ -75,7 +54,7 @@ fn fixture() -> Fixture {
     git(&source, &["init", "-q"]);
     let key = fake_key();
     fs::write(source.join(".env"), format!("OPENAI_API_KEY={key}\n")).unwrap();
-    ok(
+    common::assert_success(
         &phantom_command(&source, home.path())
             .args(["init", "--from", ".env"])
             .output()
@@ -139,7 +118,7 @@ fn without_opt_in_a_worktree_gets_no_source_custody() {
 fn bound_worktree_uses_source_custody_without_the_real_value() {
     let f = fixture();
     let output = exec_print_base_url(&f, &f.worktree, Some(&f.source));
-    ok(&output, "phantom exec --bind-source");
+    common::assert_success(&output, "phantom exec --bind-source");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (base, token) = stdout.split_once('|').unwrap();
     assert!(

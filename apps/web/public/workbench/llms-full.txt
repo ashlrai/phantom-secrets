@@ -305,7 +305,7 @@ A browser read token does not authorize mutation. Follow the local token handoff
 
 Expand Resources and inspect account, provider, model, reported usage, freshness, reset deadline, reserve and actual eligibility. Signed out, unknown usage, exhausted quota, reserved capacity, unavailable local serving slots and missing authority are distinct blockers.
 
-Native account authentication comes from the vendor CLI. API credits, subscription allowances and local hardware capacity are separate readings. A Grok Bot profile does not inherit Grok Build usage. An estimate does not establish a vendor balance. Diagnose the specific account instead of retrying every seat repeatedly.
+Native account authentication comes from the vendor CLI. API credits, subscription allowances and local hardware capacity are separate readings. On The X Subscription, Grok Bot draws from the same weekly usage pool as Grok Build and the Grok apps, but a saved Grok Bot profile is still its own identity and does not prove a current reading of that pool. An estimate does not establish a vendor balance. Diagnose the specific account instead of retrying every seat repeatedly.
 
 ## Saving an outcome did not start the fleet
 

@@ -9,7 +9,6 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 
 use anyhow::{Context, Result};
 use phantom_core::mcp_approval;
-use rand::RngCore;
 
 /// Run `phantom mcp-approve <nonce>`.
 pub fn run(nonce: &str) -> Result<()> {
@@ -59,9 +58,7 @@ fn run_with_terminal_state(
         );
     }
 
-    let mut challenge_bytes = [0_u8; 4];
-    rand::thread_rng().fill_bytes(&mut challenge_bytes);
-    let challenge = hex::encode(challenge_bytes);
+    let challenge = phantom_core::digest::random_hex::<4>();
     run_interactive(nonce, &challenge, input, diagnostic, output)
 }
 
@@ -79,10 +76,19 @@ fn run_interactive(
         diagnostic,
         output,
         |nonce| {
-            mcp_approval::inspect_pending_approval(nonce)
-                .with_context(|| "Approval inspection failed")
+            mcp_approval::inspect_pending_approval(nonce).with_context(|| {
+                "Could not read the pending approval for this nonce; check that it was printed \
+                 by this machine's MCP server and has not expired — call the MCP tool again for \
+                 a fresh nonce, then re-run `phantom mcp-approve <NONCE>`"
+            })
         },
-        |nonce| mcp_approval::approve_nonce(nonce).with_context(|| "Approval failed"),
+        |nonce| {
+            mcp_approval::approve_nonce(nonce).with_context(|| {
+                "Could not persist the approval; check that ~/.phantom is a writable directory \
+                 you own and that the nonce has not expired — call the MCP tool again for a \
+                 fresh one, then re-run `phantom mcp-approve <NONCE>`"
+            })
+        },
     )
 }
 
@@ -116,8 +122,10 @@ fn review_and_confirm(
     input: &mut impl BufRead,
     diagnostic: &mut impl Write,
 ) -> Result<()> {
-    let project = serde_json::to_string(&record.project_id)
-        .context("Could not format the value-blind project identifier")?;
+    let project = serde_json::to_string(&record.project_id).context(
+        "Could not format the value-blind project identifier; this is a Phantom bug — please \
+         file an issue at https://github.com/ashlrai/phantom-secrets/issues",
+    )?;
     let expires_at = record
         .expires_at
         .map(|timestamp| timestamp.to_string())
@@ -150,9 +158,12 @@ fn review_and_confirm(
     (&mut *input)
         .take((expected.len() + 2) as u64)
         .read_line(&mut response)
-        .context("Could not read the bounded approval response")?;
+        .context(
+            "Could not read the bounded approval response; type the challenge on one line in \
+             the interactive terminal",
+        )?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Approval cancelled: the fresh confirmation challenge did not match.");
+        anyhow::bail!("Approval cancelled: the typed confirmation did not match the fresh challenge, so nothing was approved. Re-run the same `phantom mcp-approve` command and type the challenge exactly as shown.");
     }
 
     Ok(())
@@ -182,23 +193,15 @@ mod tests {
     use std::io::{BufRead, Cursor, Read};
     use std::process::Command;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant};
 
+    use crate::test_support::with_temp_home;
+    use phantom_core::digest::random_hex;
     use phantom_core::mcp_approval;
-    use rand::RngCore;
     use tempfile::TempDir;
 
-    fn random_hex<const N: usize>() -> String {
-        let mut bytes = [0_u8; N];
-        rand::rngs::OsRng.fill_bytes(&mut bytes);
-        hex::encode(bytes)
-    }
-
     fn reviewed_record() -> mcp_approval::ApprovalRecord {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = phantom_core::clock::now_unix();
         mcp_approval::ApprovalRecord {
             nonce: random_hex::<32>(),
             tool_name: "phantom_rotate".to_string(),
@@ -261,21 +264,6 @@ mod tests {
         }
     }
 
-    fn with_temp_home<F: FnOnce() -> T, T>(f: F) -> T {
-        let dir = TempDir::new().unwrap();
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let prev = std::env::var("HOME").ok();
-        std::env::set_var("HOME", dir.path());
-        let result = f();
-        match prev {
-            Some(p) => std::env::set_var("HOME", p),
-            None => std::env::remove_var("HOME"),
-        }
-        result
-    }
-
     struct PanicOnRead;
 
     impl Read for PanicOnRead {
@@ -300,14 +288,33 @@ mod tests {
         // This is a process-global lock-order test. Running its watchdog beside
         // unrelated ENV_LOCK users can starve the deliberately blocked thread
         // and misclassify scheduler contention as a deadlock. Re-enter only
-        // this exact test in a bounded child process so the same production
-        // locks are exercised without unrelated test-harness interference.
+        // this exact test in a bounded child process with its own HOME so the
+        // child never inherits another parallel test's ephemeral TempDir.
         if std::env::var(ISOLATED_CHILD_ENV).as_deref() != Ok("1") {
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", TEST_NAME, "--nocapture"])
-                .env(ISOLATED_CHILD_ENV, "1")
-                .spawn()
-                .unwrap();
+            let isolated_home = TempDir::new().unwrap();
+            let home_path = crate::test_support::canonical_tempdir_path(&isolated_home);
+            let mut child = {
+                // Hold ENV_LOCK only across spawn so the child never observes a
+                // concurrent set_var/remove_var in the parent process, then
+                // release it immediately before waiting on the child.
+                let _spawn_guard = crate::test_support::env_lock();
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", TEST_NAME, "--nocapture"])
+                    .env("HOME", &home_path)
+                    .env("USERPROFILE", &home_path)
+                    .env("XDG_DATA_HOME", home_path.join("xdg-data"))
+                    .env("XDG_CONFIG_HOME", home_path.join("xdg-config"))
+                    .env("XDG_STATE_HOME", home_path.join("xdg-state"))
+                    .env("XDG_CACHE_HOME", home_path.join("xdg-cache"))
+                    .env("LOCALAPPDATA", home_path.join("local-app-data"))
+                    .env("APPDATA", home_path.join("app-data"))
+                    .env_remove("PHANTOM_VAULT_PASSPHRASE")
+                    .env_remove("PHANTOM_REQUIRE_KEYCHAIN")
+                    .env_remove("PHANTOM_AUDIT")
+                    .env(ISOLATED_CHILD_ENV, "1")
+                    .spawn()
+                    .unwrap()
+            };
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 if let Some(status) = child.try_wait().unwrap() {
@@ -325,7 +332,7 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         let project_path = project.path().to_path_buf();
-        let (acquired_rx, contender) = with_temp_home(|| {
+        let (acquired_rx, contender) = with_temp_home(|_| {
             let nonce = random_hex::<32>();
 
             // A transaction contender must wait while this test owns the
@@ -428,6 +435,7 @@ mod tests {
         .to_string();
 
         assert!(error.contains("cancelled"));
+        assert!(error.contains("`phantom mcp-approve`"), "{error}");
         assert!(!diagnostic.is_empty());
         assert!(output.is_empty());
         let state = state.into_inner();

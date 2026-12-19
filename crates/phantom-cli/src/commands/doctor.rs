@@ -7,11 +7,30 @@ use phantom_core::report::{DoctorMcpClient as McpClientState, DoctorReport};
 use std::cell::RefCell;
 use zeroize::Zeroizing;
 
-fn doctor_can_open_vault(_fix: bool) -> bool {
-    // Diagnostics and repository-local repairs must not provision keychain or
-    // vault state merely because --fix was supplied. Commands that explicitly
-    // operate on the vault perform their own authenticated preflight.
-    false
+/// How to clear a `.gitignore` that is a symlink or not a regular file; shared
+/// with `phantom agent setup`, which edits the same file.
+pub(crate) const UNSAFE_GITIGNORE_FIX: &str = "Phantom edits .gitignore only as a regular file in the project root, never through a link. Replace it with a regular file (for a symlink: `cp -L .gitignore .gitignore.tmp && mv .gitignore.tmp .gitignore`), then rerun the command";
+
+/// `.gitignore` is not UTF-8, so Phantom cannot add the dotenv line to it.
+pub(crate) fn non_utf8_gitignore_message(dotenv_name: &str) -> String {
+    format!(
+        "Refusing to rewrite non-UTF-8 .gitignore: Phantom edits it as text and will not rewrite bytes it cannot decode. Re-save .gitignore as UTF-8, or add a `{dotenv_name}` line to it yourself, then rerun the command"
+    )
+}
+
+/// How to clear a `.env.example` that is a symlink or not a regular file;
+/// shared with `phantom agent setup`, which creates the same file.
+pub(crate) const UNSAFE_ENV_EXAMPLE_FIX: &str = "Phantom writes .env.example only as a regular file in the project root, never through a link. Replace it with a regular file (for a symlink: `cp -L .env.example .env.example.tmp && mv .env.example.tmp .env.example`), then rerun the command";
+
+/// The fix for a managed dotenv that is not valid UTF-8.
+pub(crate) const NON_UTF8_DOTENV_FIX: &str = "Managed dotenv is not valid UTF-8; re-save it as UTF-8 or move it aside, then rerun the command";
+
+/// The fix for a managed dotenv that does not parse, prefixed by the action
+/// that was skipped (`doctor made no repairs`, `no .env.example was written`).
+pub(crate) fn malformed_dotenv_message(skipped: &str) -> String {
+    format!(
+        "Managed dotenv is malformed; {skipped}. Run `phantom doctor` to see the line that does not parse, fix it, then rerun the command"
+    )
 }
 
 fn commit_precommit_repair(project_dir: &std::path::Path) -> Result<Option<HookChange>> {
@@ -35,13 +54,13 @@ type DotenvRepairGuard = (std::path::PathBuf, Option<Zeroizing<Vec<u8>>>);
 
 fn prepare_dotenv_repair_guard(env_path: &std::path::Path) -> Result<DotenvRepairGuard> {
     let before = phantom_core::fs::read_regular_file(env_path)
-        .context("Failed to read managed dotenv before doctor repairs")?
+        .context("Failed to read managed dotenv before doctor repairs; check it is a regular file you can read, then rerun `phantom doctor --fix`")?
         .map(Zeroizing::new);
     if let Some(bytes) = before.as_deref() {
-        let text = std::str::from_utf8(bytes).context("Managed dotenv is not valid UTF-8")?;
+        let text = std::str::from_utf8(bytes).context(NON_UTF8_DOTENV_FIX)?;
         DotenvFile::parse_str(text)
             .validate_for_mutation()
-            .context("Managed dotenv is malformed; doctor made no repairs")?;
+            .with_context(|| malformed_dotenv_message("doctor made no repairs"))?;
     }
     Ok((env_path.to_path_buf(), before))
 }
@@ -50,16 +69,12 @@ fn ensure_dotenv_repair_guard(guard: Option<&DotenvRepairGuard>) -> Result<()> {
     let Some((path, expected)) = guard else {
         return Ok(());
     };
-    let current = phantom_core::fs::read_regular_file(path)
-        .context("Failed to re-read managed dotenv before doctor repair")?;
-    let matches = match (expected.as_deref(), current.as_deref()) {
-        (Some(expected), Some(current)) => expected == current,
-        (None, None) => true,
-        _ => false,
-    };
+    let matches =
+        phantom_core::fs::file_unchanged(path, expected.as_ref().map(|bytes| bytes.as_slice()))
+            .context("Failed to re-read managed dotenv before doctor repair; it may have been moved or replaced while doctor ran. Rerun `phantom doctor --fix`")?;
     if !matches {
         anyhow::bail!(
-            "Managed dotenv changed after doctor preflight; no further repair was attempted"
+            "Managed dotenv changed after doctor preflight; no further repair was attempted. Another process or an editor wrote to it while doctor ran: let that finish, then rerun `phantom doctor --fix`"
         );
     }
     Ok(())
@@ -73,7 +88,7 @@ fn guarded_dotenv(guard: Option<&DotenvRepairGuard>) -> Result<Option<DotenvFile
     let Some(bytes) = guard.and_then(|(_, before)| before.as_deref()) else {
         return Ok(None);
     };
-    let text = std::str::from_utf8(bytes).context("Managed dotenv is not valid UTF-8")?;
+    let text = std::str::from_utf8(bytes).context(NON_UTF8_DOTENV_FIX)?;
     Ok(Some(DotenvFile::parse_str(text)))
 }
 
@@ -268,6 +283,16 @@ pub fn collect_report(fix: bool, check_expiry: bool) -> Result<DoctorReport> {
 
 fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     let project_dir = crate::util::project_dir()?;
+    // The OS keychain read behind the "Cloud" line is the slowest check
+    // (tens of milliseconds on macOS). Start it first so it overlaps the file
+    // checks below; its result is only reported at check 7.
+    let cloud_login_probe = std::thread::spawn(|| phantom_core::auth::load_token().is_some());
+    // The hook inspection is read-only and independent of the dotenv work, so
+    // outside `--fix` (which repairs in order) it runs alongside it too.
+    let hook_prefetch = (!fix).then(|| {
+        let dir = project_dir.clone();
+        std::thread::spawn(move || precommit_hook::inspect(&dir))
+    });
     let config_path = project_dir.join(".phantom.toml");
     // A managed dotenv that cannot be resolved (missing, a symlink, two
     // token-bearing candidates) is a finding for diagnosis. Repairs need a
@@ -366,39 +391,15 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
                     issues += service_risks.len();
                 }
 
-                // Opening a backend can provision keychain/file state. Only an
-                // explicitly gated --fix run may do that; plain doctor is
-                // repository-local and non-provisioning.
-                if doctor_can_open_vault(fix) {
-                    let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-                    check_pass(&format!("Vault backend: {}", vault.backend_name()));
-                    match vault.list() {
-                        Ok(names)
-                            if names.is_empty() && vault.backend_name() != "encrypted-file" =>
-                        {
-                            match phantom_vault::locked_file_vault_notice(config.local_project_id())
-                            {
-                                Some(notice) => {
-                                    check_warn(&notice);
-                                    issues += 1;
-                                }
-                                None => check_pass("0 secret(s) in vault"),
-                            }
-                        }
-                        Ok(names) => check_pass(&format!("{} secret(s) in vault", names.len())),
-                        Err(e) => {
-                            check_fail(&format!("Vault access failed: {e}"));
-                            issues += 1;
-                        }
-                    }
-                } else {
-                    check_info("Vault backend and inventory not opened in read-only doctor mode");
-                    if let Some(notice) =
-                        phantom_vault::locked_file_vault_notice(config.local_project_id())
-                    {
-                        check_warn(&notice);
-                        issues += 1;
-                    }
+                // Plain doctor never opens a backend: opening can provision
+                // keychain/file state. Commands that operate on the vault do
+                // their own authenticated preflight.
+                check_info("Vault backend and inventory not opened in read-only doctor mode");
+                if let Some(notice) =
+                    phantom_vault::locked_file_vault_notice(config.local_project_id())
+                {
+                    check_warn(&notice);
+                    issues += 1;
                 }
 
                 // Check sync targets
@@ -446,11 +447,13 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
         .and_then(|name| name.to_str())
         .unwrap_or(".env");
     let gitignore_path = project_dir.join(".gitignore");
-    let gitignore_before = phantom_core::fs::read_regular_file(&gitignore_path)
-        .map_err(|error| anyhow::anyhow!("Refusing unsafe .gitignore target: {error}"))?;
+    let gitignore_before =
+        phantom_core::fs::read_regular_file(&gitignore_path).map_err(|error| {
+            anyhow::anyhow!("Refusing unsafe .gitignore target: {error}. {UNSAFE_GITIGNORE_FIX}")
+        })?;
     if let Some(bytes) = gitignore_before.as_deref() {
         let content = String::from_utf8(bytes.to_vec())
-            .map_err(|_| anyhow::anyhow!("Refusing to rewrite non-UTF-8 .gitignore"))?;
+            .map_err(|_| anyhow::anyhow!("{}", non_utf8_gitignore_message(dotenv_name)))?;
         let state = phantom_core::gitignore::dotenv_ignore_state(&content, dotenv_name);
         if state == phantom_core::gitignore::DotenvIgnore::Ignored {
             check_pass(&format!("{dotenv_name} is in .gitignore"));
@@ -511,8 +514,9 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
 
     // Check 5: .env.example exists
     let example_path = project_dir.join(".env.example");
-    let example_before = phantom_core::fs::read_regular_file(&example_path)
-        .map_err(|error| anyhow::anyhow!("Refusing unsafe .env.example target: {error}"))?;
+    let example_before = phantom_core::fs::read_regular_file(&example_path).map_err(|error| {
+        anyhow::anyhow!("Refusing unsafe .env.example target: {error}. {UNSAFE_ENV_EXAMPLE_FIX}")
+    })?;
     if example_before.is_some() {
         check_pass(".env.example found (team onboarding ready)");
     } else {
@@ -522,7 +526,7 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
             if let Some(dotenv) = guarded_dotenv(repair_dotenv_guard.as_ref())? {
                 let content = dotenv
                     .generate_example_content(loaded_config.as_ref())
-                    .context("Managed dotenv is malformed; doctor made no .env.example repair")?;
+                    .with_context(|| malformed_dotenv_message("no .env.example was written"))?;
                 ensure_dotenv_repair_guard(repair_dotenv_guard.as_ref())?;
                 write_project_file_exact(
                     &project_dir,
@@ -597,18 +601,25 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     }
 
     // Check 7: Cloud auth
-    match phantom_core::auth::load_token() {
-        Some(_) => {
-            check_pass("Cloud: logged in (token stored in keychain)");
-        }
-        None => {
-            check_info("Cloud: not logged in — run `phantom login` for cloud sync");
-        }
+    if cloud_login_probe.join().unwrap_or(false) {
+        check_pass("Cloud: logged in (token stored in keychain)");
+    } else {
+        check_info("Cloud: not logged in — run `phantom login` for cloud sync");
     }
 
     // Check 8: Pre-commit hook. This is the last gated repair, so its branches
     // need not set `mutation_applied`; a repair added after it must do so.
-    match precommit_hook::inspect(&project_dir)? {
+    let hook_state = match hook_prefetch {
+        Some(prefetch) => prefetch.join().map_err(|_| {
+            anyhow::anyhow!(
+                "Internal error inspecting the pre-commit hook: the check panicked. This \
+                     is a Phantom bug — please file an issue at \
+                     https://github.com/ashlrai/phantom-secrets/issues"
+            )
+        })?,
+        None => precommit_hook::inspect(&project_dir),
+    }?;
+    match hook_state {
         precommit_hook::HookState::Present {
             content,
             executable,
@@ -698,16 +709,7 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
     // Check 11: Vault backend (informational — also shown inline above when
     // config exists, but surfaced unconditionally here so it's always visible)
     {
-        if doctor_can_open_vault(fix) {
-            if let Some(config) = loaded_config.as_ref() {
-                let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-                check_info(&format!("Vault backend: {}", vault.backend_name()));
-            } else {
-                check_info("Vault backend: n/a (no .phantom.toml)");
-            }
-        } else {
-            check_info("Vault backend: not opened (read-only doctor mode)");
-        }
+        check_info("Vault backend: not opened (read-only doctor mode)");
     }
 
     // Check 11b: Proxy upstream TLS key exchange groups (read from the
@@ -781,119 +783,11 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
 
     // Check 14 (optional): Validation metadata — surface invalid credentials
     {
-        if doctor_can_open_vault(fix) {
-            if let Some(config) = loaded_config.as_ref() {
-                let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-                if let Ok(names) = vault.list() {
-                    let mut invalid_count = 0usize;
-                    let mut stale_count = 0usize;
-                    let mut unchecked_count = 0usize;
-                    let mut unreadable_count = 0usize;
-                    let mut first_read_error = None;
-                    for name in &names {
-                        // A read error is not "never checked": the state is
-                        // unknown, the same rule as phantom_validate_secret.
-                        let meta = match vault.get_validation_metadata(name) {
-                            Ok(meta) => meta,
-                            Err(error) => {
-                                unreadable_count += 1;
-                                first_read_error.get_or_insert_with(|| error.to_string());
-                                continue;
-                            }
-                        };
-                        if meta.never_checked() {
-                            // Not yet validated — not an issue, just informational.
-                            unchecked_count += 1;
-                        } else if !meta.is_valid {
-                            invalid_count += 1;
-                            let reason = meta.failure_reason.as_deref().unwrap_or("unknown reason");
-                            check_fail(&format!("Secret '{}' FAILED validation: {}", name, reason));
-                            check_fix("Run: phantom validate --check-all (then rotate if needed)");
-                            issues += 1;
-                        } else if meta.is_stale(phantom_core::validator::DEFAULT_STALE_SECS) {
-                            stale_count += 1;
-                        }
-                    }
-                    if let Some(error) = first_read_error {
-                        check_warn(&format!(
-                            "Validation: stored results for {unreadable_count} secret(s) could not be read; their state is unknown ({error})"
-                        ));
-                    }
-                    if invalid_count == 0 && stale_count == 0 && !names.is_empty() {
-                        if unchecked_count == 0 && unreadable_count == 0 {
-                            check_pass("All secrets passed last validation check");
-                        } else if unchecked_count > 0 {
-                            check_info(
-                            "Validation: run `phantom validate --check-all` to check credential health",
-                        );
-                        }
-                    } else if stale_count > 0 {
-                        check_info(&format!(
-                            "Validation: {} secret(s) have stale check results (>24 h old)",
-                            stale_count
-                        ));
-                        check_fix("Run: phantom validate --check-all");
-                    }
-                }
-            }
-        } else {
-            check_info("Validation metadata not read in non-provisioning doctor mode");
-        }
+        check_info("Validation metadata not read in non-provisioning doctor mode");
     }
 
     // Check 15 (optional): Secret TTL / expiry status
-    if check_expiry && doctor_can_open_vault(fix) {
-        if let Some(config) = loaded_config.as_ref() {
-            let vault = phantom_vault::try_create_vault(config.local_project_id())?;
-            match vault.list_with_metadata() {
-                Ok(entries) => {
-                    let mut expired = Vec::new();
-                    let mut expiring_soon = Vec::new();
-                    let mut tracked = 0usize;
-
-                    for (name, meta) in &entries {
-                        if let Some(m) = meta {
-                            if m.expires_at.is_some() {
-                                tracked += 1;
-                                if m.is_expired() {
-                                    expired.push((name.clone(), m.ttl_status()));
-                                } else if m.is_expiring_soon(7) {
-                                    expiring_soon.push((name.clone(), m.ttl_status()));
-                                }
-                            }
-                        }
-                    }
-
-                    if expired.is_empty() && expiring_soon.is_empty() {
-                        if tracked == 0 {
-                            check_info("Expiry: no secrets have TTL configured");
-                            check_info(
-                                "  Tip: phantom rotate --with-expiry 90 to set a 90-day TTL",
-                            );
-                        } else {
-                            check_pass(&format!(
-                                "Expiry: {tracked}/{} secret(s) have TTL — all healthy",
-                                entries.len()
-                            ));
-                        }
-                    } else {
-                        for (name, status) in &expired {
-                            check_fail(&format!("Secret '{}' is {}", name, status));
-                            issues += 1;
-                        }
-                        for (name, status) in &expiring_soon {
-                            check_warn(&format!("Secret '{}': {}", name, status));
-                            check_fix("Run: phantom rotate --with-expiry <days>");
-                            issues += 1;
-                        }
-                    }
-                }
-                Err(e) => {
-                    check_warn(&format!("Could not read expiry metadata: {e}"));
-                }
-            }
-        }
-    } else if check_expiry {
+    if check_expiry {
         check_info("Expiry metadata not read in non-provisioning doctor mode");
     }
 
@@ -977,7 +871,10 @@ fn write_project_file_exact_with(
     let target = lock.target(path)?;
     let reviewed = target.read_regular()?;
     if reviewed.as_ref().map(phantom_core::fs::AnchoredRead::bytes) != before {
-        anyhow::bail!("{} changed after it was inspected", path.display());
+        anyhow::bail!(
+            "{} changed after it was inspected; another process or an editor wrote to it while doctor ran. Let that finish, then rerun `phantom doctor --fix`",
+            path.display()
+        );
     }
     let permissions = reviewed
         .as_ref()
@@ -995,7 +892,7 @@ fn write_project_file_exact_with(
         }
         phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => {
             anyhow::bail!(
-                "{} was replaced, but durability could not be verified: {error}",
+                "{} was replaced, but durability could not be verified: {error}. Check the file's contents before relying on the repair; rerun `phantom doctor --fix` to retry",
                 path.display()
             )
         }
@@ -1227,8 +1124,22 @@ mod tests {
 
     #[test]
     fn read_only_doctor_never_opens_a_vault_backend() {
-        assert!(!super::doctor_can_open_vault(false));
-        assert!(!super::doctor_can_open_vault(true));
+        // Structural guard: doctor.rs has no path that opens a backend.
+        let production = include_str!("doctor.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("try_create_vault"));
+    }
+
+    #[test]
+    fn gitignore_refusals_say_why_and_how_to_fix() {
+        let message = super::non_utf8_gitignore_message(".env.local");
+        assert!(message.starts_with("Refusing to rewrite non-UTF-8 .gitignore"));
+        assert!(message.contains("Re-save .gitignore as UTF-8"));
+        assert!(message.contains("add a `.env.local` line"));
+        assert!(super::UNSAFE_GITIGNORE_FIX
+            .contains("`cp -L .gitignore .gitignore.tmp && mv .gitignore.tmp .gitignore`"));
     }
 
     #[test]
@@ -1242,7 +1153,64 @@ mod tests {
         let error = super::ensure_dotenv_repair_guard(Some(&guard)).unwrap_err();
 
         assert!(error.to_string().contains("changed after doctor preflight"));
+        assert!(error.to_string().contains("rerun `phantom doctor --fix`"));
         assert!(!project.path().join(".gitignore").exists());
+    }
+
+    /// The managed-dotenv refusals the repair guard can raise must each say
+    /// what to do next, the way the gitignore refusals do.
+    #[test]
+    fn dotenv_repair_guard_refusals_say_why_and_how_to_fix() {
+        assert!(super::UNSAFE_ENV_EXAMPLE_FIX
+            .contains("`cp -L .env.example .env.example.tmp && mv .env.example.tmp .env.example`"));
+        assert!(super::NON_UTF8_DOTENV_FIX.contains("re-save it as UTF-8"));
+        let malformed = super::malformed_dotenv_message("doctor made no repairs");
+        assert!(malformed.contains("`phantom doctor`"), "{malformed}");
+        assert!(malformed.contains("made no repairs"), "{malformed}");
+
+        let project = tempfile::tempdir().unwrap();
+        let env_path = project.path().join(".env");
+
+        std::fs::write(&env_path, [0xff, 0xfe, b'\n']).unwrap();
+        let error = super::prepare_dotenv_repair_guard(&env_path).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("not valid UTF-8"), "{message}");
+        assert!(message.contains("re-save it as UTF-8"), "{message}");
+
+        std::fs::write(&env_path, b"A=1\nA=2\n").unwrap();
+        let error = super::prepare_dotenv_repair_guard(&env_path).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("malformed"), "{message}");
+        assert!(message.contains("`phantom doctor`"), "{message}");
+        assert!(message.contains("doctor made no repairs"), "{message}");
+    }
+
+    /// A file swapped between inspection and commit names who likely wrote
+    /// it and the re-run, instead of a bare "changed after it was inspected".
+    #[test]
+    fn doctor_writer_refusal_says_why_it_changed_and_what_to_rerun() {
+        let project = tempfile::tempdir().unwrap();
+        let target = project.path().join(".gitignore");
+        std::fs::write(&target, b"before\n").unwrap();
+        std::fs::write(&target, b"concurrent\n").unwrap();
+
+        let error = super::write_project_file_exact(
+            project.path(),
+            &target,
+            Some(b"before\n"),
+            b"phantom\n",
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("changed after it was inspected"),
+            "{message}"
+        );
+        assert!(
+            message.contains("rerun `phantom doctor --fix`"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"concurrent\n");
     }
 
     /// Run `check_managed_dotenv` with the JSON report capturing its lines.
@@ -1678,11 +1646,20 @@ mod tests {
     /// un-ignores it) passed.
     #[test]
     fn gitignore_check_follows_git_rules_not_one_literal_line() {
-        let cases: [(&str, &str, &str); 4] = [
+        let cases: [(&str, &str, &str); 6] = [
             ("/.env\n", "pass", ".env is in .gitignore"),
             (".env*\n", "pass", ".env is in .gitignore"),
             (".env\n!.env\n", "warn", ".env is un-ignored"),
             ("node_modules\n", "warn", ".env is NOT in .gitignore"),
+            // As a Windows editor saves it (UTF-8 BOM, CRLF): Git ignores
+            // `.env`, so doctor passed nothing here before and offered to
+            // append a duplicate rule.
+            (
+                "\u{feff}.env\r\nnode_modules\r\n",
+                "pass",
+                ".env is in .gitignore",
+            ),
+            ("\u{feff}.env\r\n!.env\r\n", "warn", ".env is un-ignored"),
         ];
         for (body, status, message) in cases {
             let project = tempfile::tempdir().unwrap();
@@ -1864,12 +1841,16 @@ mod tests {
     #[test]
     fn doctor_hook_repair_uses_exact_hook_plan_without_project_lock() {
         let project = tempfile::tempdir().unwrap();
-        assert!(std::process::Command::new("git")
-            .args(["init", "--quiet"])
-            .current_dir(project.path())
-            .status()
-            .unwrap()
-            .success());
+        for args in [
+            vec!["init", "--quiet"],
+            vec!["config", "core.hooksPath", ".git/hooks"],
+        ] {
+            assert!(crate::test_support::isolated_git(project.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
         let hook = project.path().join(".git/hooks/pre-commit");
         std::fs::write(&hook, "#!/bin/sh\necho stale\n").unwrap();
 

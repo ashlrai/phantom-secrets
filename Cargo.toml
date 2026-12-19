@@ -9,14 +9,12 @@ members = [
     "crates/phantom-locus-contract",
     "crates/phantom-broker",
     "crates/phantom-runtime",
-    "crates/phantom-evidence",
-    "crates/phantom-session",
     "crates/phantom-workspace",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.8.22"
+version = "0.8.25"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ashlrai/phantom-secrets"
@@ -36,6 +34,7 @@ thiserror = "2"
 anyhow = "1.0.103"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+memchr = "2"
 
 # Crypto & security
 rand = "0.8"
@@ -51,14 +50,14 @@ cap-fs-ext = "=3.4.6"
 # and similar bare names are already taken on crates.io. The internal Rust
 # crate names stay `phantom_core`, `phantom_vault`, etc. via `[lib] name`
 # in each child Cargo.toml — so `use phantom_core::...` is unchanged.
-phantom-core = { path = "crates/phantom-core", version = "0.8.22", package = "phantom-secrets-core" }
-phantom-vault = { path = "crates/phantom-vault", version = "0.8.22", package = "phantom-secrets-vault" }
-phantom-proxy = { path = "crates/phantom-proxy", version = "0.8.22", package = "phantom-secrets-proxy" }
-phantom-mcp = { path = "crates/phantom-mcp", version = "0.8.22", package = "phantom-secrets-mcp" }
-phantom-authority = { path = "crates/phantom-authority", version = "0.8.22", package = "phantom-secrets-authority" }
-phantom-broker = { path = "crates/phantom-broker", version = "0.8.22", package = "phantom-secrets-broker" }
-phantom-runtime = { path = "crates/phantom-runtime", version = "0.8.22", package = "phantom-secrets-runtime" }
-phantom-workspace = { path = "crates/phantom-workspace", version = "0.8.22", package = "phantom-secrets-workspace" }
+phantom-core = { path = "crates/phantom-core", version = "0.8.25", package = "phantom-secrets-core" }
+phantom-vault = { path = "crates/phantom-vault", version = "0.8.25", package = "phantom-secrets-vault" }
+phantom-proxy = { path = "crates/phantom-proxy", version = "0.8.25", package = "phantom-secrets-proxy" }
+phantom-mcp = { path = "crates/phantom-mcp", version = "0.8.25", package = "phantom-secrets-mcp" }
+phantom-authority = { path = "crates/phantom-authority", version = "0.8.25", package = "phantom-secrets-authority" }
+phantom-broker = { path = "crates/phantom-broker", version = "0.8.25", package = "phantom-secrets-broker" }
+phantom-runtime = { path = "crates/phantom-runtime", version = "0.8.25", package = "phantom-secrets-runtime" }
+phantom-workspace = { path = "crates/phantom-workspace", version = "0.8.25", package = "phantom-secrets-workspace" }
 
 # Release binaries: strip symbols and link with thin LTO so the shipped `phantom`
 # and `phantom-mcp` are far smaller to page in on every launch (the pre-commit
@@ -70,26 +69,12 @@ strip = "symbols"
 lto = "thin"
 codegen-units = 4
 
-# The issuance/JWT tests generate a throwaway RSA keypair at runtime (via the
-# `rsa` dev-dependency) instead of committing a fixture key — no private key
-# material lives in the repo. Pure-Rust RSA keygen is punishingly slow when its
-# bignum backend is built at opt-level 0 (several seconds per 2048-bit key), so
-# force these two math-heavy crates to compile optimized even in the dev/test
-# profile. This keeps `cargo test` keygen at ~100-300ms. Overrides for packages
-# outside the current build graph are ignored, so this is inert for non-test
-# builds where `rsa` is not linked.
-[profile.dev.package.num-bigint-dig]
-opt-level = 3
-
-[profile.dev.package.rsa]
-opt-level = 3
-
 # Argon2id key derivation (64 MiB, t=3) and the AEAD/hash primitives it feeds
 # are ~50-100x slower at opt-level 0. Every vault test derives real keys with
 # the production parameters, so debug-built crypto dominated `cargo test`
 # wall time (~36 min on CI). Optimizing only these dependency crates keeps the
 # exact same parameters and code paths under test while making each derivation
-# take milliseconds. Like the rsa override above, this only affects dev/test.
+# take milliseconds. This only affects dev/test.
 [profile.dev.package.argon2]
 opt-level = 3
 

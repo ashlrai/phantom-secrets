@@ -4,7 +4,6 @@ use phantom_core::dotenv::DotenvFile;
 use phantom_core::token::PhantomToken;
 use phantom_proxy::{Interceptor, ProxyConfig, ProxyServer, ServiceRegistry};
 use std::collections::HashMap;
-use std::io::IsTerminal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShellSyntax {
@@ -120,16 +119,17 @@ fn header_auth_only() -> bool {
     )
 }
 
+/// `phantom start` found no `phm_` token in the managed dotenv that maps to a
+/// stored secret, so the proxy would have nothing to inject.
+const NO_TOKENS_TO_PROXY: &str = "No phantom tokens to proxy: the project's .env has no phm_ token backed by a stored secret, so the proxy would inject nothing. Run `phantom init` to protect the secrets in .env, or `phantom list` to see what is stored, then run `phantom start` again.";
+
 pub fn run(daemon: bool) -> Result<()> {
     if daemon {
         anyhow::bail!(
             "Detached proxy mode is disabled: Phantom will not persist a live proxy bearer or external process-control state in the workspace. Use `phantom exec -- <command>` or run `phantom start` in a trusted terminal and keep that terminal open."
         );
     }
-    if !(std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal())
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "Standalone `phantom start` requires stdin, stdout, and stderr to each be attached to a terminal. Headless start is denied before vault access or bearer generation; terminal attachment does not prove who controls a PTY, so use only a trusted terminal. Use `phantom exec -- <command>` for owned automation."
         );
@@ -140,13 +140,7 @@ pub fn run(daemon: bool) -> Result<()> {
 
 async fn run_async() -> Result<()> {
     let project_dir = std::env::current_dir()?;
-    let config_path = project_dir.join(".phantom.toml");
-
-    let Some(config) = crate::util::load_config_if_present(&config_path)
-        .context("Failed to load .phantom.toml")?
-    else {
-        return Err(crate::util::missing_config_error(&project_dir));
-    };
+    let config = crate::util::load_project_config(&project_dir)?;
     super::exec::validate_routes_for_launch(&config)?;
 
     let preflight = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])?;
@@ -206,14 +200,11 @@ async fn run_async() -> Result<()> {
         vault.as_ref(),
         &vault_names,
         resolved.file.as_ref(),
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     if token_to_secret.is_empty() {
-        anyhow::bail!(
-            "No phantom tokens found. Run {} first.",
-            "phantom init".cyan().bold()
-        );
+        anyhow::bail!(NO_TOKENS_TO_PROXY);
     }
 
     let registry = ServiceRegistry::from_config(&config.services);
@@ -399,10 +390,11 @@ fn retrieve_start_secret(
     active_env: &str,
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
-    super::exec::retrieve_session_secret(
+    let namespaced = phantom_core::env_scope::namespaced_key(active_env, name);
+    super::exec::resolve_session_secret(
         vault,
         project_id,
-        &phantom_core::env_scope::namespaced_key(active_env, name),
+        vault.retrieve_for_injection(&namespaced),
         name,
         active_env,
         "refusing to start a partial proxy",
@@ -438,6 +430,13 @@ mod shell_tests {
 
         fn backend_name(&self) -> &str {
             "missing"
+        }
+    }
+
+    #[test]
+    fn no_tokens_refusal_names_the_commands_that_fix_it() {
+        for needle in ["`phantom init`", "`phantom list`", "`phantom start`"] {
+            assert!(NO_TOKENS_TO_PROXY.contains(needle), "missing {needle}");
         }
     }
 
@@ -606,7 +605,8 @@ mod shell_tests {
         fn project(active_env: Option<&str>) -> tempfile::TempDir {
             let dir = tempfile::tempdir().unwrap();
             if let Some(env) = active_env {
-                phantom_core::env_scope::write_active_env(dir.path(), env).unwrap();
+                std::fs::create_dir_all(dir.path().join(".phantom")).unwrap();
+                std::fs::write(dir.path().join(".phantom/env"), format!("{env}\n")).unwrap();
             }
             dir
         }

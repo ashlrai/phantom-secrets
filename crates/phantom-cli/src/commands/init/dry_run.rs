@@ -228,7 +228,7 @@ fn planned_claude_files(project_dir: &Path) -> Result<ClaudePlan> {
 
 fn planned_hook(project_dir: &Path) -> Result<Option<PathBuf>> {
     let plan = precommit_hook::prepare_install_plan(project_dir)
-        .map_err(|error| anyhow::anyhow!("Pre-commit hook setup failed: {error}"))?;
+        .map_err(super::hooks::hook_setup_error)?;
     Ok(plan.and_then(|plan| {
         (plan.change() != HookChange::Unchanged).then(|| plan.path().to_path_buf())
     }))

@@ -183,9 +183,9 @@ test("public shell provides a visible-on-focus skip link with real page-main tar
       `${route} must expose the shared skip target on its main landmark`,
     );
   }
-  assert.match(nav, /aria-label="Phantom home"/);
+  assert.match(nav, /aria-label=\{isSecretsHome \? "Phantom Secrets home" : "Phantom home"\}/);
   assert.match(nav, /src="\/favicon\.svg"[\s\S]{0,100}alt=""/);
-  assert.match(footer, /aria-label="Phantom home"/);
+  assert.match(footer, /aria-label=\{secrets \? "Phantom Secrets home" : "Phantom home"\}/);
   assert.match(footer, /src="\/favicon\.svg" alt=""/);
 });
 
@@ -226,7 +226,7 @@ test("root metadata supplies a title template without forcing every route canoni
   assert.match(manifest.description, /engineering workbench/);
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.scope, "/");
-  assert.equal(manifest.theme_color, "#050508");
+  assert.equal(manifest.theme_color, "#07090F");
   assert.deepEqual(manifest.icons, [
     { src: "/favicon.svg", sizes: "any", type: "image/svg+xml" },
     { src: "/icon-192.png", sizes: "192x192", type: "image/png" },

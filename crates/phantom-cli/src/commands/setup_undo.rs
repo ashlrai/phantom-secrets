@@ -37,7 +37,7 @@ fn hash_of(path: &Path) -> std::result::Result<Option<String>, String> {
         Err(e) => return Err(format!("cannot be inspected ({})", e.kind())),
     }
     match phantom_core::fs::read_regular_file(path) {
-        Ok(Some(b)) => Ok(Some(setup_backup::sha256_hex(&b))),
+        Ok(Some(b)) => Ok(Some(phantom_core::digest::sha256_hex(&b))),
         Ok(None) => Ok(None),
         Err(e) => Err(format!("cannot be read ({})", e.kind())),
     }
@@ -130,8 +130,12 @@ fn plan_one(
 fn apply_one(e: &ManifestEntry, outcome: &Outcome) -> Result<()> {
     match outcome {
         Outcome::Restore { from } => {
-            let bytes = phantom_core::fs::read_regular_file(from)?
-                .ok_or_else(|| anyhow::anyhow!("backup vanished: {}", from.display()))?;
+            let bytes = phantom_core::fs::read_regular_file(from)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "backup vanished: {}; the setup backup was moved or deleted — restore the file from version control or your own backup",
+                    from.display()
+                )
+            })?;
             #[cfg(unix)]
             let perms = std::fs::metadata(&e.path).map(|m| m.permissions()).ok();
             phantom_core::fs::atomic_write(&e.path, &bytes)?;
@@ -223,7 +227,7 @@ pub(crate) fn run_at(home: &Path, apply: bool, force: bool) -> Result<()> {
     }
     println!("{done} undone, {refused} refused.");
     if refused > 0 {
-        bail!("{refused} file(s) were not undone; see the refusals above");
+        bail!("{refused} file(s) were not undone; fix the refused paths listed above, then re-run `phantom setup --undo --apply`");
     }
     Ok(())
 }
@@ -231,7 +235,8 @@ pub(crate) fn run_at(home: &Path, apply: bool, force: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::setup_backup::{record, sha256_hex};
+    use crate::commands::setup_backup::record;
+    use phantom_core::digest::sha256_hex;
     use tempfile::tempdir;
 
     /// Simulate setup replacing `cfg` (holding `before`) with `after`.
@@ -344,8 +349,31 @@ mod tests {
         let cfg = home.path().join("a.json");
         let bak = setup_replace(home.path(), &cfg, b"old", b"new");
         std::fs::remove_file(&bak).unwrap();
-        assert!(run_at(home.path(), true, true).is_err());
+        let error = run_at(home.path(), true, true).unwrap_err().to_string();
+        assert!(error.contains("not undone"), "{error}");
+        assert!(error.contains("`phantom setup --undo --apply`"), "{error}");
         assert_eq!(std::fs::read(&cfg).unwrap(), b"new");
+    }
+
+    /// A backup that is judged present at plan time but gone at apply time
+    /// names what happened and where to recover the file from instead.
+    #[test]
+    fn vanished_backup_error_names_the_recovery() {
+        let entry = ManifestEntry {
+            path: PathBuf::from("cfg.json"),
+            backup: Some(PathBuf::from("/nonexistent-phantom-setup-backup")),
+            timestamp_ms: 1,
+            action: "replace".into(),
+            sha256_before: Some("x".into()),
+            sha256_after: "y".into(),
+            undone_ms: None,
+        };
+        let outcome = Outcome::Restore {
+            from: PathBuf::from("/nonexistent-phantom-setup-backup"),
+        };
+        let error = apply_one(&entry, &outcome).unwrap_err().to_string();
+        assert!(error.contains("backup vanished"), "{error}");
+        assert!(error.contains("version control"), "{error}");
     }
 
     #[test]

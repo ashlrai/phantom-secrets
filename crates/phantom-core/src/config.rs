@@ -17,7 +17,7 @@ use std::path::Path;
 #[serde(deny_unknown_fields)]
 pub struct PhantomConfig {
     pub phantom: PhantomMeta,
-    /// Machine-local namespace for vault, shadow, and scheduler state.
+    /// Machine-local namespace for vault and scheduler state.
     ///
     /// This value is derived from the canonical directory containing
     /// `.phantom.toml` and is never accepted from or serialized into the
@@ -342,10 +342,7 @@ impl ValidationScheduleConfig {
         if last_check_ts == 0 {
             return true; // never checked
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = crate::clock::now_unix();
         now.saturating_sub(last_check_ts) >= interval
     }
 }
@@ -840,7 +837,102 @@ const DEFAULT_PROXY_SERVICE_NAMES: &[&str] = &[
     "google_ai",
 ];
 
+/// What is at a `.phantom.toml` path, judged as [`config_presence`] judges
+/// it, without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigPresence {
+    /// Nothing is there.
+    Absent,
+    /// A regular, non-symlink file.
+    Regular,
+    /// Something that is refused: a symlink (dangling or not), directory,
+    /// FIFO or device, or a path whose metadata cannot be read.
+    NotRegular,
+}
+
+/// Classify the `.phantom.toml` at `path` without following a symlink.
+///
+/// Only [`ConfigPresence::Absent`] means "not initialized"; anything else
+/// that exists and is not a regular file is refused by the config readers,
+/// so callers must not treat it as either a project or a missing config.
+pub fn config_presence(path: &Path) -> ConfigPresence {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
+            ConfigPresence::Regular
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigPresence::Absent,
+        _ => ConfigPresence::NotRegular,
+    }
+}
+
+/// Refusal for a `.phantom.toml` that is not a readable regular file. It
+/// names no path: a symlink target may lie outside the project.
+pub const CONFIG_NOT_REGULAR: &str =
+    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
+
+/// Why [`PhantomConfig::read_regular`] refused `.phantom.toml`.
+#[derive(Debug)]
+pub enum ConfigReadError {
+    /// A symlink (dangling or not), FIFO, device, directory or unreadable file.
+    NotRegular,
+    /// A regular file that does not parse as a Phantom config.
+    Invalid(PhantomError),
+}
+
+impl std::fmt::Display for ConfigReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // The text is fixed so a refusal never names an absolute or
+            // outside path.
+            Self::NotRegular => f.write_str(CONFIG_NOT_REGULAR),
+            Self::Invalid(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ConfigReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotRegular => None,
+            Self::Invalid(error) => Some(error),
+        }
+    }
+}
+
+impl From<ConfigReadError> for PhantomError {
+    fn from(error: ConfigReadError) -> Self {
+        match error {
+            ConfigReadError::NotRegular => {
+                PhantomError::Io(std::io::Error::other(CONFIG_NOT_REGULAR))
+            }
+            ConfigReadError::Invalid(error) => error,
+        }
+    }
+}
+
 impl PhantomConfig {
+    /// The config at `path` and its exact bytes, read only as a regular,
+    /// non-symlink file, the way `phantom check` reads it. `Ok(None)` only
+    /// when nothing exists there.
+    ///
+    /// A symlink is never "no config" and never followed (its target may lie
+    /// outside the project and would choose what is scanned or which dotenv
+    /// is used); a FIFO or device is refused before it is opened, so it
+    /// cannot hang the caller. The returned bytes are the before-image a
+    /// transaction binds to and later rechecks with
+    /// [`crate::fs::file_unchanged`].
+    pub fn read_regular(
+        path: &Path,
+    ) -> std::result::Result<Option<(Self, Vec<u8>)>, ConfigReadError> {
+        let Some(bytes) =
+            crate::fs::read_regular_file(path).map_err(|_| ConfigReadError::NotRegular)?
+        else {
+            return Ok(None);
+        };
+        let config = Self::load_from_bytes(path, &bytes).map_err(ConfigReadError::Invalid)?;
+        Ok(Some((config, bytes)))
+    }
+
     /// Load config from a file path.
     pub fn load(path: &Path) -> Result<Self> {
         let content = std::fs::read(path).map_err(|e| {
@@ -868,7 +960,7 @@ impl PhantomConfig {
 
         // `.phantom.toml` is repository-controlled. Its portable project_id is
         // retained for cloud/team identity, but it must never select
-        // machine-local vault, shadow, or scheduler state. Derive that local
+        // machine-local vault or scheduler state. Derive that local
         // namespace exclusively from the canonical checkout directory.
         // Non-project TOML fixtures retain a compatibility fallback to the
         // serialized project ID.
@@ -1002,8 +1094,13 @@ impl PhantomConfig {
         // Linked git worktrees share the namespace of the main working tree
         // that owns them, so one repository never fans out into one keychain
         // namespace per worktree (see `checkout_identity`).
-        let canonical = crate::checkout_identity::checkout_identity_root(&canonical);
+        let owner = crate::checkout_identity::checkout_identity_root(&canonical);
+        Self::project_id_from_checkout_root(&owner)
+    }
 
+    /// Hash an already resolved namespace owner. Inventory also uses the canonical
+    /// worktree directory to recognize IDs created before linked worktrees shared an owner.
+    pub fn project_id_from_checkout_root(root: &Path) -> String {
         let mut hasher = Sha256::new();
         hasher.update(b"phantom-local-project-v2\0");
 
@@ -1011,14 +1108,14 @@ impl PhantomConfig {
         {
             use std::os::unix::ffi::OsStrExt;
             hasher.update(b"unix\0");
-            hasher.update(canonical.as_os_str().as_bytes());
+            hasher.update(root.as_os_str().as_bytes());
         }
 
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
             hasher.update(b"windows\0");
-            for unit in canonical.as_os_str().encode_wide() {
+            for unit in root.as_os_str().encode_wide() {
                 hasher.update(unit.to_le_bytes());
             }
         }
@@ -1026,7 +1123,7 @@ impl PhantomConfig {
         #[cfg(not(any(unix, windows)))]
         {
             hasher.update(b"other\0");
-            hasher.update(canonical.to_string_lossy().as_bytes());
+            hasher.update(root.to_string_lossy().as_bytes());
         }
 
         hex::encode(hasher.finalize())
@@ -2446,10 +2543,7 @@ strategy = { interval = 90 }
 
     #[test]
     fn validation_schedule_fresh_check_not_due() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = crate::clock::now_unix();
         let cfg = ValidationScheduleConfig::default(); // daily
                                                        // Checked just now — not due.
         assert!(!cfg.is_due(now));

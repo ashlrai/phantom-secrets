@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
-use std::io::{IsTerminal, Write};
 
 pub fn run(name: &str, dry_run: bool) -> Result<()> {
     super::add::validate_secret_name(name)?;
@@ -58,12 +57,15 @@ fn dry_run_remove(
     name: &str,
 ) -> Result<()> {
     if name.len() > 128 {
-        anyhow::bail!("invalid managed secret name; expected a bounded environment variable name");
+        anyhow::bail!("Invalid secret name: it is longer than 128 characters. Use the environment-variable name shown by `phantom list`");
     }
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])
         .context("Failed to resolve the managed dotenv")?;
     let Some(file) = resolved.file.as_ref() else {
-        anyhow::bail!("Managed dotenv does not exist: {}", resolved.path.display());
+        anyhow::bail!(
+            "Managed dotenv does not exist at {}; nothing to plan a removal from. Run `phantom doctor` to check this project's state",
+            resolved.path.display()
+        );
     };
     // Same dotenv key rules as a real remove. The rewritten text is discarded
     // and nothing is written. Vault membership still cannot be checked here.
@@ -98,7 +100,7 @@ fn prepare_remove(
     const PREFLIGHT_FAILED: &str =
         "Removal preflight failed; no secret value was read and no state changed";
     crate::util::require_listed_secret(vault, project_id, name, || {
-        format!("Secret '{name}' not found in vault")
+        format!("Secret '{name}' not found in vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
     .context(PREFLIGHT_FAILED)?;
     phantom_vault::ManagedRemovePlan::prepare(project_dir, config_before, vault, name)
@@ -110,10 +112,7 @@ fn prepare_remove(
 /// app-data directories, so the headless rejection must not leave profile
 /// files behind.
 fn ensure_attached_terminals() -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "`phantom remove` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No secret value was read and no state changed. Use the approved MCP remove flow when the calling agent cannot be excluded from terminal authority."
         );
@@ -136,15 +135,15 @@ fn require_trusted_terminal_remove(plan: &phantom_vault::ManagedRemovePlan) -> R
         plan.dotenv_path().display(),
         challenge
     );
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin()
-        .read_line(&mut response)
-        .context("Failed to read trusted-terminal removal confirmation")?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )
+    .context("Failed to read trusted-terminal removal confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
-            "Removal confirmation did not match exactly. No secret value was read and no state changed."
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command and type the challenge exactly as shown."
         );
     }
     Ok(())
@@ -186,6 +185,14 @@ mod source_tests {
         assert!(!dry_fn.contains("get_or_create_passphrase"));
         assert!(!dry_fn.contains("prepare_remove"));
     }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("remove.rs");
+        assert!(source.contains(
+            "Removal confirmation did not match exactly. No secret value was read and no state changed. Rerun the same `phantom remove` command"
+        ));
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -222,9 +229,7 @@ mod tests {
 
     #[test]
     fn dry_run_remove_does_not_reach_the_keychain_or_create_app_data() {
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::test_support::env_lock();
         let home = tempfile::tempdir().unwrap();
         let project = home.path().canonicalize().unwrap();
         let _restore = EnvRestore::apply(&project);
@@ -258,7 +263,7 @@ mod tests {
             "a name with no phantom mapping must be refused"
         );
         let message = format!("{:#}", missing.err().unwrap());
-        assert!(message.contains("expected exactly one managed mapping"));
+        assert!(message.contains("has no Phantom mapping in the managed dotenv"));
         assert!(!message.contains("phm_"));
         assert_eq!(before, tree_snapshot(&project));
         assert!(!project.join("xdg-data").exists());

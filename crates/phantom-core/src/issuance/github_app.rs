@@ -23,6 +23,7 @@ use super::{
     IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial,
     MaterialKind,
 };
+use crate::clock::now_unix;
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -423,13 +424,6 @@ pub fn mint_app_jwt(
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Build the self-submitting HTML launch page served on the loopback `GET /`.
 /// The form auto-POSTs the manifest to GitHub; a browser cannot POST a bare URL
 /// so this page is the mechanism. Fully self-contained (no external assets).
@@ -457,22 +451,40 @@ fn html_attr_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// Generate a fresh, throwaway 2048-bit RSA key at runtime and serialize it
+/// to a PKCS#8 PEM — NOT a real credential and never committed. This keeps
+/// the JWT tests hermetic and offline without a private-key fixture on disk.
+/// The armor is assembled at runtime so no literal `BEGIN … PRIVATE KEY`
+/// header is committed to the source tree.
+#[cfg(test)]
+pub(crate) fn generate_test_pem() -> Zeroizing<String> {
+    use aws_lc_rs::encoding::AsDer;
+    use aws_lc_rs::rsa::{KeyPair, KeySize};
+    use base64::Engine;
+
+    let key = KeyPair::generate(KeySize::Rsa2048).expect("RSA keygen");
+    let der = Zeroizing::new(
+        key.as_der()
+            .expect("serialize PKCS#8 DER")
+            .as_ref()
+            .to_vec(),
+    );
+    let b64 = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(der.as_slice()));
+    let mut body = Zeroizing::new(String::with_capacity(b64.len() + b64.len() / 64 + 1));
+    for chunk in b64.as_bytes().chunks(64) {
+        body.push_str(std::str::from_utf8(chunk).expect("base64 is valid UTF-8"));
+        body.push('\n');
+    }
+    let label = "PRIVATE KEY";
+    Zeroizing::new(format!(
+        "-----BEGIN {label}-----\n{}-----END {label}-----\n",
+        body.as_str()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Generate a fresh, throwaway 2048-bit RSA key at runtime and serialize it
-    /// to a PKCS#1 PEM — NOT a real credential and never committed. This keeps
-    /// the JWT tests hermetic and offline without a private-key fixture on disk.
-    /// (Kept fast via the `opt-level` overrides on the bignum crates in the
-    /// workspace `Cargo.toml`; see the note there.)
-    fn generate_test_pem() -> Zeroizing<String> {
-        use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
-        let mut rng = rand::thread_rng();
-        let key = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen");
-        key.to_pkcs1_pem(LineEnding::LF)
-            .expect("serialize PKCS#1 PEM")
-    }
 
     #[test]
     fn least_privilege_manifest_shape() {

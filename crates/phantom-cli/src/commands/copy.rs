@@ -3,12 +3,10 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
 use phantom_vault::{InitFile, InitSecret, SecretMetadata};
-use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-use super::add::{
-    load_config_exact, rewrite_dotenv, snapshot_regular_file, snapshot_secret, validate_secret_name,
-};
+use super::add::{load_config_exact, rewrite_dotenv, snapshot_secret, validate_secret_name};
+use crate::util::snapshot_regular_file;
 
 struct CopyTargetPlan {
     mutation: InitSecret,
@@ -78,14 +76,20 @@ pub fn run(
     let target_vault_names =
         list_copy_target_names(target_vault.as_ref(), target_config.local_project_id())?;
     if snapshot_secret(target_vault.as_ref(), target_name)?.is_some() {
-        anyhow::bail!(
-            "Target secret '{target_name}' already exists. Copy refuses ambiguous overwrite; remove it explicitly or choose --rename."
-        );
+        return Err(target_conflict(
+            "The target vault",
+            name,
+            target_name,
+            &target_dir,
+        ));
     }
     if target_config.phantom.secrets.contains_key(target_name) {
-        anyhow::bail!(
-            "Target config already owns metadata for '{target_name}'. Copy refuses to create a value with ambiguous lifecycle policy; choose --rename or reconcile the target first."
-        );
+        return Err(target_conflict(
+            "The target .phantom.toml (lifecycle metadata)",
+            name,
+            target_name,
+            &target_dir,
+        ));
     }
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(
         &target_dir,
@@ -95,9 +99,12 @@ pub fn run(
     let target_env_path = resolved.path;
     let env_before = snapshot_regular_file(&target_env_path)?;
     if dotenv_has_key(env_before.as_deref(), target_name)? {
-        anyhow::bail!(
-            "Target managed dotenv already contains '{target_name}'. Copy refuses to overwrite an existing mapping; remove it explicitly or choose --rename."
-        );
+        return Err(target_conflict(
+            "The target managed dotenv",
+            name,
+            target_name,
+            &target_dir,
+        ));
     }
 
     // An overdue enforced source secret is known from names and metadata
@@ -109,7 +116,7 @@ pub fn run(
         source_vault.as_ref(),
         [name],
         "copy",
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     // Consent is bound to the exact canonical path, names, and machine-local
@@ -126,7 +133,7 @@ pub fn run(
         &source_config,
         source_vault.as_ref(),
         name,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let plan = prepare_target_plan(
         &target_dir,
@@ -247,7 +254,7 @@ fn retrieve_copy_source(
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>> {
     crate::util::retrieve_secret(source_vault, source_project_id, name, || {
-        format!("Secret '{name}' not found in source vault")
+        format!("Secret '{name}' not found in source vault. Run `phantom list` for the exact stored names (case-sensitive), then retry")
     })
 }
 
@@ -257,10 +264,7 @@ fn require_trusted_terminal_copy(
     target_dir: &Path,
     target_local_project_id: &str,
 ) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "`phantom copy` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No source secret was read and no target state changed. Use the approved MCP copy flow when the calling agent cannot be excluded from terminal authority."
         );
@@ -277,16 +281,29 @@ fn require_trusted_terminal_copy(
         target_name,
         challenge
     );
-    eprint!("> ");
-    std::io::stderr().flush()?;
-    let mut response = String::new();
-    std::io::stdin()
-        .read_line(&mut response)
-        .context("Failed to read trusted-terminal copy confirmation")?;
+    let response = crate::challenge::read_challenge_response(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+        "> ",
+    )
+    .context("Failed to read trusted-terminal copy confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
-        anyhow::bail!("Copy confirmation did not match exactly. No source secret was read and no target state changed.");
+        anyhow::bail!(
+            "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}",
+            crate::util::challenge_retry("phantom copy <KEY> --to <DIR>")
+        );
     }
     Ok(())
+}
+
+/// The refusal when the target already owns `target_name` in one place.
+/// Copy has no overwrite mode, so the fix is a new name or an explicit
+/// removal in the target project first.
+fn target_conflict(owner: &str, name: &str, target_name: &str, target_dir: &Path) -> anyhow::Error {
+    let dir = target_dir.display();
+    anyhow::anyhow!(
+        "{owner} in {dir} already has '{target_name}'; nothing was copied, because copy never overwrites. Copy it under a new name with `phantom copy {name} --to {dir} --rename NEW_NAME`, or remove the existing one first (`cd {dir} && phantom remove {target_name}`), then re-run the copy."
+    )
 }
 
 fn resolve_target(source_dir: &Path, target: &Path) -> Result<PathBuf> {
@@ -295,9 +312,12 @@ fn resolve_target(source_dir: &Path, target: &Path) -> Result<PathBuf> {
     } else {
         target.to_path_buf()
     };
-    candidate
-        .canonicalize()
-        .context("Target directory does not exist or cannot be safely resolved")
+    candidate.canonicalize().with_context(|| {
+        format!(
+            "Target directory {} does not exist or cannot be safely resolved. `phantom copy` only copies into an existing Phantom project: create it and run `phantom init --empty` inside it first, or pass a directory that already has a .phantom.toml",
+            target.display()
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -360,6 +380,30 @@ fn dotenv_has_key(before: Option<&[u8]>, name: &str) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_conflict_names_both_fixes_and_changes_nothing() {
+        let error = target_conflict(
+            "The target vault",
+            "API_KEY",
+            "API_KEY",
+            Path::new("/work/other"),
+        )
+        .to_string();
+        assert!(
+            error.contains("/work/other already has 'API_KEY'"),
+            "{error}"
+        );
+        assert!(error.contains("nothing was copied"), "{error}");
+        assert!(
+            error.contains("`phantom copy API_KEY --to /work/other --rename NEW_NAME`"),
+            "{error}"
+        );
+        assert!(
+            error.contains("`cd /work/other && phantom remove API_KEY`"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn owner_boundary_rules() {
         use super::check_owner_boundary as c;
@@ -759,5 +803,14 @@ mod tests {
             vault.retrieve("COPIED_KEY"),
             Err(PhantomError::SecretNotFound(_))
         ));
+    }
+
+    #[test]
+    fn challenge_mismatch_names_the_retry_command() {
+        let source = include_str!("copy.rs");
+        assert!(source.contains(
+            "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}"
+        ));
+        assert!(source.contains("challenge_retry(\"phantom copy <KEY> --to <DIR>\")"));
     }
 }

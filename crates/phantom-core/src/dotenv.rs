@@ -4,7 +4,6 @@ use crate::token::{PhantomToken, TokenMap};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
-use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
 const UTF8_BOM: &str = "\u{feff}";
@@ -121,38 +120,6 @@ impl Drop for DotenvFile {
 }
 
 impl DotenvFile {
-    /// Parse a .env file from a path.
-    ///
-    /// The file is read only as a regular, non-symlink file (see
-    /// [`crate::fs::read_regular_file`]): a `.env` symlink planted in a project
-    /// may point outside it, so it is refused rather than followed, and a
-    /// dangling one is refused rather than reported as missing. Nothing at
-    /// `path` is [`PhantomError::DotenvNotFound`].
-    pub fn parse_file(path: &Path) -> Result<Self> {
-        let shown = path.display().to_string();
-        let bytes = crate::fs::read_regular_file(path).map_err(|error| {
-            if error.to_string().contains(&shown) {
-                PhantomError::Io(error)
-            } else {
-                PhantomError::Io(std::io::Error::new(
-                    error.kind(),
-                    format!("cannot read .env file {shown}: {error}"),
-                ))
-            }
-        })?;
-        let Some(bytes) = bytes else {
-            return Err(PhantomError::DotenvNotFound(shown));
-        };
-        let content = Zeroizing::new(String::from_utf8(bytes).map_err(|error| {
-            error.into_bytes().zeroize();
-            PhantomError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(".env file is not valid UTF-8: {shown}"),
-            ))
-        })?);
-        Ok(Self::parse_str(&content))
-    }
-
     /// Parse a .env file from a string.
     ///
     /// Supports multi-line double-quoted values (audit F12), which is how
@@ -421,9 +388,14 @@ impl DotenvFile {
             .iter()
             .filter(|record| record.entry.key == name)
             .count();
-        if matches != 1 {
-            return Err(PhantomError::DotenvParseError(format!(
-                "expected exactly one managed mapping for '{name}', found {matches}"
+        if matches == 0 {
+            return Err(PhantomError::Other(format!(
+                "'{name}' has no Phantom mapping in the managed dotenv; nothing was removed. Run `phantom list` for the managed names, or `phantom doctor` if the vault should hold it"
+            )));
+        }
+        if matches > 1 {
+            return Err(PhantomError::Other(format!(
+                "'{name}' appears {matches} times in the managed dotenv; `phantom remove` only rewrites a file where the key has exactly one Phantom mapping. Remove the duplicate {name}= lines by hand, then retry"
             )));
         }
         let record = self
@@ -431,13 +403,13 @@ impl DotenvFile {
             .iter()
             .find(|record| record.entry.key == name)
             .ok_or_else(|| {
-                PhantomError::DotenvParseError(format!(
-                    "expected exactly one managed mapping for '{name}', found 0"
+                PhantomError::Other(format!(
+                    "'{name}' has no Phantom mapping in the managed dotenv; nothing was removed. Run `phantom list` for the managed names"
                 ))
             })?;
         if !record.entry.is_phantom {
-            return Err(PhantomError::DotenvParseError(format!(
-                "refusing to remove plaintext or non-Phantom mapping '{name}'"
+            return Err(PhantomError::Other(format!(
+                "'{name}' in the managed dotenv holds a plaintext value, not a Phantom mapping; `phantom remove` only removes Phantom-managed entries, so nothing was removed. Delete the line yourself (rotate it at the provider if it is a live credential), or run `phantom init` to put it under Phantom management"
             )));
         }
         Ok(splice_source(
@@ -462,14 +434,6 @@ impl DotenvFile {
             .into_iter()
             .filter(|e| !e.is_phantom)
             .map(|e| (e, classify(e)))
-            .collect()
-    }
-
-    /// Get entries that are framework public keys (NEXT_PUBLIC_*, VITE_*, etc.)
-    pub fn public_key_entries(&self) -> Vec<&EnvEntry> {
-        self.entries()
-            .into_iter()
-            .filter(|e| !e.is_phantom && classify(e) == SecretClassification::PublicKey)
             .collect()
     }
 
@@ -786,49 +750,12 @@ impl DotenvFile {
         }
         Ok((rewritten, originals))
     }
-
-    /// Write the rewritten content to a file.
-    ///
-    /// Uses [`crate::fs::atomic_write_if_unchanged`]: the new content is
-    /// staged in a same-directory tempfile, fsynced, then renamed over the
-    /// target, so a crash mid-write cannot leave a half-plaintext .env on
-    /// disk. An existing target keeps its permissions (a new one is created
-    /// 0o600 on POSIX).
-    ///
-    /// The target must be absent or a regular file whose bytes still equal
-    /// the source this value was parsed from. A symlink or other non-regular
-    /// target is refused rather than replaced, and a file edited after it was
-    /// parsed is refused rather than clobbered with a rewrite of the stale
-    /// image.
-    pub fn write_phantomized(
-        &self,
-        token_map: &TokenMap,
-        path: &Path,
-    ) -> Result<BTreeMap<String, String>> {
-        let (content, originals) = self.rewrite_with_phantoms(token_map)?;
-        let content = Zeroizing::new(content);
-        let before = crate::fs::read_regular_file(path)?.map(Zeroizing::new);
-        if let Some(before) = before.as_deref() {
-            if before.as_slice() != self.source.as_bytes() {
-                return Err(PhantomError::Io(std::io::Error::other(format!(
-                    "{} changed after it was parsed; refusing to overwrite it",
-                    path.display()
-                ))));
-            }
-        }
-        crate::fs::atomic_write_if_unchanged(
-            path,
-            before.as_deref().map(Vec::as_slice),
-            content.as_bytes(),
-        )?;
-        Ok(originals)
-    }
 }
 
 /// Canonical portable environment-variable name accepted for newly appended
 /// mappings and provider-returned secret names.
 /// Prefix dotenvx 1.x writes in front of every value it encrypts in place.
-const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
+pub(crate) const DOTENVX_ENCRYPTED_PREFIX: &str = "encrypted:";
 
 /// Key (or key prefix, for `DOTENV_PUBLIC_KEY_<ENV>`) of the header dotenvx
 /// 1.x writes into every `.env` it encrypts in place.
@@ -2272,16 +2199,6 @@ KEY3=unquoted
         );
     }
 
-    #[test]
-    fn test_public_key_entries() {
-        let content = "NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co\nSUPABASE_SERVICE_ROLE_KEY=eyJ\nNODE_ENV=production\nEXPO_PUBLIC_KEY=abc123\n";
-        let dotenv = DotenvFile::parse_str(content);
-        let public = dotenv.public_key_entries();
-        assert_eq!(public.len(), 2);
-        assert_eq!(public[0].key, "NEXT_PUBLIC_SUPABASE_URL");
-        assert_eq!(public[1].key, "EXPO_PUBLIC_KEY");
-    }
-
     fn classify_kv(key: &str, value: &str) -> SecretClassification {
         classify(&EnvEntry {
             key: key.into(),
@@ -2427,7 +2344,6 @@ KEY3=unquoted
             .map(|entry| entry.key.as_str())
             .collect();
         assert_eq!(names, ["VITE_DATABASE_URL", "NEXT_PUBLIC_SIGNER"]);
-        assert!(dotenv.public_key_entries().is_empty());
     }
 
     #[test]
@@ -2938,56 +2854,42 @@ KEY3=unquoted
     /// Format preservation: when a value gets a phantom token, the surrounding
     /// quotes/whitespace/`export` prefix on the same line should survive.
     /// Verifies the splice path rather than the canonical reformat path.
-    fn assert_rewrite(key: &str, token: &str, input: &str, expected: &str) {
+    /// `{PHM}` in `expected` stands for the generated token.
+    fn assert_rewrite(key: &str, input: &str, expected: &str) {
         let mut tm = TokenMap::new();
-        tm.insert_with_token(
-            key.to_string(),
-            PhantomToken::parse(token).expect("test token must start with phm_"),
-        );
+        let token = tm.insert(key.to_string());
         let (out, _) = DotenvFile::parse_str(input)
             .rewrite_with_phantoms(&tm)
             .unwrap();
-        assert_eq!(out, expected);
+        assert_eq!(out, expected.replace("{PHM}", token.as_str()));
     }
 
     #[test]
     fn rewrite_preserves_double_quotes() {
         assert_rewrite(
             "API_KEY",
-            "phm_aaaa",
             "API_KEY=\"sk-real-test\"\n",
-            "API_KEY=\"phm_aaaa\"\n",
+            "API_KEY=\"{PHM}\"\n",
         );
     }
 
     #[test]
     fn rewrite_preserves_single_quotes() {
-        assert_rewrite(
-            "API_KEY",
-            "phm_bbbb",
-            "API_KEY='sk-real-test'\n",
-            "API_KEY='phm_bbbb'\n",
-        );
+        assert_rewrite("API_KEY", "API_KEY='sk-real-test'\n", "API_KEY='{PHM}'\n");
     }
 
     #[test]
     fn rewrite_preserves_export_prefix() {
         assert_rewrite(
             "API_KEY",
-            "phm_cccc",
             "export API_KEY=sk-real-test\n",
-            "export API_KEY=phm_cccc\n",
+            "export API_KEY={PHM}\n",
         );
     }
 
     #[test]
     fn rewrite_preserves_leading_indentation() {
-        assert_rewrite(
-            "API_KEY",
-            "phm_dddd",
-            "  API_KEY=sk-real-test\n",
-            "  API_KEY=phm_dddd\n",
-        );
+        assert_rewrite("API_KEY", "  API_KEY=sk-real-test\n", "  API_KEY={PHM}\n");
     }
 
     #[test]
@@ -3007,9 +2909,8 @@ KEY3=unquoted
         // physical newline after the record remain byte-for-byte intact.
         assert_rewrite(
             "PRIVATE_KEY",
-            "phm_eeee",
             "PRIVATE_KEY=\"line1\nline2\"\n",
-            "PRIVATE_KEY=\"phm_eeee\"\n",
+            "PRIVATE_KEY=\"{PHM}\"\n",
         );
     }
 
@@ -3019,9 +2920,8 @@ KEY3=unquoted
         // for mutation, so quote style still survives.
         assert_rewrite(
             "MULTILINE_KEY",
-            "phm_ffff",
             "MULTILINE_KEY=\"a\\nb\"\n",
-            "MULTILINE_KEY=\"phm_ffff\"\n",
+            "MULTILINE_KEY=\"{PHM}\"\n",
         );
     }
 
@@ -3054,9 +2954,8 @@ KEY3=unquoted
         // front of it without disturbing the comment.
         assert_rewrite(
             "API_KEY",
-            "phm_gggg",
             "API_KEY=sk-real-test  # production key\n",
-            "API_KEY=phm_gggg  # production key\n",
+            "API_KEY={PHM}  # production key\n",
         );
     }
 
@@ -3085,16 +2984,15 @@ KEY3=unquoted
     fn mapped_multiline_crlf_value_changes_only_its_inner_span() {
         let content = "# keep\r\n  export PRIVATE_KEY = \"line1\r\nline2\\nline3\"  # keep too\r\nPLAIN='untouched'\r\n";
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "PRIVATE_KEY".to_string(),
-            PhantomToken::parse("phm_crlf").unwrap(),
-        );
+        let token = tokens.insert("PRIVATE_KEY".to_string());
         let (rewritten, originals) = DotenvFile::parse_str(content)
             .rewrite_with_phantoms(&tokens)
             .unwrap();
         assert_eq!(
             rewritten,
-            "# keep\r\n  export PRIVATE_KEY = \"phm_crlf\"  # keep too\r\nPLAIN='untouched'\r\n"
+            format!(
+                "# keep\r\n  export PRIVATE_KEY = \"{token}\"  # keep too\r\nPLAIN='untouched'\r\n"
+            )
         );
         assert_eq!(originals["PRIVATE_KEY"], "line1\nline2\nline3");
     }
@@ -3141,14 +3039,8 @@ NEXT=ok
     fn strict_upsert_preserves_bom_crlf_format_and_no_final_newline() {
         let source = "\u{feff}# keep\r\nexport EXISTING = \"old\"  # tail";
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "EXISTING".to_string(),
-            PhantomToken::parse("phm_existing").unwrap(),
-        );
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            PhantomToken::parse("phm_new").unwrap(),
-        );
+        let existing = tokens.insert("EXISTING".to_string());
+        let new_key = tokens.insert("NEW_KEY".to_string());
 
         let (rewritten, originals) = DotenvFile::parse_str(source)
             .upsert_with_phantoms(&tokens)
@@ -3156,7 +3048,9 @@ NEXT=ok
 
         assert_eq!(
             rewritten,
-            "\u{feff}# keep\r\nexport EXISTING = \"phm_existing\"  # tail\r\nNEW_KEY=phm_new"
+            format!(
+                "\u{feff}# keep\r\nexport EXISTING = \"{existing}\"  # tail\r\nNEW_KEY={new_key}"
+            )
         );
         assert_eq!(originals["EXISTING"], "old");
     }
@@ -3165,28 +3059,25 @@ NEXT=ok
     fn strict_upsert_preserves_lone_cr_and_terminal_newline_shape() {
         let source = "# keep\rA=one\r";
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token("B".to_string(), PhantomToken::parse("phm_b").unwrap());
+        let token = tokens.insert("B".to_string());
         let (rewritten, _) = DotenvFile::parse_str(source)
             .upsert_with_phantoms(&tokens)
             .unwrap();
-        assert_eq!(rewritten, "# keep\rA=one\rB=phm_b\r");
+        assert_eq!(rewritten, format!("# keep\rA=one\rB={token}\r"));
     }
 
     #[test]
     fn strict_upsert_handles_empty_and_bom_only_sources_without_leading_newline() {
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            PhantomToken::parse("phm_new").unwrap(),
-        );
+        let token = tokens.insert("NEW_KEY".to_string());
         let (empty, _) = DotenvFile::parse_str("")
             .upsert_with_phantoms(&tokens)
             .unwrap();
         let (bom, _) = DotenvFile::parse_str(UTF8_BOM)
             .upsert_with_phantoms(&tokens)
             .unwrap();
-        assert_eq!(empty, "NEW_KEY=phm_new");
-        assert_eq!(bom, "\u{feff}NEW_KEY=phm_new");
+        assert_eq!(empty, format!("NEW_KEY={token}"));
+        assert_eq!(bom, format!("\u{feff}NEW_KEY={token}"));
     }
 
     #[test]
@@ -3297,9 +3188,8 @@ NEXT=ok
     fn mapped_empty_value_preserves_lf_inline_comment_boundary() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=  # explanatory comment\nNEXT=ok\n",
-            "API_KEY=  phm_sep # explanatory comment\nNEXT=ok\n",
+            "API_KEY=  {PHM} # explanatory comment\nNEXT=ok\n",
         );
     }
 
@@ -3307,9 +3197,8 @@ NEXT=ok
     fn mapped_empty_value_preserves_crlf_inline_comment_boundary() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=\t # explanatory comment\r\nNEXT=ok\r\n",
-            "API_KEY=\t phm_sep # explanatory comment\r\nNEXT=ok\r\n",
+            "API_KEY=\t {PHM} # explanatory comment\r\nNEXT=ok\r\n",
         );
     }
 
@@ -3317,9 +3206,8 @@ NEXT=ok
     fn mapped_whitespace_only_value_without_comment_needs_no_separator() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=  \t\r\nNEXT=ok\r\n",
-            "API_KEY=  \tphm_sep\r\nNEXT=ok\r\n",
+            "API_KEY=  \t{PHM}\r\nNEXT=ok\r\n",
         );
     }
 
@@ -3327,26 +3215,19 @@ NEXT=ok
     fn mapped_empty_quoted_value_keeps_comment_outside_quotes() {
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=\"\" # explanatory comment\n",
-            "API_KEY=\"phm_sep\" # explanatory comment\n",
+            "API_KEY=\"{PHM}\" # explanatory comment\n",
         );
         assert_rewrite(
             "API_KEY",
-            "phm_sep",
             "API_KEY=''# explanatory comment\r\n",
-            "API_KEY='phm_sep'# explanatory comment\r\n",
+            "API_KEY='{PHM}'# explanatory comment\r\n",
         );
     }
 
     #[test]
     fn mapped_empty_unquoted_value_without_comment_has_no_extra_space() {
-        assert_rewrite(
-            "API_KEY",
-            "phm_sep",
-            "API_KEY=\nNEXT=ok\n",
-            "API_KEY=phm_sep\nNEXT=ok\n",
-        );
+        assert_rewrite("API_KEY", "API_KEY=\nNEXT=ok\n", "API_KEY={PHM}\nNEXT=ok\n");
     }
 
     #[test]
@@ -3383,7 +3264,7 @@ NEXT=ok
 
     #[test]
     fn mapped_cr_only_assignment_cannot_consume_following_record() {
-        assert_rewrite("A", "phm_cr", "A=one\rB=two\r", "A=phm_cr\rB=two\r");
+        assert_rewrite("A", "A=one\rB=two\r", "A={PHM}\rB=two\r");
     }
 
     #[test]
@@ -3427,9 +3308,8 @@ NEXT=ok
     fn mapped_first_record_preserves_byte_order_mark_preamble() {
         assert_rewrite(
             "API_KEY",
-            "phm_bom",
             "\u{feff}API_KEY=one\nNEXT=two\n",
-            "\u{feff}API_KEY=phm_bom\nNEXT=two\n",
+            "\u{feff}API_KEY={PHM}\nNEXT=two\n",
         );
     }
 
@@ -3660,143 +3540,6 @@ NEXT=ok
                 "{key} is ordinary config"
             );
         }
-    }
-
-    fn fixture_line() -> String {
-        ["API_KEY=", "plain", "-fixture-value\n"].concat()
-    }
-
-    fn api_key_map() -> TokenMap {
-        let mut map = TokenMap::new();
-        map.insert("API_KEY".to_string());
-        map
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn write_phantomized_refuses_a_symlinked_target_and_keeps_the_link() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let outside = dir.path().join("outside.env");
-        std::fs::write(&outside, fixture_line()).unwrap();
-        let env_path = dir.path().join(".env");
-        std::os::unix::fs::symlink(&outside, &env_path).unwrap();
-
-        let dotenv = DotenvFile::parse_str(&fixture_line());
-        assert!(dotenv.write_phantomized(&api_key_map(), &env_path).is_err());
-
-        let link = std::fs::symlink_metadata(&env_path).unwrap();
-        assert!(link.file_type().is_symlink(), "symlink was replaced");
-        assert_eq!(std::fs::read_to_string(&outside).unwrap(), fixture_line());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn write_phantomized_preserves_the_existing_file_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::TempDir::new().unwrap();
-        let env_path = dir.path().join(".env");
-        std::fs::write(&env_path, fixture_line()).unwrap();
-        std::fs::set_permissions(&env_path, std::fs::Permissions::from_mode(0o640)).unwrap();
-
-        let dotenv = DotenvFile::parse_str(&fixture_line());
-        dotenv.write_phantomized(&api_key_map(), &env_path).unwrap();
-
-        let mode = std::fs::metadata(&env_path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o640, "rewrite reset the dotenv mode");
-        assert!(std::fs::read_to_string(&env_path)
-            .unwrap()
-            .starts_with("API_KEY=phm_"));
-    }
-
-    #[test]
-    fn write_phantomized_refuses_a_file_edited_after_it_was_parsed() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let env_path = dir.path().join(".env");
-        std::fs::write(&env_path, fixture_line()).unwrap();
-        let dotenv = DotenvFile::parse_str(&fixture_line());
-
-        let concurrent = [fixture_line(), "ADDED_LATER=kept\n".to_string()].concat();
-        std::fs::write(&env_path, &concurrent).unwrap();
-
-        assert!(dotenv.write_phantomized(&api_key_map(), &env_path).is_err());
-        assert_eq!(std::fs::read_to_string(&env_path).unwrap(), concurrent);
-    }
-
-    #[test]
-    fn write_phantomized_creates_an_absent_target() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let env_path = dir.path().join(".env");
-        let dotenv = DotenvFile::parse_str(&fixture_line());
-        dotenv.write_phantomized(&api_key_map(), &env_path).unwrap();
-        assert!(std::fs::read_to_string(&env_path)
-            .unwrap()
-            .starts_with("API_KEY=phm_"));
-    }
-
-    /// A `.env` symlink planted in a project points outside it. Parsing must
-    /// refuse it, naming the path, instead of reading the target. Fails on
-    /// main, where `parse_file` followed the link and returned the target's
-    /// entries.
-    #[cfg(unix)]
-    #[test]
-    fn parse_file_refuses_a_symlinked_env() {
-        let project = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("elsewhere.env");
-        std::fs::write(&target, "OUTSIDE_ONLY=1\n").unwrap();
-        let env_path = project.path().join(".env");
-        std::os::unix::fs::symlink(&target, &env_path).unwrap();
-
-        let outcome = DotenvFile::parse_file(&env_path);
-        let Err(error) = outcome else {
-            panic!("a symlinked .env was read");
-        };
-        let rendered = error.to_string();
-        assert!(rendered.contains(&env_path.display().to_string()));
-        assert!(!rendered.contains("OUTSIDE_ONLY"));
-    }
-
-    /// A dangling `.env` symlink is refused too, not reported as a missing
-    /// file (which callers treat as "nothing to import").
-    #[cfg(unix)]
-    #[test]
-    fn parse_file_refuses_a_dangling_env_symlink() {
-        let project = tempfile::tempdir().unwrap();
-        let env_path = project.path().join(".env");
-        std::os::unix::fs::symlink(project.path().join("absent.env"), &env_path).unwrap();
-
-        let outcome = DotenvFile::parse_file(&env_path);
-        assert!(matches!(outcome, Err(PhantomError::Io(_))));
-    }
-
-    /// A directory named `.env` is refused with an error naming the path.
-    #[test]
-    fn parse_file_refuses_a_directory_env() {
-        let project = tempfile::tempdir().unwrap();
-        let env_path = project.path().join(".env");
-        std::fs::create_dir(&env_path).unwrap();
-
-        let outcome = DotenvFile::parse_file(&env_path);
-        let Err(error) = outcome else {
-            panic!("a directory .env was parsed");
-        };
-        assert!(error.to_string().contains(&env_path.display().to_string()));
-    }
-
-    /// A missing `.env` keeps its `DotenvNotFound` error, and a regular file
-    /// still parses.
-    #[test]
-    fn parse_file_keeps_missing_and_regular_behaviour() {
-        let project = tempfile::tempdir().unwrap();
-        let env_path = project.path().join(".env");
-        assert!(matches!(
-            DotenvFile::parse_file(&env_path),
-            Err(PhantomError::DotenvNotFound(_))
-        ));
-
-        std::fs::write(&env_path, "NODE_ENV=development\n").unwrap();
-        let parsed = DotenvFile::parse_file(&env_path).unwrap();
-        assert_eq!(parsed.entries().len(), 1);
     }
 
     #[test]

@@ -2,7 +2,6 @@ pub mod crypto;
 pub mod file;
 pub mod init_transaction;
 pub mod keychain;
-pub mod lease_key;
 pub mod managed_remove;
 pub mod metadata;
 pub mod noninteractive;
@@ -60,7 +59,7 @@ pub fn try_create_vault(project_id: &str) -> Result<Box<dyn VaultBackend>> {
         if let Ok(passphrase) = std::env::var("PHANTOM_VAULT_PASSPHRASE") {
             let mut passphrase = Zeroizing::new(passphrase);
             if !passphrase.is_empty() {
-                let vault_dir = file_vault_dir();
+                let vault_dir = app_data_dir();
                 return Ok(Box::new(file::FileVault::new(
                     &vault_dir,
                     project_id,
@@ -87,14 +86,26 @@ pub fn try_create_vault(project_id: &str) -> Result<Box<dyn VaultBackend>> {
                 )));
             }
 
-            let vault_dir = file_vault_dir();
+            let vault_dir = app_data_dir();
             let encrypted_vault_exists = file::encrypted_vault_exists(&vault_dir, project_id)?;
             let mut passphrase =
                 get_or_create_passphrase(project_id, !encrypted_vault_exists).map_err(|error| {
-                PhantomError::VaultError(format!(
-                    "OS keychain vault unavailable ({keychain_err}); encrypted-file fallback was not created because its passphrase could not be durably persisted: {error}. Set PHANTOM_VAULT_PASSPHRASE and retry"
-                ))
-            })?;
+                    // Unwrap the inner reason so the message carries one
+                    // "Vault error:" prefix and one next step, not two.
+                    let reason = match error {
+                        PhantomError::VaultError(reason) => reason,
+                        other => other.to_string(),
+                    };
+                    PhantomError::VaultError(if encrypted_vault_exists {
+                        format!(
+                            "OS keychain vault unavailable ({keychain_err}), and the existing encrypted-file vault could not be opened: {reason}"
+                        )
+                    } else {
+                        format!(
+                            "OS keychain vault unavailable ({keychain_err}); encrypted-file fallback was not created because its passphrase could not be durably persisted: {reason}. Set PHANTOM_VAULT_PASSPHRASE to a passphrase you choose and retry"
+                        )
+                    })
+                })?;
 
             eprintln!(
                 "phantom: WARNING — OS keychain unavailable; using encrypted file vault at {} with a passphrase verified in durable secure storage.\n  Reason: {keychain_err}\n  To hard-fail instead of falling back, set PHANTOM_REQUIRE_KEYCHAIN=1.",
@@ -125,7 +136,7 @@ pub fn locked_file_vault_notice(project_id: &str) -> Option<String> {
     let passphrase_set =
         std::env::var_os("PHANTOM_VAULT_PASSPHRASE").is_some_and(|v| !v.is_empty());
     locked_file_vault_notice_in(
-        &file_vault_dir(),
+        &app_data_dir(),
         project_id,
         passphrase_set,
         require_keychain_set(),
@@ -191,32 +202,21 @@ fn locked_file_vault_notice_in(
 /// open the keychain, or read a passphrase.
 pub fn encrypted_file_vault_path(project_id: &str) -> Result<std::path::PathBuf> {
     file::validate_project_id(project_id)?;
-    Ok(file_vault_dir()
+    Ok(app_data_dir()
         .join("vaults")
         .join(format!("{project_id}.vault")))
 }
 
-/// Directory holding encrypted file vaults.
-fn file_vault_dir() -> std::path::PathBuf {
+/// Directory holding encrypted file vaults: the OS app-data directory for Phantom, or `~/.phantom` (temp dir when no
+/// home resolves). Callers that race HOME overrides hold `PROCESS_ENV_LOCK`.
+pub(crate) fn app_data_dir() -> std::path::PathBuf {
     directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
         .map(|dirs| dirs.data_dir().to_path_buf())
-        .unwrap_or_else(dirs_fallback)
-}
-
-/// The directory [`file_vault_dir`] falls back to when the platform project
-/// dirs cannot be resolved — `<home>/.phantom` (or `<temp>/.phantom` when no
-/// home exists), exactly as `dirs_fallback` computes it.
-///
-/// `ProjectDirs` resolves against this process's environment, and on Windows
-/// the Known-Folder lookup expands `%USERPROFILE%` and verifies the folder
-/// exists. A child spawned with a redirected profile (for example a test
-/// `USERPROFILE` pointing at an empty directory) can therefore land in the
-/// fallback while this process resolves the platform data dir, or the
-/// reverse. Callers that must find a vault produced by a differently
-/// configured process — diagnostics and test scaffolding — should check
-/// both [`encrypted_file_vault_path`] and this directory.
-pub fn file_vault_fallback_dir() -> std::path::PathBuf {
-    dirs_fallback()
+        .unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join(".phantom")
+        })
 }
 
 /// Move a passphrase out of its scrubbing wrapper into the `String` that
@@ -253,6 +253,9 @@ impl PassphraseStore for KeyringPassphraseStore {
     }
 }
 
+/// How to open an encrypted-file vault whose stored passphrase is unusable.
+const SUPPLY_PASSPHRASE_STEP: &str = "If you chose the passphrase, set PHANTOM_VAULT_PASSPHRASE to it and retry; if Phantom generated it and the entry is gone, the file cannot be decrypted: restore the secrets from an encrypted backup (`phantom import FILE`) or the cloud copy (`phantom cloud pull`)";
+
 /// Resolve the encrypted-file passphrase. A generated value is returned only
 /// after a read-after-write proves that secure storage persisted the exact
 /// bytes. Any ambiguous backend failure aborts vault creation.
@@ -264,20 +267,19 @@ fn resolve_persisted_passphrase(
     match store.get() {
         Ok(Some(passphrase)) if !passphrase.is_empty() => return Ok(passphrase),
         Ok(Some(_)) => {
-            return Err(PhantomError::VaultError(
-                "secure passphrase entry was empty".to_string(),
-            ));
+            return Err(PhantomError::VaultError(format!(
+                "secure passphrase entry was empty, so the encrypted-file vault cannot be opened. {SUPPLY_PASSPHRASE_STEP}"
+            )));
         }
         Ok(None) if allow_generation => {}
         Ok(None) => {
-            return Err(PhantomError::VaultError(
-                "secure passphrase entry is missing for an existing encrypted vault; refusing to generate a replacement key"
-                    .to_string(),
-            ));
+            return Err(PhantomError::VaultError(format!(
+                "secure passphrase entry is missing for an existing encrypted vault; refusing to generate a replacement key, which could never open it. {SUPPLY_PASSPHRASE_STEP}"
+            )));
         }
         Err(error) => {
             return Err(PhantomError::VaultError(format!(
-                "could not read the secure passphrase entry: {error}"
+                "could not read the secure passphrase entry: {error}. Unlock the OS keychain and retry. {SUPPLY_PASSPHRASE_STEP}"
             )));
         }
     }
@@ -314,7 +316,7 @@ fn get_or_create_passphrase(project_id: &str, allow_generation: bool) -> Result<
     let entry =
         keychain::unmigrated_os_entry(PASSPHRASE_SERVICE, &keychain_key).map_err(|error| {
             PhantomError::VaultError(format!(
-                "could not create the secure passphrase entry: {error}"
+                "could not open the secure passphrase entry: {error}. Unlock the OS keychain and retry. {SUPPLY_PASSPHRASE_STEP}"
             ))
         })?;
     resolve_persisted_passphrase(
@@ -331,11 +333,6 @@ fn generate_passphrase() -> Zeroizing<String> {
     Zeroizing::new(hex::encode(bytes.as_ref()))
 }
 
-fn dirs_fallback() -> std::path::PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
-    home.join(".phantom")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,20 +347,6 @@ mod tests {
         assert!(encrypted_file_vault_path("").is_err());
         assert!(encrypted_file_vault_path("../abc").is_err());
         assert!(encrypted_file_vault_path("abc/def").is_err());
-    }
-
-    #[test]
-    fn file_vault_fallback_dir_is_the_home_scoped_phantom_directory() {
-        let fallback = file_vault_fallback_dir();
-        assert_eq!(fallback, dirs_fallback());
-        assert!(fallback.is_absolute());
-        assert_eq!(fallback.file_name().unwrap(), ".phantom");
-        // `encrypted_file_vault_path` layers `vaults/<id>.vault` onto either
-        // this fallback or the platform project-data dir.
-        let expected = fallback.join("vaults").join("abc123.vault");
-        if file_vault_dir() == fallback {
-            assert_eq!(encrypted_file_vault_path("abc123").unwrap(), expected);
-        }
     }
 
     #[test]
@@ -599,13 +582,31 @@ mod tests {
         })
         .unwrap_err();
 
-        assert!(error.to_string().contains("existing encrypted vault"));
+        let message = error.to_string();
+        assert!(message.contains("existing encrypted vault"), "{message}");
+        assert!(message.contains("PHANTOM_VAULT_PASSPHRASE"), "{message}");
+        assert!(message.contains("`phantom import FILE`"), "{message}");
         assert!(store.set_calls.lock().unwrap().is_empty());
         assert_eq!(std::fs::read(&vault_path).unwrap(), before);
         assert_eq!(
             vault.retrieve("API_KEY").unwrap().as_str(),
             "existing-value"
         );
+    }
+
+    #[test]
+    fn unusable_passphrase_entry_names_how_to_supply_one() {
+        let empty = ScriptedPassphraseStore::new([Ok(Some(String::new()))], Ok(()));
+        let unreadable =
+            ScriptedPassphraseStore::new([Err("keychain is locked".to_string())], Ok(()));
+        for (store, cause) in [(empty, "was empty"), (unreadable, "keychain is locked")] {
+            let message = resolve_persisted_passphrase(&store, false, || unreachable!())
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains(cause), "{message}");
+            assert!(message.contains("PHANTOM_VAULT_PASSPHRASE"), "{message}");
+            assert!(message.contains("`phantom cloud pull`"), "{message}");
+        }
     }
 
     #[test]

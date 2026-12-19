@@ -39,7 +39,10 @@ pub fn why_report_for(
     let mut report = build_report(key, dotenv, config);
     if surface == Surface::Cli {
         if let Some(step) = report["next_step"].as_str() {
-            report["next_step"] = step.replace("phantom_status", "`phantom status`").into();
+            report["next_step"] = step
+                .replace("phantom_status", "`phantom status`")
+                .replace("phantom_list_secrets", "`phantom list`")
+                .into();
         }
     }
     report
@@ -65,7 +68,7 @@ fn build_report(key: &str, dotenv: Option<&DotenvFile>, config: Option<&PhantomC
     };
     let Some(entry) = dotenv.entries().into_iter().find(|e| e.key == key) else {
         report["next_step"] =
-            "Check the exact key spelling (case-sensitive); `phantom status` (MCP: phantom_status) lists dotenv counts."
+            "Check the exact key spelling (case-sensitive); run phantom_list_secrets for the stored names."
                 .into();
         return report;
     };
@@ -243,18 +246,18 @@ mod tests {
     }
 
     #[test]
-    fn cli_next_steps_name_the_cli_status_command() {
+    fn cli_next_steps_name_the_cli_list_command() {
         let dotenv = parse("NODE_ENV=production\n");
         let mcp = why_report("NOPE", Some(&dotenv), None);
         assert!(mcp["next_step"]
             .as_str()
             .unwrap()
-            .contains("phantom_status"));
+            .contains("phantom_list_secrets"));
 
         let cli = why_report_for(Surface::Cli, "NOPE", Some(&dotenv), None);
         let step = cli["next_step"].as_str().unwrap();
-        assert!(step.contains("`phantom status`"), "{step}");
-        assert!(!step.contains("phantom_status"), "{step}");
+        assert!(step.contains("`phantom list`"), "{step}");
+        assert!(!step.contains("phantom_list_secrets"), "{step}");
         assert_eq!(cli["found"], false);
     }
 
@@ -484,5 +487,85 @@ mod tests {
             }
             assert!(!text.contains("phm_"));
         }
+    }
+
+    /// `summary()` is the one line humans read in `phantom why`; pin each
+    /// delivery and blocker wording, and that the next step matches it.
+    #[test]
+    fn exec_verdict_summary_and_next_step_describe_each_outcome() {
+        use crate::token::PhantomToken;
+        let (openai, groq, database) = (
+            PhantomToken::generate(),
+            PhantomToken::generate(),
+            PhantomToken::generate(),
+        );
+        let routable = parse(&format!(
+            "OPENAI_API_KEY={}\nGROQ_API_KEY={}\n",
+            openai.as_str(),
+            groq.as_str()
+        ));
+        let config = PhantomConfig::new_with_defaults("test".to_string());
+
+        let proxied = ExecVerdict::new("OPENAI_API_KEY", &routable, &config);
+        assert_eq!(
+            proxied.summary(),
+            "proxied; the real value is injected for api.openai.com"
+        );
+        assert_eq!(proxied.next_step(), None);
+
+        let no_route = ExecVerdict::new("GROQ_API_KEY", &routable, &config);
+        assert_eq!(no_route.summary(), "no route");
+        assert!(no_route.next_step().unwrap().contains("GROQ_API_KEY"));
+
+        let with_db = parse(&format!(
+            "OPENAI_API_KEY={}\nDATABASE_URL={}\n",
+            openai.as_str(),
+            database.as_str()
+        ));
+        let blocked = ExecVerdict::new("OPENAI_API_KEY", &with_db, &config);
+        let summary = blocked.summary();
+        assert!(summary.starts_with("exec will not start"), "{summary}");
+        assert!(summary.contains("service `database`"), "{summary}");
+        assert!(summary.contains("connection string"), "{summary}");
+        assert!(summary.contains("this key alone: proxied"), "{summary}");
+        // The blocker, not the key's own delivery, drives the next step.
+        assert!(blocked.next_step().unwrap().contains("DATABASE_URL"));
+
+        for text in [proxied.summary(), no_route.summary(), summary] {
+            assert!(!text.contains("phm_"), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_altered_builtin_route_blocks_exec_and_names_the_service() {
+        use crate::token::PhantomToken;
+        let token = PhantomToken::generate();
+        let dotenv = parse(&format!("OPENAI_API_KEY={}\n", token.as_str()));
+        let mut config = PhantomConfig::new_with_defaults("test".to_string());
+        config.services.get_mut("anthropic").unwrap().pattern = None;
+
+        let verdict = ExecVerdict::new("OPENAI_API_KEY", &dotenv, &config);
+        let json = verdict.to_json();
+        assert_eq!(json["blocked_by"]["service"], "anthropic");
+        assert_eq!(json["blocked_by"]["reason"], "altered_builtin_route");
+        assert!(json["blocked_by"]["key"].is_null());
+        let step = verdict.next_step().unwrap();
+        assert!(step.contains("`anthropic`"), "{step}");
+        assert!(step.contains("built-in route"), "{step}");
+        assert!(verdict.summary().contains("altered builtin route"));
+    }
+
+    #[test]
+    fn a_custom_route_refusal_and_a_withheld_key_have_distinct_next_steps() {
+        let custom = exec_next_step(
+            "X_KEY",
+            &ExecDelivery::CustomRouteRefused { service: "gateway" },
+        )
+        .unwrap();
+        assert!(custom.contains("`gateway`"), "{custom}");
+        assert!(custom.contains("remove the custom service"), "{custom}");
+        let withheld = exec_next_step("VERCEL_TOKEN", &ExecDelivery::Withheld).unwrap();
+        assert!(withheld.contains("`VERCEL_TOKEN`"), "{withheld}");
+        assert_ne!(custom, withheld);
     }
 }

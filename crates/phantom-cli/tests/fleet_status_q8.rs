@@ -29,14 +29,6 @@ fn code(output: &Output) -> i32 {
     output.status.code().expect("process exited by signal")
 }
 
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 /// Every planted fixture value and every `phm_` mapping must stay out of both
 /// streams, on success and on failure.
 fn assert_value_free(output: &Output) {
@@ -49,44 +41,16 @@ fn assert_value_free(output: &Output) {
         "phm_",
     ] {
         assert!(
-            !stdout(output).contains(needle),
+            !common::stdout(output).contains(needle),
             "stdout leaked {needle}: {}",
-            stdout(output)
+            common::stdout(output)
         );
         assert!(
-            !stderr(output).contains(needle),
+            !common::stderr(output).contains(needle),
             "stderr leaked {needle}: {}",
-            stderr(output)
+            common::stderr(output)
         );
     }
-}
-
-fn json_stdout(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-        panic!(
-            "stdout is not JSON ({error}): {}",
-            String::from_utf8_lossy(&output.stdout)
-        )
-    })
-}
-
-fn open_vault(dir: &TempDir) -> phantom_vault::file::FileVault {
-    let config =
-        phantom_core::config::PhantomConfig::load(&dir.path().join(".phantom.toml")).unwrap();
-    // <base>/vaults/<project>.vault — FileVault::new wants the base.
-    let encrypted = common::encrypted_file(dir, config.local_project_id());
-    let vaults = encrypted.parent().unwrap();
-    assert!(
-        vaults.is_dir(),
-        "init created the encrypted-file vault directory"
-    );
-    assert!(
-        encrypted.with_extension("lock").is_file(),
-        "init provisioned this project's encrypted-file vault"
-    );
-    let base = vaults.parent().unwrap();
-    phantom_vault::file::FileVault::new(base, config.local_project_id(), VAULT_PASS.to_string())
-        .unwrap()
 }
 
 /// Seed a project where every posture state is represented, using fake values
@@ -124,8 +88,8 @@ fn fleet_project() -> TempDir {
     );
     config.save(&config_path).unwrap();
 
-    let now = phantom_vault::metadata::now_secs();
-    let vault = open_vault(&dir);
+    let now = phantom_core::clock::now_unix();
+    let vault = common::open_vault(&dir, VAULT_PASS);
     let put = |name: &str, value: &str, meta: phantom_vault::SecretMetadata| {
         vault.store(name, value).unwrap();
         vault.set_metadata(name, meta).unwrap();
@@ -210,10 +174,10 @@ fn fleet_status_json_reports_names_expiry_validation_and_overdue_rotations() {
         .args(["fleet-status", "--json"])
         .output()
         .unwrap();
-    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(code(&output), 0, "stderr: {}", common::stderr(&output));
     assert_value_free(&output);
 
-    let report = json_stdout(&output);
+    let report = common::json_stdout(&output);
     assert_eq!(report["schema"], "phantom.fleet_status.v1");
     assert_eq!(report["kind"], "phantom.fleet_status.v1");
     assert_eq!(report["inventory"], "complete");
@@ -300,8 +264,8 @@ fn fleet_status_json_reports_names_expiry_validation_and_overdue_rotations() {
 fn fleet_status_json_expiring_within_window_and_env_scoped_names() {
     use phantom_vault::VaultBackend;
     let dir = fleet_project();
-    let now = phantom_vault::metadata::now_secs();
-    let vault = open_vault(&dir);
+    let now = phantom_core::clock::now_unix();
+    let vault = common::open_vault(&dir, VAULT_PASS);
     vault
         .store("staging/SCOPED_KEY", "fake-fleet-q8-scoped-5")
         .unwrap();
@@ -320,10 +284,10 @@ fn fleet_status_json_expiring_within_window_and_env_scoped_names() {
         .args(["fleet-status", "--json", "--expiring-within", "60"])
         .output()
         .unwrap();
-    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
-    assert!(!stdout(&output).contains("fake-fleet-q8-scoped-5"));
+    assert_eq!(code(&output), 0, "stderr: {}", common::stderr(&output));
+    assert!(!common::stdout(&output).contains("fake-fleet-q8-scoped-5"));
 
-    let report = json_stdout(&output);
+    let report = common::json_stdout(&output);
     assert_eq!(report["expiring_within_days"], 60);
     // 30 days and 45 days out both read as expiring_soon under a 60-day window.
     assert_eq!(
@@ -348,7 +312,7 @@ fn fleet_status_strict_exits_2_only_when_something_needs_attention() {
         assert_value_free(&output);
         // The report still prints before the strict exit.
         if args.contains(&"--json") {
-            let report = json_stdout(&output);
+            let report = common::json_stdout(&output);
             assert_eq!(report["needs_attention"], true);
         }
     }
@@ -360,8 +324,8 @@ fn fleet_status_strict_exits_2_only_when_something_needs_attention() {
         .args(["fleet-status", "--json", "--strict"])
         .output()
         .unwrap();
-    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
-    let report = json_stdout(&output);
+    assert_eq!(code(&output), 0, "stderr: {}", common::stderr(&output));
+    let report = common::json_stdout(&output);
     assert_eq!(report["needs_attention"], false);
     assert_eq!(report["summary"]["secrets"], 0);
     assert_eq!(report["overdue_rotations"].as_array().unwrap().len(), 0);
@@ -388,7 +352,11 @@ fn fleet_status_global_json_matches_the_command_flag() {
         "inventory",
         "kind",
     ] {
-        assert_eq!(json_stdout(&own)[key], json_stdout(&global)[key], "{key}");
+        assert_eq!(
+            common::json_stdout(&own)[key],
+            common::json_stdout(&global)[key],
+            "{key}"
+        );
     }
 }
 
@@ -400,9 +368,9 @@ fn fleet_status_human_output_names_secrets_without_values() {
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
-    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(code(&output), 0, "stderr: {}", common::stderr(&output));
     assert_value_free(&output);
-    let text = stdout(&output);
+    let text = common::stdout(&output);
     for name in [
         "EXPIRED_TOKEN",
         "FRESH_API_KEY",
@@ -425,9 +393,9 @@ fn fleet_status_fails_before_init_without_touching_values() {
     assert_ne!(code(&output), 0);
     assert_value_free(&output);
     assert!(
-        stderr(&output).contains("phantom init"),
+        common::stderr(&output).contains("phantom init"),
         "stderr should point at init: {}",
-        stderr(&output)
+        common::stderr(&output)
     );
-    assert!(stdout(&output).trim().is_empty());
+    assert!(common::stdout(&output).trim().is_empty());
 }

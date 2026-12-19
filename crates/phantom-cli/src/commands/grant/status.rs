@@ -1,10 +1,11 @@
 //! `phantom grant status [<provider>]` — chain health, metadata only.
 //!
-//! `state ∈ active | expiring | broken | manual`. Safe to surface to agents via
-//! MCP (`phantom_grant_status`): no values, ever.
+//! `state ∈ active | expiring | broken | manual`. Names and metadata only, never
+//! values. There is no MCP grant tool; agents read this through the CLI.
 
 use anyhow::Result;
 use colored::Colorize;
+use phantom_core::clock::now_unix;
 use phantom_core::rotation_provider::RotationProviderConfig;
 use serde::Serialize;
 
@@ -46,13 +47,6 @@ pub fn grant_state(rp: &RotationProviderConfig, expires_at: Option<u64>) -> Stri
         }
         None => "active".to_string(),
     }
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Grant rows for every secret with a rotation chain, optionally limited to

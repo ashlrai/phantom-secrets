@@ -201,9 +201,7 @@ const repositoryGuidanceClaims = {
   "SECURITY.md": readRepo("SECURITY.md"),
   "SUPPORT.md": readRepo("SUPPORT.md"),
   "examples/README.md": readRepo("examples/README.md"),
-  "integrations/github-actions/example-workflow.yml": readRepo(
-    "integrations/github-actions/example-workflow.yml",
-  ),
+  "integrations/github-actions/README.md": readRepo("integrations/github-actions/README.md"),
   "integrations/railway/README.md": readRepo("integrations/railway/README.md"),
   ...staticDocumentationClaims,
   ...publishedPackageDocumentationClaims,
@@ -1021,7 +1019,7 @@ test("public release references bind v0.8.11 to its immutable publication receip
     assert.match(source, /all six native|six-row native/i);
     assert.match(source, /attestations/i);
     // Repository guides delegate mutable channel status to the dated receipt.
-    assert.match(source, site ? /Homebrew[^\n]*v0\.7\.9/i : /\[distribution status\]\(distribution-status\.md\)/);
+    assert.match(source, site ? /Homebrew[^\n]*v0\.8\.24/i : /\[distribution status\]\(distribution-status\.md\)/);
     assert.ok(source.includes(workflowUrl));
   }
 
@@ -1362,7 +1360,7 @@ test("community health metadata preserves release and support boundaries", () =>
   assert.match(readme, /(?:7a51ce512ec4aee12cc29ff859036af63fbe93db|[a-f0-9]{40})/);
   assert.match(
     readme,
-    /Homebrew[\s\S]{0,100}(?:reviewed[\s\S]{0,30})?`v0\.7\.8`/i,
+    /Homebrew[\s\S]{0,140}(?:served|installs|release|formula|tap)[\s\S]{0,60}`v0\.8\.24`/i,
   );
 
   const roadmap = readRepo("ROADMAP.md");

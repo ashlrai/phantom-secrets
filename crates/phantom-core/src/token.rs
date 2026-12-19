@@ -9,7 +9,7 @@ pub const PHANTOM_PREFIX: &str = "phm_";
 const TOKEN_RANDOM_BYTES: usize = 32;
 
 /// A phantom token that replaces a real secret. Contains only the token string, never the real value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct PhantomToken(String);
 
 impl PhantomToken {
@@ -43,19 +43,23 @@ impl PhantomToken {
     }
 }
 
+impl std::fmt::Debug for PhantomToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PhantomToken([REDACTED])")
+    }
+}
+
 impl std::fmt::Display for PhantomToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
 }
 
-/// Bidirectional mapping between secret names and their phantom tokens.
+/// Mapping from secret names to their phantom tokens.
 #[derive(Debug, Default)]
 pub struct TokenMap {
     /// secret_name -> phantom_token
     name_to_token: HashMap<String, PhantomToken>,
-    /// phantom_token_string -> secret_name
-    token_to_name: HashMap<String, String>,
 }
 
 impl TokenMap {
@@ -66,22 +70,8 @@ impl TokenMap {
     /// Insert a mapping. Generates a new phantom token for the given secret name.
     pub fn insert(&mut self, name: String) -> PhantomToken {
         let token = PhantomToken::generate();
-        self.token_to_name
-            .insert(token.as_str().to_string(), name.clone());
         self.name_to_token.insert(name, token.clone());
         token
-    }
-
-    /// Insert a mapping with an existing phantom token.
-    pub fn insert_with_token(&mut self, name: String, token: PhantomToken) {
-        self.token_to_name
-            .insert(token.as_str().to_string(), name.clone());
-        self.name_to_token.insert(name, token);
-    }
-
-    /// Look up the secret name for a phantom token.
-    pub fn resolve_token(&self, token_str: &str) -> Option<&str> {
-        self.token_to_name.get(token_str).map(|s| s.as_str())
     }
 
     /// Get the phantom token for a secret name.
@@ -106,12 +96,7 @@ impl TokenMap {
 
     /// Remove a mapping by secret name.
     pub fn remove(&mut self, name: &str) -> Option<PhantomToken> {
-        if let Some(token) = self.name_to_token.remove(name) {
-            self.token_to_name.remove(token.as_str());
-            Some(token)
-        } else {
-            None
-        }
+        self.name_to_token.remove(name)
     }
 }
 
@@ -148,11 +133,10 @@ mod tests {
     }
 
     #[test]
-    fn test_token_map_insert_and_resolve() {
+    fn test_token_map_insert_and_lookup() {
         let mut map = TokenMap::new();
         let token = map.insert("OPENAI_API_KEY".to_string());
 
-        assert_eq!(map.resolve_token(token.as_str()), Some("OPENAI_API_KEY"));
         assert_eq!(map.get_token("OPENAI_API_KEY"), Some(&token));
         assert_eq!(map.len(), 1);
     }
@@ -164,7 +148,7 @@ mod tests {
         let removed = map.remove("KEY");
         assert_eq!(removed.as_ref(), Some(&token));
         assert!(map.is_empty());
-        assert!(map.resolve_token(token.as_str()).is_none());
+        assert!(map.get_token("KEY").is_none());
     }
 
     #[test]
@@ -175,5 +159,61 @@ mod tests {
         let mut names = map.secret_names();
         names.sort();
         assert_eq!(names, vec!["A", "B"]);
+    }
+
+    #[test]
+    fn generated_tokens_are_lowercase_hex_and_round_trip_through_parse() {
+        let token = PhantomToken::generate();
+        let body = token.as_str().strip_prefix(PHANTOM_PREFIX).unwrap();
+        assert!(body
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        let parsed = PhantomToken::parse(token.as_str()).unwrap();
+        assert_eq!(parsed, token);
+        assert!(parsed.to_string() == token.as_str());
+    }
+
+    #[test]
+    fn debug_redacts_the_mapping_including_inside_a_map() {
+        let mut map = TokenMap::new();
+        let token = map.insert("EXAMPLE".into());
+        assert!(!format!("{token:?}").contains(token.as_str()));
+        assert!(!format!("{map:?}").contains(token.as_str()));
+    }
+
+    #[test]
+    fn the_prefix_check_is_exact_and_case_sensitive() {
+        for not_a_token in [
+            "PHM_abc", "Phm_abc", " phm_abc", "xphm_abc", "phm-abc", "phm",
+        ] {
+            assert!(
+                !PhantomToken::is_phantom_token(not_a_token),
+                "{not_a_token}"
+            );
+            assert!(PhantomToken::parse(not_a_token).is_none(), "{not_a_token}");
+        }
+    }
+
+    #[test]
+    fn reinserting_a_name_replaces_its_token_without_growing_the_map() {
+        let mut map = TokenMap::new();
+        let first = map.insert("API_KEY".to_string());
+        let second = map.insert("API_KEY".to_string());
+        assert_ne!(first, second, "a fresh token is issued on every insert");
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get_token("API_KEY"), Some(&second));
+    }
+
+    #[test]
+    fn an_inserted_token_is_kept_verbatim_and_unknown_names_miss() {
+        let mut map = TokenMap::new();
+        let existing = map.insert("DB_URL".to_string());
+        assert_eq!(map.get_token("DB_URL"), Some(&existing));
+        assert!(
+            map.get_token("db_url").is_none(),
+            "names are case-sensitive"
+        );
+        assert!(map.remove("MISSING").is_none());
+        assert_eq!(map.len(), 1);
     }
 }

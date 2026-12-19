@@ -1,5 +1,6 @@
 mod audit_feed;
 mod broken_pipe;
+mod challenge;
 mod cli_actions;
 mod cli_json;
 mod commands;
@@ -9,6 +10,7 @@ mod doc_facts;
 mod exit_codes;
 mod fleet_status;
 mod handshake;
+mod panic_report;
 mod report_file;
 mod util;
 
@@ -16,10 +18,75 @@ mod util;
 pub(crate) mod test_support {
     pub(crate) use phantom_core::PROCESS_ENV_LOCK as ENV_LOCK;
 
+    /// Acquire the crate-wide [`ENV_LOCK`], tolerating a poisoned lock so one
+    /// panicking test never cascades into the rest of the suite. Hold the
+    /// returned guard for any test that mutates process-wide environment
+    /// variables.
+    pub(crate) fn env_lock() -> phantom_core::ProcessEnvGuard {
+        ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(crate) fn isolated_git(dir: &std::path::Path) -> std::process::Command {
+        let mut command = std::process::Command::new("git");
+        command
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR");
+        command
+    }
+
     pub(crate) fn canonical_tempdir_path(dir: &tempfile::TempDir) -> std::path::PathBuf {
         dir.path()
             .canonicalize()
             .expect("temporary directory should canonicalize")
+    }
+
+    /// Run `test` with `HOME` pointed at a fresh temporary directory,
+    /// serialized under [`ENV_LOCK`]. The prior `HOME` (present or absent) is
+    /// restored before the guard is released, and the directory lives for the
+    /// call so `test` can build state paths inside it.
+    pub(crate) fn with_temp_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&tempfile::TempDir) -> T,
+    {
+        let _guard = env_lock();
+        let home = tempfile::TempDir::new().unwrap();
+        let previous = std::env::var_os("HOME");
+        std::env::set_var("HOME", home.path());
+        let result = test(&home);
+        match previous {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        result
+    }
+
+    /// Run `test` with `HOME` pointed at a fresh temporary directory and
+    /// `PHANTOM_AUDIT=1`, serialized under [`ENV_LOCK`] and restoring both
+    /// variables afterwards. `test` receives the temporary home's path.
+    pub(crate) fn with_audit_home<F, T>(test: F) -> T
+    where
+        F: FnOnce(&std::path::Path) -> T,
+    {
+        let _guard = env_lock();
+        let home = tempfile::TempDir::new().unwrap();
+        let previous_home = std::env::var_os("HOME");
+        let previous_audit = std::env::var_os("PHANTOM_AUDIT");
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("PHANTOM_AUDIT", "1");
+        let result = test(home.path());
+        match previous_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        match previous_audit {
+            Some(value) => std::env::set_var("PHANTOM_AUDIT", value),
+            None => std::env::remove_var("PHANTOM_AUDIT"),
+        }
+        result
     }
 }
 
@@ -43,7 +110,7 @@ use commands::audit::AuditAction;
                   Quick start (from the project root):\n  \
                     phantom init                  protect .env secrets and rewrite them as phm_ tokens\n  \
                     phantom agent doctor          check the repo is ready for AI agents\n  \
-                    phantom setup --client codex  wire MCP into claude, cursor, windsurf, or codex\n  \
+                    phantom setup --client codex  wire MCP into claude, cursor, windsurf, codex, or gemini\n  \
                     phantom exec -- <command>     run your app or agent through the local proxy\n\n\
                   Commands by task:\n  \
                     Setup         init · agent · setup · doctor · workspace · vault · completion · mcp · mcp-approve\n  \
@@ -60,6 +127,10 @@ struct Cli {
     /// Enable verbose/debug logging
     #[arg(short, long, global = true)]
     verbose: bool,
+
+    /// Enable verbose logging and print a stack backtrace with command failures
+    #[arg(long, global = true)]
+    debug: bool,
 
     /// Suppress progress output from exec, wrap, and unwrap (errors and warnings still print; other commands ignore it)
     #[arg(short, long, global = true)]
@@ -187,6 +258,7 @@ enum Commands {
     ///   zsh:        phantom completion zsh > "${fpath[1]}/_phantom"
     ///   fish:       phantom completion fish > ~/.config/fish/completions/phantom.fish
     ///   powershell: phantom completion powershell | Out-String | Invoke-Expression
+    ///   elvish:     eval (phantom completion elvish | slurp)  # ~/.config/elvish/rc.elv
     #[command(next_help_heading = "Setup", verbatim_doc_comment)]
     Completion {
         /// Shell to generate completions for
@@ -768,8 +840,21 @@ enum Commands {
 /// of relying on the OS default.
 const MAIN_STACK_SIZE: usize = 16 * 1024 * 1024;
 
+/// Whether `--debug` was passed. `dispatch::run` records it after parsing so
+/// `report_error`, which runs on the main thread after the worker has joined,
+/// can choose the backtrace rendering.
+static DEBUG_ERRORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_debug_errors(enabled: bool) {
+    DEBUG_ERRORS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn main() -> std::process::ExitCode {
-    broken_pipe::install_panic_hook();
+    panic_report::install_panic_hook();
+    // Before anything can reach the OS keychain (cloud auth token, lease key,
+    // vault): a process with no terminal must never raise a Keychain dialog.
+    // A no-op in a terminal and off macOS; see `phantom_vault::noninteractive`.
+    phantom_vault::noninteractive::enforce();
     let handle = match std::thread::Builder::new()
         .name("phantom-main".into())
         .stack_size(MAIN_STACK_SIZE)
@@ -815,14 +900,34 @@ fn main() -> std::process::ExitCode {
 /// `RUST_LIB_BACKTRACE` is set. Agent and CI shells commonly export
 /// `RUST_BACKTRACE=1`, which buried actionable messages such as the non-TTY
 /// `phantom add` refusal under dozens of frames. Keep the same
-/// `Error:`/`Caused by:` layout without the backtrace.
+/// `Error:`/`Caused by:` layout without the backtrace by default; the
+/// global `--debug` flag opts back into the `{:?}` rendering (chain plus
+/// backtrace), and `dispatch::run` arms the backtrace env vars for it before
+/// any command work runs.
 fn report_error(error: &anyhow::Error) -> std::process::ExitCode {
     if let Some(json_error) = error.downcast_ref::<cli_json::JsonCommandError>() {
         eprintln!("{json_error}");
     } else {
-        eprintln!("{}", format_error(error));
+        eprintln!(
+            "{}",
+            render_error(
+                error,
+                DEBUG_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+            )
+        );
     }
     std::process::ExitCode::FAILURE
+}
+
+/// The error text for one failure. Default keeps the `Error:`/`Caused by:`
+/// layout without a backtrace; `--debug` switches to anyhow's `{:?}` (numbered
+/// causes plus the captured stack backtrace).
+fn render_error(error: &anyhow::Error, debug: bool) -> String {
+    if debug {
+        format!("Error: {error:?}")
+    } else {
+        format_error(error)
+    }
 }
 
 fn format_error(error: &anyhow::Error) -> String {

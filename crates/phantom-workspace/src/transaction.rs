@@ -1,14 +1,16 @@
-use crate::discovery::{digest_hex, WorkspaceInspection};
+use crate::discovery::WorkspaceInspection;
 use crate::plan::{build_setup_plan, plan_has_valid_id};
 use crate::{inspect_workspace, Result, SetupAction, SetupActionKind, SetupPlan, WorkspaceError};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use hmac::{Hmac, Mac};
 use phantom_core::config::PhantomConfig;
+use phantom_core::digest::{constant_time_eq, sha256_hex};
 use phantom_core::fs::FileIdentity;
 use phantom_core::precommit_hook;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{File, OpenOptions, Permissions};
@@ -24,6 +26,8 @@ use std::ffi::{CStr, CString};
 use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+
+type HmacSha256 = Hmac<Sha256>;
 
 const TRANSACTION_SCHEMA_VERSION: u8 = 1;
 const JOURNAL_SCHEMA_VERSION: u8 = 1;
@@ -281,7 +285,7 @@ impl SetupTransactionReceipt {
     /// Stable SHA-256 digest of the value-free serialized receipt.
     pub fn digest_hex(&self) -> Result<String> {
         let bytes = serde_json::to_vec(self)?;
-        Ok(hex::encode(Sha256::digest(bytes)))
+        Ok(sha256_hex(&bytes))
     }
 }
 
@@ -1873,12 +1877,12 @@ fn calculate_pre_state_id(
     targets.insert(".phantom.toml".to_string());
     targets.extend(inspection.env_files.iter().map(|env| env.path.clone()));
 
-    let mut inner = hmac_inner(seal_key, b"phantom.workspace.pre-state.v1");
+    let mut mac = keyed_mac(seal_key, b"phantom.workspace.pre-state.v1");
     let plan_basis = serde_json::to_vec(plan)?;
-    hmac_field(&mut inner, b"plan", &plan_basis);
+    hmac_field(&mut mac, b"plan", &plan_basis);
     for target in targets {
         let path = resolve_target(root, &target)?;
-        hmac_field(&mut inner, b"path", target.as_bytes());
+        hmac_field(&mut mac, b"path", target.as_bytes());
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) => {
                 validate_target_metadata(&path, &metadata)?;
@@ -1886,10 +1890,10 @@ fn calculate_pre_state_id(
                     path: path.clone(),
                     source,
                 })?;
-                hmac_field(&mut inner, b"present", &content);
+                hmac_field(&mut mac, b"present", &content);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                hmac_field(&mut inner, b"absent", &[]);
+                hmac_field(&mut mac, b"absent", &[]);
             }
             Err(source) => {
                 return Err(WorkspaceError::Io {
@@ -1899,59 +1903,28 @@ fn calculate_pre_state_id(
             }
         }
     }
-    Ok(hex::encode(hmac_finish(seal_key, inner)))
+    Ok(hex::encode(mac.finalize().into_bytes()))
 }
 
 fn keyed_file_state_id(seal_key: &PlanSealKey, target: &str, content: &[u8]) -> String {
-    let mut inner = hmac_inner(seal_key, b"phantom.workspace.file-state.v1");
-    hmac_field(&mut inner, b"path", target.as_bytes());
-    hmac_field(&mut inner, b"content", content);
-    hex::encode(hmac_finish(seal_key, inner))
+    let mut mac = keyed_mac(seal_key, b"phantom.workspace.file-state.v1");
+    hmac_field(&mut mac, b"path", target.as_bytes());
+    hmac_field(&mut mac, b"content", content);
+    hex::encode(mac.finalize().into_bytes())
 }
 
-fn hmac_inner(seal_key: &PlanSealKey, domain: &[u8]) -> Sha256 {
-    let mut pad = [0x36_u8; 64];
-    for (index, byte) in seal_key.0.iter().enumerate() {
-        pad[index] ^= byte;
-    }
-    let mut inner = Sha256::new();
-    inner.update(pad);
-    hmac_field(&mut inner, b"domain", domain);
-    pad.zeroize();
-    inner
+fn keyed_mac(seal_key: &PlanSealKey, domain: &[u8]) -> HmacSha256 {
+    let mut mac =
+        <HmacSha256 as Mac>::new_from_slice(&seal_key.0).expect("HMAC accepts any key size");
+    hmac_field(&mut mac, b"domain", domain);
+    mac
 }
 
-fn hmac_finish(seal_key: &PlanSealKey, inner: Sha256) -> [u8; 32] {
-    let mut inner_digest = inner.finalize();
-    let mut pad = [0x5c_u8; 64];
-    for (index, byte) in seal_key.0.iter().enumerate() {
-        pad[index] ^= byte;
-    }
-    let mut outer = Sha256::new();
-    outer.update(pad);
-    outer.update(inner_digest);
-    let result: [u8; 32] = outer.finalize().into();
-    pad.zeroize();
-    inner_digest.as_mut_slice().zeroize();
-    result
-}
-
-fn hmac_field(hasher: &mut Sha256, label: &[u8], value: &[u8]) {
-    hasher.update((label.len() as u64).to_be_bytes());
-    hasher.update(label);
-    hasher.update((value.len() as u64).to_be_bytes());
-    hasher.update(value);
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0_u8;
-    for (left, right) in left.iter().zip(right) {
-        difference |= left ^ right;
-    }
-    difference == 0
+fn hmac_field(mac: &mut HmacSha256, label: &[u8], value: &[u8]) {
+    mac.update(&(label.len() as u64).to_be_bytes());
+    mac.update(label);
+    mac.update(&(value.len() as u64).to_be_bytes());
+    mac.update(value);
 }
 
 fn resolve_target(root: &Path, target: &str) -> Result<PathBuf> {
@@ -2147,7 +2120,7 @@ fn acquire_workspace_lock(root: &Path) -> Result<WorkspaceLock> {
     let lock_directory = std::env::temp_dir().join("phantom-workspace-locks");
     let lock_path = lock_directory.join(format!(
         "{}.lock",
-        digest_hex(root.to_string_lossy().as_bytes())
+        sha256_hex(root.to_string_lossy().as_bytes())
     ));
     let lock = open_workspace_lock_file(&lock_directory, &lock_path)?;
     fs2::FileExt::lock_exclusive(&lock).map_err(|source| WorkspaceError::Io {

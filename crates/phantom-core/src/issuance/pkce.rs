@@ -12,12 +12,14 @@
 //! step, reused by [`super::device::DeviceFlowEngine`] so both refresh-grant
 //! engines vault under identical `phm:` names and rotation config.
 
+use crate::clock::now_unix;
 use base64::Engine as _;
 use zeroize::Zeroizing;
 
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 
@@ -72,7 +74,7 @@ impl ConsentEngine for LoopbackPkceEngine {
 
         // ── Authorize URL + browser launch ──────────────────────────────────
         let scope = req.scopes.join(" ");
-        let authorize_url = build_authorize_url(
+        let authorize_url = build_query_url(
             &deps.endpoints.authorize,
             &[
                 ("response_type", "code"),
@@ -234,14 +236,6 @@ pub(crate) fn refresh_token_name(provider: &str) -> String {
     format!("{sanitized}_REFRESH_TOKEN")
 }
 
-/// Current unix time in seconds (0 on a pre-epoch clock).
-pub(crate) fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// 32 random bytes, base64url-nopad (43 chars — within RFC 7636's 43–128).
 /// Held in `Zeroizing`; the raw bytes are scrubbed after encoding.
 ///
@@ -266,93 +260,13 @@ pub(crate) fn code_challenge_s256(code_verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
 }
 
-/// Build `base?k=v&…`, percent-encoding each value and skipping empty ones.
-///
-/// `pub(crate)` so provider engines that need extra authorize params (e.g.
-/// Supabase's `organization_slug`) build the URL identically.
-pub(crate) fn build_authorize_url(base: &str, params: &[(&str, &str)]) -> String {
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let query: Vec<String> = params
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
-        .collect();
-    format!("{base}{sep}{}", query.join("&"))
-}
-
-/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issuance::browser::BrowserOpener;
     use crate::issuance::endpoints::Endpoints;
     use crate::issuance::loopback::{MockLoopbackListener, MockStateMode};
-
-    /// A test that drives `Engine::issue` reaches `guard_mock_issuance`, which
-    /// emits a `grant.issuance.mock` event to the *ambient* audit log. If an
-    /// audit test has concurrently repointed `HOME`/`PHANTOM_AUDIT`, that event
-    /// lands in the audit test's log and corrupts its event count. Hold the
-    /// crate-wide `ENV_LOCK` for the duration so these never overlap — the same
-    /// serialization idiom used by the audit/rotation/validator tests.
-    fn issue_audit_guard() -> crate::ProcessEnvGuard {
-        crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-    use std::sync::Mutex;
-
-    /// Capturing browser: records the authorize URL for assertions.
-    struct CapturingBrowser {
-        urls: Mutex<Vec<String>>,
-    }
-    impl BrowserOpener for CapturingBrowser {
-        fn open(&self, url: &str) -> bool {
-            self.urls.lock().unwrap().push(url.to_string());
-            true
-        }
-    }
-
-    /// Dependency-free single-response HTTP stub on 127.0.0.1:0. Records the raw
-    /// request text so tests can assert what the engine sent, then closes.
-    fn spawn_stub(status: u16, body: &'static str) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
-        let seen_c = seen.clone();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                seen_c
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        (base, seen)
-    }
+    use crate::issuance::test_support::{spawn_stub, CapturingBrowser};
+    use crate::test_support::env_lock;
 
     fn endpoints(token: String) -> Endpoints {
         Endpoints {
@@ -381,16 +295,14 @@ mod tests {
 
     #[test]
     fn happy_path_yields_refresh_token_and_never_prints_it() {
-        let _env_guard = issue_audit_guard();
+        let _env_guard = env_lock();
         let (base, seen) = spawn_stub(
             200,
             r#"{"access_token":"gho_access","refresh_token":"test_refresh_MOCK","refresh_token_expires_in":15897600}"#,
         );
         let http = reqwest::blocking::Client::new();
         let ep = endpoints(format!("{base}/token"));
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("auth_code_123", MockStateMode::Echo);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -470,7 +382,7 @@ mod tests {
     /// — otherwise reqwest would replay the secret-bearing body to it.
     #[test]
     fn token_endpoint_307_is_not_followed_and_body_is_not_replayed() {
-        let _env_guard = issue_audit_guard();
+        let _env_guard = env_lock();
         // The would-be exfil target: if the client follows the redirect it will
         // land here (and would hand back a "token"). It must stay untouched.
         let (leak_base, leak_hit) = spawn_stub(
@@ -483,9 +395,7 @@ mod tests {
         // policy that this regression guards.
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints(format!("{redirect_base}/token"));
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("auth_code_123", MockStateMode::Echo);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -513,13 +423,11 @@ mod tests {
 
     #[test]
     fn state_mismatch_is_csrf_denied_without_exchange() {
-        let _env_guard = issue_audit_guard();
+        let _env_guard = env_lock();
         // No stub needed: the exchange must not run.
         let http = reqwest::blocking::Client::new();
         let ep = endpoints("http://127.0.0.1:0/token".to_string());
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("code", MockStateMode::Tamper);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -534,7 +442,7 @@ mod tests {
 
     #[test]
     fn missing_client_id_is_not_supported() {
-        let _env_guard = issue_audit_guard();
+        let _env_guard = env_lock();
         let http = reqwest::blocking::Client::new();
         let ep = endpoints("https://example.com/token".to_string());
         let browser = super::super::browser::NoBrowser;

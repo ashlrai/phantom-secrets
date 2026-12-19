@@ -80,9 +80,35 @@ export function verifyTagBinding(
     throw new Error(`protected release branch ${protectedBranch} does not exist remotely`);
   }
   if (branchCommit !== expectedCommit.toLowerCase()) {
-    throw new Error(
-      `protected release branch ${protectedBranch} is at ${branchCommit}, expected ${expectedCommit.toLowerCase()}`,
-    );
+    // Main may advance after the tag while the release builds (other pull
+    // requests merge through the queue). The tagged commit stays the release
+    // source as long as it is still contained in the protected branch.
+    try {
+      runGit([
+        "fetch",
+        "--no-tags",
+        "--quiet",
+        remote,
+        `+${protectedBranch}:refs/remotes/release-binding/protected`,
+      ]);
+    } catch {
+      throw new Error(
+        `protected release branch ${protectedBranch} is at ${branchCommit}, expected ${expectedCommit.toLowerCase()} (could not fetch it to check ancestry)`,
+      );
+    }
+    const fetchedTip = runGit(["rev-parse", "refs/remotes/release-binding/protected"]).trim().toLowerCase();
+    if (fetchedTip !== branchCommit) {
+      throw new Error(
+        `protected release branch ${protectedBranch} moved while verifying (${branchCommit} then ${fetchedTip}); retry`,
+      );
+    }
+    try {
+      runGit(["merge-base", "--is-ancestor", expectedCommit.toLowerCase(), branchCommit]);
+    } catch {
+      throw new Error(
+        `protected release branch ${protectedBranch} is at ${branchCommit}, which does not contain tagged commit ${expectedCommit.toLowerCase()}`,
+      );
+    }
   }
 
   runGit(["cat-file", "-e", `${expectedCommit}^{commit}`]);
@@ -102,6 +128,6 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
     process.argv[5],
   );
   console.log(
-    `verified annotated remote tag ${process.argv[2]} and ${result.protectedBranch} at commit ${result.peeledCommit}`,
+    `verified annotated remote tag ${process.argv[2]} at ${result.peeledCommit}, contained in ${result.protectedBranch} at ${result.branchCommit}`,
   );
 }

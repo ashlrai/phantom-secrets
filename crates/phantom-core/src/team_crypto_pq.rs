@@ -34,8 +34,8 @@ use chacha20poly1305::{
 };
 use serde::{Deserialize, Serialize};
 use x_wing::{
-    Decapsulate, DecapsulationKey, Decapsulator, Encapsulate, EncapsulationKey, Kem, KeyExport,
-    XWingKem, CIPHERTEXT_SIZE, ENCAPSULATION_KEY_SIZE,
+    Decapsulate, DecapsulationKey, Encapsulate, EncapsulationKey, Kem, KeyExport, XWingKem,
+    CIPHERTEXT_SIZE, ENCAPSULATION_KEY_SIZE,
 };
 use zeroize::Zeroizing;
 
@@ -74,18 +74,6 @@ impl HybridKeypair {
     /// Base64 of the 1216-byte encapsulation (public) key.
     pub fn public_b64(&self) -> String {
         B64.encode(self.pk.to_bytes().as_slice())
-    }
-
-    /// Rebuild from a 32-byte secret seed (the X-Wing decapsulation key).
-    pub fn from_secret_bytes(seed: [u8; 32]) -> Self {
-        let sk = DecapsulationKey::from(seed);
-        let pk = sk.encapsulation_key().clone();
-        Self { sk, pk }
-    }
-
-    /// The 32-byte secret seed, zeroized on drop.
-    pub fn secret_bytes(&self) -> Zeroizing<[u8; 32]> {
-        Zeroizing::new(*self.sk.as_bytes())
     }
 }
 
@@ -129,8 +117,10 @@ pub fn open_sym_key_hybrid(
 ) -> Result<Zeroizing<[u8; 32]>> {
     if share.v != HYBRID_SHARE_VERSION || share.alg != ALG {
         return Err(PhantomError::AuthError(format!(
-            "Unsupported hybrid share (v{}, alg {}); upgrade phantom",
-            share.v, share.alg
+            "Unsupported hybrid share (v{}, alg {}): {}",
+            share.v,
+            share.alg,
+            crate::error::NEWER_FORMAT_STEP
         )));
     }
     let ct_bytes = B64
@@ -179,6 +169,7 @@ pub fn open_sym_key_hybrid(
 mod tests {
     use super::*;
     use crate::team_crypto::{generate_sym_key, open_sym_key, seal_sym_key_with, MemberKeypair};
+    use x_wing::Decapsulator;
 
     #[test]
     fn round_trip() {
@@ -236,16 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn secret_seed_round_trip() {
-        let alice = HybridKeypair::generate();
-        let key = generate_sym_key();
-        let share = seal_sym_key_hybrid(&key, &alice.public_b64()).unwrap();
-        let restored = HybridKeypair::from_secret_bytes(*alice.secret_bytes());
-        assert_eq!(restored.public_b64(), alice.public_b64());
-        assert_eq!(*open_sym_key_hybrid(&share, &restored).unwrap(), *key);
-    }
-
-    #[test]
     fn bad_public_key_length_rejected() {
         let short = B64.encode([0u8; 32]);
         assert!(seal_sym_key_hybrid(&[1u8; 32], &short).is_err());
@@ -299,7 +280,11 @@ mod tests {
         for v in vectors {
             let field = |k: &str| hex::decode(v[k].as_str().unwrap()).unwrap();
             let seed: [u8; 32] = field("seed").try_into().unwrap();
-            let kp = HybridKeypair::from_secret_bytes(seed);
+            let sk = DecapsulationKey::from(seed);
+            let kp = HybridKeypair {
+                pk: sk.encapsulation_key().clone(),
+                sk,
+            };
             assert_eq!(B64.decode(kp.public_b64()).unwrap(), field("pk"));
             let ct = x_wing::Ciphertext::try_from(field("ct").as_slice()).unwrap();
             let ss = kp.sk.decapsulate(&ct);

@@ -1,0 +1,8 @@
+# Cap Rust test-harness threads. libtest defaults to one thread per core, and
+# fleet hosts run many `cargo test` jobs at once: on the 18-core main Mac a single
+# test binary was using about 3 cores while the host sat at a load average of about 150
+# with no idle CPU. Four threads keeps parallelism and leaves room for the
+# other jobs. Hosted 4-core CI runners are unaffected. An explicit
+# RUST_TEST_THREADS in the environment still wins (force = false).
+[env]
+RUST_TEST_THREADS = { value = "4", force = false }

@@ -28,10 +28,12 @@ for (const [name, installer] of Object.entries(installers)) {
     const home = join(root, 'home');
     const install = join(root, 'live', 'bin');
     const started = join(root, 'curl.started');
+    const release = join(root, 'curl.release');
     for (const dir of [shims, home, install]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(install, 'old-install'), 'preserve-me');
-    // The shim reports its staging output path, then lingers briefly so the
-    // signal lands while the download is in flight.
+    // The shim reports its staging output path, then waits until the test
+    // signals the installer and drops the release marker so the trap runs
+    // promptly without a multi-second fixed sleep.
     writeFileSync(join(shims, 'curl'), `#!/bin/sh
 case "$*" in *--help*) exit 0 ;; esac
 out=""
@@ -43,7 +45,11 @@ printf 'partial-bytes' > "$out"
 # Publish readiness only after the complete staging path has been written.
 printf '%s\\n' "$out" > "$PHANTOM_TEST_CURL_STARTED.tmp"
 mv "$PHANTOM_TEST_CURL_STARTED.tmp" "$PHANTOM_TEST_CURL_STARTED"
-sleep 2
+i=0
+while [ ! -f "$PHANTOM_TEST_CURL_RELEASE" ] && [ "$i" -lt 400 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
 exit 22
 `);
     chmodSync(join(shims, 'curl'), 0o755);
@@ -55,6 +61,8 @@ exit 22
     ]) delete env[key];
     const child = spawn('/bin/bash', [installer], {
       stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 20_000,
+      killSignal: 'SIGKILL',
       env: {
         ...env,
         HOME: home,
@@ -62,13 +70,12 @@ exit 22
         PATH: `${shims}:${process.env.PATH}`,
         PHANTOM_INSTALL_DIR: install,
         PHANTOM_TEST_CURL_STARTED: started,
+        PHANTOM_TEST_CURL_RELEASE: release,
       },
     });
     child.stdout.resume();
     child.stderr.resume();
     const exited = new Promise((done) => child.on('close', (code, signal) => done({ code, signal })));
-    const killer = setTimeout(() => child.kill('SIGKILL'), 20000);
-    t.after(() => clearTimeout(killer));
 
     for (let i = 0; i < 200 && !existsSync(started); i += 1) {
       await new Promise((r) => setTimeout(r, 50));
@@ -79,6 +86,7 @@ exit 22
     assert.ok(existsSync(stage), 'staging existed during the download');
     assert.ok(existsSync(join(stage, 'download')), 'partial download existed in staging');
     child.kill(sig);
+    writeFileSync(release, '');
 
     const { code, signal } = await exited;
     assert.equal(signal, null, 'installer handles the signal itself');

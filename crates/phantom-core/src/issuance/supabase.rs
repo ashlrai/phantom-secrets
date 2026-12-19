@@ -52,17 +52,17 @@
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use super::pkce::{
-    build_authorize_url, code_challenge_s256, generate_code_verifier, map_oauth_error, now_unix,
-};
+use super::pkce::{code_challenge_s256, generate_code_verifier, map_oauth_error};
 use super::{
-    guard_test_only_issuance, random_state, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
-    IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
+    build_query_url, guard_test_only_issuance, random_state, ConsentEngine, GrantType,
+    IssuanceDeps, IssuanceError, IssuanceMetadata, IssuanceOutcome, IssuanceRequest,
+    IssuedMaterial, MaterialKind,
 };
+use crate::clock::now_unix;
 use crate::rotation_provider::{
     guard_mock_rotation, mock_rotation_allowed, redact_challenge_id, resolve_api_key,
     summarize_error_body, CleanupOutcome, CleanupSemantics, RotationProvider,
-    RotationProviderConfig, RotationProviderError, RotationSource,
+    RotationProviderConfig, RotationProviderError,
 };
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -148,10 +148,10 @@ impl ConsentEngine for SupabaseOAuthFlow {
             ("scope", &scope),
         ];
         if let Some(org) = req.org.as_deref() {
-            // Non-secret UX hint; empty values are skipped by build_authorize_url.
+            // Non-secret UX hint; empty values are skipped by build_query_url.
             params.push(("organization_slug", org));
         }
-        let authorize_url = build_authorize_url(&deps.endpoints.authorize, &params);
+        let authorize_url = build_query_url(&deps.endpoints.authorize, &params);
         deps.browser.open(&authorize_url);
         // Exactly ONE consent artifact to stderr (carries state/challenge, no secret).
         eprintln!("{authorize_url}");
@@ -387,68 +387,15 @@ impl RotationProvider for SupabaseManagementProvider {
                 .to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Custom {
-            provider_name: SUPABASE_MANAGEMENT_PROVIDER.to_string(),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issuance::browser::BrowserOpener;
     use crate::issuance::endpoints::Endpoints;
     use crate::issuance::loopback::{MockLoopbackListener, MockStateMode};
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
-
-    /// Serialize any test that touches process-wide env or the ambient audit log
-    /// (mock guards emit audit events). Poison-tolerant per the repo convention.
-    fn env_guard() -> crate::ProcessEnvGuard {
-        crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    struct CapturingBrowser {
-        urls: Mutex<Vec<String>>,
-    }
-    impl BrowserOpener for CapturingBrowser {
-        fn open(&self, url: &str) -> bool {
-            self.urls.lock().unwrap().push(url.to_string());
-            true
-        }
-    }
-
-    /// Dependency-free single-response HTTP stub on 127.0.0.1:0. Records the raw
-    /// request text so tests can assert what was sent, then closes.
-    fn spawn_stub(status: u16, body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
-        let seen_c = seen.clone();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                seen_c
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        (base, seen)
-    }
+    use crate::issuance::test_support::{spawn_stub, CapturingBrowser};
+    use crate::test_support::env_lock;
 
     fn endpoints(token: String) -> Endpoints {
         Endpoints {
@@ -479,16 +426,14 @@ mod tests {
 
     #[test]
     fn oauth_flow_yields_refresh_root_uses_basic_auth_and_org_preselect() {
-        let _g = env_guard();
+        let _g = env_lock();
         let (base, seen) = spawn_stub(
             200,
             r#"{"access_token":"sbat_access_MOCK","refresh_token":"sbrt_refresh_MOCK","expires_in":86400}"#,
         );
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints(format!("{base}/v1/oauth/token"));
-        let browser = CapturingBrowser {
-            urls: Mutex::new(Vec::new()),
-        };
+        let browser = CapturingBrowser::new();
         let loopback = MockLoopbackListener::new("auth_code_supa", MockStateMode::Echo);
         let deps = IssuanceDeps {
             browser: &browser,
@@ -546,7 +491,7 @@ mod tests {
 
     #[test]
     fn oauth_flow_requires_client_secret() {
-        let _g = env_guard();
+        let _g = env_lock();
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints("https://api.supabase.com/v1/oauth/token".to_string());
         let browser = super::super::browser::NoBrowser;
@@ -567,7 +512,7 @@ mod tests {
 
     #[test]
     fn oauth_flow_state_mismatch_is_csrf_denied() {
-        let _g = env_guard();
+        let _g = env_lock();
         let http = crate::issuance::build_http_client().unwrap();
         let ep = endpoints("http://127.0.0.1:0/v1/oauth/token".to_string());
         let browser = super::super::browser::NoBrowser;
@@ -599,8 +544,7 @@ mod tests {
 
     #[test]
     fn mode_a_is_denied_before_bootstrap_access() {
-        let _g = env_guard();
-        std::env::remove_var("SUPABASE_REFRESH_TOKEN");
+        let _env = crate::test_support::ScopedEnv::new(&[("SUPABASE_REFRESH_TOKEN", None)]);
         let error = SupabaseManagementProvider
             .initiate_rotation("SUPABASE_REFRESH_TOKEN", &base_config(None))
             .expect_err("Mode A must fail before bootstrap lookup");
@@ -611,21 +555,23 @@ mod tests {
 
     #[test]
     fn mode_a_mock_is_also_denied() {
-        let _g = env_guard();
-        std::env::set_var("SUPABASE_REFRESH_TOKEN", "sbmock_bootstrap");
+        let _env = crate::test_support::ScopedEnv::new(&[(
+            "SUPABASE_REFRESH_TOKEN",
+            Some(std::ffi::OsStr::new("sbmock_bootstrap")),
+        )]);
 
         let err = SupabaseManagementProvider
             .initiate_rotation("SUPABASE_REFRESH_TOKEN", &base_config(None))
             .unwrap_err();
         assert!(matches!(err, RotationProviderError::NotSupported { .. }));
-
-        std::env::remove_var("SUPABASE_REFRESH_TOKEN");
     }
 
     #[test]
     fn mode_b_non_mock_is_denied_before_network() {
-        let _g = env_guard();
-        std::env::set_var("SUPABASE_PROJECT_KEY", "sbat_management_access_token");
+        let _env = crate::test_support::ScopedEnv::new(&[(
+            "SUPABASE_PROJECT_KEY",
+            Some(std::ffi::OsStr::new("sbat_management_access_token")),
+        )]);
 
         let mut config = base_config(Some("abcdefghijklmnop"));
         config.api_key_env = Some("SUPABASE_PROJECT_KEY".to_string());
@@ -636,14 +582,14 @@ mod tests {
         assert!(error
             .to_string()
             .contains("current provider challenge contract"));
-
-        std::env::remove_var("SUPABASE_PROJECT_KEY");
     }
 
     #[test]
     fn mode_b_mock_bootstrap_takes_guarded_fast_path() {
-        let _g = env_guard();
-        std::env::set_var("SUPABASE_REFRESH_TOKEN", "sbmock_bootstrap");
+        let _env = crate::test_support::ScopedEnv::new(&[(
+            "SUPABASE_REFRESH_TOKEN",
+            Some(std::ffi::OsStr::new("sbmock_bootstrap")),
+        )]);
         let config = base_config(Some("abcdefghijklmnop"));
         let challenge = SupabaseManagementProvider
             .initiate_rotation("SUPABASE_REFRESH_TOKEN", &config)
@@ -652,12 +598,11 @@ mod tests {
             .finalize_rotation(&challenge, &config)
             .unwrap();
         assert_eq!(value.as_str(), "sb_secret_rotated_mock_value");
-        std::env::remove_var("SUPABASE_REFRESH_TOKEN");
     }
 
     #[test]
     fn mode_b_nonmock_cleanup_is_denied_before_credential_or_network() {
-        let _g = env_guard();
+        let _g = env_lock();
         let mut config = base_config(Some("abcdefghijklmnop"));
         config.api_key_env = Some("UNSET_SUPABASE_PROJECT_ADMIN".to_string());
         let old = Zeroizing::new("sb_secret_prior_value".to_string());
@@ -672,10 +617,6 @@ mod tests {
     #[test]
     fn provider_identity_is_distinct_from_manual_supabase() {
         assert_eq!(SupabaseManagementProvider.name(), "supabase-management");
-        assert_eq!(
-            SupabaseManagementProvider.rotation_source().label(),
-            "supabase-management"
-        );
     }
 
     #[test]

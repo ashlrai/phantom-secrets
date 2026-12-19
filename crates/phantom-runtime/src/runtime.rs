@@ -4,7 +4,6 @@ use phantom_authority::{
 };
 use phantom_broker::{DurableReplayStore, ExecutionPermit};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -85,7 +84,7 @@ impl ExecutionPolicy {
 
     fn digest(&self) -> Result<Sha256Digest, ExecutionError> {
         let bytes = canonical_json_v1(&self.manifest).map_err(|_| ExecutionError::InvalidPolicy)?;
-        hex::encode(Sha256::digest(bytes))
+        phantom_authority::digest::sha256_hex(&bytes)
             .parse()
             .map_err(|_| ExecutionError::InvalidPolicy)
     }
@@ -911,7 +910,9 @@ mod tests {
         let (w, p, a) = fixture("sleep 30 & exit 0");
         let cancellation = CancellationToken::default();
         let f = runtime(w.path(), &p, &a, 5000, 4096, None).execute(&a, &cancellation);
-        assert!(tokio::time::timeout(Duration::from_secs(1), f)
+        // Must finish well under the 5 s manifest timeout and 30 s descendant,
+        // with headroom above the 250 ms drain window for busy/coverage runners.
+        assert!(tokio::time::timeout(Duration::from_secs(3), f)
             .await
             .is_ok())
     }

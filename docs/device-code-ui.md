@@ -71,8 +71,8 @@ The component renders one status at a time.
 | `done` | The form is replaced by a `role="status"` confirmation: a green check icon, the heading "Device Authorized", the text "You can return to your terminal. The CLI will log you in automatically.", and an "Open your dashboard" link to `/dashboard`. |
 
 A screen-reader-only `role="status"` line mirrors the busy states, reading
-"Signing in with GitHub." during `authenticating` and "Approving your
-device." during `approving`.
+"Signing in with GitHub." during `authenticating` and
+"Approving your device." during `approving`.
 
 ## Failure alerts
 
@@ -89,6 +89,35 @@ and renders one `role="alert"` message:
 | `GitHub sign-in did not complete. Please try again.` | The page could not confirm a completed GitHub sign-in after returning. |
 | `Unable to complete sign-in. Please try again.` | Finishing sign-in failed. |
 | `Sign-in completed. Enter the current code from your terminal to authorize this device.` | Sign-in finished but the page could not restore the code entered beforehand; enter the code shown in the terminal again. |
+
+## Manual review
+
+The [placeholder](../apps/web/src/app/device/device-code-placeholder.test.tsx),
+[accessibility](../apps/web/src/app/device/device-code-accessibility.test.tsx),
+and [presentation](../apps/web/src/app/device/device-code-presentation.test.tsx)
+tests and the
+[validation interaction test](../apps/web/tests/device-validation-interaction.test.cjs)
+render the form with sign-in and network calls mocked. They check the copy,
+the invalid state, the `aria-describedby` association, and that an invalid
+submission starts no sign-in or approval work. They do not measure rendered
+contrast, layout, or what a screen reader actually announces. Review those by
+hand in a local or test environment, with fictional codes and mocked failures:
+
+1. Submit an empty field, then `ABCD-234`, by button and by Enter. Each shows
+   the length message, keeps the field editable with the entry in place, and
+   is announced on submission and again when the field is revisited.
+2. Check the placeholder, hint, and alert text against the card background:
+   record whether each reaches 4.5:1 contrast, and that the error is not
+   conveyed by red text alone.
+3. At a 320 CSS-pixel viewport, at 200% and 400% zoom, and in forced-colors
+   mode, check that the field, hint, and longer server-provided alerts read
+   without clipping or horizontal scrolling.
+4. With a mocked approval failure, check that the alert reads as a reason to
+   retry. An uncertain approval may still have succeeded, so the operator
+   should check the terminal before retrying.
+
+Record the browser, OS, viewport, zoom, assistive technology, and result for
+each check.
 
 Implementation references:
 [device authorization client](../apps/web/src/app/device/device-authorization-client.tsx),

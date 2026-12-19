@@ -10,7 +10,6 @@ use phantom_authority::{
     canonical_json_v1, decode_closed_json_v1, CanonicalJsonError, Sha256Digest,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
@@ -221,7 +220,7 @@ pub fn required_features_v1() -> BTreeSet<RequiredFeatureV1> {
 }
 
 pub fn fixture_sha256_v1() -> Sha256Digest {
-    let digest = format!("{:x}", Sha256::digest(CONTRACT_FIXTURE_V1));
+    let digest = phantom_authority::digest::sha256_hex(CONTRACT_FIXTURE_V1);
     Sha256Digest::from_str(&digest).expect("SHA-256 output has a fixed lowercase shape")
 }
 

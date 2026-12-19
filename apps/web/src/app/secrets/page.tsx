@@ -41,7 +41,7 @@ export default function SecretsPage() {
     <>
       <Nav />
       <LandingStructuredData />
-      <main id="main-content" tabIndex={-1} className="landing-shell elite-landing">
+      <main id="main-content" tabIndex={-1} className="landing-shell secrets-landing">
         <Hero />
         <AgentQuickstart />
         <Ecosystem />
@@ -60,7 +60,7 @@ export default function SecretsPage() {
         <AshlrEcosystem />
         <CTA />
       </main>
-      <SiteFooter />
+      <SiteFooter secrets />
     </>
   );
 }

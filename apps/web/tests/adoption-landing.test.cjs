@@ -104,6 +104,7 @@ test("landing calls to action have accessible names and destinations", async () 
       if (name === "next/link") return { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) };
       if (name === "next/image") return { __esModule: true, default: () => null };
       if (name === "./ProviderOrbit") return { ProviderOrbit: () => null };
+      if (name === "./DesktopDownloads") return { DesktopDownloads: () => null };
       if (name === "@/components/brand/ProjectMark") return { ProjectMark: () => null };
       if (name === "@/lib/ecosystem-projects") return { ECOSYSTEM_PROJECTS: [] };
       if (name === "@/lib/workbench-release") return { WORKBENCH_INSTALL: "npm install -g @ashlr/phantom" };
@@ -135,11 +136,11 @@ test("landing calls to action have accessible names and destinations", async () 
     ["Install and set up Phantom", "/docs/workbench-setup"],
     ["Read the documentation", "/docs/workbench"],
     ["Protect credentials with Phantom Secrets", "/secrets"],
+    ["Phantom on GitHub", "https://github.com/ashlrai/phantom"],
   ];
-  // Exercise both the unpublished state and the optional download action.
+  // The macOS download lives in the OS-tabbed download card, so the action row never repeats it.
   for (const current of [null, release, { macDownloadUrl: "https://example.com/phantom.dmg" }]) {
     const expected = [...workbenchActions];
-    if (current?.macDownloadUrl) expected.push(["Download for Mac", current.macDownloadUrl]);
     assertActions(renderComponent("WorkbenchHero", "WorkbenchHero", current), ".phantom-workbench__actions", expected);
   }
   assertActions(renderComponent("Hero", "Hero"), "#phantom-secrets .mt-8", [

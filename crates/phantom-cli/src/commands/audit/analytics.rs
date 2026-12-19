@@ -6,14 +6,37 @@ pub fn run_stats(
     analytics: bool,
     min_anomaly_score: Option<f64>,
 ) -> Result<()> {
+    write_stats(
+        json,
+        top,
+        analytics,
+        min_anomaly_score,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+}
+
+/// `phantom audit stats`, writing stdout to `out` and stderr to `err`. With
+/// `--json`, `out` is always one JSON object and any hint goes to `err`.
+pub(super) fn write_stats(
+    json: bool,
+    top: usize,
+    analytics: bool,
+    min_anomaly_score: Option<f64>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
     // When --analytics is requested (or --min-anomaly-score is provided),
     // delegate to the analytics engine which returns richer per-secret data.
     if analytics || min_anomaly_score.is_some() {
-        return run_stats_analytics(json, top, min_anomaly_score);
+        let report =
+            phantom_core::analytics::compute_analytics(phantom_core::analytics::Period::All)
+                .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;
+        return render_stats_analytics(&report, json, top, min_anomaly_score, out, err);
     }
 
     let stats = phantom_core::audit::audit_stats()
-        .map_err(|e| anyhow::anyhow!("Failed to read audit log: {e}"))?;
+        .map_err(|e| audit_log_error("read audit log", e, "phantom audit stats"))?;
 
     let secrets = if top > 0 && top < stats.secrets.len() {
         &stats.secrets[..top]
@@ -22,36 +45,39 @@ pub fn run_stats(
     };
 
     if stats.total_events == 0 && !json {
-        println!(
+        writeln!(
+            out,
             "{}  No audit events yet - set {} to start logging.",
             "->".blue().bold(),
             "PHANTOM_AUDIT=1".cyan()
-        );
+        )?;
         return Ok(());
     }
 
     if json {
         if stats.total_events == 0 {
-            eprintln!(
+            writeln!(
+                err,
                 "{}  No audit events yet - set {} to start logging.",
                 "->".blue().bold(),
                 "PHANTOM_AUDIT=1".cyan()
-            );
+            )?;
         }
         // Emit a JSON object with the full stats, limited secrets slice.
-        let out = serde_json::json!({
+        let envelope = serde_json::json!({
             "total_events": stats.total_events,
             "secret_events": stats.secret_events,
             "first_event_ts": stats.first_event_ts,
             "last_event_ts": stats.last_event_ts,
             "secrets": secrets,
         });
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        writeln!(out, "{}", serde_json::to_string_pretty(&envelope)?)?;
         return Ok(());
     }
 
     // Header
-    println!(
+    writeln!(
+        out,
         "{}  {} total events · {} name a secret · log covers {}",
         "->".blue().bold(),
         stats.total_events.to_string().cyan(),
@@ -64,14 +90,18 @@ pub fn run_stats(
             ),
             _ => "unknown range".dimmed().to_string(),
         }
-    );
+    )?;
 
     if secrets.is_empty() {
-        println!("{}  No per-secret events recorded.", "->".blue().bold());
+        writeln!(
+            out,
+            "{}  No per-secret events recorded.",
+            "->".blue().bold()
+        )?;
         return Ok(());
     }
 
-    println!();
+    writeln!(out)?;
 
     // Column widths
     let name_w = secrets
@@ -80,7 +110,8 @@ pub fn run_stats(
         .max()
         .unwrap_or(4)
         .max(4);
-    println!(
+    writeln!(
+        out,
         "  {:<name_w$}  {:>6}  {:>6}  {:>7}  {:>7}  {}",
         "SECRET".bold(),
         "TOTAL".bold(),
@@ -89,17 +120,14 @@ pub fn run_stats(
         "DELETES".bold(),
         "LAST SEEN".bold(),
         name_w = name_w,
-    );
-    println!("  {}", "-".repeat(name_w + 38));
+    )?;
+    writeln!(out, "  {}", "-".repeat(name_w + 38))?;
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::clock::now_unix();
 
     for s in secrets {
         let age = if s.last_seen_ts > 0 {
-            human_age(now.saturating_sub(s.last_seen_ts))
+            crate::util::human_age(now.saturating_sub(s.last_seen_ts))
         } else {
             "unknown".to_string()
         };
@@ -118,7 +146,8 @@ pub fn run_stats(
             age.dimmed().to_string()
         };
 
-        println!(
+        writeln!(
+            out,
             "  {:<name_w$}  {:>6}  {:>6}  {:>7}  {:>7}  {}",
             s.name.bold(),
             s.total,
@@ -127,7 +156,7 @@ pub fn run_stats(
             s.deletes,
             age_str,
             name_w = name_w,
-        );
+        )?;
     }
 
     Ok(())
@@ -161,20 +190,6 @@ fn stats_analytics_json(
         "generated_at": report.generated_at,
         "secrets": rows,
     })
-}
-
-/// Run the analytics-enhanced stats path (with anomaly scores).
-fn run_stats_analytics(json: bool, top: usize, min_anomaly_score: Option<f64>) -> Result<()> {
-    let report = phantom_core::analytics::compute_analytics(phantom_core::analytics::Period::All)
-        .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;
-    render_stats_analytics(
-        &report,
-        json,
-        top,
-        min_anomaly_score,
-        &mut std::io::stdout(),
-        &mut std::io::stderr(),
-    )
 }
 
 /// Render `phantom audit stats --analytics`. With `--json`, `out` always
@@ -269,6 +284,23 @@ pub(super) fn render_stats_analytics(
 }
 
 pub fn run_export(format: &str, period: &str, min_anomaly_score: Option<f64>) -> Result<()> {
+    write_export(
+        format,
+        period,
+        min_anomaly_score,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+}
+
+/// `phantom audit export`, writing stdout to `out` and stderr to `err`.
+pub(super) fn write_export(
+    format: &str,
+    period: &str,
+    min_anomaly_score: Option<f64>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
     let period = phantom_core::analytics::Period::parse(period)
         .ok_or_else(|| anyhow::anyhow!("Invalid period '{period}'. Use: 7d, 30d, or all"))?;
 
@@ -282,26 +314,18 @@ pub fn run_export(format: &str, period: &str, min_anomaly_score: Option<f64>) ->
         .map_err(|e| anyhow::anyhow!("Failed to export records: {e}"))?;
 
     if records.is_empty() {
-        eprintln!(
+        writeln!(
+            err,
             "{}  No access records found for the requested period/filter.",
             "->".blue().bold()
-        );
-        // Keep stdout machine-readable: an empty JSON array for json; csv
-        // keeps its previous empty-stdout behavior.
-        if format == "json" {
-            println!("[]");
-        }
-        return Ok(());
+        )?;
     }
-
-    match format {
-        "csv" => {
-            print!("{}", phantom_core::analytics::records_to_csv(&records));
-        }
-        "json" => {
-            println!("{}", serde_json::to_string_pretty(&records)?);
-        }
-        _ => unreachable!(),
+    // Stdout stays machine-readable when nothing matches: an empty JSON array
+    // for json, nothing at all for csv.
+    if format == "json" {
+        writeln!(out, "{}", serde_json::to_string_pretty(&records)?)?;
+    } else if !records.is_empty() {
+        write!(out, "{}", phantom_core::analytics::records_to_csv(&records))?;
     }
 
     Ok(())
@@ -341,10 +365,7 @@ pub fn run_analytics(
 
     // One read of the log against one clock reading, so the summary and the
     // records describe the same events.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = phantom_core::clock::now_unix();
     let phantom_core::analytics::AnalyticsExport { report, records } =
         export_analytics(period, min_anomaly_score, now)
             .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;
@@ -365,7 +386,7 @@ pub fn run_analytics(
             std::collections::BTreeMap<String, u64>,
         > = std::collections::BTreeMap::new();
         for rec in &records {
-            let iso = phantom_core::analytics::unix_to_iso8601(rec.ts / 86400 * 86400);
+            let iso = phantom_core::calendar::unix_to_iso8601(rec.ts / 86400 * 86400);
             let day_key = iso[..10].to_string(); // YYYY-MM-DD
             *daily_buckets
                 .entry(rec.name.clone())

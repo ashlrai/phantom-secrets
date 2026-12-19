@@ -226,18 +226,39 @@ impl FileVault {
         // `self.decrypt` returns the JSON in a Zeroizing buffer, so the heap
         // buffer is overwritten with zeros when it drops — whether that's on
         // success or on an early return from the serde_json error path below.
-        let plaintext = self.decrypt(before.bytes())?;
+        let plaintext = self
+            .decrypt(before.bytes())
+            .map_err(|error| self.unlock_error(error))?;
 
         let data = serde_json::from_slice::<VaultData>(&plaintext).map_err(|e| {
             PhantomError::VaultError(format!(
-                "Corrupt vault data: {}",
-                phantom_core::error::value_blind_json_error(&e)
+                "Corrupt vault data: {}. The vault at {} decrypted but its contents are damaged; {RESTORE_STEP}",
+                phantom_core::error::value_blind_json_error(&e),
+                self.vault_path.display()
             ))
         })?;
         Ok(LoadedVault {
             data,
             before: Some(before),
         })
+    }
+
+    /// Add the next step to a failure to open this vault file. Decryption
+    /// failures keep their `Decryption failed` prefix: the MCP server matches
+    /// it to return a user-fixable state error.
+    fn unlock_error(&self, error: PhantomError) -> PhantomError {
+        match error {
+            PhantomError::VaultError(reason)
+                if reason.starts_with("Decryption failed")
+                    || reason.starts_with("Encrypted data too small") =>
+            {
+                PhantomError::VaultError(format!(
+                    "{reason}. The encrypted-file vault at {} did not open with this process's passphrase. If PHANTOM_VAULT_PASSPHRASE is set, set it to the passphrase the secrets were stored with and retry; if that passphrase is right, the file is damaged: {RESTORE_STEP}",
+                    self.vault_path.display()
+                ))
+            }
+            other => other,
+        }
     }
 
     fn decrypt(&self, encrypted: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>> {
@@ -254,16 +275,14 @@ impl FileVault {
         let stable_lock = self
             .base_anchor
             .acquire_lock(&self.names.stable_lock)
-            .map_err(|e| {
-                PhantomError::VaultError(format!("Cannot acquire stable vault lock: {e}"))
-            })?;
+            .map_err(|e| lock_error("stable vault lock", &self.vault_path, &e))?;
         let vaults = self.base_anchor.private_subdirectory("vaults")?;
         // One-release compatibility bridge: remove this second lock only after
         // every supported Phantom client emits the stable base lock and a full
         // release cycle shows no legacy-only lock contention in migration QA.
-        let legacy_lock = vaults.acquire_lock(&self.names.legacy_lock).map_err(|e| {
-            PhantomError::VaultError(format!("Cannot acquire legacy vault lock: {e}"))
-        })?;
+        let legacy_lock = vaults
+            .acquire_lock(&self.names.legacy_lock)
+            .map_err(|e| lock_error("legacy vault lock", &self.vault_path, &e))?;
         let encrypted = vaults.target(&self.names.encrypted)?;
         let legacy_json = vaults.target(&self.names.legacy_json)?;
         Ok(LockedVault {
@@ -281,7 +300,17 @@ impl FileVault {
         // identical to `serde_json::to_string_pretty`.
         let plaintext = crypto::to_json_pretty_zeroizing(data)?;
 
-        crypto::encrypt(&plaintext, &self.passphrase)
+        // Remember the key the write derives: the next operation on this
+        // handle re-opens the file just written, and would otherwise pay a
+        // second Argon2id derivation for it.
+        self.decryption_cache
+            .lock()
+            .map_err(|_| PhantomError::VaultError("Vault unlock cache lock poisoned".into()))?
+            .encrypt(
+                &plaintext,
+                &self.passphrase,
+                phantom_core::blob_format::WriteFormat::from_env(),
+            )
     }
 
     fn save(
@@ -332,6 +361,19 @@ fn open_trusted_base(base_dir: &Path) -> Result<(TrustedAnchor, PathBuf)> {
 /// contain `-` or `_`; path separators, dot segments, whitespace, and Unicode
 /// are deliberately rejected so the file backend cannot escape `vaults/` on
 /// any supported platform.
+/// How to recover a vault file that cannot be decrypted or parsed. Moving it
+/// aside (not deleting it) keeps the damaged copy for later recovery.
+const RESTORE_STEP: &str = "move it aside (do not delete it), then restore the secrets from an encrypted backup (`phantom import FILE`) or the cloud copy (`phantom cloud pull`)";
+
+/// A vault lock that could not be taken. The lock wait blocks on another
+/// Phantom process, so a failure here is a file-system problem, not contention.
+fn lock_error(lock: &str, vault_path: &Path, error: &std::io::Error) -> PhantomError {
+    let vaults = vault_path.parent().unwrap_or(vault_path);
+    PhantomError::VaultError(format!(
+        "Cannot acquire {lock}: {error}. Check that the vault directory {vaults:?} and its parent are real directories you own and can write to. On Unix, run `ls -ld . ..` from the vault directory to inspect both, then retry"
+    ))
+}
+
 pub(crate) fn validate_project_id(project_id: &str) -> Result<()> {
     let valid = !project_id.is_empty()
         && project_id.len() <= 128
@@ -343,7 +385,7 @@ pub(crate) fn validate_project_id(project_id: &str) -> Result<()> {
         Ok(())
     } else {
         Err(PhantomError::VaultError(
-            "Invalid project ID for encrypted file vault".to_string(),
+            "Invalid project ID for the encrypted-file vault: it must be 1-128 ASCII letters, digits, '-' or '_' (and not a Windows reserved name like CON). Fix `project_id` in .phantom.toml, or re-run `phantom init` to regenerate it".to_string(),
         ))
     }
 }
@@ -415,6 +457,28 @@ impl VaultBackend for FileVault {
         Ok(zeroize::Zeroizing::new(value))
     }
 
+    fn retrieve_many_for_injection(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<Result<zeroize::Zeroizing<String>>>> {
+        // One lock, one decrypt, one parse for the whole batch.
+        let locked = self.lock_view()?;
+        let data = self.load(&locked)?.data;
+        Ok(names
+            .iter()
+            .map(|name| {
+                crate::traits::ensure_secret_injectable(name, data.metadata.get(*name))?;
+                let value = data
+                    .secrets
+                    .get(*name)
+                    .cloned()
+                    .ok_or_else(|| PhantomError::SecretNotFound((*name).to_string()))?;
+                phantom_core::audit::log("vault.retrieve_for_injection", Some(name));
+                Ok(zeroize::Zeroizing::new(value))
+            })
+            .collect())
+    }
+
     fn delete(&self, name: &str) -> Result<()> {
         let locked = self.lock_view()?;
         let LoadedVault { mut data, before } = self.load(&locked)?;
@@ -466,6 +530,19 @@ impl VaultBackend for FileVault {
         let locked = self.lock_view()?;
         let data = self.load(&locked)?.data;
         Ok(data.secrets.keys().cloned().collect())
+    }
+
+    /// One lock, one read and one decrypt for the whole inventory. The trait
+    /// default would lock, re-read and re-authenticate the vault file once per
+    /// secret, and could mix two states if another process wrote in between.
+    fn list_with_metadata(&self) -> Result<Vec<(String, Option<SecretMetadata>)>> {
+        let locked = self.lock_view()?;
+        let data = self.load(&locked)?.data;
+        Ok(data
+            .secrets
+            .keys()
+            .map(|name| (name.clone(), data.metadata.get(name).cloned()))
+            .collect())
     }
 
     fn backend_name(&self) -> &str {
@@ -541,6 +618,14 @@ impl VaultBackend for FileVault {
         Ok(data.validation_metadata.get(name).cloned())
     }
 
+    fn list_validation_metadata(
+        &self,
+    ) -> phantom_core::error::Result<std::collections::BTreeMap<String, ValidationMetadata>> {
+        let locked = self.lock_view()?;
+        let data = self.load(&locked)?.data;
+        Ok(data.validation_metadata.clone())
+    }
+
     fn set_validation_metadata(
         &self,
         name: &str,
@@ -592,17 +677,6 @@ impl VaultBackend for FileVault {
         }
         Ok(true)
     }
-
-    fn store_with_expiry(&self, name: &str, value: &str, days_ttl: u64) -> Result<()> {
-        let locked = self.lock_view()?;
-        let LoadedVault { mut data, before } = self.load(&locked)?;
-        data.replace_value(name, value);
-        data.metadata
-            .insert(name.to_string(), SecretMetadata::with_expiry(days_ttl));
-        self.save(&locked, &data, before.as_ref())?;
-        phantom_core::audit::log("vault.store", Some(name));
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -623,6 +697,22 @@ mod tests {
         )
         .unwrap();
         (vault, dir)
+    }
+
+    /// A rejected project id must say what shape is accepted and where the
+    /// id lives so the user can fix it without reading the vault code.
+    #[test]
+    fn invalid_project_id_names_the_rule_and_the_fix() {
+        let message = validate_project_id("../escape").unwrap_err().to_string();
+        assert!(message.contains("1-128 ASCII letters, digits"), "{message}");
+        assert!(
+            message.contains("project_id` in .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("`phantom init`"), "{message}");
+        assert!(validate_project_id("").is_err());
+        assert!(validate_project_id("CON").is_err());
+        assert!(validate_project_id("valid-id_1").is_ok());
     }
 
     #[test]
@@ -1108,8 +1198,35 @@ mod tests {
 
         // Try to read with wrong passphrase
         let vault2 = FileVault::new(&root, "test-project", "wrong-passphrase".to_string()).unwrap();
-        let result = vault2.retrieve("KEY");
-        assert!(result.is_err());
+        let message = vault2.retrieve("KEY").unwrap_err().to_string();
+        // The MCP server matches this prefix to report a fixable state.
+        assert!(message.contains("Decryption failed"), "{message}");
+        assert!(message.contains("PHANTOM_VAULT_PASSPHRASE"), "{message}");
+        assert!(message.contains("test-project.vault"), "{message}");
+        assert!(message.contains("`phantom cloud pull`"), "{message}");
+        assert!(!message.contains("correct-passphrase") && !message.contains("wrong-passphrase"));
+    }
+
+    #[test]
+    fn damaged_vault_and_lock_failures_name_the_next_step() {
+        let dir = TempDir::new().unwrap();
+        let root = canonical_temp_root(&dir);
+        let vault = FileVault::new(&root, "test-project", "pass".to_string()).unwrap();
+        vault.store("KEY", "secret").unwrap();
+        std::fs::write(root.join("vaults/test-project.vault"), b"short").unwrap();
+        let message = vault.list().unwrap_err().to_string();
+        assert!(message.contains("too small"), "{message}");
+        assert!(message.contains("move it aside"), "{message}");
+
+        let lock = lock_error(
+            "stable vault lock",
+            &root.join("vaults with spaces\nand a newline/test-project.vault"),
+            &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        )
+        .to_string();
+        assert!(lock.contains("`ls -ld . ..`"), "{lock}");
+        assert!(lock.contains("vaults with spaces"), "{lock}");
+        assert!(!lock.contains('\n'));
     }
 
     #[test]
@@ -1227,17 +1344,6 @@ mod tests {
     }
 
     #[test]
-    fn test_store_with_expiry() {
-        let (vault, _dir) = test_vault();
-        vault.store_with_expiry("EXP_KEY", "secret", 7).unwrap();
-        let meta = vault.get_metadata("EXP_KEY").unwrap().unwrap();
-        assert!(meta.expires_at.is_some());
-        assert!(!meta.is_expired(), "7-day TTL should not be expired yet");
-        let days = meta.days_remaining().unwrap();
-        assert!((6..=7).contains(&days), "days_remaining={days}");
-    }
-
-    #[test]
     fn test_set_rotation_policy() {
         let (vault, _dir) = test_vault();
         vault.store("KEY", "val").unwrap();
@@ -1262,7 +1368,10 @@ mod tests {
     #[test]
     fn test_list_with_metadata() {
         let (vault, _dir) = test_vault();
-        vault.store_with_expiry("A", "v1", 7).unwrap();
+        vault.store("A", "v1").unwrap();
+        vault
+            .set_metadata("A", SecretMetadata::with_expiry(7))
+            .unwrap();
         vault.store("B", "v2").unwrap();
         let entries = vault.list_with_metadata().unwrap();
         assert_eq!(entries.len(), 2);
@@ -1270,6 +1379,27 @@ mod tests {
         assert!(a_entry.1.is_some(), "A should have metadata");
         let a_meta = a_entry.1.as_ref().unwrap();
         assert!(a_meta.expires_at.is_some());
+    }
+
+    #[test]
+    fn list_with_metadata_matches_per_secret_reads() {
+        let (vault, _dir) = test_vault();
+        vault.store("A", "v1").unwrap();
+        vault
+            .set_metadata("A", SecretMetadata::with_expiry(7))
+            .unwrap();
+        vault.store("B", "v2").unwrap();
+        vault.store("C", "v3").unwrap();
+        let expected: Vec<_> = vault
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|name| {
+                let meta = vault.get_metadata(&name).unwrap();
+                (name, meta)
+            })
+            .collect();
+        assert_eq!(vault.list_with_metadata().unwrap(), expected);
     }
 
     #[test]
@@ -1297,9 +1427,63 @@ mod tests {
     }
 
     #[test]
+    fn batch_injection_read_matches_per_name_reads() {
+        let (vault, _dir) = test_vault();
+        vault.store("A_KEY", "value-a").unwrap();
+        vault.store("B_KEY", "value-b").unwrap();
+        vault.store("LOCKED_KEY", "value-locked").unwrap();
+        let mut metadata = vault.get_metadata("LOCKED_KEY").unwrap().unwrap();
+        metadata.vault_mode = crate::metadata::VaultMode::ReadOnly;
+        vault.set_metadata("LOCKED_KEY", metadata).unwrap();
+
+        let names = ["B_KEY", "MISSING_KEY", "LOCKED_KEY", "A_KEY"];
+        let batch = vault.retrieve_many_for_injection(&names).unwrap();
+        assert_eq!(batch.len(), names.len());
+        for (name, batched) in names.iter().zip(batch) {
+            match (vault.retrieve_for_injection(name), batched) {
+                (Ok(single), Ok(batched)) => assert_eq!(single.as_str(), batched.as_str()),
+                (Err(single), Err(batched)) => {
+                    assert_eq!(single.to_string(), batched.to_string(), "{name}")
+                }
+                (single, batched) => {
+                    panic!("{name}: single {single:?} disagrees with batch {batched:?}")
+                }
+            }
+        }
+    }
+
+    /// Timing evidence for the batch read: run with `--nocapture` to see it.
+    /// Asserts only a loose ratio, so a loaded runner cannot flake it.
+    #[test]
+    fn batch_injection_read_is_not_slower_than_per_name_reads() {
+        let (vault, _dir) = test_vault();
+        let names: Vec<String> = (0..40).map(|i| format!("SECRET_{i}")).collect();
+        for name in &names {
+            vault.store(name, "synthetic-value").unwrap();
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        vault.retrieve_for_injection(&names[0]).unwrap(); // warm the unlock cache
+
+        let started = std::time::Instant::now();
+        for name in &names {
+            vault.retrieve_for_injection(name).unwrap();
+        }
+        let per_name = started.elapsed();
+        let started = std::time::Instant::now();
+        let batch = vault.retrieve_many_for_injection(&refs).unwrap();
+        let batched = started.elapsed();
+        assert!(batch.iter().all(Result::is_ok));
+        eprintln!("injection read of 40 secrets: per-name {per_name:?}, batch {batched:?}");
+        assert!(batched <= per_name * 2, "{batched:?} vs {per_name:?}");
+    }
+
+    #[test]
     fn test_ttl_serialization_survives_vault_round_trip() {
         let (vault, _dir) = test_vault();
-        vault.store_with_expiry("TOKEN", "sk-test", 7).unwrap();
+        vault.store("TOKEN", "sk-test").unwrap();
+        vault
+            .set_metadata("TOKEN", SecretMetadata::with_expiry(7))
+            .unwrap();
         // Force a full serialize/deserialize by reading back from disk
         let meta = vault.get_metadata("TOKEN").unwrap().unwrap();
         let json = serde_json::to_string(&meta).unwrap();
@@ -1309,6 +1493,31 @@ mod tests {
             meta.rotation_policy.unwrap().days_ttl,
             back.rotation_policy.unwrap().days_ttl
         );
+    }
+
+    #[test]
+    fn list_validation_metadata_matches_per_secret_reads() {
+        use phantom_core::validator::ValidationMetadata;
+
+        let (vault, _dir) = test_vault();
+        for name in ["A", "B", "C"] {
+            vault.store(name, "value").unwrap();
+        }
+        vault
+            .set_validation_metadata("A", ValidationMetadata::mark_valid("test"))
+            .unwrap();
+        vault
+            .set_validation_metadata("C", ValidationMetadata::mark_invalid("test", "revoked"))
+            .unwrap();
+        let listed = vault.list_validation_metadata().unwrap();
+        // "B" was never checked, so it has no record.
+        assert_eq!(listed.keys().collect::<Vec<_>>(), ["A", "C"]);
+        for name in ["A", "B", "C"] {
+            assert_eq!(
+                listed.get(name).cloned(),
+                vault.get_validation_metadata_exact(name).unwrap()
+            );
+        }
     }
 
     /// A validation verdict describes the credential that was checked. When
@@ -1345,26 +1554,14 @@ mod tests {
             None
         );
 
-        // store_with_expiry() overwrite
-        vault
-            .set_validation_metadata("API_KEY", verdict.clone())
-            .unwrap();
-        vault
-            .store_with_expiry("API_KEY", "fourth-value", 7)
-            .unwrap();
-        assert_eq!(
-            vault.get_validation_metadata_exact("API_KEY").unwrap(),
-            None
-        );
-
         // Rewriting the identical value keeps the verdict: the checked
         // credential is still the one stored.
         vault
             .set_validation_metadata("API_KEY", verdict.clone())
             .unwrap();
-        vault.store("API_KEY", "fourth-value").unwrap();
+        vault.store("API_KEY", "third-value").unwrap();
         assert!(vault
-            .compare_and_swap("API_KEY", Some("fourth-value"), Some("fourth-value"))
+            .compare_and_swap("API_KEY", Some("third-value"), Some("third-value"))
             .unwrap());
         assert_eq!(
             vault.get_validation_metadata_exact("API_KEY").unwrap(),

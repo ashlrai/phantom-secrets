@@ -21,7 +21,7 @@ Verify the adjacent SHA-256 checksum and place both `phantom` and `phantom-mcp`
 on `PATH`. The [getting-started guide](./getting-started.md#exact-github-assets-macos-linux-and-windows)
 lists all six archives and the verification commands.
 
-The Homebrew formula was last observed at `v0.7.9`, and unpinned npm, npx,
+The Homebrew formula was last observed at `v0.8.24` (2026-12-18), and unpinned npm, npx,
 and Cargo installs are not the checksum-verified archive path above. See
 [distribution status](distribution-status.md) for dated channel evidence.
 

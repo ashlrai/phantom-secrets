@@ -252,8 +252,9 @@ phantom init --all ~/code --dry-run     # Preview
 phantom init --all ~/code               # Apply
 ```
 
-The Homebrew formula still serves `v0.7.9`, which lacks `phantom agent doctor
---json`, so agents should use the archive above. Each package channel and its
+The Homebrew formula serves `v0.8.24` (observed 2026-12-18); installs from
+the older `v0.7.9` formula lack `phantom agent doctor --json`. Agents can
+also use the archive above. Each package channel and its
 dated evidence are in [distribution status](docs/distribution-status.md).
 
 CLI login/logout, cloud status/writes, team reads/mutations, remove, live validation,
@@ -361,7 +362,7 @@ file with a `<!-- fresh:begin` marker, run `node scripts/freshness/check.mjs`.
 - `crates/phantom-proxy/`: HTTP reverse proxy that buffers each request body within its size bound, never resolves client headers/bodies, injects only fixed route-owned auth headers, and supports streaming responses including SSE
 - `crates/phantom-mcp/`: MCP server for Claude Code, Cursor, Windsurf, Codex, and other MCP clients
 - `crates/phantom-workspace/`: value-blind, recoverable trusted-terminal workspace setup
-- `crates/phantom-authority/`, `phantom-locus-contract/`, `phantom-broker/`, `phantom-runtime/`, `phantom-session/`, `phantom-evidence/`: fail-closed governed-execution foundations; production activation remains unavailable
+- `crates/phantom-authority/`, `phantom-locus-contract/`, `phantom-broker/`, `phantom-runtime/`: fail-closed governed-execution foundations; production activation remains unavailable
 - `apps/web/`: Next.js backend + landing page at phm.dev (Supabase + Stripe)
 
 ## Key files

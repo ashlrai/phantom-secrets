@@ -10,7 +10,6 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub(crate) const MANIFEST_RELATIVE: &str = ".phantom/setup-manifest.json";
@@ -38,10 +37,6 @@ pub(crate) struct ManifestEntry {
 pub(crate) struct Manifest {
     pub version: u32,
     pub entries: Vec<ManifestEntry>,
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
 }
 
 pub(crate) fn manifest_path(home: &Path) -> PathBuf {
@@ -75,7 +70,7 @@ pub(crate) fn load(home: &Path) -> Result<Manifest> {
             })?;
             if manifest.version != 1 {
                 bail!(
-                    "{} has unsupported version {}",
+                    "{} has unsupported version {}: it was written by a newer Phantom. Run `phantom upgrade --check-only` to see the update for this install; to discard this setup's undo history instead, move the manifest aside, then retry",
                     path.display(),
                     manifest.version
                 );
@@ -128,6 +123,7 @@ pub(crate) fn write_backup(config: &Path, bytes: &[u8]) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phantom_core::digest::sha256_hex;
     use tempfile::tempdir;
 
     #[test]
@@ -152,6 +148,19 @@ mod tests {
             std::fs::read(manifest_path(home.path())).unwrap(),
             b"not json"
         );
+    }
+
+    /// A manifest from a newer Phantom names the upgrade path instead of just
+    /// failing with a bare version number.
+    #[test]
+    fn unsupported_manifest_version_names_the_upgrade() {
+        let home = tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".phantom")).unwrap();
+        std::fs::write(manifest_path(home.path()), br#"{"version":2,"entries":[]}"#).unwrap();
+        let error = format!("{:#}", load(home.path()).unwrap_err());
+        assert!(error.contains("unsupported version 2"), "{error}");
+        assert!(error.contains("newer Phantom"), "{error}");
+        assert!(error.contains("`phantom upgrade --check-only`"), "{error}");
     }
 
     #[test]

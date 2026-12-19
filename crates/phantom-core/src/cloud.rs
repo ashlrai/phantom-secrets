@@ -26,20 +26,17 @@ pub async fn push(
     expected_version: u64,
 ) -> Result<u64> {
     let client = crate::cloud_http::client()?;
-    let resp = client
-        .put(format!("{api_base}/vault/push"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({
-            "project_id": project_id,
-            "encrypted_blob": encrypted_blob,
-            "expected_version": expected_version,
-        }))
-        .send()
-        .await
-        .map_err(|_| PhantomError::CloudError {
-            status: 0,
-            message: "Failed to connect to Phantom Cloud".to_string(),
-        })?;
+    let resp = crate::cloud_http::send(
+        client
+            .put(format!("{api_base}/vault/push"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({
+                "project_id": project_id,
+                "encrypted_blob": encrypted_blob,
+                "expected_version": expected_version,
+            })),
+    )
+    .await?;
 
     let status = resp.status().as_u16();
 
@@ -73,16 +70,13 @@ pub async fn push(
 /// Pull an encrypted vault blob from the cloud.
 pub async fn pull(api_base: &str, token: &str, project_id: &str) -> Result<Option<PullResponse>> {
     let client = crate::cloud_http::client()?;
-    let resp = client
-        .get(format!("{api_base}/vault/pull"))
-        .bearer_auth(token)
-        .query(&[("project_id", project_id)])
-        .send()
-        .await
-        .map_err(|_| PhantomError::CloudError {
-            status: 0,
-            message: "Failed to connect to Phantom Cloud".to_string(),
-        })?;
+    let resp = crate::cloud_http::send(
+        client
+            .get(format!("{api_base}/vault/pull"))
+            .bearer_auth(token)
+            .query(&[("project_id", project_id)]),
+    )
+    .await?;
 
     let status = resp.status().as_u16();
 
@@ -107,50 +101,8 @@ pub async fn pull(api_base: &str, token: &str, project_id: &str) -> Result<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
+    use crate::cloud_http::test_http::serve_once;
     use std::net::TcpListener;
-
-    /// Serve exactly one canned HTTP response; returns the base URL and a
-    /// handle yielding the raw request the client sent.
-    fn serve_once(status_line: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let reply = format!(
-            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = Vec::new();
-            let mut buf = [0_u8; 4096];
-            // Read until headers end and the declared body has arrived.
-            loop {
-                let n = stream.read(&mut buf).unwrap();
-                request.extend_from_slice(&buf[..n]);
-                let text = String::from_utf8_lossy(&request).to_string();
-                if let Some(split) = text.find("\r\n\r\n") {
-                    let want = text
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length: ")?
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap_or(0);
-                    if request.len() >= split + 4 + want {
-                        break;
-                    }
-                }
-                if n == 0 {
-                    break;
-                }
-            }
-            stream.write_all(reply.as_bytes()).unwrap();
-            String::from_utf8_lossy(&request).to_string()
-        });
-        (base, handle)
-    }
 
     #[tokio::test]
     async fn push_sends_bearer_and_expected_version_and_returns_new_version() {

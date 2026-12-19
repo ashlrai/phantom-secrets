@@ -234,7 +234,7 @@ test("release defaults and lockfiles are part of the exact version parity contra
       [join(repoRoot, "scripts/release/check-version-parity.mjs"), `v${sourceVersion}`],
       { cwd: repoRoot, encoding: "utf8" }
     ).trim(),
-    `release version parity passed: ${sourceVersion} across 21 surfaces and 12 crates`
+    `release version parity passed: ${sourceVersion} across 21 surfaces and 10 crates`
   );
 });
 
@@ -494,7 +494,7 @@ test("attestation verification gates release approval and remains tag-push-only"
   assert.match(release, /^  build-and-verify:\n(?:.|\n)*?uses: \.\/\.github\/workflows\/release-build\.yml/m);
   assert.match(release, /release_tag: \$\{\{ github\.ref_name \}\}/);
   assert.match(attest, /needs: \[qualify, build-and-verify\]/);
-  assert.match(release, /^on:\n  push:\n    tags:\n      - 'v\*'$/m);
+  assert.match(release, /^on:\n  push:\n    tags:\n      - 'v\*'\n  workflow_dispatch:\n    inputs:\n      tag:$/m);
   assert.doesNotMatch(release, /^  workflow_call:/m);
 });
 

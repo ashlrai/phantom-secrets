@@ -1,25 +1,22 @@
 use anyhow::Result;
-use std::io::IsTerminal;
 
 pub fn run() -> Result<()> {
-    if !(std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal())
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
-            "`phantom stop` is only a trusted-terminal diagnostic for legacy v0.7.3 state; stdin, stdout, and stderr must all be terminals"
+            "`phantom stop` is only a trusted-terminal diagnostic for legacy v0.7.3 state; stdin, stdout, and stderr must all be terminals. Run it from an interactive terminal; to stop a current proxy, press Ctrl-C in the terminal running `phantom start` (a `phantom exec` proxy stops when its command exits)"
         );
     }
     let project_dir = std::env::current_dir()?;
     match super::legacy_proxy::inspect(&project_dir) {
         super::legacy_proxy::LegacyState::Missing => anyhow::bail!(
-            "No legacy v0.7.3 proxy state exists. Current foreground proxies must be stopped from their owning terminal with Ctrl-C."
+            "No legacy v0.7.3 proxy state exists, so there is nothing for `phantom stop` to do. Current proxies run in the foreground: press Ctrl-C in the terminal running `phantom start` (a `phantom exec` proxy stops when its command exits)."
         ),
         super::legacy_proxy::LegacyState::Unsafe(error) => anyhow::bail!(
-            "Unsafe or malformed legacy .phantom.pid state was left untouched: {error}"
+            "{}",
+            super::legacy_proxy::unsafe_state_message("it was left untouched", &error)
         ),
         super::legacy_proxy::LegacyState::Unverified(proxy) => anyhow::bail!(
-            "Refusing to stop PID {} because it did not authenticate as the recorded legacy proxy. The record was left untouched.",
+            "Refusing to stop PID {} because it did not authenticate as the recorded legacy proxy. The record was left untouched. Verify the process is not the recorded proxy, then remove .phantom.pid manually.",
             proxy.pid
         ),
         super::legacy_proxy::LegacyState::Authenticated(proxy) => {
@@ -28,5 +25,20 @@ pub fn run() -> Result<()> {
                 proxy.pid
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unsafe_or_unverified_state_names_the_manual_repair() {
+        // `include_str!` sees this test's own literals; these strings must
+        // also appear in the emitted messages in `legacy_proxy.rs`.
+        let source = include_str!("legacy_proxy.rs");
+        assert!(source.contains("`rm .phantom.pid`"));
+        assert!(source.contains("`ps -p {pid}`"));
+        assert!(source.contains("rerun the command"));
+        let stop = include_str!("stop.rs");
+        assert!(stop.contains("then remove .phantom.pid manually"));
     }
 }

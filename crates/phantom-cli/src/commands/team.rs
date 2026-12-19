@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::{auth, config::PhantomConfig, teams, teams_vault};
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
@@ -183,7 +183,7 @@ pub fn run_vault_push(team_id: &str) -> Result<()> {
             &config,
             vault.as_ref(),
             &names,
-            super::rotation_gate::now_secs(),
+            phantom_core::clock::now_unix(),
         )?;
     }
     require_trusted_terminal_team(&team_consent_plan(
@@ -275,7 +275,7 @@ fn vault_push_after_consent(
         config,
         vault.as_ref(),
         &secret_names,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     let outcome = rt
@@ -389,7 +389,7 @@ fn apply_team_vault_pull_transaction(
             Err(phantom_core::error::PhantomError::SecretNotFound(_)) => None,
             Err(error) => {
                 return Err(anyhow::anyhow!(
-                    "Team vault pull preflight failed for '{name}' before any local write: {error}"
+                    "Team vault pull preflight failed for '{name}' before any local write: {error}. Inspect the local vault with `phantom doctor`, then retry the same `phantom team vault-pull` command"
                 ));
             }
         };
@@ -413,7 +413,7 @@ fn apply_team_vault_pull_transaction(
         vault,
         changed,
         TEAM_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
     let written = mutations.len();
     phantom_vault::commit_init(project_dir, vault, mutations, files).map_err(|error| {
@@ -558,9 +558,7 @@ fn team_consent_plan(
 }
 
 fn require_trusted_terminal_team(plan: &TeamConsentPlan) -> Result<()> {
-    let attached = std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal();
+    let attached = crate::util::terminals_attached();
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     confirm_team_effect(plan, attached, &mut stdin.lock(), &mut stderr.lock())
@@ -574,7 +572,7 @@ fn confirm_team_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Team effects require stdin, stdout, and stderr attached to a trusted terminal before credential, keypair, vault-value, or network access"
+            "Team effects require stdin, stdout, and stderr attached to a trusted terminal before credential, keypair, vault-value, or network access. Run the command from an interactive terminal outside the requesting agent's authority"
         );
     }
     writeln!(writer, "Team effect: {}", plan.effect)?;
@@ -582,12 +580,13 @@ fn confirm_team_effect(
         writer,
         "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony."
     )?;
-    write!(writer, "Type `{}` to continue: ", plan.challenge)?;
-    writer.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(
+        reader,
+        writer,
+        &format!("Type `{}` to continue: ", plan.challenge),
+    )?;
     if response.trim() != plan.challenge {
-        anyhow::bail!("Team effect cancelled: typed confirmation did not match");
+        anyhow::bail!("Team effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom team` command and type the challenge exactly as printed.");
     }
     Ok(())
 }
@@ -597,15 +596,13 @@ fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
         .context("Failed to safely read .phantom.toml")?
-        .ok_or_else(|| anyhow::anyhow!("No .phantom.toml found. Run `phantom init` first."))?;
+        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
         .context("Failed to load .phantom.toml")?;
-    if phantom_core::fs::read_regular_file(&config_path)
+    if !phantom_core::fs::file_unchanged(&config_path, Some(config_before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
-        .as_deref()
-        != Some(config_before.as_slice())
     {
-        anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted");
+        anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted. Wait for the other writer to finish, then rerun the same `phantom team` command");
     }
     Ok((project_dir, config_path, config_before, config))
 }
@@ -628,7 +625,7 @@ fn invitation_checklist(team_id: &str) -> String {
 mod tests {
     use super::{
         apply_team_vault_pull_transaction, confirm_team_effect, invitation_checklist,
-        read_team_push_values, team_consent_plan, team_list_json,
+        read_team_push_values, team_consent_plan, team_list_json, PhantomConfig,
     };
     use phantom_core::error::{PhantomError, Result as PhantomResult};
     use phantom_vault::{file::FileVault, VaultBackend};
@@ -636,6 +633,74 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
     use zeroize::Zeroizing;
+
+    /// A vault whose `retrieve` always fails (a locked or corrupt backend):
+    /// the pull preflight must name how to inspect it and what to retry.
+    struct RetrieveFailVault;
+
+    impl VaultBackend for RetrieveFailVault {
+        fn store(&self, _: &str, _: &str) -> PhantomResult<()> {
+            unreachable!("a refused pull never stores")
+        }
+        fn retrieve(&self, _: &str) -> PhantomResult<Zeroizing<String>> {
+            Err(PhantomError::VaultError(
+                "injected vault read failure".to_string(),
+            ))
+        }
+        fn delete(&self, _: &str) -> PhantomResult<()> {
+            unreachable!("a refused pull never deletes")
+        }
+        fn list(&self) -> PhantomResult<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn backend_name(&self) -> &str {
+            "failing"
+        }
+    }
+
+    #[test]
+    fn pull_preflight_failure_names_the_inspect_and_retry_steps() {
+        let dir = TempDir::new().unwrap();
+        let config = PhantomConfig::new_with_defaults("team-preflight".to_string());
+        let mut secrets = BTreeMap::new();
+        secrets.insert("STALE_KEY".to_string(), Zeroizing::new("v".to_string()));
+
+        let error = format!(
+            "{:#}",
+            apply_team_vault_pull_transaction(
+                dir.path(),
+                &config,
+                &RetrieveFailVault,
+                &secrets,
+                Vec::new(),
+            )
+            .unwrap_err()
+        );
+        assert!(
+            error.contains("preflight failed for 'STALE_KEY'"),
+            "{error}"
+        );
+        assert!(error.contains("`phantom doctor`"), "{error}");
+        assert!(error.contains("`phantom team vault-pull`"), "{error}");
+    }
+
+    /// Headless and config-drift refusals name the next action, matching the
+    /// other trusted-terminal gates.
+    #[test]
+    fn team_refusals_name_the_next_action() {
+        let plan = team_consent_plan("list", &[], "read the team list").unwrap();
+        let mut reader = std::io::Cursor::new(Vec::new());
+        let mut writer = Vec::new();
+        let error = confirm_team_effect(&plan, false, &mut reader, &mut writer)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("interactive terminal"), "{error}");
+
+        let source = include_str!("team.rs");
+        assert!(source.contains(
+            "Wait for the other writer to finish, then rerun the same `phantom team` command"
+        ));
+    }
 
     /// `phantom team vault-push` sent an overdue enforced secret to every
     /// member. The push now refuses it before reading any value, as
@@ -1117,6 +1182,17 @@ mod tests {
         assert!(error.to_string().contains("trusted terminal"));
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn team_challenge_mismatch_names_the_retry() {
+        let plan = team_consent_plan("vault-push", &["team-id", "project-id"], "effect").unwrap();
+        let mut reader = std::io::Cursor::new(b"TEAM SOMETHING ELSE\n");
+        let mut output = Vec::new();
+
+        let error = confirm_team_effect(&plan, true, &mut reader, &mut output).unwrap_err();
+        assert!(error.to_string().contains("did not match"), "{error}");
+        assert!(error.to_string().contains("phantom team"), "{error}");
     }
 }
 

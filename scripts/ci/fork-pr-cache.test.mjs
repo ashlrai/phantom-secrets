@@ -34,10 +34,26 @@ test("Lint does not save the Rust cache on a pull request", () => {
     assert.match(lint, /save-if: \$\{\{ github\.event_name != 'pull_request' \}\}/);
 });
 
-test("pull request classification does not run cargo metadata for an unused filterset", () => {
+test("affected Rust tests restore the uninstrumented Linux cache written on main", () => {
+    const nightly = CI.slice(CI.indexOf("\n  test:\n"), CI.indexOf("\n  affected-tests:\n"));
+    const affected = CI.slice(CI.indexOf("\n  affected-tests:\n"), CI.indexOf("\n  coverage:\n"));
+    const action = /uses: Swatinem\/rust-cache@([a-f0-9]{40})/;
+    assert.ok(nightly.match(action));
+    assert.equal(affected.match(action)?.[1], nightly.match(action)[1]);
+    assert.match(nightly, /shared-key: \$\{\{ runner\.os == 'Linux' && 'workspace-tests' \|\| '' \}\}/);
+    assert.match(nightly, /save-if: \$\{\{ runner\.os != 'Linux' \|\| github\.ref == 'refs\/heads\/main' \}\}/);
+    assert.match(nightly, /cache-on-failure: \$\{\{ runner\.os == 'Linux' \}\}/);
+    assert.match(nightly, /cache-bin: \$\{\{ runner\.os != 'Linux' \}\}/);
+    assert.match(nightly, /cargo build --workspace --all-targets --locked/);
+    assert.match(nightly, /CARGO_TARGET_DIR: \$\{\{ runner\.temp \}\}\/phantom-coverage/);
+    assert.match(affected, /shared-key: workspace-tests\n\s+save-if: "false"\n\s+cache-bin: "false"/);
+});
+
+test("classification leaves affected-test filterset resolution to the affected job", () => {
     const changes = CI.slice(CI.indexOf("\n  changes:\n"), CI.indexOf("\n  test:\n"));
-    assert.doesNotMatch(changes, /affected-filterset\.sh/);
-    assert.match(changes, /filterset=all\(\)/);
+    assert.doesNotMatch(changes, /filterset|cargo metadata/);
+    const affected = CI.slice(CI.indexOf("\n  affected-tests:\n"), CI.indexOf("\n  coverage:\n"));
+    assert.match(affected, /bash scripts\/ci\/affected-filterset\.sh/);
 });
 
 test("CI Gate still reports on every pull request and merge_group", () => {

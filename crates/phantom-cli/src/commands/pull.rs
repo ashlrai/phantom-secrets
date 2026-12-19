@@ -1,16 +1,15 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
+use phantom_core::digest::sha256_hex;
 use phantom_core::dotenv::DotenvFile;
 use phantom_core::error::PhantomError;
 use phantom_core::sync::{self, Platform};
 use phantom_core::token::TokenMap;
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
-use rand::RngCore;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -73,15 +72,16 @@ async fn run_async(
 
     let platform: Platform = from
         .parse()
-        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway"))?;
+        .map_err(|_| anyhow::anyhow!("Unknown --from '{from}'. Supported: vercel, railway; for example `phantom pull --from vercel`"))?;
     let token_env = match platform {
         Platform::Vercel => "VERCEL_TOKEN",
         Platform::Railway => "RAILWAY_TOKEN",
     };
 
-    let config_before = snapshot_regular_file(&config_path)?.ok_or_else(|| {
+    let config_before = crate::util::snapshot_regular_file(&config_path)?.ok_or_else(|| {
         anyhow::anyhow!(
-            "No safe .phantom.toml found. Run `phantom init --empty` before provider pull."
+            "No .phantom.toml found in {}; `phantom pull` needs an initialized project. Run `phantom init --empty` here first, then retry.",
+            project_dir.display()
         )
     })?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
@@ -89,7 +89,7 @@ async fn run_async(
     let env_path = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv for platform-pull preflight")?
         .path;
-    let env_before = snapshot_regular_file(&env_path)?;
+    let env_before = crate::util::snapshot_regular_file(&env_path)?;
     parse_pull_dotenv(env_before.as_deref()).context(
         "Managed dotenv is malformed; pull stopped before vault, approval, credential, or provider access",
     )?;
@@ -106,11 +106,11 @@ async fn run_async(
         force,
         local_project: project_dir.display().to_string(),
         local_vault_id: config.local_project_id().to_string(),
-        config_sha256: sha256_bytes(&config_before),
+        config_sha256: sha256_hex(&config_before),
         managed_dotenv: phantom_core::managed_dotenv::dotenv_basename(&project_dir, &env_path)?,
         managed_dotenv_sha256: env_before
             .as_deref()
-            .map(sha256_bytes)
+            .map(sha256_hex)
             .unwrap_or_else(|| "absent".to_string()),
         token_env: token_env.to_string(),
     };
@@ -127,7 +127,7 @@ async fn run_async(
             "Managed dotenv resolution changed after approval; no provider credential or network endpoint was accessed"
         );
     }
-    let provider_env_before = snapshot_regular_file(&provider_edge.path)?;
+    let provider_env_before = crate::util::snapshot_regular_file(&provider_edge.path)?;
     parse_pull_dotenv(provider_env_before.as_deref()).context(
         "Managed dotenv became malformed; no provider credential or network endpoint was accessed",
     )?;
@@ -169,7 +169,9 @@ async fn run_async(
                 fully_succeeded: false,
             };
             eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-            anyhow::bail!("Provider pull failed without local mutation: {error}");
+            anyhow::bail!(
+                "Provider pull failed without local mutation: {error}. Check the API token, the --project value, and your network, then retry `phantom pull`."
+            );
         }
     };
 
@@ -186,7 +188,9 @@ async fn run_async(
             fully_succeeded: false,
         };
         eprintln!("stage_receipt: {}", serde_json::to_string(&receipt)?);
-        anyhow::bail!("Provider pull returned no secrets; no local mutation occurred.");
+        anyhow::bail!(
+            "Provider pull returned no secrets; no local mutation occurred. Check that --project (and --environment for Railway) name the project that holds them and that the token can read it, then retry `phantom pull`."
+        );
     }
 
     println!(
@@ -294,35 +298,22 @@ fn local_pull_names(vault: &dyn VaultBackend, project_id: &str) -> Result<Vec<St
 
 fn pull_plan_digest(plan: &PullPlan) -> Result<String> {
     let canonical = serde_json::to_vec(plan).context("Could not serialize pull plan")?;
-    let mut digest = Sha256::new();
-    digest.update(b"phantom.live-pull.v1\0");
-    digest.update(canonical);
-    Ok(hex::encode(digest.finalize()))
-}
-
-fn sha256_bytes(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
+    Ok(phantom_core::digest::sha256_hex_parts(&[
+        b"phantom.live-pull.v1\0",
+        &canonical,
+    ]))
 }
 
 fn require_trusted_terminal_pull(plan: &PullPlan) -> Result<()> {
-    if !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal()
-        || !std::io::stderr().is_terminal()
-    {
+    if !crate::util::terminals_attached() {
         anyhow::bail!(
             "Live `phantom pull` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. Only value-blind local destination state was inspected; no provider credential, provider plaintext, local mutation, or network endpoint was accessed."
         );
     }
-    let nonce = fresh_confirmation_nonce();
+    let nonce = crate::util::fresh_confirmation_nonce();
     let mut input = std::io::BufReader::new(std::io::stdin().lock());
     let mut diagnostic = std::io::stderr();
     run_pull_confirmation(plan, &nonce, &mut input, &mut diagnostic)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
 }
 
 fn run_pull_confirmation(
@@ -347,15 +338,12 @@ fn run_pull_confirmation(
         diagnostic,
         "Type this exact challenge to continue:\n{expected}"
     )?;
-    write!(diagnostic, "> ")?;
-    diagnostic.flush()?;
-    let mut response = String::new();
-    input
-        .read_line(&mut response)
+    let response = crate::challenge::read_challenge_response(input, diagnostic, "> ")
         .context("Failed to read trusted-terminal pull confirmation")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
-            "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed."
+            "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed. {}",
+            crate::util::challenge_retry("phantom pull")
         );
     }
     Ok(())
@@ -430,7 +418,7 @@ fn apply_platform_pull_transaction(
         vault,
         written,
         PLATFORM_PULL_ACTION,
-        super::rotation_gate::now_secs(),
+        phantom_core::clock::now_unix(),
     )?;
 
     let mut files = Vec::new();
@@ -483,11 +471,6 @@ fn snapshot_secret(vault: &dyn VaultBackend, name: &str) -> Result<Option<Zeroiz
     }
 }
 
-fn snapshot_regular_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    phantom_core::fs::read_regular_file(path)
-        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
-}
-
 // VarError::NotUnicode owns the rejected environment bytes. Never retain it
 // as an anyhow source, even under a fixed context string.
 fn provider_token(
@@ -496,13 +479,37 @@ fn provider_token(
     platform: &Platform,
 ) -> Result<Zeroizing<String>> {
     value.map(Zeroizing::new).map_err(|_| {
-        anyhow::anyhow!("{token_env} missing or not valid UTF-8. Export your {platform} API token.")
+        anyhow::anyhow!(
+            "{token_env} missing or not valid UTF-8. Export your {platform} API token in this shell (`export {token_env}=<token>`; keep it out of .env), then retry `phantom pull`."
+        )
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_provider_token_names_the_export_command() {
+        let error = provider_token(
+            Err(std::env::VarError::NotPresent),
+            "VERCEL_TOKEN",
+            &Platform::Vercel,
+        )
+        .expect_err("a missing token must fail")
+        .to_string();
+        assert!(error.contains("`export VERCEL_TOKEN=<token>`"), "{error}");
+        assert!(error.contains("`phantom pull`"), "{error}");
+    }
+
+    #[test]
+    fn unknown_provider_names_the_supported_ones_with_an_example() {
+        let error = run("heroku", "proj", None, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Unknown --from 'heroku'"), "{error}");
+        assert!(error.contains("`phantom pull --from vercel`"), "{error}");
+    }
 
     /// Beside an encrypted-file vault this process cannot open, the local
     /// listing came from the OS keychain alone, so names already in the
@@ -612,7 +619,7 @@ mod tests {
     fn pull_requires_exact_digest_and_nonce() {
         let plan = plan();
         let digest = pull_plan_digest(&plan).unwrap();
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         run_pull_confirmation(
             &plan,
             &nonce,
@@ -629,6 +636,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("did not match exactly"));
+        assert!(error.to_string().contains("`phantom pull`"), "{error}");
     }
 
     #[test]
@@ -667,20 +675,16 @@ mod tests {
         let source = "\u{feff}# keep\r\nexport UPDATED = \"old\"  # tail";
         let dotenv = parse_pull_dotenv(Some(source.as_bytes())).unwrap();
         let mut tokens = TokenMap::new();
-        tokens.insert_with_token(
-            "UPDATED".to_string(),
-            phantom_core::token::PhantomToken::parse("phm_updated").unwrap(),
-        );
-        tokens.insert_with_token(
-            "NEW_KEY".to_string(),
-            phantom_core::token::PhantomToken::parse("phm_new").unwrap(),
-        );
+        let updated = tokens.insert("UPDATED".to_string());
+        let new_key = tokens.insert("NEW_KEY".to_string());
 
         let rewritten = rewrite_pull_dotenv(&dotenv, &tokens).unwrap();
 
         assert_eq!(
             std::str::from_utf8(&rewritten).unwrap(),
-            "\u{feff}# keep\r\nexport UPDATED = \"phm_updated\"  # tail\r\nNEW_KEY=phm_new"
+            format!(
+                "\u{feff}# keep\r\nexport UPDATED = \"{updated}\"  # tail\r\nNEW_KEY={new_key}"
+            )
         );
     }
 
@@ -773,10 +777,7 @@ mod tests {
 
     #[test]
     fn noninteractive_pull_denies_before_effects() {
-        if !std::io::stdin().is_terminal()
-            || !std::io::stdout().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !crate::util::terminals_attached() {
             let error = require_trusted_terminal_pull(&plan()).unwrap_err();
             assert!(error.to_string().contains("cannot run headlessly"));
         }
@@ -1068,11 +1069,8 @@ mod tests {
 mod error_redaction_tests {
     #[test]
     fn non_unicode_provider_token_does_not_survive_in_error_chain() {
-        use rand::RngCore;
         use std::os::unix::ffi::OsStringExt;
-        let mut bytes = [0; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let canary = hex::encode(bytes);
+        let canary = phantom_core::digest::random_hex::<24>();
         let mut rejected = canary.as_bytes().to_vec();
         rejected.push(0xff);
         let error = super::provider_token(

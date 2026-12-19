@@ -53,7 +53,7 @@ function runGate(needs, event = 'workflow_dispatch') {
 }
 function diagnosticNeeds() {
   const skipped = ['affected-tests', 'test-ignored', 'lint', 'dependency-policy', 'windows-arm-source-check', 'npm-wrappers', 'web',
-    'secret-scan', 'secret-shape', 'crate-publication-contract', 'temporal-codec-example', 'docs-commands'];
+    'secret-scan', 'secret-shape', 'crate-publication-contract', 'temporal-codec-example'];
   return { changes: { result: 'success', outputs: { scope: DIAGNOSTIC_SCOPE } }, test: { result: 'success' },
     ...Object.fromEntries(skipped.map(name => [name, { result: 'skipped' }])) };
 }
@@ -68,12 +68,12 @@ test('the actual diagnostic gate requires its selected Windows job and refuses o
   }
   assert.notEqual(runGate(diagnosticNeeds(), 'schedule').status, 0);
 });
-test('the actual unchanged full gate still requires every full role and rejects diagnostic omissions', () => {
+test('the actual full gate still requires every full role and rejects diagnostic omissions', () => {
   const needs = diagnosticNeeds();
-  needs.changes.outputs = { scope: 'full', rust: 'true', web: 'true', temporal_example: 'true', docs_commands: 'false', platform: 'true' };
-  for (const [name, value] of Object.entries(needs)) if (!['changes', 'docs-commands', 'affected-tests'].includes(name)) value.result = 'success';
+  needs.changes.outputs = { scope: 'full', rust: 'true', web: 'true', temporal_example: 'true', platform: 'true' };
+  for (const [name, value] of Object.entries(needs)) if (!['changes', 'affected-tests'].includes(name)) value.result = 'success';
   assert.equal(runGate(needs).status, 0);
-  for (const name of Object.keys(needs).filter(name => !['changes', 'docs-commands', 'affected-tests'].includes(name))) {
+  for (const name of Object.keys(needs).filter(name => !['changes', 'affected-tests'].includes(name))) {
     const changed = structuredClone(needs); changed[name].result = 'skipped'; assert.notEqual(runGate(changed).status, 0);
   }
 });
@@ -83,7 +83,7 @@ test('workflow omits all unrelated diagnostics jobs, OIDC coverage and fixup wit
   assert.match(jobBlock(ci, 'test'), /needs\.changes\.outputs\.scope == 'windows-native-diagnostics' && '\["windows-latest"\]'/);
   assert.match(jobBlock(ci, 'test'), /timeout-minutes: 20/);
   for (const name of ['coverage', 'test-ignored', 'lint', 'dependency-policy', 'windows-arm-source-check', 'npm-wrappers', 'web',
-    'secret-scan', 'secret-shape', 'crate-publication-contract', 'temporal-codec-example', 'docs-commands', 'fixup-queue']) {
+    'secret-scan', 'secret-shape', 'crate-publication-contract', 'temporal-codec-example', 'fixup-queue']) {
     assert.match(jobBlock(ci, name).match(/^    if: (.*)$/m)?.[1] ?? '', /inputs\.validation_scope != 'windows-native-diagnostics'/, name);
   }
   assert.match(jobBlock(ci, 'changes'), /- name: Validate full scope\n\s+if: steps\.scope\.outputs\.scope == 'full'/);
@@ -94,7 +94,7 @@ test('workflow omits all unrelated diagnostics jobs, OIDC coverage and fixup wit
 test('docs-only pull_request and merge_group still require Lint success and skip npm wrappers', () => {
   for (const event of ['pull_request', 'merge_group']) {
     const needs = diagnosticNeeds();
-    needs.changes.outputs = { scope: 'full', rust: 'false', web: 'false', temporal_example: 'false', docs_commands: 'true', platform: 'false' };
+    needs.changes.outputs = { scope: 'full', rust: 'false', web: 'false', temporal_example: 'false', platform: 'false' };
     for (const name of ['lint', 'dependency-policy', 'secret-scan', 'secret-shape']) needs[name].result = 'success';
     needs.test.result = 'skipped';
     assert.equal(runGate(needs, event).status, 0, runGate(needs, event).stderr);
@@ -109,7 +109,7 @@ test('docs-only pull_request and merge_group still require Lint success and skip
 test('actual PR and merge-queue gate selections retain the fast roles and reject daily-only execution', () => {
   for (const event of ['pull_request', 'merge_group']) {
     const needs = diagnosticNeeds();
-    needs.changes.outputs = { scope: 'full', rust: 'true', web: 'true', temporal_example: 'true', docs_commands: 'true', platform: 'true' };
+    needs.changes.outputs = { scope: 'full', rust: 'true', web: 'true', temporal_example: 'true', platform: 'true' };
     for (const name of ['lint', 'npm-wrappers', 'dependency-policy', 'secret-scan', 'secret-shape', 'affected-tests']) needs[name].result = 'success';
     needs.test.result = 'skipped';
     assert.equal(runGate(needs, event).status, 0, runGate(needs, event).stderr);

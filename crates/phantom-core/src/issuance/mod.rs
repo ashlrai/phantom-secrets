@@ -12,7 +12,7 @@
 //!   **never** logged, printed, returned to the model, emitted in `--json`, or
 //!   carried in an MCP response. It travels vendor → core → CLI → vault only.
 //! - [`IssuanceOutcome`] / [`IssuedMaterial`] carry a **redacting `Debug`**
-//!   (values render as `[redacted]`), mirroring `AutoSyncOutcome`.
+//!   (values render as `[redacted]`), mirroring `BatchItemOutcome`.
 //! - Vendor error bodies only ever surface through
 //!   [`crate::rotation_provider::summarize_error_body`] (type/code/status only).
 //! - Endpoint injection and protocol execution are available only to this
@@ -27,6 +27,8 @@ pub mod pkce;
 pub mod sentry;
 pub mod stripe;
 pub mod supabase;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod vercel;
 
 pub use browser::{BrowserOpener, NoBrowser};
@@ -39,7 +41,7 @@ pub use loopback::{CapturedCode, LoopbackBinding, LoopbackListener, StdLoopbackL
 pub use pkce::LoopbackPkceEngine;
 pub use sentry::{
     mint_install_jwt, SentryInstallFlow, SENTRY_APP_JWT_SEED_NAME, SENTRY_CLIENT_ID_NAME,
-    SENTRY_ORG_TOKEN_NAME, SENTRY_ORG_TOKEN_TTL_SECS,
+    SENTRY_ORG_TOKEN_NAME,
 };
 pub use stripe::{StripeAppOAuthFlow, StripeRestrictedKeyFlow, STRIPE_REFRESH_TOKEN_NAME};
 pub use supabase::{SupabaseManagementProvider, SupabaseOAuthFlow, SUPABASE_REFRESH_TOKEN_NAME};
@@ -200,14 +202,6 @@ impl fmt::Debug for IssuanceOutcome {
             .field("rotation_config", &self.rotation_config)
             .field("metadata", &self.metadata)
             .finish()
-    }
-}
-
-impl IssuanceOutcome {
-    /// The vaulted secret names, in order — the ONLY material identifiers ever
-    /// emitted in `--json` (`vaulted: [...]`). Values are never included.
-    pub fn vaulted_names(&self) -> Vec<String> {
-        self.materials.iter().map(|m| m.phm_name.clone()).collect()
     }
 }
 
@@ -437,9 +431,73 @@ pub(crate) fn random_state() -> String {
     s
 }
 
+/// Build `base?k=v&…` (or `base&k=v&…` when `base` already has a query),
+/// percent-encoding each name and value and skipping empty values. `base` is
+/// returned unchanged when every value is empty.
+pub(crate) fn build_query_url(base: &str, params: &[(&str, &str)]) -> String {
+    let query = query_string(params);
+    if query.is_empty() {
+        return base.to_string();
+    }
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}{query}")
+}
+
+/// `k=v&…` with each name and value percent-encoded; empty values are skipped.
+pub(crate) fn query_string(params: &[(&str, &str)]) -> String {
+    let query: Vec<String> = params
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{}={}", pct_encode(k), pct_encode(v)))
+        .collect();
+    query.join("&")
+}
+
+/// Percent-encode per RFC 3986 (unreserved set kept verbatim).
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_url_encodes_skips_empty_values_and_appends() {
+        let params = [
+            ("response_type", "code"),
+            ("state", "ab+c/d"),
+            ("redirect_uri", "http://127.0.0.1:5000/callback"),
+            ("scope", ""),
+        ];
+        let encoded = "response_type=code&state=ab%2Bc%2Fd\
+                       &redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback";
+        assert_eq!(query_string(&params), encoded);
+        assert_eq!(
+            build_query_url("https://example.test/authorize", &params),
+            format!("https://example.test/authorize?{encoded}")
+        );
+        // A base that already carries a query is extended, not restarted.
+        assert_eq!(
+            build_query_url("https://example.test/new?source=cli", &[("state", "a b")]),
+            "https://example.test/new?source=cli&state=a%20b"
+        );
+        // Nothing to append leaves the base untouched.
+        assert_eq!(
+            build_query_url("https://example.test/new", &[("scope", "")]),
+            "https://example.test/new"
+        );
+        assert_eq!(query_string(&[]), "");
+    }
 
     #[test]
     fn outcome_debug_redacts_material_values() {
@@ -474,36 +532,5 @@ mod tests {
         );
         // Non-secret metadata (the name) is still visible for diagnostics.
         assert!(rendered.contains("GITHUB_APP_PEM"));
-    }
-
-    #[test]
-    fn vaulted_names_lists_only_names() {
-        let outcome = IssuanceOutcome {
-            provider: "github".to_string(),
-            grant_type: GrantType::AppIdentity,
-            materials: vec![
-                IssuedMaterial {
-                    phm_name: "GITHUB_APP_PEM".to_string(),
-                    value: Zeroizing::new("x".to_string()),
-                    kind: MaterialKind::Pem,
-                    sensitive: true,
-                },
-                IssuedMaterial {
-                    phm_name: "GITHUB_APP_CLIENT_ID".to_string(),
-                    value: Zeroizing::new("y".to_string()),
-                    kind: MaterialKind::ClientId,
-                    sensitive: false,
-                },
-            ],
-            rotation_config: RotationProviderConfig::default(),
-            metadata: IssuanceMetadata::default(),
-        };
-        assert_eq!(
-            outcome.vaulted_names(),
-            vec![
-                "GITHUB_APP_PEM".to_string(),
-                "GITHUB_APP_CLIENT_ID".to_string()
-            ]
-        );
     }
 }

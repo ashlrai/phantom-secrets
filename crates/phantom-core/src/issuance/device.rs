@@ -10,11 +10,12 @@
 //! [`super::pkce`] so both OAuth engines emit an identical `OauthRefresh`
 //! outcome shape.
 
-use super::pkce::{map_oauth_error, now_unix, refresh_token_name};
+use super::pkce::{map_oauth_error, refresh_token_name};
 use super::{
     guard_test_only_issuance, ConsentEngine, GrantType, IssuanceDeps, IssuanceError,
     IssuanceMetadata, IssuanceOutcome, IssuanceRequest, IssuedMaterial, MaterialKind,
 };
+use crate::clock::now_unix;
 use crate::rotation_provider::{summarize_error_body, RotationProviderConfig};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;

@@ -14,10 +14,8 @@
 //!    empty bodies, form, multipart, and octet-stream remain byte-preserving;
 //!    no client body can resolve a phantom token into a real credential.
 //!
-//! 4. **Response scrubbing with adaptive leak profiles under load** — repeated
-//!    exposure of a vault-registered secret in a JSON response trains the
-//!    adaptive scrubber; subsequent responses with a rotated key at the same
-//!    JSON path are still redacted.
+//! 4. **Response scrubbing under load** — buffered, SSE, and plain-text
+//!    streaming scrubs catch vault secrets across chunk boundaries.
 //!
 //! 5. **Rate-limiter edge cases** — window-boundary behaviour, per-secret vs
 //!    burst limits, and the caution→alert transition.
@@ -34,8 +32,8 @@ use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use phantom_proxy::rate_limiter::{AnomalyClass, RateLimitConfig, RateLimiter};
 use phantom_proxy::{
-    AdaptiveResponseScrubber, Interceptor, ProxyConfig, ProxyServer, ResponseScrubber,
-    ServiceRegistry, ServiceRoute,
+    Interceptor, ProxyConfig, ProxyServer, ResponseScrubber, ServiceRegistry, ServiceRoute,
+    StreamingScrubState,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -416,7 +414,7 @@ async fn test_multi_secret_routing_no_cross_contamination() {
 //     scrubbed in the buffered path.
 //  c) Clean SSE event data (without secrets) passes through unmolested.
 //
-// Exercises: response_scrubber.rs (scrub_buffered + scrub_chunk + flush_carry),
+// Exercises: response_scrubber.rs (scrub_buffered + scrub_stream_chunk + finish_stream),
 //            server.rs (streaming response path).
 
 #[tokio::test]
@@ -714,10 +712,13 @@ async fn test_proxy_forces_identity_and_rejects_encoded_upstream_responses() {
             "encoded header reached downstream for {path}"
         );
         let body = response.text().await.unwrap();
+        let refusal: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
-            body, r#"{"error":"unsupported_upstream_content_encoding"}"#,
+            refusal["error"], "unsupported_upstream_content_encoding",
             "path {path}"
         );
+        assert_eq!(refusal["source"], "phantom-proxy", "path {path}");
+        assert!(refusal["hint"].is_string(), "path {path}");
         assert!(
             !body.contains(secret),
             "secret reached downstream for {path}"
@@ -947,29 +948,21 @@ async fn test_malformed_partial_bodies_mixed_content_types() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Test 4 — Response scrubbing with adaptive leak profiles under load
+// Test 4 — Response scrubbing under load
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // a) ResponseScrubber (buffered): verify that exact vault-value matches are
 //    caught, that format-pattern matches fire at MEDIUM severity for unregistered
 //    keys, and that a high volume of scrub calls does not regress correctness.
 //
-// b) AdaptiveResponseScrubber: after training the profile store with several
-//    responses where the secret appears at a known JSON path, a "rotated" key
-//    at the same path is redacted adaptively even without an exact match.
-//
-// c) ResponseScrubber (SSE + JSON streaming): secrets split across chunk
-//    boundaries in both content types are caught by the carry-window logic.
+// b) ResponseScrubber (SSE + JSON streaming): secrets split across chunk
+//    boundaries in both content types are caught by the bounded streaming state.
 //
 // Exercises: response_scrubber.rs (all public paths), interceptor.rs.
 
 #[tokio::test]
-async fn test_response_scrubbing_adaptive_profiles_under_load() {
-    use phantom_core::leak_correlation::{ContextualLeakProfileStore, RequestContext};
-    use std::sync::{Arc, Mutex};
-
-    let original_secret = "sk-live-adaptive-original-key-abc123456789";
-    let rotated_secret = "sk-live-adaptive-rotated-key-xyz987654321";
+async fn test_response_scrubbing_under_load() {
+    let original_secret = "sk-live-fake-original-key-abc123456789";
     let phantom = "phm_eeee5555ffff6666aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666";
 
     // ── 4a: Exact scrub under load (50 iterations) ──────────────────────────
@@ -1022,78 +1015,26 @@ async fn test_response_scrubbing_adaptive_profiles_under_load() {
         let chunk1 = format!("data: {{\"key\":\"{}\"", &original_secret[..split]);
         let chunk2 = format!("{}\"}}\n\n", &original_secret[split..]);
 
-        let mut carry = Vec::new();
+        let mut state = StreamingScrubState::new();
         let mut emitted = Vec::new();
 
         let (p1, _) =
-            scrubber.scrub_chunk(Some("text/event-stream"), &mut carry, chunk1.as_bytes());
+            scrubber.scrub_stream_chunk(Some("text/event-stream"), &mut state, chunk1.as_bytes());
         emitted.extend_from_slice(&p1);
 
         let (p2, _) =
-            scrubber.scrub_chunk(Some("text/event-stream"), &mut carry, chunk2.as_bytes());
+            scrubber.scrub_stream_chunk(Some("text/event-stream"), &mut state, chunk2.as_bytes());
         emitted.extend_from_slice(&p2);
 
-        let (tail, _) = scrubber.flush_carry(Some("text/event-stream"), carry);
+        let (tail, _) = scrubber.finish_stream(Some("text/event-stream"), state);
         emitted.extend_from_slice(&tail);
 
         let result = String::from_utf8(emitted).unwrap();
         assert!(
             !result.contains(original_secret),
-            "SSE carry-window miss at split_pos={split}: {result}"
+            "SSE streaming miss at split_pos={split}: {result}"
         );
     }
-
-    // ── 4d: Adaptive scrubber learns path and redacts rotated key ───────────
-    let mut named = HashMap::new();
-    named.insert("API_KEY".to_string(), original_secret.to_string());
-
-    let profile_store = Arc::new(Mutex::new(ContextualLeakProfileStore::with_path(
-        std::path::PathBuf::from("/dev/null"),
-    )));
-
-    let adaptive = AdaptiveResponseScrubber::new(named.clone(), profile_store.clone());
-
-    let ctx = RequestContext {
-        method: "POST".to_string(),
-        url_path: "/v1/completions".to_string(),
-        content_type: "application/json".to_string(),
-        status_code: 401,
-    };
-
-    // Train the profile: expose the original secret at the same JSON path
-    // enough times to cross the confidence threshold.
-    use phantom_core::leak_correlation::PROFILE_CONFIDENCE_THRESHOLD;
-    for _ in 0..(PROFILE_CONFIDENCE_THRESHOLD + 2) {
-        let training_body = format!(
-            r#"{{"error":{{"api_key":"{}","code":"invalid_key"}}}}"#,
-            original_secret
-        );
-        let _ = adaptive.scrub_buffered_adaptive(
-            Some("application/json"),
-            training_body.as_bytes(),
-            Some(&ctx),
-        );
-    }
-
-    // Now present a response with a ROTATED key at the same JSON path.
-    // The adaptive scrubber should redact it even without an exact vault match.
-    let rotated_body = format!(
-        r#"{{"error":{{"api_key":"{}","code":"invalid_key"}}}}"#,
-        rotated_secret
-    );
-    let (adaptive_out, _adaptive_event) = adaptive.scrub_buffered_adaptive(
-        Some("application/json"),
-        rotated_body.as_bytes(),
-        Some(&ctx),
-    );
-    let adaptive_str = String::from_utf8(adaptive_out).unwrap();
-
-    // Either the adaptive scrubber caught it, or the format-pattern did.
-    // In both cases the rotated key must not reach the caller.
-    assert!(
-        !adaptive_str.contains(rotated_secret),
-        "SECURITY: adaptive scrubber failed to catch rotated key: {adaptive_str}"
-    );
 
     // ── 4e: JSON streaming scrub with plain-text carry window ────────────────
     // A plain-text streaming response is scrubbed chunk by chunk.
@@ -1101,14 +1042,14 @@ async fn test_response_scrubbing_adaptive_profiles_under_load() {
         let c1 = format!("prefix-{}", &original_secret[..split]);
         let c2 = format!("{}-suffix", &original_secret[split..]);
 
-        let mut carry = Vec::new();
+        let mut state = StreamingScrubState::new();
         let mut emitted = Vec::new();
 
-        let (p1, _) = scrubber.scrub_chunk(Some("text/plain"), &mut carry, c1.as_bytes());
+        let (p1, _) = scrubber.scrub_stream_chunk(Some("text/plain"), &mut state, c1.as_bytes());
         emitted.extend_from_slice(&p1);
-        let (p2, _) = scrubber.scrub_chunk(Some("text/plain"), &mut carry, c2.as_bytes());
+        let (p2, _) = scrubber.scrub_stream_chunk(Some("text/plain"), &mut state, c2.as_bytes());
         emitted.extend_from_slice(&p2);
-        let (tail, _) = scrubber.flush_carry(Some("text/plain"), carry);
+        let (tail, _) = scrubber.finish_stream(Some("text/plain"), state);
         emitted.extend_from_slice(&tail);
 
         let result = String::from_utf8(emitted).unwrap();

@@ -155,9 +155,11 @@ fn unknown_platform_flag_is_not_reported_as_a_config_parse_error() {
         let output = phantom(&dir).args(&args).assert().failure();
         let stderr = String::from_utf8_lossy(&output.get_output().stderr);
         assert!(
-            stderr.contains(&format!(
-                "Unknown {flag} 'nope'. Supported: vercel, railway"
-            )),
+            stderr.contains(&format!("Unknown {flag} 'nope'")),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("Supported: vercel, railway"),
             "{args:?}: {stderr}"
         );
         assert!(

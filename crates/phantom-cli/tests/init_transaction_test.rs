@@ -1,14 +1,9 @@
 mod common;
 
 use assert_cmd::Command;
-use std::process::Command as StdCommand;
 
 fn git(project: &std::path::Path, args: &[&str]) {
-    let output = StdCommand::new("git")
-        .args(args)
-        .current_dir(project)
-        .output()
-        .unwrap();
+    let output = common::isolated_git(project).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "git {args:?} failed: {}",

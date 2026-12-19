@@ -1,7 +1,7 @@
 use crate::{Result, WorkspaceError};
+use phantom_core::digest::sha256_hex;
 use phantom_core::dotenv::{classify, SecretClassification};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -80,21 +80,37 @@ pub struct WorkspaceInspection {
     pub warnings: Vec<String>,
 }
 
-/// Inspect a workspace without retaining or returning secret values.
-pub fn inspect_workspace(root: impl AsRef<Path>) -> Result<WorkspaceInspection> {
-    let requested_root = root.as_ref();
+/// The workspace root as an existing directory, canonicalized.
+fn canonical_workspace_root(requested_root: &Path) -> Result<PathBuf> {
     if !requested_root.is_dir() {
         return Err(WorkspaceError::RootNotDirectory(
             requested_root.to_path_buf(),
         ));
     }
-
-    let canonical_root = requested_root
+    requested_root
         .canonicalize()
         .map_err(|source| WorkspaceError::Io {
             path: requested_root.to_path_buf(),
             source,
-        })?;
+        })
+}
+
+fn fingerprint_of(canonical_root: &Path) -> String {
+    sha256_hex(canonical_root.to_string_lossy().as_bytes())
+}
+
+/// The [`WorkspaceInspection::workspace_fingerprint`] of `root`, without the
+/// inspection. The fingerprint depends only on the canonical root path, so
+/// callers that need nothing else (the capability card, action proposals)
+/// skip the recursive dotenv walk, the read and parse of every dotenv file,
+/// and the Git config read.
+pub fn workspace_fingerprint(root: impl AsRef<Path>) -> Result<String> {
+    canonical_workspace_root(root.as_ref()).map(|root| fingerprint_of(&root))
+}
+
+/// Inspect a workspace without retaining or returning secret values.
+pub fn inspect_workspace(root: impl AsRef<Path>) -> Result<WorkspaceInspection> {
+    let canonical_root = canonical_workspace_root(root.as_ref())?;
 
     let mut env_paths = Vec::new();
     collect_env_files(&canonical_root, &canonical_root, &mut env_paths)?;
@@ -112,8 +128,8 @@ pub fn inspect_workspace(root: impl AsRef<Path>) -> Result<WorkspaceInspection> 
 
     let git = inspect_git_identity(&canonical_root)?;
     let place_hints = build_place_hints(git.as_ref());
+    let workspace_fingerprint = fingerprint_of(&canonical_root);
     let workspace_root = canonical_root.to_string_lossy().into_owned();
-    let workspace_fingerprint = digest_hex(workspace_root.as_bytes());
 
     Ok(WorkspaceInspection {
         schema_version: INSPECTION_SCHEMA_VERSION,
@@ -121,8 +137,10 @@ pub fn inspect_workspace(root: impl AsRef<Path>) -> Result<WorkspaceInspection> 
         workspace_fingerprint,
         // Regular file only, never followed: the CLI's config reader refuses
         // a symlinked or non-regular `.phantom.toml`, so it is not "initialized".
-        phantom_initialized: std::fs::symlink_metadata(canonical_root.join(".phantom.toml"))
-            .is_ok_and(|metadata| metadata.file_type().is_file()),
+        phantom_initialized: matches!(
+            phantom_core::config::config_presence(&canonical_root.join(".phantom.toml")),
+            phantom_core::config::ConfigPresence::Regular
+        ),
         // Never followed: any object holding the name (a regular file, a
         // symlink to a shared contract, even a dangling link or a directory)
         // counts as present, so setup never plans a write the transaction's
@@ -571,10 +589,6 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-pub(crate) fn digest_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,6 +706,32 @@ mod tests {
             .actions
             .iter()
             .any(|action| action.kind == crate::SetupActionKind::GenerateEnvExample));
+    }
+
+    /// The cheap fingerprint is the inspection's fingerprint, for the same
+    /// root spelled any way, and it never opens a dotenv file: a malformed
+    /// nested dotenv that fails inspection closed does not fail it.
+    #[test]
+    fn workspace_fingerprint_matches_inspection_without_reading_dotenvs() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("app");
+        std::fs::create_dir(&nested).unwrap();
+        let expected = inspect_workspace(root.path())
+            .unwrap()
+            .workspace_fingerprint;
+        assert_eq!(workspace_fingerprint(root.path()).unwrap(), expected);
+        assert_eq!(workspace_fingerprint(nested.join("..")).unwrap(), expected);
+
+        std::fs::write(nested.join(".env"), "BROKEN_RECORD\n").unwrap();
+        assert!(inspect_workspace(root.path()).is_err());
+        assert_eq!(workspace_fingerprint(root.path()).unwrap(), expected);
+
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(matches!(
+            workspace_fingerprint(&file),
+            Err(WorkspaceError::RootNotDirectory(_))
+        ));
     }
 
     #[test]

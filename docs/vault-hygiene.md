@@ -28,16 +28,19 @@ directories that no longer existed.
   setting it again replaces the item rather than adding another.
 - **Phantom never prompts an agent.** When stdin is not a terminal (or
   `PHANTOM_KEYCHAIN_NONINTERACTIVE=1`) Phantom calls
-  `SecKeychainSetUserInteractionAllowed(false)` before touching the keychain, so a
-  read that would have raised a dialog fails immediately with an ordinary error.
+  `SecKeychainSetUserInteractionAllowed(false)` when the process starts (the
+  `phantom` CLI and the MCP server), before anything can touch the keychain:
+  vault reads, the cloud sign-in token, and lease keys alike. A read that would
+  have raised a dialog fails immediately with an ordinary error.
   Humans in a terminal can still approve the one-time access prompt; set
   `PHANTOM_KEYCHAIN_INTERACTIVE=1` to opt in elsewhere.
 
 ## Inspect and clean up
 
 ```bash
-phantom vault doctor            # counts: live / orphaned / unmapped, duplicate names
+phantom vault doctor            # counts: live / orphaned / unmapped / superseded, duplicate names
 phantom vault gc                # dry run (default): what would be deleted
+phantom vault gc --include-superseded --names-file ~/names.txt   # dry run incl. older copies
 phantom vault gc --apply --manifest ~/gc-manifest.tsv
 ```
 
@@ -51,9 +54,26 @@ no dialog.
   exists. `gc --apply` deletes these.
 - **unmapped**: no known checkout hashes to the namespace. Not proven orphaned,
   so `gc` keeps them unless you pass `--include-unmapped`.
+- **superseded**: the namespace hashes to a checkout that still exists, but
+  the current release reads that checkout's secrets from another namespace:
+  the legacy 16-hex ID, or a linked worktree's own ID from before worktrees
+  shared their main checkout's namespace. Nothing reads these copies.
+  `gc --include-superseded` retires one only when every secret name it holds
+  is also in the current, shared namespace, so the one entry Phantom reads is
+  always kept. A namespace that holds a name the shared set lacks is kept and
+  counted as `kept_projects`: add that secret in the main checkout first.
+- **stale layouts**: a plaintext-named (v0.2) item beside the hashed item for
+  the same name in a live namespace. Phantom reads the hashed one, so
+  `--include-superseded` retires the plaintext copy too.
 
-`--manifest` appends the service and account of every deleted item (never a
-value) before each delete.
+Hashed items carry no plaintext name, so `doctor` and `gc` match them against
+known names: every plaintext name in the inventory, plus any names you list in
+`--names-file` (one NAME per line, `#` comments allowed; never values). The
+names from `phantom list --json` in the main checkout are a good source.
+
+`--manifest` appends one `pending` row (outcome, service, account; never a
+value) before each delete and one `deleted` or `failed` row after it, so a
+crash leaves a record and a failed delete never reads as a deletion.
 
 ## Rule for agents
 
@@ -61,4 +81,6 @@ Never run `security find-generic-password`, `find-internet-password`,
 `find-key`, or `dump-keychain -d` against Phantom items, and never loop over the
 keychain. Read secrets through `phantom` (`phantom exec`, the MCP server). The
 test `crates/phantom-cli/tests/no_direct_keychain_reads_test.rs` fails the build
-if a source file in this repository shells out to those commands.
+if a source file in this repository shells out to those commands (including
+`dump-keychain` with `-d` in any flag group), or if an entrypoint stops turning
+Keychain UI off before it starts work.

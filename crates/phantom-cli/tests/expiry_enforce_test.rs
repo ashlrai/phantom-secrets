@@ -1,5 +1,5 @@
 //! Integration tests for `phantom expiry set/enforce/rotate` and the
-//! `check_expiry` / `compute_new_expires_at` core functions.
+//! `check_expiry` core functions.
 //!
 //! These tests are hermetic: they operate against temporary directories and
 //! the file-vault backend (via `PHANTOM_VAULT_PASSPHRASE`).
@@ -8,7 +8,7 @@
 
 #[cfg(test)]
 mod core_expiry_tests {
-    use phantom_core::rotation_strategy::{check_expiry, compute_new_expires_at, ExpiryStatus};
+    use phantom_core::rotation_strategy::{check_expiry, ExpiryStatus};
 
     // ── check_expiry: basic cases ─────────────────────────────────────────
 
@@ -146,29 +146,6 @@ mod core_expiry_tests {
     fn label_no_expiry() {
         let s = ExpiryStatus::NoExpiry;
         assert_eq!(s.label(), "no expiry set");
-    }
-
-    // ── compute_new_expires_at ────────────────────────────────────────────
-
-    #[test]
-    fn compute_new_expires_at_30_days() {
-        let now = 1_000_000u64;
-        let result = compute_new_expires_at(30, now);
-        assert_eq!(result, now + 30 * 86_400);
-    }
-
-    #[test]
-    fn compute_new_expires_at_zero_days() {
-        let now = 1_000_000u64;
-        let result = compute_new_expires_at(0, now);
-        assert_eq!(result, now);
-    }
-
-    #[test]
-    fn compute_new_expires_at_one_day() {
-        let now = 86_400u64;
-        let result = compute_new_expires_at(1, now);
-        assert_eq!(result, now + 86_400);
     }
 }
 
@@ -416,8 +393,6 @@ mod enforce_logic_tests {
 
     #[test]
     fn rotation_resets_expiry() {
-        use phantom_core::rotation_strategy::compute_new_expires_at;
-
         let now = 1_000_000u64;
         let old_expires = now - 86_400; // already expired
 
@@ -425,7 +400,7 @@ mod enforce_logic_tests {
         assert!(check_expiry(old_expires, 0, now).is_expired());
 
         // Simulate rotation: reset expiry to now + 30 days
-        let new_expires = compute_new_expires_at(30, now);
+        let new_expires = now + 30 * 86_400;
         let status_after = check_expiry(new_expires, 7, now);
         assert!(
             status_after.is_valid(),
@@ -435,10 +410,8 @@ mod enforce_logic_tests {
 
     #[test]
     fn rotation_with_custom_window_resets_correctly() {
-        use phantom_core::rotation_strategy::compute_new_expires_at;
-
         let now = 2_000_000u64;
-        let new_expires = compute_new_expires_at(14, now);
+        let new_expires = now + 14 * 86_400;
         let status = check_expiry(new_expires, 7, now);
         // 14 days out with 7-day grace → Valid
         assert!(status.is_valid());

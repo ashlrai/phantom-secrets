@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
+use phantom_core::digest::sha256_hex;
 use phantom_core::{config::PhantomConfig, dotenv::DotenvFile, token::TokenMap};
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
 use rand::RngCore;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -40,10 +40,8 @@ pub fn generate_secret(
     config_before: &[u8],
     name: &str,
 ) -> Result<GenerationReceipt> {
-    let mut chars = name.bytes();
     anyhow::ensure!(
-        matches!(chars.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+        phantom_core::dotenv::is_canonical_env_name(name),
         "Invalid secret name"
     );
     let config_path = project.join(".phantom.toml");
@@ -57,7 +55,7 @@ pub fn generate_secret(
     let before = phantom_core::fs::read_regular_file(&resolved.path)?;
     let source = Zeroizing::new(
         String::from_utf8(before.clone().unwrap_or_default())
-            .context("Managed dotenv is not UTF-8")?,
+            .context("Managed dotenv is not UTF-8; re-save it as UTF-8, then retry")?,
     );
     let dotenv = DotenvFile::parse_str(&source);
     dotenv.validate_for_mutation()?;
@@ -90,7 +88,7 @@ pub fn generate_secret(
         .try_fill_bytes(entropy.as_mut())
         .map_err(|_| anyhow::anyhow!("OS random source unavailable; nothing stored"))?;
     let value = Zeroizing::new(hex::encode(entropy.as_ref()));
-    let fingerprint = format!("sha256:{}", hex::encode(Sha256::digest(value.as_bytes())));
+    let fingerprint = format!("sha256:{}", sha256_hex(value.as_bytes()));
     let committed = phantom_vault::commit_init(
         project,
         vault,
@@ -157,7 +155,7 @@ mod tests {
         assert!(!output.contains("phm_"), "receipt leaked mapping");
         assert_eq!(
             first.fingerprint,
-            format!("sha256:{}", hex::encode(Sha256::digest(value.as_bytes())))
+            format!("sha256:{}", sha256_hex(value.as_bytes()))
         );
         let after = std::fs::read(&path).unwrap();
         assert!(generate_secret(&project, &vault, &after, "GENERATED_KEY").is_err());
@@ -171,6 +169,15 @@ mod tests {
             vec![phantom_vault::NAMESPACE_DURABILITY_WARNING.to_string()]
         };
         assert_eq!(first.warnings, expected_warnings);
+    }
+
+    /// The generation refusals that fire before any store name the fix or the
+    /// retry, matching the CLI's actionable-error contract.
+    #[test]
+    fn generation_failures_name_the_fix() {
+        let source = include_str!("generate.rs");
+        assert!(source.contains("re-save it as UTF-8, then retry"));
+        assert!(source.contains("nothing stored"));
     }
 
     #[test]
@@ -206,6 +213,98 @@ mod tests {
         let body = add_v1_body(&verified);
         assert_eq!(body["durability_verified"], true);
         assert!(body["warnings"].as_array().unwrap().is_empty());
+    }
+
+    fn fresh_project() -> (tempfile::TempDir, std::path::PathBuf, FileVault, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let path = project.join(".phantom.toml");
+        PhantomConfig::new_with_defaults("generation-test".to_owned())
+            .save(&path)
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let vault = FileVault::new(
+            &project,
+            "generation-test",
+            "test-only-passphrase".to_owned(),
+        )
+        .unwrap();
+        (dir, project, vault, before)
+    }
+
+    /// Names reach this function from `phantom add --generate` and from an
+    /// MCP client. Only shell-safe identifiers are accepted, and a refusal
+    /// creates no vault entry, no dotenv file and no config change.
+    #[test]
+    fn only_identifier_names_are_accepted_and_refusals_touch_nothing() {
+        let (_dir, project, vault, before) = fresh_project();
+        for name in [
+            "",
+            "1KEY",
+            "KEY-NAME",
+            "KEY NAME",
+            "KEY=VALUE",
+            "KEY\nOTHER",
+            "K\u{c9}Y",
+            "$KEY",
+            "export KEY",
+        ] {
+            let Err(error) = generate_secret(&project, &vault, &before, name) else {
+                panic!("accepted invalid name {name:?}");
+            };
+            assert_eq!(error.to_string(), "Invalid secret name", "{name:?}");
+        }
+        assert!(vault.list().unwrap().is_empty());
+        assert!(!project.join(".env").exists());
+        assert_eq!(
+            std::fs::read(project.join(".phantom.toml")).unwrap(),
+            before
+        );
+
+        for name in ["_PRIVATE", "lower_case", "K", "KEY_2"] {
+            // Each call passes the config bytes as they stand now.
+            let current = std::fs::read(project.join(".phantom.toml")).unwrap();
+            generate_secret(&project, &vault, &current, name)
+                .unwrap_or_else(|error| panic!("{name:?}: {error:#}"));
+        }
+        assert_eq!(vault.list().unwrap().len(), 4);
+    }
+
+    /// The dotenv gets a phantom token (never the value), existing lines are
+    /// kept, and only the first protected secret records the dotenv in config.
+    #[test]
+    fn generation_writes_a_token_line_and_records_the_dotenv_once() {
+        let (_dir, project, vault, before) = fresh_project();
+        std::fs::write(project.join(".env"), "PORT=3000\n").unwrap();
+
+        generate_secret(&project, &vault, &before, "FIRST_KEY").unwrap();
+        let config_after = std::fs::read(project.join(".phantom.toml")).unwrap();
+        let config =
+            PhantomConfig::load_from_bytes(&project.join(".phantom.toml"), &config_after).unwrap();
+        assert_eq!(config.phantom.dotenv_path.as_deref(), Some(".env"));
+
+        let dotenv = std::fs::read_to_string(project.join(".env")).unwrap();
+        assert!(dotenv.contains("PORT=3000\n"), "existing entry was lost");
+        let value = vault.retrieve("FIRST_KEY").unwrap();
+        assert!(!dotenv.contains(value.as_str()), "dotenv holds the value");
+        let token = dotenv
+            .lines()
+            .find_map(|line| line.strip_prefix("FIRST_KEY="))
+            .expect("missing FIRST_KEY line");
+        assert!(
+            token.starts_with("phm_") && token.len() == 68,
+            "invalid mapping"
+        );
+
+        // A second secret leaves the config bytes exactly as they were.
+        generate_secret(&project, &vault, &config_after, "SECOND_KEY").unwrap();
+        assert_eq!(
+            std::fs::read(project.join(".phantom.toml")).unwrap(),
+            config_after
+        );
+        let mut names = vault.list().unwrap();
+        names.sort();
+        assert_eq!(names, ["FIRST_KEY", "SECOND_KEY"]);
     }
 
     #[test]

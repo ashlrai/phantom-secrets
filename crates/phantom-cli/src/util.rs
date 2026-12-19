@@ -12,6 +12,70 @@ pub fn docs_url(slug: &str) -> String {
     )
 }
 
+/// The refusal `phantom env` and `phantom why` give when neither a managed
+/// dotenv nor a plain `./.env` exists at all: what to create or which
+/// command to run.
+pub fn missing_dotenv_message() -> String {
+    format!(
+        "No .env file found in current directory. Create one with your KEY=value entries, or run `phantom init --empty` to start protecting secrets without one.\n  {}",
+        docs_url("getting-started")
+    )
+}
+
+/// Whether stdin, stdout, and stderr are all attached to a terminal: the
+/// precondition every trusted-terminal ceremony checks before it prompts.
+/// Each caller keeps its own refusal message.
+pub fn terminals_attached() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+}
+
+/// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
+/// one prompt, so a challenge captured from an earlier run cannot be replayed.
+pub fn fresh_confirmation_nonce() -> String {
+    phantom_core::digest::random_hex::<16>()
+}
+
+/// The leak-incident engine for the current HOME. It only fails when HOME
+/// cannot be resolved, so the refusal says how to fix that.
+pub fn leak_engine() -> anyhow::Result<phantom_core::leak_correlation::LeakCorrelationEngine> {
+    phantom_core::leak_correlation::LeakCorrelationEngine::new().map_err(|error| {
+        anyhow::anyhow!(
+            "Cannot locate leak incidents: {error}. Phantom keeps them under ~/.phantom, so HOME must name your user directory: set it (for example `export HOME=/Users/you`), then retry."
+        )
+    })
+}
+
+/// A failure reading or updating the leak-incident store. The OS error names
+/// the cause; neither file holds secret values.
+pub fn leak_incidents_error(error: std::io::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Cannot read leak incidents from ~/.phantom/audit.log and ~/.phantom/leak-incidents.jsonl: {error}. Check both are regular files you own (`ls -l ~/.phantom`) and that `phantom audit verify` passes, then retry."
+    )
+}
+
+/// The trailing sentence on a trusted-terminal challenge mismatch: the exact
+/// command that recreates the prompt. `command` is the invocation to retry
+/// (for example "phantom sync"), so the user is never left searching for it.
+pub fn challenge_retry(command: &str) -> String {
+    format!("Re-run `{command}` and type the challenge exactly.")
+}
+
+/// Format a duration in seconds as a human-readable "X ago" string.
+pub fn human_age(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86400)
+    }
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
@@ -55,51 +119,23 @@ pub fn missing_config_error(project_dir: &std::path::Path) -> anyhow::Error {
         .find(|dir| config_presence(&dir.join(".phantom.toml")) == ConfigPresence::Regular);
     match root {
         Some(root) => anyhow::anyhow!(
-            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {} first.",
+            "No .phantom.toml in {}. Phantom commands run from the project root; this directory is inside the project at {}. Run {}, then retry.",
             project_dir.display(),
             root.display(),
             format!("cd {}", root.display()).cyan().bold()
         ),
         None => anyhow::anyhow!(
-            "No .phantom.toml found. Run {} first.",
+            "No .phantom.toml found in {}: this directory is not a Phantom project yet. Run {} here to protect it, or cd into a project that already has one.",
+            project_dir.display(),
             "phantom init".cyan().bold()
         ),
     }
 }
 
-/// What is at a `.phantom.toml` path, judged as [`read_config_if_present`]
-/// judges it, without reading it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigPresence {
-    /// Nothing is there.
-    Absent,
-    /// A regular, non-symlink file.
-    Regular,
-    /// Something that is refused: a symlink (dangling or not), directory,
-    /// FIFO or device, or a path whose metadata cannot be read.
-    NotRegular,
-}
-
-/// Classify the `.phantom.toml` at `path` without following a symlink.
-///
-/// Only [`ConfigPresence::Absent`] means "not initialized"; anything else
-/// that exists and is not a regular file is refused by
-/// [`load_project_config`], so callers must not treat it as either a
-/// project or a missing config.
-pub fn config_presence(path: &std::path::Path) -> ConfigPresence {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
-            ConfigPresence::Regular
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigPresence::Absent,
-        _ => ConfigPresence::NotRegular,
-    }
-}
-
-/// Refusal for a `.phantom.toml` that is not a readable regular file. It
-/// names no path: a symlink target may lie outside the project.
-pub const CONFIG_NOT_REGULAR: &str =
-    "Refusing .phantom.toml that is not a readable regular, non-symlink file";
+/// What is at a `.phantom.toml` path, judged as [`load_config_if_present`]
+/// judges it, without reading it. Canonical classifier and refusal text live
+/// in `phantom_core::config`; re-exported here for command callers.
+pub use phantom_core::config::{config_presence, ConfigPresence, CONFIG_NOT_REGULAR};
 
 /// The project's `.phantom.toml` at `path`, or `None` only when nothing
 /// exists there.
@@ -117,20 +153,18 @@ pub const CONFIG_NOT_REGULAR: &str =
 pub fn load_config_if_present(
     path: &std::path::Path,
 ) -> phantom_core::error::Result<Option<phantom_core::config::PhantomConfig>> {
-    read_config_if_present(path)?
-        .map(|bytes| phantom_core::config::PhantomConfig::load_from_bytes(path, &bytes))
-        .transpose()
+    phantom_core::config::PhantomConfig::read_regular(path)
+        .map(|found| found.map(|(config, _)| config))
+        .map_err(Into::into)
 }
 
-/// The exact bytes of the project's `.phantom.toml` at `path`, or `None`
-/// only when nothing exists there. Read as [`load_config_if_present`] reads
-/// it, for callers that bind a later write to this before-image.
-pub fn read_config_if_present(
-    path: &std::path::Path,
-) -> phantom_core::error::Result<Option<Vec<u8>>> {
-    phantom_core::fs::read_regular_file(path).map_err(|_| {
-        phantom_core::error::PhantomError::Io(std::io::Error::other(CONFIG_NOT_REGULAR))
-    })
+/// The exact bytes of a file a transaction will compare or replace later,
+/// read only as a regular, non-symlink file. `Ok(None)` when absent; a
+/// symlink, directory or other non-regular object is refused.
+pub fn snapshot_regular_file(path: &std::path::Path) -> anyhow::Result<Option<Vec<u8>>> {
+    use anyhow::Context;
+    phantom_core::fs::read_regular_file(path)
+        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
 }
 
 /// The `.phantom.toml` in `project_dir` for a command that needs one.
@@ -141,11 +175,27 @@ pub fn read_config_if_present(
 pub fn load_project_config(
     project_dir: &std::path::Path,
 ) -> anyhow::Result<phantom_core::config::PhantomConfig> {
+    load_project_config_exact(project_dir).map(|(config, _)| config)
+}
+
+/// [`load_project_config`] plus the exact bytes it parsed: the before-image a
+/// transaction binds to and later rechecks with
+/// `phantom_core::fs::file_unchanged`.
+pub fn load_project_config_exact(
+    project_dir: &std::path::Path,
+) -> anyhow::Result<(phantom_core::config::PhantomConfig, Vec<u8>)> {
     use anyhow::Context;
-    load_config_if_present(&project_dir.join(".phantom.toml"))
-        .context("Failed to load .phantom.toml")?
+    phantom_core::config::PhantomConfig::read_regular(&project_dir.join(".phantom.toml"))
+        .map_err(phantom_core::error::PhantomError::from)
+        .context(LOAD_CONFIG_FIX)?
         .ok_or_else(|| missing_config_error(project_dir))
 }
+
+/// The `load_project_config` failure headline. The cause under it says what
+/// was found (a non-regular file, a TOML parse error with its line/column);
+/// this adds the fix: make it a regular file again, or repair the syntax.
+pub const LOAD_CONFIG_FIX: &str = "Failed to load .phantom.toml; check it is a readable \
+     regular file (never a symlink) and fix the reported problem, then retry";
 
 /// Open the vault for `project_id`. Tests install a stub backend with
 /// [`test_seam::TestProject`].
@@ -599,9 +649,7 @@ pub(crate) mod test_seam {
     #[cfg(unix)]
     impl LockedProject {
         pub(crate) fn new(vault: MakeVault) -> Self {
-            let guard = crate::test_support::ENV_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = crate::test_support::env_lock();
             let previous = ["HOME", "XDG_DATA_HOME", "PHANTOM_VAULT_PASSPHRASE"]
                 .into_iter()
                 .map(|key| (key, std::env::var_os(key)))
@@ -670,6 +718,26 @@ pub(crate) mod test_seam {
 mod tests {
     use super::test_seam::{empty_keychain, keychain_with_one, LockedProject};
     use super::*;
+
+    #[test]
+    fn leak_incidents_error_names_the_files_and_the_check() {
+        let error =
+            leak_incidents_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .to_string();
+        assert!(error.contains("~/.phantom/leak-incidents.jsonl"), "{error}");
+        assert!(error.contains("`ls -l ~/.phantom`"), "{error}");
+        assert!(error.contains("`phantom audit verify`"), "{error}");
+    }
+
+    #[test]
+    fn confirmation_nonce_is_fresh_128_bit_lowercase_hex() {
+        let first = fresh_confirmation_nonce();
+        assert_eq!(first.len(), 32);
+        assert!(first
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        assert_ne!(first, fresh_confirmation_nonce());
+    }
 
     /// Run `load_config_if_present` on `project/.phantom.toml` in a thread
     /// and fail instead of hanging if it blocks (a FIFO opened for reading
@@ -762,6 +830,66 @@ mod tests {
         std::fs::create_dir(dir.path().join(".phantom.toml")).unwrap();
         let message = load_with_deadline(dir.path()).unwrap_err();
         assert!(message.contains(".phantom.toml"), "unexpected refusal text");
+    }
+
+    /// `load_project_config` wraps every read failure with the fix: a
+    /// non-regular `.phantom.toml` and a malformed one both name the check to
+    /// run and the retry, instead of a bare "Failed to load".
+    #[test]
+    fn load_project_config_failure_names_the_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".phantom.toml")).unwrap();
+        let message = format!("{:#}", load_project_config(dir.path()).unwrap_err());
+        assert!(
+            message.starts_with("Failed to load .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("never a symlink"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+
+        std::fs::remove_dir(dir.path().join(".phantom.toml")).unwrap();
+        std::fs::write(dir.path().join(".phantom.toml"), "[phantom\n").unwrap();
+        let message = format!("{:#}", load_project_config(dir.path()).unwrap_err());
+        assert!(
+            message.starts_with("Failed to load .phantom.toml"),
+            "{message}"
+        );
+        assert!(message.contains("TOML parse error"), "{message}");
+    }
+
+    /// The exact loader is the same refusal with the before-image attached:
+    /// commands that bind a transaction to the config bytes report a missing
+    /// or broken `.phantom.toml` exactly as read-only commands do.
+    #[test]
+    fn load_project_config_exact_returns_the_bytes_and_shares_the_refusals() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load_project_config_exact(dir.path())
+                .unwrap_err()
+                .to_string(),
+            load_project_config(dir.path()).unwrap_err().to_string()
+        );
+        let message = load_project_config_exact(dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("No .phantom.toml found in"), "{message}");
+        assert!(message.contains("phantom init"), "{message}");
+
+        let path = dir.path().join(".phantom.toml");
+        std::fs::write(&path, "[phantom\n").unwrap();
+        let message = format!("{:#}", load_project_config_exact(dir.path()).unwrap_err());
+        assert!(message.starts_with(LOAD_CONFIG_FIX), "{message}");
+        assert!(message.contains("TOML parse error"), "{message}");
+
+        phantom_core::config::PhantomConfig::new_with_defaults("exact".into())
+            .save(&path)
+            .unwrap();
+        let (config, bytes) = load_project_config_exact(dir.path()).unwrap();
+        assert_eq!(bytes, std::fs::read(&path).unwrap());
+        assert_eq!(
+            config.local_project_id(),
+            load_project_config(dir.path()).unwrap().local_project_id()
+        );
     }
 
     #[test]
@@ -890,7 +1018,7 @@ mod tests {
         assert!(rendered.contains("inside the project"));
     }
 
-    /// `config_presence` agrees with `read_config_if_present`: absent is
+    /// `config_presence` agrees with `load_config_if_present`: absent is
     /// absent, a regular file is present, and anything else that exists
     /// (directory, symlink, dangling symlink) is a refusal, never absent.
     #[cfg(unix)]
@@ -899,26 +1027,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".phantom.toml");
         assert_eq!(config_presence(&path), ConfigPresence::Absent);
-        assert!(matches!(read_config_if_present(&path), Ok(None)));
+        assert!(matches!(load_config_if_present(&path), Ok(None)));
 
         std::os::unix::fs::symlink(dir.path().join("absent.toml"), &path).unwrap();
         assert_eq!(config_presence(&path), ConfigPresence::NotRegular);
-        assert!(read_config_if_present(&path).is_err());
+        assert!(load_config_if_present(&path).is_err());
         std::fs::remove_file(&path).unwrap();
 
         std::fs::create_dir(&path).unwrap();
         assert_eq!(config_presence(&path), ConfigPresence::NotRegular);
-        assert!(read_config_if_present(&path).is_err());
+        assert!(load_config_if_present(&path).is_err());
         std::fs::remove_dir(&path).unwrap();
 
-        std::fs::write(&path, "[phantom]\n").unwrap();
+        phantom_core::config::PhantomConfig::new_with_defaults("presence".to_string())
+            .save(&path)
+            .unwrap();
         assert_eq!(config_presence(&path), ConfigPresence::Regular);
-        assert!(matches!(read_config_if_present(&path), Ok(Some(_))));
+        assert!(matches!(load_config_if_present(&path), Ok(Some(_))));
     }
 }
 
 /// Every command that needs the project config reads `.phantom.toml` only as
-/// a regular, non-symlink file, through [`load_config_if_present`].
+/// a regular, non-symlink file, through [`load_config_if_present`] or
+/// [`load_project_config`].
 #[cfg(all(test, unix))]
 mod config_gate_tests {
     use super::test_seam::TestProject;
@@ -979,8 +1110,6 @@ mod config_gate_tests {
             ("expiry enforce", || expiry::run_enforce(false, false)),
             ("expiry rotate", || expiry::run_rotate("FIXTURE_NAME")),
             ("rotate --all", || rotate::run_batch(30, false, false)),
-            ("env list", env_scope::run_list),
-            ("env new", || env_scope::run_new("staging")),
             ("validate", || validate::run(false, None, false)),
             ("validate schedule --status", || {
                 validation_scheduler::run_schedule(None, true, false, false)
@@ -995,6 +1124,102 @@ mod config_gate_tests {
             }),
             ("leaks plan", || leaks::run_plan(0.0, false)),
         ]
+    }
+
+    /// Commands that load the config through `load_project_config` or
+    /// `load_project_config_exact` and so share one wording for a missing or
+    /// unparseable `.phantom.toml`. Each used to carry its own copy ("Not
+    /// initialized.", "No .phantom.toml found.", a bare "Failed to load").
+    fn shared_wording_commands() -> Vec<Command> {
+        use crate::commands::*;
+        vec![
+            ("list", || list::run_with_expiry(false, false, None)),
+            ("watch", || watch::run_with_rotate(false, false)),
+            ("expiry set", || expiry::run_set("FIXTURE_NAME", 30)),
+            ("validate", || validate::run(false, None, false)),
+            ("validate schedule --status", || {
+                validation_scheduler::run_schedule(None, true, false, false)
+            }),
+            ("validate history", || {
+                validation_scheduler::run_history(None, false)
+            }),
+        ]
+    }
+
+    /// Every shared-wording command's refusal for `project`, rendered as the
+    /// CLI prints it (headline, then causes), with the vault unreachable.
+    fn refusals(project: &Path) -> Vec<(&'static str, String)> {
+        shared_wording_commands()
+            .into_iter()
+            .map(|(label, command)| {
+                let dir = project.to_path_buf();
+                let message = std::thread::spawn(move || {
+                    let _seam = TestProject::install(dir, unreachable_vault);
+                    format!("{:#}", command().expect_err("command must refuse"))
+                })
+                .join()
+                .unwrap_or_else(|_| panic!("{label} reached the vault"));
+                (label, message)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_missing_config_gets_one_message_from_every_command() {
+        colored::control::set_override(false);
+        let (_dir, project) = project();
+        for (label, message) in refusals(&project) {
+            assert!(
+                message.starts_with("No .phantom.toml found in "),
+                "{label}: {message}"
+            );
+            assert!(message.contains("phantom init"), "{label}: {message}");
+            assert!(
+                message.contains("cd into a project that already has one"),
+                "{label}: {message}"
+            );
+        }
+    }
+
+    /// Run from a subdirectory of a project, the fix is `cd` to the project
+    /// root, never a second `phantom init`.
+    #[test]
+    fn a_project_subdirectory_is_sent_to_the_project_root_by_every_command() {
+        colored::control::set_override(false);
+        let (_dir, project) = project();
+        phantom_core::config::PhantomConfig::new_with_defaults("gate-root".to_string())
+            .save(&project.join(".phantom.toml"))
+            .unwrap();
+        let sub = project.join("packages").join("web");
+        std::fs::create_dir_all(&sub).unwrap();
+        for (label, message) in refusals(&sub) {
+            assert!(
+                message.contains("this directory is inside the project at"),
+                "{label}: {message}"
+            );
+            assert!(
+                message.ends_with(&format!("Run cd {}, then retry.", project.display())),
+                "{label}: {message}"
+            );
+            assert!(!message.contains("phantom init"), "{label}: {message}");
+        }
+    }
+
+    /// A config that does not parse is never "not initialized": every
+    /// command names the fix and the TOML position, and stops before the
+    /// vault.
+    #[test]
+    fn a_broken_config_gets_the_fix_and_the_parse_position_from_every_command() {
+        let (_dir, project) = project();
+        std::fs::write(project.join(".phantom.toml"), "[phantom\n").unwrap();
+        for (label, message) in refusals(&project) {
+            assert!(
+                message.starts_with(super::LOAD_CONFIG_FIX),
+                "{label}: {message}"
+            );
+            assert!(message.contains("TOML parse error"), "{label}: {message}");
+            assert!(!message.contains("phantom init"), "{label}: {message}");
+        }
     }
 
     /// Run `command` against `project` on a fresh thread and judge it: it
@@ -1112,5 +1337,60 @@ mod proxy_start_error_tests {
         );
         assert!(message.contains("allows local TCP listeners"), "{message}");
         assert!(message.contains("`phantom doctor`"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod challenge_retry_tests {
+    use super::*;
+
+    #[test]
+    fn challenge_retry_names_the_exact_command() {
+        assert_eq!(
+            challenge_retry("phantom sync"),
+            "Re-run `phantom sync` and type the challenge exactly."
+        );
+        assert_eq!(
+            challenge_retry("phantom open <TARGET>"),
+            "Re-run `phantom open <TARGET>` and type the challenge exactly."
+        );
+    }
+}
+
+#[cfg(test)]
+mod missing_dotenv_tests {
+    use super::*;
+
+    #[test]
+    fn missing_dotenv_names_what_to_create_or_run() {
+        let message = missing_dotenv_message();
+        assert!(message.starts_with("No .env file found"), "{message}");
+        assert!(message.contains("KEY=value"), "{message}");
+        assert!(message.contains("`phantom init --empty`"), "{message}");
+        assert!(
+            message.contains("https://phm.dev/docs/getting-started"),
+            "{message}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod human_age_tests {
+    use super::*;
+
+    #[test]
+    fn human_age_picks_the_largest_whole_unit() {
+        for (secs, want) in [
+            (0, "0s ago"),
+            (59, "59s ago"),
+            (60, "1m ago"),
+            (3599, "59m ago"),
+            (3600, "1h ago"),
+            (86_399, "23h ago"),
+            (86_400, "1d ago"),
+            (86_400 * 400, "400d ago"),
+        ] {
+            assert_eq!(human_age(secs), want);
+        }
     }
 }

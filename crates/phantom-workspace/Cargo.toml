@@ -21,6 +21,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 hex = { workspace = true }
+hmac = "0.12"
 sha2 = "0.10"
 fs2 = "0.4"
 toml = { workspace = true }

@@ -16,7 +16,8 @@ const userEvent = require("@testing-library/user-event").default;
 after(() => dom.window.close());
 
 const docsDir = path.resolve(__dirname, "../../../docs");
-const doc = fs.readFileSync(path.join(docsDir, "device-code-display-reference.md"), "utf8");
+// The display reference was folded into the single device code format page.
+const doc = fs.readFileSync(path.join(docsDir, "device-code-format.md"), "utf8");
 const sourcePath = path.join(__dirname, "../src/app/device/device-authorization-client.tsx");
 const source = fs.readFileSync(sourcePath, "utf8");
 const notes = fs.readFileSync(path.join(docsDir, "internal/notes.md"), "utf8");
@@ -64,14 +65,18 @@ test("display reference describes the displayed format and cites its sources", (
 
 test("no real codes: every complete display-shaped literal is the declared fictional code", () => {
   assert.match(doc, /Every\s+code shown on this page is fictional/);
-  // `XXXX-XXXX` is the format mask, not a code; the only other complete
-  // display-shaped literal allowed is the declared fictional example.
+  // `XXXX-XXXX` is the format mask, not a code. The only other complete
+  // display-shaped literals allowed are the declared fictional example and
+  // `AB01-IL23`, which uses characters the issuer never emits.
   const displayed = [...doc.matchAll(/`([A-Z0-9]{4}-[A-Z0-9]{4})`/g)]
     .map((m) => m[1]).filter((code) => code !== "XXXX-XXXX");
   assert.ok(displayed.length > 0, "the reference should show a formatted example");
   for (const code of displayed) {
-    assert.equal(code, "ABCD-2345", `unexpected display-shaped code in the reference: ${code}`);
+    assert.ok(["ABCD-2345", "AB01-IL23"].includes(code), `unexpected display-shaped code in the reference: ${code}`);
   }
+  // Issued codes use [A-HJKMNP-Z2-9] (pinned in device-code.test.cjs), so this
+  // literal can never collide with a real code.
+  assert.doesNotMatch(normalizeDeviceUserCode("AB01-IL23"), /^[A-HJKMNP-Z2-9]{8}$/);
   const canonical = [...doc.matchAll(/`([A-Z0-9]{8})`/g)].map((m) => m[1]);
   for (const code of canonical) {
     assert.equal(code, "ABCD2345", `unexpected canonical code in the reference: ${code}`);
@@ -79,7 +84,7 @@ test("no real codes: every complete display-shaped literal is the declared ficti
 });
 
 test("typed-to-displayed table rows match the real formatter", () => {
-  const rows = [...doc.matchAll(/^\| `([^`]+)` \| `([A-Z0-9-]*)` \|$/gm)];
+  const rows = [...doc.matchAll(/^\| `([^`]+)` \| `([A-Z0-9-]*)` \| (?:Yes|No) \|$/gm)];
   assert.ok(rows.length >= 4, "the reference should tabulate typed input against displayed output");
   for (const [, input, displayed] of rows) {
     assert.equal(formatDeviceUserCode(input), displayed, `formatter drifted for input ${input}`);
@@ -93,10 +98,11 @@ test("typed-to-displayed table rows match the real formatter", () => {
 
 test("length-error copy and fail-closed order match the rendered form", async () => {
   const quotes = doc.split("\n").filter((line) => line.startsWith("> ")).map((line) => line.slice(2));
-  assert.equal(quotes.length, 1, "the reference should record exactly the length-error copy");
+  assert.equal(quotes.length, 2, "the reference should record the hint and the length-error copy");
+  assert.ok(source.includes(quotes[0]), "recorded hint must match the source literal");
   const lengthError = source.match(/!isValidDeviceUserCode\(code\)[\s\S]{0,160}?setError\("([^"]+)"\)/);
   assert.ok(lengthError, "the form should reject invalid lengths before sign-in");
-  assert.equal(quotes[0], lengthError[1], "recorded length-error copy must match the source literal");
+  assert.equal(quotes[1], lengthError[1], "recorded length-error copy must match the source literal");
   assert.ok(doc.includes("eight normalized ASCII letters or digits"), "the reference must describe the counted characters");
   assert.match(doc, /display hyphen is not counted/);
   assert.match(doc, /before any sign-in or network work/);
@@ -124,7 +130,7 @@ test("length-error copy and fail-closed order match the rendered form", async ()
       await user.type(input, typed);
       assert.equal(input.value, displayed, "typed input must be displayed with the format described");
       await user.click(screen.getByRole("button", { name: "Authorize Device" }));
-      assert.equal((await screen.findByRole("alert")).textContent, quotes[0]);
+      assert.equal((await screen.findByRole("alert")).textContent, quotes[1]);
     }
     // Length validation fails closed: no OAuth client or approval request.
     assert.equal(authCalls, 0);
@@ -146,5 +152,5 @@ test("display reference links resolve to tracked files and the index lists it", 
     );
   }
   const index = fs.readFileSync(path.join(docsDir, "README.md"), "utf8");
-  assert.ok(index.includes("](device-code-display-reference.md)"), "docs/README.md must list the reference");
+  assert.ok(index.includes("](device-code-format.md)"), "docs/README.md must list the reference");
 });

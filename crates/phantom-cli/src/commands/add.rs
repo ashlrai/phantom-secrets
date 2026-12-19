@@ -230,7 +230,9 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
         .context("Failed to read secret interactively")?;
     if secret.is_empty() {
-        anyhow::bail!("Empty value — aborting.");
+        anyhow::bail!(
+            "Empty value; nothing was stored. Re-run `phantom add {name}` and type or paste the value at the hidden prompt."
+        );
     }
     Ok(Zeroizing::new(secret))
 }
@@ -257,7 +259,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         .context("Failed to read value from stdin")?;
     if bytes.len() > MAX_STDIN_VALUE_BYTES {
         anyhow::bail!(
-            "Value on stdin exceeds {} KiB; nothing was stored.",
+            "Value on stdin exceeds {} KiB, the limit for one secret; nothing was stored. Pipe only the value itself, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`, not a whole file or a command's full output.",
             MAX_STDIN_VALUE_BYTES / 1024
         );
     }
@@ -283,10 +285,16 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
         }
     }
     if bytes.is_empty() {
-        anyhow::bail!("Received empty value on stdin — aborting.");
+        anyhow::bail!(
+            "Received empty value on stdin; nothing was stored. The variable or command piped in produced nothing: check it is set, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`."
+        );
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| anyhow::anyhow!("Value on stdin is not valid UTF-8; nothing was stored."))?;
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Value on stdin is not valid UTF-8; nothing was stored. Secrets are stored as text: re-save the source as UTF-8, or pipe a text encoding of binary data (for example `base64 < key.bin | phantom add NAME --stdin`)."
+            )
+        })?;
     Ok(Zeroizing::new(text.to_owned()))
 }
 
@@ -329,7 +337,7 @@ fn prepare_add_plan(
     let resolved =
         phantom_core::managed_dotenv::resolve_dotenv(project_dir, &config, &vault_names)?;
     let env_path = resolved.path;
-    let env_before = snapshot_regular_file(&env_path)?;
+    let env_before = crate::util::snapshot_regular_file(&env_path)?;
     let env_after = rewrite_dotenv(env_before.as_deref(), name)?;
     let before = snapshot_secret(vault, name)?;
     if before.is_some() {
@@ -365,13 +373,13 @@ fn prepare_add_plan(
     })
 }
 
+/// Reject a name that is not a canonical environment-variable name. The bad
+/// input is never echoed: a name typed by mistake can be a pasted value, and
+/// this refusal is safe to log verbatim.
 pub(super) fn validate_secret_name(name: &str) -> Result<()> {
-    let mut bytes = name.bytes();
-    if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !phantom_core::dotenv::is_canonical_env_name(name) {
         anyhow::bail!(
-            "Invalid secret name: expected an environment key matching [A-Za-z_][A-Za-z0-9_]*"
+            "Invalid secret name: names are environment-variable names like OPENAI_API_KEY — only letters, digits, and '_', and they may not start with a digit. Check for spaces, dashes, or a leading digit, then retry with the corrected name"
         );
     }
     Ok(())
@@ -392,15 +400,12 @@ impl std::error::Error for NotInitialized {}
 /// The config at `path` and its exact bytes, read only as a regular,
 /// non-symlink file (see [`crate::util::load_config_if_present`]).
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
-    let before = crate::util::read_config_if_present(path)
+    let (config, before) = PhantomConfig::read_regular(path)
+        .map_err(phantom_core::error::PhantomError::from)
         .context("Failed to load .phantom.toml")?
         .ok_or(NotInitialized)?;
-    let config =
-        PhantomConfig::load_from_bytes(path, &before).context("Failed to load .phantom.toml")?;
-    if crate::util::read_config_if_present(path)
+    if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
-        .as_deref()
-        != Some(before.as_slice())
     {
         anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored");
     }
@@ -417,22 +422,6 @@ pub(super) fn snapshot_secret(
         Err(error) => Err(anyhow::anyhow!(
             "Failed to snapshot destination secret '{name}': {error}"
         )),
-    }
-}
-
-pub(super) fn snapshot_regular_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-            anyhow::bail!(
-                "Refusing {}: target must be a regular, non-symlink file or absent",
-                path.display()
-            )
-        }
-        Ok(_) => Ok(Some(std::fs::read(path).with_context(|| {
-            format!("Failed to snapshot {}", path.display())
-        })?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("Failed to inspect {}", path.display())),
     }
 }
 
@@ -685,6 +674,8 @@ mod tests {
             .unwrap_err()
             .to_string();
             assert!(error.contains("empty value"), "{error}");
+            assert!(error.contains("nothing was stored"), "{error}");
+            assert!(error.contains("check it is set"), "{error}");
         }
     }
 
@@ -698,6 +689,8 @@ mod tests {
             .to_string();
 
         assert!(error.contains("exceeds 64 KiB"), "{error}");
+        assert!(error.contains("nothing was stored"), "{error}");
+        assert!(error.contains("| phantom add NAME --stdin`"), "{error}");
         assert!(!error.contains("qqqq"), "refusal must not echo input");
 
         let at_cap = vec![marker; MAX_STDIN_VALUE_BYTES];
@@ -715,6 +708,11 @@ mod tests {
             .to_string();
 
         assert!(error.contains("not valid UTF-8"), "{error}");
+        assert!(error.contains("re-save the source as UTF-8"), "{error}");
+        assert!(
+            error.contains("`base64 < key.bin | phantom add NAME --stdin`"),
+            "{error}"
+        );
         assert!(!error.contains("prefix-"), "refusal must not echo input");
     }
 
@@ -779,9 +777,7 @@ mod tests {
 
     #[test]
     fn dry_run_add_does_not_reach_the_keychain_or_create_app_data() {
-        let _guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::test_support::env_lock();
         let home = TempDir::new().unwrap();
         let project = home.path().canonicalize().unwrap();
         let restore = EnvRestore::apply(&project);

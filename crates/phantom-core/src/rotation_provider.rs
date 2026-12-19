@@ -102,60 +102,6 @@ impl fmt::Display for RotationProviderError {
     }
 }
 
-// ── Audit source ──────────────────────────────────────────────────────────────
-
-/// Records the originator of a rotation event in the audit log.
-///
-/// Stored as `"source": "manual"` / `"stripe"` / etc. in each audit event so
-/// compliance dashboards can distinguish human-initiated rotations from
-/// automated vendor-callback rotations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RotationSource {
-    /// Secret value was supplied manually by the operator (`phantom rotate KEY`).
-    Manual,
-    /// Rotated via the Stripe restricted-key rotation API.
-    Stripe,
-    /// Rotated via the GitHub fine-grained token refresh API.
-    GitHub,
-    /// Rotated via AWS IAM access-key rotation.
-    Aws,
-    /// Rotated via the Google Cloud Secret Manager API.
-    Google,
-    /// Rotated via the Vercel auth-token API.
-    Vercel,
-    /// Sentry — no token-auth minting API; provider reports manual rotation.
-    Sentry,
-    /// Supabase — personal access tokens are dashboard-only; provider reports
-    /// manual rotation.
-    Supabase,
-    /// Rotated via a custom/generic provider.
-    Custom { provider_name: String },
-}
-
-impl RotationSource {
-    /// Short lowercase label used in audit events and `--auto-sync` output.
-    pub fn label(&self) -> &str {
-        match self {
-            Self::Manual => "manual",
-            Self::Stripe => "stripe",
-            Self::GitHub => "github",
-            Self::Aws => "aws",
-            Self::Google => "google",
-            Self::Vercel => "vercel",
-            Self::Sentry => "sentry",
-            Self::Supabase => "supabase",
-            Self::Custom { provider_name } => provider_name.as_str(),
-        }
-    }
-}
-
-impl fmt::Display for RotationSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.label())
-    }
-}
-
 // ── Trait ─────────────────────────────────────────────────────────────────────
 
 /// Trait implemented by each vendor's rotation provider.
@@ -218,9 +164,6 @@ pub trait RotationProvider: Send + Sync {
         challenge_id: &str,
         config: &RotationProviderConfig,
     ) -> Result<zeroize::Zeroizing<String>, RotationProviderError>;
-
-    /// The [`RotationSource`] label used for audit events from this provider.
-    fn rotation_source(&self) -> RotationSource;
 
     /// Optional cleanup performed by the caller only **after** the new secret
     /// value has been durably stored and verified in the vault (e.g. revoking
@@ -363,55 +306,6 @@ impl Default for RotationProviderConfig {
     }
 }
 
-// ── Outcome ───────────────────────────────────────────────────────────────────
-
-/// The result of a `phantom rotate --auto-sync` attempt.
-pub enum AutoSyncOutcome {
-    /// Vendor rotation succeeded; the new value has been stored in the vault.
-    VendorRotated {
-        source: RotationSource,
-        challenge_id: String,
-    },
-    /// Vendor rotation failed; the caller fell back to manual rotation.
-    FellBackToManual { reason: RotationProviderError },
-    /// No provider is configured; manual rotation was used directly.
-    Manual,
-}
-
-impl fmt::Debug for AutoSyncOutcome {
-    /// Redacting `Debug`: `challenge_id` can encode the freshly minted secret
-    /// (`payload_` base64), so it is never rendered.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::VendorRotated { source, .. } => f
-                .debug_struct("VendorRotated")
-                .field("source", source)
-                .field("challenge_id", &"[redacted]")
-                .finish(),
-            Self::FellBackToManual { reason } => f
-                .debug_struct("FellBackToManual")
-                .field("reason", reason)
-                .finish(),
-            Self::Manual => f.write_str("Manual"),
-        }
-    }
-}
-
-impl AutoSyncOutcome {
-    /// Returns `true` if vendor rotation (not manual fallback) was used.
-    pub fn is_vendor_rotated(&self) -> bool {
-        matches!(self, Self::VendorRotated { .. })
-    }
-
-    /// Returns the `RotationSource` label for audit logging.
-    pub fn audit_source(&self) -> &str {
-        match self {
-            Self::VendorRotated { source, .. } => source.label(),
-            Self::FellBackToManual { .. } | Self::Manual => "manual",
-        }
-    }
-}
-
 // ── Orchestration ─────────────────────────────────────────────────────────────
 
 /// Select the provider implementation named by `config.provider`.
@@ -432,67 +326,6 @@ fn select_provider<'a>(
         .ok_or_else(|| RotationProviderError::UnknownProvider {
             provider: config.provider.clone(),
         })
-}
-
-/// Attempt vendor-managed rotation for `secret_name`.
-///
-/// 1. Select the provider registered under `config.provider`.
-/// 2. Call `initiate_rotation` → `challenge_id`.
-/// 3. Call `finalize_rotation` → `new_value`.
-/// 4. Return [`AutoSyncOutcome::VendorRotated`] so the caller stores the value.
-///
-/// If no provider is configured (or the config names `"manual"` / is disabled)
-/// the outcome is [`AutoSyncOutcome::Manual`]; if the vendor call fails, the
-/// outcome is [`AutoSyncOutcome::FellBackToManual`] (the caller must prompt
-/// for a manual value).
-///
-/// An audit event is emitted for each attempt (success or failure) with the
-/// `source` label set to the provider name.
-pub fn attempt_vendor_rotation(
-    secret_name: &str,
-    provider_config: Option<&RotationProviderConfig>,
-    providers: &[Box<dyn RotationProvider>],
-) -> AutoSyncOutcome {
-    let Some(config) = provider_config else {
-        return AutoSyncOutcome::Manual;
-    };
-
-    if !config.enabled || config.provider == "manual" {
-        return AutoSyncOutcome::Manual;
-    }
-
-    let provider = match select_provider(config, providers) {
-        Ok(p) => p,
-        Err(e) => return AutoSyncOutcome::FellBackToManual { reason: e },
-    };
-
-    // Emit audit event: rotation initiated.
-    crate::audit::log("vault.rotation.initiated", Some(secret_name));
-
-    match provider.initiate_rotation(secret_name, config) {
-        Err(e) => {
-            crate::audit::log("vault.rotation.failed", Some(secret_name));
-            AutoSyncOutcome::FellBackToManual { reason: e }
-        }
-        Ok(challenge_id) => {
-            match provider.finalize_rotation(&challenge_id, config) {
-                Err(e) => {
-                    crate::audit::log("vault.rotation.failed", Some(secret_name));
-                    AutoSyncOutcome::FellBackToManual { reason: e }
-                }
-                Ok(_new_value) => {
-                    // The new value is returned to the caller via AutoSyncOutcome.
-                    // We do NOT store it here; the caller (phantom-cli) stores it.
-                    // Emit success audit with source label.
-                    crate::audit::log("vault.rotation.completed", Some(secret_name));
-                    AutoSyncOutcome::VendorRotated {
-                        source: provider.rotation_source(),
-                        challenge_id,
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Perform a full auto-sync rotation attempt and return the new secret value
@@ -682,10 +515,6 @@ impl RotationProvider for StripeRotationProvider {
             reason: STRIPE_NOT_SUPPORTED_REASON.to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Stripe
-    }
 }
 
 /// The config's `api_key_env` names a `*_REFRESH_TOKEN` → oauth-refresh grant.
@@ -778,10 +607,6 @@ impl RotationProvider for GitHubRotationProvider {
             reason: "Only cfg(test) GitHub mock challenges can be finalized".to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::GitHub
-    }
 }
 
 // ── AWS provider ──────────────────────────────────────────────────────────────
@@ -863,10 +688,6 @@ impl RotationProvider for AwsRotationProvider {
         Err(RotationProviderError::NotSupported {
             reason: AWS_NOT_SUPPORTED_REASON.to_string(),
         })
-    }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Aws
     }
 }
 
@@ -1001,10 +822,6 @@ impl RotationProvider for GoogleRotationProvider {
         Err(RotationProviderError::NotSupported {
             reason: "Only cfg(test) Google mock challenges can be finalized".to_string(),
         })
-    }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Google
     }
 }
 
@@ -1142,10 +959,6 @@ impl RotationProvider for VercelRotationProvider {
                 .to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Vercel
-    }
 }
 
 // ── Sentry provider ───────────────────────────────────────────────────────────
@@ -1242,10 +1055,6 @@ impl RotationProvider for SentryRotationProvider {
             reason: "Only cfg(test) Sentry mock challenges can be finalized".to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Sentry
-    }
 }
 
 // ── Supabase provider ─────────────────────────────────────────────────────────
@@ -1305,10 +1114,6 @@ impl RotationProvider for SupabaseRotationProvider {
             reason: SUPABASE_NOT_SUPPORTED_REASON.to_string(),
         })
     }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Supabase
-    }
 }
 
 // ── Generic provider ──────────────────────────────────────────────────────────
@@ -1358,12 +1163,6 @@ impl RotationProvider for GenericRotationProvider {
         Err(RotationProviderError::NotSupported {
             reason: "Generic provider challenges cannot be finalized".to_string(),
         })
-    }
-
-    fn rotation_source(&self) -> RotationSource {
-        RotationSource::Custom {
-            provider_name: self.provider_name.clone(),
-        }
     }
 }
 
@@ -1575,16 +1374,6 @@ pub struct BatchRotationItem {
     pub provider_label: String,
 }
 
-impl BatchRotationItem {
-    /// Returns `true` if this item has a vendor provider (not manual).
-    pub fn is_vendor(&self) -> bool {
-        self.provider_config
-            .as_ref()
-            .map(|c| c.enabled && c.provider != "manual")
-            .unwrap_or(false)
-    }
-}
-
 /// The outcome of a single item inside a batch rotation run.
 pub struct BatchItemOutcome {
     /// The secret name.
@@ -1629,132 +1418,6 @@ impl BatchItemOutcome {
         self.error.is_none()
     }
 }
-
-/// Rate-limit configuration for batch rotation.
-///
-/// Provider-specific defaults:
-/// - Stripe: 100 ops/sec burst, **10-second mandatory pause** after rotating
-///   any single Stripe key (vendor requirement).
-/// - GitHub: 30 ops/min — 2-second inter-call delay.
-/// - AWS: 1 CreateAccessKey/sec per IAM user — 1-second delay.
-/// - Manual: no artificial delay.
-#[derive(Debug, Clone)]
-pub struct ProviderRateLimit {
-    /// Minimum delay in milliseconds between consecutive calls to *this* provider.
-    pub inter_call_delay_ms: u64,
-    /// Additional post-rotation pause in milliseconds required after each
-    /// successful rotation (e.g. Stripe's 10-second per-key pause).
-    pub post_rotation_pause_ms: u64,
-    /// Maximum number of secrets that can be rotated in a single batch for
-    /// this provider.  `0` means unlimited.
-    pub max_per_batch: usize,
-}
-
-impl ProviderRateLimit {
-    /// Returns the rate-limit config for the named provider.
-    pub fn for_provider(provider: &str) -> Self {
-        match provider {
-            "stripe" => Self {
-                inter_call_delay_ms: 10,        // ~100 ops/sec
-                post_rotation_pause_ms: 10_000, // Stripe 10 s per-key pause
-                max_per_batch: 0,
-            },
-            "github" => Self {
-                inter_call_delay_ms: 2_000, // 30 ops/min
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "aws" => Self {
-                inter_call_delay_ms: 1_000, // 1 CreateAccessKey/sec
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "google" => Self {
-                inter_call_delay_ms: 500, // Secret Manager quota: ~2 writes/sec per secret
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "vercel" => Self {
-                inter_call_delay_ms: 500, // Vercel API: stay well under ~2 req/sec sustained
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            "sentry" => Self {
-                inter_call_delay_ms: 500, // JWT-bearer mint: stay under Sentry's org rate limits
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-            // "supabase" never reaches the network (NotSupported provider) — the
-            // default no-delay arm below covers it.
-            _ => Self {
-                inter_call_delay_ms: 0,
-                post_rotation_pause_ms: 0,
-                max_per_batch: 0,
-            },
-        }
-    }
-}
-
-/// Add `batch_initiate` / `batch_finalize` extension methods to every
-/// `RotationProvider`.
-///
-/// Default implementations delegate to the single-item `initiate_rotation` /
-/// `finalize_rotation` methods, so existing providers work without changes.
-/// Individual providers may override these to pipeline multiple API calls.
-pub trait BatchRotationProvider: RotationProvider {
-    /// Initiate rotation for multiple secrets in one provider call where
-    /// possible.  Returns one `(secret_name, challenge_id)` pair per item.
-    ///
-    /// The default implementation falls back to individual `initiate_rotation`
-    /// calls with `inter_call_delay_ms` pacing between them.
-    fn batch_initiate(
-        &self,
-        items: &[(&str, &RotationProviderConfig)],
-        rate_limit: &ProviderRateLimit,
-    ) -> Vec<(String, Result<String, RotationProviderError>)> {
-        let mut results = Vec::with_capacity(items.len());
-        for (i, (name, config)) in items.iter().enumerate() {
-            if i > 0 && rate_limit.inter_call_delay_ms > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(
-                    rate_limit.inter_call_delay_ms,
-                ));
-            }
-            let outcome = self.initiate_rotation(name, config);
-            results.push((name.to_string(), outcome));
-        }
-        results
-    }
-
-    /// Finalize rotation for multiple challenge IDs returned by `batch_initiate`.
-    /// Returns one `(secret_name, new_value)` pair per item.
-    ///
-    /// The default implementation calls `finalize_rotation` for each item with
-    /// `post_rotation_pause_ms` applied after each successful finalization.
-    fn batch_finalize(
-        &self,
-        items: &[(&str, &str, &RotationProviderConfig)],
-        rate_limit: &ProviderRateLimit,
-    ) -> Vec<(
-        String,
-        Result<zeroize::Zeroizing<String>, RotationProviderError>,
-    )> {
-        let mut results = Vec::with_capacity(items.len());
-        for (name, challenge_id, config) in items.iter() {
-            let outcome = self.finalize_rotation(challenge_id, config);
-            let success = outcome.is_ok();
-            results.push((name.to_string(), outcome));
-            if success && rate_limit.post_rotation_pause_ms > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(
-                    rate_limit.post_rotation_pause_ms,
-                ));
-            }
-        }
-        results
-    }
-}
-
-// Blanket impl: every RotationProvider automatically gets batch methods.
-impl<T: RotationProvider + ?Sized> BatchRotationProvider for T {}
 
 /// Discover vault secrets that are due for rotation within `rotation_window_secs`.
 ///
@@ -1865,10 +1528,7 @@ pub fn execute_batch_rotation(
 
 /// Generate a short random batch ID (16 hex chars).
 fn generate_batch_id() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
+    crate::digest::random_hex::<8>()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -1876,24 +1536,6 @@ fn generate_batch_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ── RotationSource ────────────────────────────────────────────────────────
-
-    #[test]
-    fn rotation_source_labels_are_correct() {
-        assert_eq!(RotationSource::Manual.label(), "manual");
-        assert_eq!(RotationSource::Stripe.label(), "stripe");
-        assert_eq!(RotationSource::GitHub.label(), "github");
-        assert_eq!(RotationSource::Aws.label(), "aws");
-        assert_eq!(RotationSource::Google.label(), "google");
-        assert_eq!(
-            RotationSource::Custom {
-                provider_name: "acme".to_string()
-            }
-            .label(),
-            "acme"
-        );
-    }
 
     /// RFC 9700 regression: the shared rotation client must NOT follow
     /// redirects. reqwest re-sends the POST body on 307/308, so a 3xx from a
@@ -1928,29 +1570,6 @@ mod tests {
         // Not followed: the 3xx is returned as-is (no request to the attacker).
         assert_eq!(resp.status().as_u16(), 308);
         handle.join().unwrap();
-    }
-
-    #[test]
-    fn rotation_source_display_matches_label() {
-        for src in [
-            RotationSource::Manual,
-            RotationSource::Stripe,
-            RotationSource::GitHub,
-            RotationSource::Aws,
-            RotationSource::Google,
-        ] {
-            assert_eq!(src.to_string(), src.label());
-        }
-    }
-
-    #[test]
-    fn rotation_source_serializes_to_lowercase() {
-        let json = serde_json::to_string(&RotationSource::Stripe).unwrap();
-        assert_eq!(json, r#""stripe""#);
-        let json = serde_json::to_string(&RotationSource::GitHub).unwrap();
-        assert_eq!(json, r#""github""#);
-        let json = serde_json::to_string(&RotationSource::Google).unwrap();
-        assert_eq!(json, r#""google""#);
     }
 
     // ── RotationProviderConfig ────────────────────────────────────────────────
@@ -2077,9 +1696,7 @@ typo_field = "oops"
 
     #[test]
     fn stripe_mock_rotation_full_flow() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = StripeRotationProvider;
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
@@ -2118,9 +1735,7 @@ typo_field = "oops"
 
     #[test]
     fn github_mock_rotation_full_flow() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = GitHubRotationProvider;
         let config = RotationProviderConfig {
             provider: "github".to_string(),
@@ -2155,9 +1770,7 @@ typo_field = "oops"
 
     #[test]
     fn aws_mock_rotation_full_flow() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = AwsRotationProvider;
         let config = RotationProviderConfig {
             provider: "aws".to_string(),
@@ -2233,17 +1846,8 @@ typo_field = "oops"
     }
 
     #[test]
-    fn google_provider_rotation_source_is_google() {
-        let p = GoogleRotationProvider;
-        assert_eq!(p.rotation_source(), RotationSource::Google);
-        assert_eq!(p.rotation_source().label(), "google");
-    }
-
-    #[test]
     fn google_mock_rotation_full_flow() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = GoogleRotationProvider;
         let config = RotationProviderConfig {
             provider: "google".to_string(),
@@ -2280,9 +1884,7 @@ typo_field = "oops"
 
     #[test]
     fn google_mock_rotation_version_increment() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // Simulates a second rotation: calling initiate+finalize twice must
         // return the same deterministic mock value (idempotent mock).
         let provider = GoogleRotationProvider;
@@ -2346,9 +1948,7 @@ typo_field = "oops"
 
     #[test]
     fn google_rotation_unset_env_var_returns_not_configured() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = GoogleRotationProvider;
         let config = RotationProviderConfig {
             provider: "google".to_string(),
@@ -2369,38 +1969,8 @@ typo_field = "oops"
     }
 
     #[test]
-    fn google_rotation_source_serializes_correctly() {
-        let json = serde_json::to_string(&RotationSource::Google).unwrap();
-        assert_eq!(
-            json, r#""google""#,
-            "RotationSource::Google must serialize to \"google\""
-        );
-    }
-
-    #[test]
-    fn google_rotation_source_label_and_display() {
-        assert_eq!(RotationSource::Google.label(), "google");
-        assert_eq!(RotationSource::Google.to_string(), "google");
-    }
-
-    #[test]
-    fn google_rate_limit_has_inter_call_delay() {
-        let rl = ProviderRateLimit::for_provider("google");
-        assert!(
-            rl.inter_call_delay_ms > 0,
-            "Google Secret Manager must have a positive inter-call delay"
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "Google Secret Manager has no mandatory post-rotation pause"
-        );
-    }
-
-    #[test]
     fn auto_sync_rotation_google_mock_returns_value() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "google".to_string(),
             api_key_env: Some("PHANTOM_AUTO_SYNC_GCP_KEY".to_string()),
@@ -2430,9 +2000,7 @@ typo_field = "oops"
 
     #[test]
     fn execute_batch_rotation_google_mock_is_denied_before_issuance() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         unsafe {
             std::env::set_var("BATCH_TEST_GCP_KEY", "gcp_mock_batch_token");
             std::env::remove_var("PHANTOM_AUDIT");
@@ -2568,9 +2136,7 @@ typo_field = "oops"
 
     #[test]
     fn dispatch_uses_config_provider_not_secret_name_heuristics() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // Regression: a secret whose NAME contains no vendor substring must
         // still be dispatched to the provider named in the config...
         let config = RotationProviderConfig {
@@ -2593,9 +2159,7 @@ typo_field = "oops"
 
     #[test]
     fn dispatch_misleading_name_goes_to_configured_provider() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // ...and a name that LOOKS like an earlier-listed vendor (STRIPE is
         // registered before GITHUB) must never hijack the dispatch: the
         // GitHub bootstrap credential may not be sent to Stripe.
@@ -2624,9 +2188,7 @@ typo_field = "oops"
 
     #[test]
     fn auto_sync_rotation_stripe_mock_returns_value() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
             api_key_env: Some("PHANTOM_AUTO_SYNC_STRIPE_KEY".to_string()),
@@ -2650,54 +2212,6 @@ typo_field = "oops"
         assert_eq!(value.unwrap().as_str(), "sk_test_rotated_mock_value_stripe");
 
         unsafe { std::env::remove_var("PHANTOM_AUTO_SYNC_STRIPE_KEY") };
-    }
-
-    // ── attempt_vendor_rotation (AutoSyncOutcome) ─────────────────────────────
-
-    #[test]
-    fn attempt_vendor_rotation_no_config_returns_manual() {
-        let providers = default_rotation_providers();
-        let outcome = attempt_vendor_rotation("STRIPE_SECRET_KEY", None, &providers);
-        assert!(matches!(outcome, AutoSyncOutcome::Manual));
-        assert_eq!(outcome.audit_source(), "manual");
-        assert!(!outcome.is_vendor_rotated());
-    }
-
-    #[test]
-    fn attempt_vendor_rotation_returns_vendor_rotated_for_stripe_mock() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let config = RotationProviderConfig {
-            provider: "stripe".to_string(),
-            api_key_env: Some("PHANTOM_AV_STRIPE_KEY".to_string()),
-            enabled: true,
-            ..Default::default()
-        };
-
-        unsafe { std::env::set_var("PHANTOM_AV_STRIPE_KEY", "sk_test_mock_av_key") };
-        unsafe { std::env::remove_var("PHANTOM_AUDIT") };
-
-        let providers = default_rotation_providers();
-        let outcome = attempt_vendor_rotation("STRIPE_SECRET_KEY", Some(&config), &providers);
-        assert!(
-            outcome.is_vendor_rotated(),
-            "should be VendorRotated for mock Stripe provider"
-        );
-        assert_eq!(outcome.audit_source(), "stripe");
-
-        unsafe { std::env::remove_var("PHANTOM_AV_STRIPE_KEY") };
-    }
-
-    // ── AutoSyncOutcome audit source ──────────────────────────────────────────
-
-    #[test]
-    fn auto_sync_outcome_fell_back_to_manual_audit_source_is_manual() {
-        let outcome = AutoSyncOutcome::FellBackToManual {
-            reason: RotationProviderError::NotConfigured,
-        };
-        assert_eq!(outcome.audit_source(), "manual");
-        assert!(!outcome.is_vendor_rotated());
     }
 
     // ── RotationProviderError display ─────────────────────────────────────────
@@ -2835,20 +2349,6 @@ typo_field = "oops"
     }
 
     #[test]
-    fn auto_sync_outcome_debug_redacts_challenge_id() {
-        let outcome = AutoSyncOutcome::VendorRotated {
-            source: RotationSource::Stripe,
-            challenge_id: encode_challenge_payload("sk_live_shhh"),
-        };
-        let debug = format!("{outcome:?}");
-        assert!(debug.contains("[redacted]"));
-        assert!(
-            !debug.contains("payload_"),
-            "Debug must not render the payload challenge_id: {debug}"
-        );
-    }
-
-    #[test]
     fn batch_item_outcome_debug_redacts_new_value() {
         let outcome = BatchItemOutcome {
             secret_name: "K".to_string(),
@@ -2871,9 +2371,7 @@ typo_field = "oops"
 
     #[test]
     fn stripe_real_path_is_not_supported() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = StripeRotationProvider;
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
@@ -2898,9 +2396,7 @@ typo_field = "oops"
 
     #[test]
     fn stripe_oauth_refresh_mock_is_denied_before_credential_access() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         std::env::remove_var("PHANTOM_AUDIT");
         let provider = StripeRotationProvider;
         let config = RotationProviderConfig {
@@ -2921,9 +2417,7 @@ typo_field = "oops"
     #[test]
     fn stripe_oauth_refresh_does_not_contact_provider_stub() {
         use std::net::TcpListener;
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         std::env::remove_var("PHANTOM_AUDIT");
 
         // A nonblocking stub proves the hard denial happens before a request.
@@ -2963,9 +2457,7 @@ typo_field = "oops"
 
     #[test]
     fn stripe_oauth_refresh_denial_does_not_depend_on_developer_secret() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = StripeRotationProvider;
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
@@ -3013,9 +2505,7 @@ typo_field = "oops"
 
     #[test]
     fn google_non_mock_is_denied_before_any_network() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = GoogleRotationProvider;
         let config = RotationProviderConfig {
             provider: "google".to_string(),
@@ -3040,9 +2530,7 @@ typo_field = "oops"
 
     #[test]
     fn google_refuses_google_issued_credential_names() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = GoogleRotationProvider;
         let config = RotationProviderConfig {
             provider: "google".to_string(),
@@ -3069,9 +2557,7 @@ typo_field = "oops"
 
     #[test]
     fn vercel_post_store_cleanup_skips_without_old_value() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // No old value → revoke is skipped (audited), never an error, and no
         // network I/O is attempted.
         let provider = VercelRotationProvider;
@@ -3159,66 +2645,6 @@ typo_field = "oops"
                 "key {key} should match provider {expected}, got: {matching:?}"
             );
         }
-    }
-
-    // ── ProviderRateLimit ─────────────────────────────────────────────────────
-
-    #[test]
-    fn rate_limit_stripe_has_post_rotation_pause() {
-        let rl = ProviderRateLimit::for_provider("stripe");
-        assert!(
-            rl.post_rotation_pause_ms >= 10_000,
-            "Stripe must have >= 10 s post-rotation pause, got {}ms",
-            rl.post_rotation_pause_ms
-        );
-        assert!(
-            rl.inter_call_delay_ms > 0,
-            "Stripe must have a positive inter-call delay"
-        );
-    }
-
-    #[test]
-    fn rate_limit_github_has_inter_call_delay() {
-        let rl = ProviderRateLimit::for_provider("github");
-        assert!(
-            rl.inter_call_delay_ms >= 2_000,
-            "GitHub must have >= 2 s inter-call delay, got {}ms",
-            rl.inter_call_delay_ms
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "GitHub has no post-rotation pause"
-        );
-    }
-
-    #[test]
-    fn rate_limit_aws_has_per_second_delay() {
-        let rl = ProviderRateLimit::for_provider("aws");
-        assert!(
-            rl.inter_call_delay_ms >= 1_000,
-            "AWS must have >= 1 s inter-call delay, got {}ms",
-            rl.inter_call_delay_ms
-        );
-    }
-
-    #[test]
-    fn rate_limit_manual_has_no_delay() {
-        let rl = ProviderRateLimit::for_provider("manual");
-        assert_eq!(
-            rl.inter_call_delay_ms, 0,
-            "manual provider must have no inter-call delay"
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "manual provider must have no post-rotation pause"
-        );
-    }
-
-    #[test]
-    fn rate_limit_unknown_provider_has_no_delay() {
-        let rl = ProviderRateLimit::for_provider("custom_vendor");
-        assert_eq!(rl.inter_call_delay_ms, 0);
-        assert_eq!(rl.post_rotation_pause_ms, 0);
     }
 
     // ── batch_discover_due ────────────────────────────────────────────────────
@@ -3325,12 +2751,15 @@ typo_field = "oops"
 
         assert_eq!(stripe_item.provider_label, "stripe");
         assert!(
-            stripe_item.is_vendor(),
+            stripe_item
+                .provider_config
+                .as_ref()
+                .is_some_and(|c| c.enabled && c.provider != "manual"),
             "STRIPE_SECRET_KEY with provider config must be vendor"
         );
         assert_eq!(manual_item.provider_label, "manual");
         assert!(
-            !manual_item.is_vendor(),
+            manual_item.provider_config.is_none(),
             "key without provider config must not be vendor"
         );
     }
@@ -3346,9 +2775,7 @@ typo_field = "oops"
 
     #[test]
     fn execute_batch_rotation_stripe_mock_is_denied_before_issuance() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // Set up a mock Stripe key in the environment.
         unsafe { std::env::set_var("BATCH_TEST_STRIPE_KEY", "sk_test_mock_batch_key") };
         unsafe { std::env::remove_var("PHANTOM_AUDIT") };
@@ -3392,9 +2819,7 @@ typo_field = "oops"
 
     #[test]
     fn execute_batch_rotation_manual_item_has_no_new_value() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         unsafe { std::env::remove_var("PHANTOM_AUDIT") };
 
         let now = 1_700_000_000u64;
@@ -3427,9 +2852,7 @@ typo_field = "oops"
 
     #[test]
     fn execute_batch_rotation_denies_vendor_items_and_keeps_manual_report_only() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // Set up mock env vars for Stripe and GitHub
         unsafe {
             std::env::set_var("BATCH_MIX_STRIPE_KEY", "sk_test_mock_mix_stripe");
@@ -3517,9 +2940,7 @@ typo_field = "oops"
 
     #[test]
     fn execute_batch_rotation_batch_id_is_unique_per_run() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         unsafe { std::env::remove_var("PHANTOM_AUDIT") };
         let now = 1_700_000_000u64;
         let providers = default_rotation_providers();
@@ -3530,9 +2951,7 @@ typo_field = "oops"
 
     #[test]
     fn execute_batch_rotation_failed_provider_sets_error() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // No env var set → provider will fail with NotConfigured
         unsafe { std::env::remove_var("PHANTOM_AUDIT") };
         unsafe { std::env::remove_var("BATCH_FAIL_KEY") };
@@ -3573,9 +2992,7 @@ typo_field = "oops"
 
     #[test]
     fn batch_audit_log_functions_are_no_ops_when_audit_disabled() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         // Make sure audit is disabled.
         unsafe { std::env::remove_var("PHANTOM_AUDIT") };
 
@@ -3600,18 +3017,14 @@ typo_field = "oops"
     }
 
     #[test]
-    fn vercel_provider_name_and_source() {
+    fn vercel_provider_name() {
         let p = VercelRotationProvider;
         assert_eq!(p.name(), "vercel");
-        assert_eq!(p.rotation_source(), RotationSource::Vercel);
-        assert_eq!(p.rotation_source().label(), "vercel");
     }
 
     #[test]
     fn vercel_mock_rotation_full_flow() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = VercelRotationProvider;
         let config = RotationProviderConfig {
             provider: "vercel".to_string(),
@@ -3664,23 +3077,8 @@ typo_field = "oops"
     }
 
     #[test]
-    fn vercel_rate_limit_has_inter_call_delay() {
-        let rl = ProviderRateLimit::for_provider("vercel");
-        assert!(
-            rl.inter_call_delay_ms > 0,
-            "Vercel must have a positive inter-call delay"
-        );
-        assert_eq!(
-            rl.post_rotation_pause_ms, 0,
-            "Vercel has no mandatory post-rotation pause"
-        );
-    }
-
-    #[test]
     fn auto_sync_rotation_vercel_mock_returns_value() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "vercel".to_string(),
             api_key_env: Some("PHANTOM_AUTO_SYNC_VERCEL_KEY".to_string()),
@@ -3720,18 +3118,14 @@ typo_field = "oops"
     }
 
     #[test]
-    fn sentry_provider_name_and_source() {
+    fn sentry_provider_name() {
         let p = SentryRotationProvider;
         assert_eq!(p.name(), "sentry");
-        assert_eq!(p.rotation_source(), RotationSource::Sentry);
-        assert_eq!(p.rotation_source().label(), "sentry");
     }
 
     #[test]
     fn sentry_mock_rotation_full_flow() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = SentryRotationProvider;
         let config = RotationProviderConfig {
             provider: "sentry".to_string(),
@@ -3764,9 +3158,7 @@ typo_field = "oops"
 
     #[test]
     fn sentry_non_mock_is_denied_before_network() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = SentryRotationProvider;
         // A non-mock seed never reaches signing or network code.
         let config = RotationProviderConfig {
@@ -3786,9 +3178,7 @@ typo_field = "oops"
 
     #[test]
     fn sentry_malformed_seed_is_not_supported() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = SentryRotationProvider;
         // A non-mock seed lacking the NUL separator cannot yield an app identity.
         let config = RotationProviderConfig {
@@ -3818,11 +3208,9 @@ typo_field = "oops"
     }
 
     #[test]
-    fn supabase_provider_name_and_source() {
+    fn supabase_provider_name() {
         let p = SupabaseRotationProvider;
         assert_eq!(p.name(), "supabase");
-        assert_eq!(p.rotation_source(), RotationSource::Supabase);
-        assert_eq!(p.rotation_source().label(), "supabase");
     }
 
     #[test]
@@ -3867,18 +3255,6 @@ typo_field = "oops"
     }
 
     #[test]
-    fn new_rotation_sources_serialize_to_lowercase() {
-        for (src, expected) in [
-            (RotationSource::Vercel, r#""vercel""#),
-            (RotationSource::Sentry, r#""sentry""#),
-            (RotationSource::Supabase, r#""supabase""#),
-        ] {
-            let json = serde_json::to_string(&src).unwrap();
-            assert_eq!(json, expected);
-        }
-    }
-
-    #[test]
     fn not_supported_error_display_is_human_readable() {
         let err = RotationProviderError::NotSupported {
             reason: "see the vendor dashboard".to_string(),
@@ -3892,9 +3268,7 @@ typo_field = "oops"
 
     #[test]
     fn github_non_mock_is_denied_before_network() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let provider = GitHubRotationProvider;
         let config = RotationProviderConfig {
             provider: "github".to_string(),
@@ -3926,9 +3300,7 @@ typo_field = "oops"
 
     #[test]
     fn bootstrap_fallback_is_used_when_env_var_unset() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
             api_key_env: Some("PHANTOM_TEST_BOOTSTRAP_UNSET_VAR_A".to_string()),
@@ -3960,9 +3332,7 @@ typo_field = "oops"
 
     #[test]
     fn bootstrap_fallback_env_var_takes_precedence() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
             api_key_env: Some("PHANTOM_TEST_BOOTSTRAP_PRECEDENCE_VAR".to_string()),
@@ -3997,9 +3367,7 @@ typo_field = "oops"
 
     #[test]
     fn bootstrap_override_is_cleared_after_the_call() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
             api_key_env: Some("PHANTOM_TEST_BOOTSTRAP_CLEARED_VAR".to_string()),
@@ -4033,9 +3401,7 @@ typo_field = "oops"
 
     #[test]
     fn bootstrap_none_keeps_env_only_behaviour() {
-        let _env_guard = crate::test_support::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _env_guard = crate::test_support::env_lock();
         let config = RotationProviderConfig {
             provider: "stripe".to_string(),
             api_key_env: Some("PHANTOM_TEST_BOOTSTRAP_NONE_VAR".to_string()),

@@ -50,17 +50,9 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Keep both displayed staging commands consistent | [Quickstart staging copy check](quickstart-staging-copy-check.md) |
 | Understand the Unix quickstart temporary directory fallback | [Quickstart temporary directory fallback](quickstart-temp-fallback.md) |
 | Compare quickstart temporary prefixes and fallbacks | [Quickstart temporary prefix reference](quickstart-temp-prefix-reference.md) |
-| Locate temporary installer files and their environment inputs | [Installer temporary locations](installer-temp-environment.md) |
-| Find staging and PATH-update temporary paths in both Unix installers | [Installer temporary paths](installer-temporary-paths.md) |
-| Identify PATH update temporary files and their cleanup | [Installer PATH update reference](installer-path-update-reference.md) |
+| Find the Unix installer's staging directory, temporary paths, failure messages, and cleanup limits | [Installer staging and cleanup](installer-staging.md) |
+| Identify PATH update temporary files, steps, and cleanup | [Installer PATH update steps](installer-path-update-steps.md) |
 | Review both Unix installer copies after edits | [Installer copy maintenance](installer-copy-maintenance.md) |
-| Review failure-reporting questions for Unix PATH setup | [Installer PATH update questions](installer-path-update-questions.md) |
-| Find the Unix installer's staging parent and directory name | [Installer stage parent](installer-stage-parent.md) |
-| Reference the repository installer's staging directory | [Installer staging directory reference](installer-staging-directory-reference.md) |
-| Interpret the Unix installer staging prefix | [Installer staging prefix](installer-staging-prefix.md) |
-| Identify the staging prefix and parent in each Unix installer copy | [Installer staging prefixes](installer-staging-prefixes.md) |
-| Follow the public Unix installer staging and cleanup flow | [Public installer staging flow](public-installer-staging-flow.md) |
-| Review cleanup questions for the public Unix installer | [Public installer staging questions](public-installer-staging-questions.md) |
 | See a measured Linux install and the agent-CLI audit | [First run](FIRST-RUN.md) |
 | Compare install, exec, and memory with dotenvx and SOPS | [Benchmarks](BENCHMARKS.md) |
 | Delegate one bounded task to an AI coding client | [Safe delegation quickstart](delegation-quickstart.md) |
@@ -73,6 +65,7 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Understand commercial support boundaries | [Commercial support](commercial-support.md) |
 | Use the project name or logo accurately | [Project name and logo use](trademark-policy.md) |
 | Diagnose an install, vault, proxy, or cloud problem | [Troubleshooting](troubleshooting.md) |
+| Count or prune orphaned Phantom keychain items | [Vault hygiene](vault-hygiene.md) |
 | Run LiteLLM as an optional gateway that never holds a real key (experimental) | [LiteLLM gateway](litellm.md) |
 | Use Phantom with AI agents: exec, the proxy, LiteLLM, Temporal and post-quantum TLS, each claim tied to a test | [Phantom with agents](phantom-with-agents.md) |
 | Use the Phantom workbench (`phm`), a separate product from this CLI | [Phantom workbench guides](#phantom-workbench) |
@@ -124,7 +117,7 @@ lifecycle metadata; an **authority grant** is the inactive execution-kernel
 authority type. Neither confers Locus authority, broker leases, or execution
 permission. Exact `cfg(test)` mocks are local transaction evidence only. The
 [grant specification](grants-spec.md) records the design-era target. The root
-[issuance contract](../ISSUANCE_CONTRACT.md) is the original design contract
+[issuance contract](design/issuance-contract.md) is the original design contract
 and retains historical design-status language.
 
 ## Phantom workbench
@@ -152,20 +145,7 @@ and the published site can be newer than the copies on `main`.
 - [Security evaluation](security-evaluation.md)
 - [Cloud login](login.md)
 - [Device authorization code format](device-code-format.md)
-- [Readable device authorization code format](device-code-readable-format.md)
-- [Device code readability](device-code-readability.md)
-- [Device code display example](device-code-display-example.md)
-- [Device code display reference](device-code-display-reference.md)
-- [Device user-code display contract](device-code-display-contract.md)
-- [Device code format reference](device-code-format-reference.md)
-- [Device authorization input hint](device-code-input-hint.md)
 - [Device authorization page UI](device-code-ui.md)
-- [Device authorization form states](device-code-form-states.md)
-- [Device code copy checklist](device-code-copy-checklist.md)
-- [Device code error copy](device-code-error-copy.md)
-- [Device code validation copy](device-code-validation-copy.md)
-- [Device form error review](device-form-error-review.md)
-- [Device code UI review questions](device-code-ui-review-questions.md)
 - [Vercel and Railway sync](sync.md)
 - [CI/CD integration](ci-cd.md)
 - [`phantom fleet-status --json` schema](fleet-status.md)
@@ -184,8 +164,8 @@ and the published site can be newer than the copies on `main`.
 - [Security and audit index](audit-index.md)
 - [Platform support and native acceptance matrix](platform-support.md)
 - [Design-era provider-grant lifecycle specification](grants-spec.md)
-- [Design note: agent claims](design-agent-claims.md) (proposal only, not implemented)
-- [Design note: large MCP output as a file path plus summary](design-mcp-large-output-to-file.md) (proposal only, not implemented)
+- [Design note: agent claims](design/agent-claims.md) (proposal only, not implemented)
+- [Design note: large MCP output as a file path plus summary](design/mcp-large-output-to-file.md) (proposal only, not implemented)
 - [Design note: agent onboarding with a dry-run diff](design/agent-onboarding.md) (docs only, no code change)
 - [Design note: leak response and rotation flow on leases](design/leak-response-rotation-flow.md) (proposal for security review, not implemented)
 - [Design note: model-blind agent secrets job graph](design/model-blind-agent-secrets.md) (planning note, checked by `scripts/agent-secrets-plan.test.mjs`)
@@ -199,13 +179,8 @@ and the published site can be newer than the copies on `main`.
 - [Unix installer copy source map](installer-copy-source-map.md)
 - [Unix installer platform detection](installer-platforms.md)
 - [Unix installer staging and cleanup](installer-staging.md)
-- [Repository installer staging review](installer-staging-review.md)
-- [Repository Unix installer staging error map](installer-staging-error-map.md)
-- [Unix installer PATH update flow](installer-path-update-flow.md)
 - [Unix installer PATH update steps](installer-path-update-steps.md)
-- [Unix installer PATH temporary files](installer-path-review.md)
-- [Unix installer PATH temporary-file failures](installer-temp-failure-reference.md)
-- [Original provider-issuance design contract](../ISSUANCE_CONTRACT.md)
+- [Original provider-issuance design contract](design/issuance-contract.md)
 - [Contributing guide](../CONTRIBUTING.md)
 - [Roadmap and milestone gates](../ROADMAP.md)
 - [Project governance](../GOVERNANCE.md)

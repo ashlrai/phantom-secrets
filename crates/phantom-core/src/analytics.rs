@@ -21,6 +21,8 @@
 //! that names a secret and falls within the requested period). The caller
 //! drives CSV or JSON serialisation.
 
+use crate::calendar::unix_to_iso8601;
+use crate::clock::now_unix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
@@ -290,13 +292,9 @@ impl Period {
         }
     }
 
-    /// Minimum Unix timestamp for events to be included (0 = no cutoff).
-    pub fn cutoff_ts(self) -> u64 {
-        self.cutoff_ts_at(now_unix())
-    }
-
-    /// [`Period::cutoff_ts`] against a caller-supplied `now`, so several
-    /// reads of one report share a single clock reading.
+    /// Minimum Unix timestamp for events to be included (0 = no cutoff),
+    /// evaluated against a caller-supplied `now` so several reads of one report
+    /// share a single clock reading.
     pub fn cutoff_ts_at(self, now: u64) -> u64 {
         match self {
             Period::Days7 => now.saturating_sub(7 * 86400),
@@ -691,43 +689,6 @@ struct RawEvent {
     process: String,
 }
 
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// Format a Unix epoch (seconds) as `YYYY-MM-DDTHH:MM:SSZ`.
-pub fn unix_to_iso8601(secs: u64) -> String {
-    let days = secs / 86400;
-    let rem = secs % 86400;
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    let ss = rem % 60;
-    let (year, month, day) = days_to_ymd(days);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, month, day, hh, mm, ss
-    )
-}
-
-/// Convert days-since-Unix-epoch to (year, month, day).
-/// Algorithm: http://howardhinnant.github.io/date_algorithms.html
-fn days_to_ymd(days: u64) -> (u32, u32, u32) {
-    let z = days as i64 + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as u32, m as u32, d as u32)
-}
-
 // ──────────────────────────────────────────────────────────────────────────────
 // Tests
 // ──────────────────────────────────────────────────────────────────────────────
@@ -735,7 +696,7 @@ fn days_to_ymd(days: u64) -> (u32, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::ENV_LOCK;
+    use crate::test_support::with_audit_home;
 
     #[test]
     fn daily_average_counts_calendar_days_like_the_buckets() {
@@ -750,28 +711,6 @@ mod tests {
 
         let one_day = compute_secret_analytics("K".into(), &[100, 200, 300]);
         assert_eq!(one_day.daily_avg, 3.0);
-    }
-
-    fn with_audit_home<F: FnOnce(&std::path::Path)>(f: F) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = tempfile::tempdir().unwrap();
-        let prev_home = std::env::var("HOME").ok();
-        let prev_audit = std::env::var("PHANTOM_AUDIT").ok();
-        unsafe {
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("PHANTOM_AUDIT", "1");
-        }
-        f(tmp.path());
-        unsafe {
-            match prev_home {
-                Some(p) => std::env::set_var("HOME", p),
-                None => std::env::remove_var("HOME"),
-            }
-            match prev_audit {
-                Some(p) => std::env::set_var("PHANTOM_AUDIT", p),
-                None => std::env::remove_var("PHANTOM_AUDIT"),
-            }
-        }
     }
 
     /// Write synthetic audit log entries directly to the log file.
@@ -869,34 +808,29 @@ mod tests {
 
     #[test]
     fn period_all_cutoff_is_zero() {
-        assert_eq!(Period::All.cutoff_ts(), 0);
+        assert_eq!(Period::All.cutoff_ts_at(1_700_000_000), 0);
     }
 
     #[test]
-    fn period_7d_cutoff_is_approximately_7_days_ago() {
-        let now = now_unix();
-        let cutoff = Period::Days7.cutoff_ts();
-        let diff = now.saturating_sub(cutoff);
-        // Should be within 1s of 7 days
-        assert!((diff as i64 - 7 * 86400).abs() <= 1, "diff={diff}");
+    fn period_7d_cutoff_is_7_days_ago() {
+        let now = 1_700_000_000;
+        let cutoff = Period::Days7.cutoff_ts_at(now);
+        assert_eq!(now - cutoff, 7 * 86400);
     }
 
     #[test]
     fn window_days_maps_to_the_exact_lookback() {
+        let now = 1_700_000_000;
         assert_eq!(Period::from_window_days(0), Period::All);
         assert_eq!(Period::from_window_days(7), Period::Days7);
         assert_eq!(Period::from_window_days(30), Period::Days30);
         for days in [1_u32, 3, 14, 31, 90, 365] {
             let period = Period::from_window_days(days);
             assert_eq!(period, Period::LastDays(days));
-            let diff = now_unix().saturating_sub(period.cutoff_ts());
-            assert!(
-                (diff as i64 - i64::from(days) * 86400).abs() <= 1,
-                "days={days} diff={diff}"
-            );
+            assert_eq!(now - period.cutoff_ts_at(now), u64::from(days) * 86400);
         }
         // The largest window saturates at the epoch instead of overflowing.
-        assert_eq!(Period::from_window_days(u32::MAX).cutoff_ts(), 0);
+        assert_eq!(Period::from_window_days(u32::MAX).cutoff_ts_at(now), 0);
     }
 
     // ── Anomaly detection ─────────────────────────────────────────────────────
@@ -1363,12 +1297,5 @@ mod tests {
         assert_eq!(csv_escape("a\nb"), "\"a\nb\"");
         assert_eq!(csv_escape("a\rb"), "\"a\rb\"");
         assert_eq!(csv_escape("a\r\nb"), "\"a\r\nb\"");
-    }
-
-    #[test]
-    fn iso8601_format_known_value() {
-        // 2023-11-14 22:13:20 UTC = 1700000000
-        let s = unix_to_iso8601(1_700_000_000);
-        assert_eq!(s, "2023-11-14T22:13:20Z");
     }
 }

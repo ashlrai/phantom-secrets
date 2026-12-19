@@ -1,5 +1,5 @@
 use colored::Colorize;
-use rand::RngCore;
+use phantom_core::digest::sha256_hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, IsTerminal, Read, Seek, Write};
@@ -337,7 +337,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         let releases = update.get_latest_release()?;
         let latest = releases
             .latest()
-            .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases"))?;
+            .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases. Check your network and proxy settings, then run `phantom upgrade --check-only` again"))?;
         let latest_ver = latest.version().trim_start_matches('v');
         if releases.is_update_available()? {
             println!(
@@ -379,7 +379,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
     let releases = update.get_latest_release()?;
     let latest = releases
         .latest()
-        .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases"))?;
+        .ok_or_else(|| anyhow::anyhow!("GitHub returned no Phantom releases. Check your network and proxy settings, then run `phantom upgrade --check-only` again"))?;
     if !releases.is_update_available()? {
         println!(
             "{} phantom {} is already at the latest version.",
@@ -396,7 +396,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
             .any(|asset| asset.name() == "SHA256SUMS")
     {
         anyhow::bail!(
-            "Release v{} is missing the exact {} archive or SHA256SUMS; no download or replacement was attempted",
+            "Release v{} is missing the exact {} archive or SHA256SUMS; no download or replacement was attempted. The release may still be publishing: retry `phantom upgrade` in a few minutes",
             latest_version,
             expected_archive
         );
@@ -406,14 +406,14 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         build_upgrade_plan(&install_path, current, &latest_version, target, source)?;
     if reviewed_plan.install != initial_plan.install {
         anyhow::bail!(
-            "The installed Phantom binary changed during release lookup; refusing to authorize or download an update"
+            "The installed Phantom binary changed during release lookup; refusing to authorize or download an update. Nothing was changed; run `phantom upgrade` again"
         );
     }
     require_trusted_terminal_upgrade(&reviewed_plan, "verified-replacement")?;
     let final_plan = build_upgrade_plan(&install_path, current, &latest_version, target, source)?;
     if final_plan != reviewed_plan {
         anyhow::bail!(
-            "The reviewed upgrade plan changed after confirmation; no download or replacement was attempted"
+            "The reviewed upgrade plan changed after confirmation; no download or replacement was attempted. Run `phantom upgrade` again to review the new plan"
         );
     }
 
@@ -473,7 +473,10 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                     installed.bytes
                 );
             }
-            _ => anyhow::bail!("self-update returned an unsupported status"),
+            _ => anyhow::bail!(
+                "self-update returned an unsupported status; the install target was not replaced. Retry `phantom upgrade`, or install manually from a checksum-verified release: {}",
+                reviewed_release_url(&latest_version)
+            ),
         },
         Err(self_update::errors::Error::Io(e))
             if e.kind() == std::io::ErrorKind::PermissionDenied =>
@@ -485,7 +488,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                 guidance.yellow(),
             );
             report_failed_upgrade_state(&reviewed_plan);
-            anyhow::bail!("Upgrade was not completed because the install target was not writable");
+            anyhow::bail!("Upgrade was not completed because the install target was not writable. Nothing was replaced; follow the install guidance printed above, or run `phantom upgrade` as the user that owns the install");
         }
         Err(self_update::errors::Error::InstallPathNotWritable { .. }) => {
             let guidance = permission_denied_guidance(source, &latest_version);
@@ -495,12 +498,13 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
                 guidance.yellow(),
             );
             report_failed_upgrade_state(&reviewed_plan);
-            anyhow::bail!("Upgrade was not completed because the install target was not writable");
+            anyhow::bail!("Upgrade was not completed because the install target was not writable. Nothing was replaced; follow the install guidance printed above, or run `phantom upgrade` as the user that owns the install");
         }
         Err(error) => {
             let state = failed_upgrade_state(&reviewed_plan);
             return Err(anyhow::anyhow!(
-                "Upgrade failed: {error}. Replacement state: {state}"
+                "Upgrade failed: {error}. Replacement state: {state}. Retry `phantom upgrade`, or install manually from a checksum-verified release: {}",
+                reviewed_release_url(&latest_version)
             ));
         }
     }
@@ -553,7 +557,7 @@ fn validate_install_target(path: &Path) -> anyhow::Result<PathBuf> {
     })?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         anyhow::bail!(
-            "Refusing to self-replace symlink or non-regular install target {}",
+            "Refusing to self-replace symlink or non-regular install target {}. Self-replacement needs a regular installed binary; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases",
             path.display()
         );
     }
@@ -561,7 +565,7 @@ fn validate_install_target(path: &Path) -> anyhow::Result<PathBuf> {
     let canonical_metadata = std::fs::symlink_metadata(&canonical)?;
     if canonical_metadata.file_type().is_symlink() || !canonical_metadata.is_file() {
         anyhow::bail!(
-            "Refusing unsafe canonical install target {}",
+            "Refusing unsafe canonical install target {}. Reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases",
             canonical.display()
         );
     }
@@ -607,12 +611,16 @@ fn inspect_install_identity(path: &Path) -> anyhow::Result<InstallIdentity> {
         }
         bytes = bytes.saturating_add(read as u64);
         if bytes > MAX_INSTALL_BINARY_BYTES {
-            anyhow::bail!("Installed Phantom binary grew beyond the hashing limit");
+            anyhow::bail!(
+                "Installed Phantom binary grew beyond the hashing limit; retry `phantom upgrade`, and reinstall from a checksum-verified release if it recurs"
+            );
         }
         hasher.update(&buffer[..read]);
     }
     if bytes != metadata.len() {
-        anyhow::bail!("Installed Phantom binary changed while its identity was inspected");
+        anyhow::bail!(
+            "Installed Phantom binary changed while its identity was inspected; retry `phantom upgrade`, and reinstall from a checksum-verified release if it recurs"
+        );
     }
     Ok(InstallIdentity {
         canonical_path: canonical.display().to_string(),
@@ -631,15 +639,16 @@ fn build_upgrade_plan(
     let source_receipt = match source {
         InstallSource::Curl => {
             let root = install_path.parent().ok_or_else(|| {
-                anyhow::anyhow!("Standalone install target has no ownership receipt directory")
+                anyhow::anyhow!("Standalone install target has no ownership receipt directory; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases")
             })?;
             let receipt_path = root.join(INSTALL_SOURCE_RECEIPT);
-            let receipt = phantom_core::fs::read_regular_file(&receipt_path)?
-                .ok_or_else(|| anyhow::anyhow!("Standalone ownership receipt disappeared"))?;
+            let receipt = phantom_core::fs::read_regular_file(&receipt_path)?.ok_or_else(|| {
+                anyhow::anyhow!("Standalone ownership receipt disappeared; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases")
+            })?;
             if receipt.len() > 4096 || !verified_standalone_source(install_path) {
-                anyhow::bail!("Standalone ownership receipt is invalid or changed");
+                anyhow::bail!("Standalone ownership receipt is invalid or changed; reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases");
             }
-            Some(hex::encode(Sha256::digest(&receipt)))
+            Some(sha256_hex(&receipt))
         }
         _ => None,
     };
@@ -673,18 +682,10 @@ fn validate_upgrade_terminals(stdin: bool, stdout: bool, stderr: bool) -> anyhow
 }
 
 fn require_trusted_terminal_upgrade(plan: &UpgradePlan, phase: &str) -> anyhow::Result<()> {
-    let nonce = fresh_confirmation_nonce();
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    prompt_upgrade(plan, phase, &nonce, &mut reader, &mut stdout, &mut stderr)
-}
-
-fn fresh_confirmation_nonce() -> String {
-    let mut nonce_bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    hex::encode(nonce_bytes)
+    let nonce = crate::util::fresh_confirmation_nonce();
+    crate::challenge::with_terminal_handles(|reader, prompt, diagnostic| {
+        prompt_upgrade(plan, phase, &nonce, reader, prompt, diagnostic)
+    })
 }
 
 fn prompt_upgrade(
@@ -701,18 +702,15 @@ fn prompt_upgrade(
         diagnostic,
         "Phantom self-upgrade can replace persistent executable code. Terminal attachment does not prove that an AI agent is absent; continue only from a terminal you exclusively control.\nExact upgrade plan:\n{plan_json}\nType this exact challenge to continue:\n{expected}"
     )?;
-    write!(prompt, "> ")?;
-    prompt.flush()?;
-    let mut response = String::new();
-    reader.read_line(&mut response)?;
+    let response = crate::challenge::read_challenge_response(reader, prompt, "> ")?;
     if response.trim_end_matches(['\r', '\n']) != expected {
-        anyhow::bail!("Upgrade cancelled: the fresh exact challenge did not match");
+        anyhow::bail!("Upgrade cancelled: the fresh exact challenge did not match. Nothing was downloaded or replaced; run `phantom upgrade` again and type the challenge exactly as shown");
     }
     Ok(())
 }
 
 fn upgrade_challenge(plan_json: &str, phase: &str, nonce: &str) -> String {
-    let digest = hex::encode(Sha256::digest(plan_json.as_bytes()));
+    let digest = sha256_hex(plan_json.as_bytes());
     format!("upgrade {phase} {nonce} {digest}")
 }
 
@@ -1072,7 +1070,7 @@ mod tests {
     }
 
     fn sums_for(archive: &[u8], name: &str) -> Vec<u8> {
-        format!("{}  {name}\n", hex::encode(Sha256::digest(archive))).into_bytes()
+        format!("{}  {name}\n", sha256_hex(archive)).into_bytes()
     }
 
     /// Writes `archive` as the expected Windows asset inside a fresh staging
@@ -1143,7 +1141,7 @@ mod tests {
             ("phantom.exe", &binary),
         ]);
         let asset = release_archive_name(WINDOWS_TARGET);
-        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&archive)));
+        let digest = format!("sha256:{}", sha256_hex(&archive));
         let (_staging, archive_path, extract_dir) = stage_archive(&archive);
 
         let staged = stage_verified_zip_binary(
@@ -1174,7 +1172,7 @@ mod tests {
             (vec![0xff, 0xfe], None),
             (
                 sums_for(&archive, &asset),
-                Some(format!("sha256:{}", hex::encode(Sha256::digest(&other)))),
+                Some(format!("sha256:{}", sha256_hex(&other))),
             ),
         ];
         for (sums, digest) in cases {
@@ -1348,6 +1346,108 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_challenge_mismatch_names_the_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("phantom");
+        std::fs::write(&binary, b"reviewed binary").unwrap();
+        let plan = build_upgrade_plan(
+            &binary,
+            "0.7.4",
+            "0.7.5",
+            "x86_64-unknown-linux-gnu",
+            InstallSource::Unknown,
+        )
+        .unwrap();
+        let mut reader = std::io::Cursor::new(b"upgrade wrong\n");
+
+        let error = prompt_upgrade(
+            &plan,
+            "verified-replacement",
+            "nonce",
+            &mut reader,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("did not match"), "{error}");
+        assert!(error.contains("`phantom upgrade`"), "{error}");
+    }
+
+    /// A curl-installed binary with no readable ownership receipt must name
+    /// the reinstall path, not just the missing receipt.
+    #[test]
+    fn standalone_receipt_failures_name_the_reinstall() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("phantom");
+        std::fs::write(&binary, b"binary").unwrap();
+
+        let error = format!(
+            "{:#}",
+            build_upgrade_plan(
+                &binary,
+                "0.7.4",
+                "0.7.5",
+                "x86_64-unknown-linux-gnu",
+                InstallSource::Curl,
+            )
+            .unwrap_err()
+        );
+        assert!(error.contains("receipt disappeared"), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
+
+        std::fs::write(
+            directory.path().join(INSTALL_SOURCE_RECEIPT),
+            vec![b'x'; 5000],
+        )
+        .unwrap();
+        let error = format!(
+            "{:#}",
+            build_upgrade_plan(
+                &binary,
+                "0.7.4",
+                "0.7.5",
+                "x86_64-unknown-linux-gnu",
+                InstallSource::Curl,
+            )
+            .unwrap_err()
+        );
+        assert!(error.contains("invalid or changed"), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_install_target_names_the_reinstall_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("phantom");
+        std::fs::write(&binary, b"binary").unwrap();
+        let link = directory.path().join("linked");
+        std::os::unix::fs::symlink(&binary, &link).unwrap();
+
+        let error = validate_install_target(&link).unwrap_err().to_string();
+        assert!(error.contains("Refusing to self-replace"), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
+    }
+
+    #[test]
+    fn release_lookup_failures_carry_recovery_guidance() {
+        let source = include_str!("upgrade.rs");
+        assert!(source.contains(
+            "Could not fetch the latest Phantom release from GitHub. Check your network connection and proxy settings"
+        ));
+        assert!(source.contains(
+            "GitHub returned no Phantom releases. Check https://github.com/ashlrai/phantom-secrets/releases"
+        ));
+        assert!(source.contains(
+            "self-update returned an unsupported status; the install target was not replaced. Retry `phantom upgrade`"
+        ));
+        assert!(source.contains(
+            "Replacement state: {state}. Retry `phantom upgrade`, or install manually from a checksum-verified release"
+        ));
+    }
+
+    #[test]
     fn upgrade_challenge_binds_install_identity_and_target_version() {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("phantom");
@@ -1360,7 +1460,7 @@ mod tests {
             InstallSource::Unknown,
         )
         .unwrap();
-        let nonce = fresh_confirmation_nonce();
+        let nonce = crate::util::fresh_confirmation_nonce();
         let reviewed_json = serde_json::to_string_pretty(&reviewed).unwrap();
         let input = format!(
             "{}\n",
@@ -1392,15 +1492,18 @@ mod tests {
             "{}\n",
             upgrade_challenge(&reviewed_json, "verified-replacement", &nonce)
         );
-        assert!(prompt_upgrade(
+        let error = prompt_upgrade(
             &changed,
             "verified-replacement",
             &nonce,
             &mut std::io::Cursor::new(replay),
             &mut Vec::new(),
-            &mut Vec::new()
+            &mut Vec::new(),
         )
-        .is_err());
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("run `phantom upgrade` again"), "{error}");
+        assert!(error.contains("Nothing was downloaded"), "{error}");
     }
 
     #[test]
