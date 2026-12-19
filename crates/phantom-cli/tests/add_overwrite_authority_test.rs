@@ -2,7 +2,6 @@ mod common;
 
 use assert_cmd::Command;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -17,33 +16,6 @@ fn phantom(dir: &TempDir) -> Command {
         .env("PHANTOM_VAULT_PASSPHRASE", VAULT_PASS)
         .env_remove("PHANTOM_AUDIT");
     command
-}
-
-fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    fn visit(root: &Path, current: &Path, output: &mut Vec<(PathBuf, Vec<u8>)>) {
-        let mut entries = fs::read_dir(current)
-            .expect("read snapshot directory")
-            .map(|entry| entry.expect("read snapshot entry"))
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|entry| entry.file_name());
-
-        for entry in entries {
-            let path = entry.path();
-            let metadata = fs::symlink_metadata(&path).expect("snapshot metadata");
-            if metadata.is_dir() {
-                visit(root, &path, output);
-            } else if metadata.is_file() {
-                output.push((
-                    path.strip_prefix(root).unwrap().to_path_buf(),
-                    fs::read(path).expect("snapshot file"),
-                ));
-            }
-        }
-    }
-
-    let mut output = Vec::new();
-    visit(root, root, &mut output);
-    output
 }
 
 #[test]
@@ -61,7 +33,7 @@ fn existing_name_is_denied_before_stdin_read_and_preserves_all_state() {
 
     let config_before = fs::read(dir.path().join(".phantom.toml")).unwrap();
     let dotenv_before = fs::read(dir.path().join(".env")).unwrap();
-    let tree_before = snapshot_tree(dir.path());
+    let tree_before = common::snapshot_tree(dir.path());
 
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_phantom"))
         .current_dir(dir.path())
@@ -113,7 +85,7 @@ fn existing_name_is_denied_before_stdin_read_and_preserves_all_state() {
         "managed dotenv changed after denied replacement"
     );
     assert_eq!(
-        snapshot_tree(dir.path()),
+        common::snapshot_tree(dir.path()),
         tree_before,
         "vault or project files changed after denied replacement"
     );

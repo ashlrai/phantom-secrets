@@ -1,27 +1,10 @@
 //! `phantom agent status` is read-only and value-free: it must write nothing
 //! under HOME (not even on a fresh HOME) and never print nonces or hashes.
 
-use assert_cmd::Command;
-use std::collections::BTreeMap;
-use std::path::Path;
+mod common;
 
-fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            let rel = p.strip_prefix(root).unwrap().display().to_string();
-            if p.is_dir() {
-                out.insert(format!("{rel}/"), Vec::new());
-                walk(&p, root, out);
-            } else {
-                out.insert(rel, std::fs::read(&p).unwrap());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
+use assert_cmd::Command;
+use std::path::Path;
 
 fn status(home: &Path, args: &[&str]) -> String {
     let out = Command::cargo_bin("phantom")
@@ -51,13 +34,13 @@ const HASH: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdead
 #[test]
 fn fresh_home_writes_nothing() {
     let home = tempfile::tempdir().unwrap();
-    let before = snapshot(home.path());
+    let before = common::snapshot_tree(home.path());
     let v: serde_json::Value = serde_json::from_str(&status(home.path(), &["--json"])).unwrap();
     assert_eq!(v["approvals"]["pending"], 0);
     assert_eq!(v["approvals"]["key_present"], false);
     assert_eq!(v["leases"]["available"], false);
     let _ = status(home.path(), &[]);
-    assert_eq!(before, snapshot(home.path()));
+    assert_eq!(before, common::snapshot_tree(home.path()));
 }
 
 #[test]
@@ -80,7 +63,7 @@ fn counts_states_prints_no_nonce_or_hash_and_writes_nothing() {
     );
     std::fs::write(dir.join("mcp-approvals.jsonl"), body).unwrap();
     std::fs::write(dir.join("mcp-approval-key"), "00ff00ff").unwrap();
-    let before = snapshot(home.path());
+    let before = common::snapshot_tree(home.path());
 
     let text = status(home.path(), &["--json"]);
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -95,7 +78,7 @@ fn counts_states_prints_no_nonce_or_hash_and_writes_nothing() {
         }
     }
     assert!(human.contains("phantom_a"));
-    assert_eq!(before, snapshot(home.path()));
+    assert_eq!(before, common::snapshot_tree(home.path()));
 }
 
 fn status_fails(home: &Path) -> String {
