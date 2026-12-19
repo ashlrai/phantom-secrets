@@ -43,13 +43,6 @@ pub(crate) fn manifest_path(home: &Path) -> PathBuf {
     home.join(MANIFEST_RELATIVE)
 }
 
-pub(crate) fn now_ms() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
-}
-
 /// Load the manifest. A missing file is an empty manifest; an unreadable or
 /// invalid one is an error so setup never overwrites history it cannot parse.
 pub(crate) fn load(home: &Path) -> Result<Manifest> {
@@ -104,7 +97,7 @@ pub(crate) fn write_backup(config: &Path, bytes: &[u8]) -> Result<PathBuf> {
         .and_then(|n| n.to_str())
         .context("Config path has no UTF-8 filename")?
         .to_string();
-    let mut ms = now_ms();
+    let mut ms = phantom_core::clock::now_unix_millis();
     loop {
         let candidate = config.with_file_name(format!("{name}.phantom-bak-{ms}"));
         // Exclusive create: an object already at the name (even one made
@@ -226,7 +219,7 @@ mod tests {
     fn backup_never_replaces_a_dangling_symlink_or_its_target() {
         let home = tempdir().unwrap();
         let cfg = home.path().join("c.json");
-        let ms = now_ms();
+        let ms = phantom_core::clock::now_unix_millis();
         // Occupy the next names with dangling links; the backup must skip them.
         for n in 0..50u128 {
             let name = home.path().join(format!("c.json.phantom-bak-{}", ms + n));
