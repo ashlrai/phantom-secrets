@@ -131,7 +131,7 @@ async fn run_async(
     if let Some(dotenv) = preflight.file.as_ref() {
         dotenv
             .validate_for_mutation()
-            .context("Managed dotenv is malformed; child launch stopped before vault access")?;
+            .context("Managed dotenv is malformed; the command was not started. Fix the line it names (KEY=value form), or run `phantom doctor`, then rerun `phantom exec`")?;
     }
     let preflight_protected_keys: HashSet<String> = preflight
         .file
@@ -189,7 +189,7 @@ async fn run_async(
     if let Some(dotenv) = resolved.file.as_ref() {
         dotenv
             .validate_for_mutation()
-            .context("Managed dotenv is malformed; child launch stopped before proxy startup")?;
+            .context("Managed dotenv is malformed; the command was not started. Fix the line it names (KEY=value form), or run `phantom doctor`, then rerun `phantom exec`")?;
     }
     let active_env = crate::commands::env_scope::effective_env(&project_dir, env_flag)?;
     let dotenv = resolved.file;
