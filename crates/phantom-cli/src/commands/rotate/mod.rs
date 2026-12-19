@@ -268,7 +268,7 @@ fn names_digest(names: &[String]) -> String {
 }
 
 fn sorted_names(vault: &dyn VaultBackend) -> Result<Vec<String>> {
-    let mut names = vault.list().context("Failed to list protected names")?;
+    let mut names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     names.sort();
     names.dedup();
     Ok(names)

@@ -85,7 +85,7 @@ fn require_trusted_terminal_schedule(
     schedule: &Schedule,
 ) -> Result<()> {
     if !crate::util::terminals_attached() {
-        anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written");
+        anyhow::bail!("Validation schedule changes need an interactive terminal on stdin, stdout, and stderr, and none is attached, so the scheduler state was not written. Re-run this command from a real terminal window (not a pipe, CI job, or agent shell).");
     }
     let digest = phantom_core::digest::sha256_hex_parts(&[
         b"phantom-validation-schedule-v1\0",

@@ -373,7 +373,7 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
         .context("Failed to safely read .phantom.toml")?
         .ok_or_else(|| crate::util::missing_config_error(project_dir))?;
     let config =
-        PhantomConfig::load_from_bytes(&path, &before).context("Failed to load .phantom.toml")?;
+        PhantomConfig::load_from_bytes(&path, &before).context(crate::util::LOAD_CONFIG_FIX)?;
     if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {

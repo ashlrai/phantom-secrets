@@ -11,7 +11,7 @@ pub fn run(name: &str, dry_run: bool) -> Result<()> {
     let config_before = phantom_core::fs::read_regular_file(&config_path)?
         .context("Project is not initialized. Run `phantom init --empty` first.")?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load exact .phantom.toml snapshot")?;
+        .context(crate::util::LOAD_CONFIG_FIX)?;
     super::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
     if dry_run {
         return dry_run_remove(&project_dir, &config_path, &config, name);

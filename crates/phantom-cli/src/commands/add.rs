@@ -184,7 +184,7 @@ pub(super) fn validate_managed_dotenv_preflight(
 /// OS keychain, so absence cannot be established: the name may be in that
 /// file, and storing it would split the project's secrets across two vaults.
 fn ensure_secret_absent(vault: &dyn VaultBackend, project_id: &str, name: &str) -> Result<()> {
-    let vault_names = vault.list().context("Failed to list protected secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     crate::util::require_complete_inventory(vault, project_id, vault_names.len(), "add a secret")?;
     if vault_names.iter().any(|existing| existing == name) {
         anyhow::bail!(
@@ -328,7 +328,7 @@ fn prepare_add_plan(
     name: &str,
     value: &str,
 ) -> Result<AddPlan> {
-    let vault_names = vault.list().context("Failed to list protected secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     if vault_names.iter().any(|existing| existing == name) {
         anyhow::bail!(
             "Secret '{name}' became protected during add preflight; refusing replacement"
@@ -402,7 +402,7 @@ impl std::error::Error for NotInitialized {}
 pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)> {
     let (config, before) = PhantomConfig::read_regular(path)
         .map_err(phantom_core::error::PhantomError::from)
-        .context("Failed to load .phantom.toml")?
+        .context(crate::util::LOAD_CONFIG_FIX)?
         .ok_or(NotInitialized)?;
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?

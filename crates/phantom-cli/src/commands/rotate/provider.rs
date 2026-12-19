@@ -216,7 +216,7 @@ pub fn run_with_provider(
             "Project config changed while opening the provider-rotation vault; no provider or project payload was used."
         );
     }
-    let vault_names = vault.list().context("Failed to list secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     let env_path = resolve_managed_dotenv_path(
         &transaction_lock,
         &reviewed_project_root,
@@ -611,7 +611,7 @@ pub fn run_batch(
         crate::util::open_vault(config.local_project_id()).context("Failed to initialize vault")?;
 
     // Gather all secrets with their expiry metadata and provider config.
-    let names = vault.list().context("Failed to list secrets")?;
+    let names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     // A locked file vault would otherwise read as "No secrets in vault" or
     // "No secrets are due for rotation".
     let note =

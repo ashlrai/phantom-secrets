@@ -177,7 +177,7 @@ fn json_without_dry_run_is_refused_before_any_config_or_vault_work() {
     let output = phantom(&dir).args(["sync", "--json"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(
-        stderr.contains("`phantom sync --json` is currently supported with `--dry-run` only"),
+        stderr.contains("`phantom sync --json` only works with a dry run"),
         "{stderr}"
     );
 }
