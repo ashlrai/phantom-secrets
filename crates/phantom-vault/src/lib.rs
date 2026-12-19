@@ -27,6 +27,36 @@ use zeroize::Zeroizing;
 
 const PASSPHRASE_SERVICE: &str = "phantom-secrets-vault";
 
+/// Unwrap an [`phantom_core::fs::AnchoredEffect`] into its committed value.
+///
+/// `operation` names the write (for example "encrypted vault update") and
+/// `object` names the state the operator should reinspect after an uncertain
+/// commit ("the vault", "the sidecar state"). A verified-but-not-durable
+/// commit warns and still returns the value; a commit whose effect or
+/// verification is uncertain refuses, because treating it as having had no
+/// effect is the unsafe direction.
+pub(crate) fn require_durable_effect<T>(
+    outcome: phantom_core::fs::AnchoredEffect<T>,
+    operation: &str,
+    object: &str,
+) -> Result<T> {
+    use phantom_core::fs::AnchoredEffect;
+    match outcome {
+        AnchoredEffect::Durable(value) => Ok(value),
+        AnchoredEffect::CommittedVerifiedButDurabilityUncertain { value } => {
+            phantom_core::interactive_warn::emit(&format!(
+                "warning: {operation} committed and was verified, but directory crash durability is not provable on this platform"
+            ));
+            Ok(value)
+        }
+        AnchoredEffect::CommittedButUncertain { value: _, error } => {
+            Err(PhantomError::VaultError(format!(
+                "{operation} committed, but durability or post-effect verification is uncertain: {error}. Do not assume the operation had no effect; reopen and verify {object} before retrying"
+            )))
+        }
+    }
+}
+
 /// Create the appropriate vault backend for the current platform.
 /// Tries the OS keychain first and falls back to an encrypted file only when
 /// its passphrase already exists or can be durably persisted and verified.

@@ -1,8 +1,9 @@
 use crate::metadata::SecretMetadata;
+use crate::require_durable_effect;
 use crate::traits::{MetadataCas, ValidationMetadataCas, VaultBackend};
 use phantom_core::digest::{sha256_hex, sha256_hex_parts};
 use phantom_core::error::{PhantomError, Result};
-use phantom_core::fs::{AnchoredEffect, AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
+use phantom_core::fs::{AnchoredLock, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::validator::ValidationMetadata;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -597,11 +598,12 @@ fn reconcile_sidecar_pair(
 ) -> Result<()> {
     match (pair.stable, pair.legacy) {
         (None, Some(legacy)) => {
-            let published = require_durable_sidecar_effect(
+            let published = require_durable_effect(
                 stable_target.replace_if_exact(None, legacy.bytes())?,
                 &format!(
                     "keychain {label} stable sidecar publication; the legacy sidecar was preserved"
                 ),
+                "the sidecar state",
             )?;
             match legacy_target.unlink_if_exact(&legacy) {
                 Err(error) => {
@@ -612,9 +614,10 @@ fn reconcile_sidecar_pair(
                             .unlink_if_exact(&published)
                             .map_err(PhantomError::from)
                             .and_then(|outcome| {
-                                require_durable_sidecar_effect(
+                                require_durable_effect(
                                     outcome,
                                     &format!("keychain {label} stable sidecar rollback; the legacy sidecar remains authoritative"),
+                                    "the sidecar state",
                                 )
                             })],
                     ));
@@ -623,9 +626,10 @@ fn reconcile_sidecar_pair(
                     // The legacy unlink committed. Never compensate by
                     // deleting the new authoritative sidecar merely because
                     // its parent sync was uncertain.
-                    require_durable_sidecar_effect(
+                    require_durable_effect(
                         outcome,
                         &format!("keychain {label} legacy sidecar removal"),
+                        "the sidecar state",
                     )?;
                 }
             }
@@ -633,9 +637,10 @@ fn reconcile_sidecar_pair(
         }
         (Some(_), Some(legacy)) => {
             let outcome = legacy_target.unlink_if_exact(&legacy)?;
-            require_durable_sidecar_effect(
+            require_durable_effect(
                 outcome,
                 &format!("duplicate keychain {label} legacy sidecar removal"),
+                "the sidecar state",
             )
         }
         (Some(_), None) | (None, None) => Ok(()),
@@ -691,7 +696,12 @@ where
         PhantomError::VaultError(format!("Keychain {label} serialize error: {error}"))
     })?;
     let outcome = target.replace_if_exact(before.as_ref(), &json)?;
-    require_durable_sidecar_effect(outcome, &format!("keychain {label} sidecar update")).map(|_| ())
+    require_durable_effect(
+        outcome,
+        &format!("keychain {label} sidecar update"),
+        "the sidecar state",
+    )
+    .map(|_| ())
 }
 
 fn save_sidecar_map_if_unchanged<T>(
@@ -707,22 +717,12 @@ where
         PhantomError::VaultError(format!("Keychain {label} serialize error: {error}"))
     })?;
     let outcome = target.replace_if_exact(expected_before, &json)?;
-    require_durable_sidecar_effect(outcome, &format!("keychain {label} sidecar update")).map(|_| ())
-}
-
-fn require_durable_sidecar_effect<T>(outcome: AnchoredEffect<T>, operation: &str) -> Result<T> {
-    match outcome {
-        AnchoredEffect::Durable(value) => Ok(value),
-        AnchoredEffect::CommittedVerifiedButDurabilityUncertain { value } => {
-            eprintln!(
-                "warning: {operation} committed and was verified, but directory crash durability is not provable on this platform"
-            );
-            Ok(value)
-        }
-        AnchoredEffect::CommittedButUncertain { value: _, error } => Err(PhantomError::VaultError(format!(
-            "{operation} committed, but durability or post-effect verification is uncertain: {error}. Do not assume the operation had no effect; reopen and verify the sidecar state before retrying"
-        ))),
-    }
+    require_durable_effect(
+        outcome,
+        &format!("keychain {label} sidecar update"),
+        "the sidecar state",
+    )
+    .map(|_| ())
 }
 
 // ── Validation metadata sidecar ──────────────────────────────────────────────
@@ -1374,9 +1374,10 @@ fn publish_linux_marker(target: &AnchoredTarget, marker: &[u8], label: &str) -> 
         Some(_) => Err(PhantomError::VaultError(format!(
             "Existing {label} conflicts with the reviewed migration marker; refusing to overwrite it"
         ))),
-        None => require_durable_sidecar_effect(
+        None => require_durable_effect(
             target.replace_if_exact(None, marker)?,
             &format!("{label} publication"),
+            "the sidecar state",
         )
         .map(|_| ()),
     }
@@ -1806,6 +1807,7 @@ const fn backend_name_for_store(store: CredentialStore) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phantom_core::fs::AnchoredEffect;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::sync::{Arc, Barrier};
@@ -2522,12 +2524,13 @@ mod tests {
 
     #[test]
     fn committed_sidecar_effect_receipt_is_not_treated_as_no_effect() {
-        let error = require_durable_sidecar_effect(
+        let error = require_durable_effect(
             AnchoredEffect::CommittedButUncertain {
                 value: (),
                 error: std::io::Error::other("injected parent sync failure"),
             },
             "keychain metadata sidecar update",
+            "the sidecar state",
         )
         .unwrap_err();
 
