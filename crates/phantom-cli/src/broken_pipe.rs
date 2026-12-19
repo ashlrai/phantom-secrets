@@ -96,11 +96,54 @@ fn reader_gone(fd: libc::c_int) -> bool {
     ready > 0 && descriptor.revents & (libc::POLLERR | libc::POLLHUP) != 0
 }
 
-/// Off Unix there is no cheap way to ask whether stdout's reader is gone, so a
-/// returned broken-pipe error cannot be tied to stdout and stays an error (it
+/// Whether nothing reads stdout any more.
+#[cfg(windows)]
+fn stdout_reader_gone() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    reader_gone(io::stdout().as_raw_handle())
+}
+
+/// Whether the read end of the pipe `handle` writes to is closed.
+///
+/// Windows has no `poll` for pipes, but a write to a pipe whose reader has
+/// closed fails before any data is looked at, so a zero-byte write asks the
+/// question without sending anything: it fails with ERROR_NO_DATA ("The pipe
+/// is being closed") once the reader is gone, and succeeds while one is still
+/// attached. Only pipes are probed; a console or a file always has a "reader".
+#[cfg(windows)]
+fn reader_gone(handle: std::os::windows::io::RawHandle) -> bool {
+    use std::io::Write;
+    use std::mem::ManuallyDrop;
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
+
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: GetFileType only reads the handle's type; an invalid handle
+    // reports FILE_TYPE_UNKNOWN.
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return false;
+    }
+    // SAFETY: the handle stays owned by its owner (std's stdout, or the
+    // caller): ManuallyDrop keeps this borrowed `File` from closing it.
+    let mut pipe = ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle) });
+    match pipe.write(&[]) {
+        Ok(written) => {
+            debug_assert_eq!(written, 0);
+            false
+        }
+        Err(error) => broken_pipe_os_errors()
+            .iter()
+            .any(|known| known.raw_os_error() == error.raw_os_error()),
+    }
+}
+
+/// Elsewhere there is no cheap way to ask whether stdout's reader is gone, so
+/// a returned broken-pipe error cannot be tied to stdout and stays an error (it
 /// may come from a child process or a socket). Only the `println!` panic,
 /// which names stdout itself, becomes the quiet exit there.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn stdout_reader_gone() -> bool {
     false
 }
@@ -169,5 +212,23 @@ mod tests {
         assert!(!reader_gone(writer.as_raw_fd()));
         drop(reader);
         assert!(reader_gone(writer.as_raw_fd()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reader_gone_tracks_the_read_end() {
+        use std::os::windows::io::AsRawHandle;
+        let (reader, writer) = std::io::pipe().expect("create a pipe");
+        assert!(!reader_gone(writer.as_raw_handle()));
+        drop(reader);
+        assert!(reader_gone(writer.as_raw_handle()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_is_never_a_gone_reader() {
+        use std::os::windows::io::AsRawHandle;
+        let file = tempfile::tempfile().expect("create a temp file");
+        assert!(!reader_gone(file.as_raw_handle()));
     }
 }
