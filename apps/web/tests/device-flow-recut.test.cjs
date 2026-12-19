@@ -17,11 +17,26 @@ const { cleanup, render } = require("@testing-library/react");
 const userEvent = require("@testing-library/user-event").default;
 const { computeAccessibleDescription } = require("dom-accessibility-api");
 
+// react-dom's own scheduler instance, so the wait below sees the tasks it queued.
+const Scheduler = require(require.resolve("scheduler", { paths: [path.dirname(require.resolve("react-dom"))] }));
+
+// Resolves once every task React has already queued on its scheduler has run:
+// an idle-priority task runs only after all higher-priority ones.
+function schedulerDrained() {
+  return new Promise((resolve) => {
+    Scheduler.unstable_scheduleCallback(Scheduler.unstable_IdlePriority, () => resolve());
+  });
+}
+
 test.afterEach(() => {
   cleanup();
   dom.window.sessionStorage.clear();
 });
-test.after(() => {
+test.after(async () => {
+  // A commit outside act() (the updates a findBy* query waits for) leaves
+  // React's passive-effect flush queued on the scheduler, and that task reads
+  // `window`. Let it run before the DOM globals are taken away.
+  await schedulerDrained();
   dom.window.close();
   for (const [name, descriptor] of previousGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
