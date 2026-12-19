@@ -165,7 +165,7 @@ fn run_token_remap(expiring: &[ExpiryEntry], config: &PhantomConfig, json: bool)
         .iter()
         .map(|entry| entry.name.clone())
         .collect::<Vec<_>>();
-    let vault_names = vault.list().context("Failed to list protected secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     let env_path =
         phantom_core::managed_dotenv::resolve_dotenv(&project_dir, config, &vault_names)?.path;
 
@@ -462,7 +462,7 @@ pub fn run_rotate(key: &str) -> Result<()> {
     let metadata_before = vault
         .get_metadata(key)
         .context("Failed to read vault metadata")?;
-    let vault_names = vault.list().context("Failed to list protected secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     let env_path =
         phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &vault_names)?.path;
     crate::commands::rotate::remap_phantom_tokens(&env_path, &[key.to_string()])?;

@@ -214,6 +214,11 @@ pub fn known_namespaces<'a>(paths: impl IntoIterator<Item = &'a Path>) -> HashMa
             );
         }
         if owner != canonical {
+            // A scan rooted at a worktree may never visit its verified owner.
+            known.insert(
+                PhantomConfig::legacy_project_id_from_path(&owner),
+                owner.clone(),
+            );
             // Older releases hashed the linked worktree itself.
             known.insert(
                 PhantomConfig::project_id_from_checkout_root(&canonical),
@@ -227,6 +232,16 @@ pub fn known_namespaces<'a>(paths: impl IntoIterator<Item = &'a Path>) -> HashMa
 
 /// Directories under `roots` (bounded depth) that contain a `.phantom.toml`.
 pub fn scan_project_dirs(roots: &[PathBuf], max_depth: usize) -> Vec<PathBuf> {
+    scan_project_dirs_with_errors(roots, max_depth, |_, _| {})
+}
+
+/// As [`scan_project_dirs`], reporting each unreadable directory or entry so
+/// callers that act on *absence* can reject an incomplete scan.
+pub fn scan_project_dirs_with_errors(
+    roots: &[PathBuf],
+    max_depth: usize,
+    mut on_error: impl FnMut(&Path, std::io::Error),
+) -> Vec<PathBuf> {
     const SKIP: [&str; 6] = [
         "node_modules",
         "target",
@@ -238,12 +253,20 @@ pub fn scan_project_dirs(roots: &[PathBuf], max_depth: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = roots.iter().map(|r| (r.clone(), 0)).collect();
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                on_error(&dir, error);
                 continue;
+            }
+        };
+        for entry in entries {
+            let (entry, kind) = match entry.and_then(|e| e.file_type().map(|kind| (e, kind))) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    on_error(&dir, error);
+                    continue;
+                }
             };
             let name = entry.file_name();
             if kind.is_file() && name == ".phantom.toml" {

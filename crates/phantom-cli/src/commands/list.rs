@@ -246,9 +246,9 @@ type Inventory = (
 );
 
 fn read_inventory(vault: &dyn phantom_vault::VaultBackend, project_id: &str) -> Result<Inventory> {
-    let entries = vault.list_with_metadata().context(
-        "Failed to list secrets; check the vault backend with `phantom doctor`, then retry",
-    )?;
+    let entries = vault
+        .list_with_metadata()
+        .context(crate::util::LIST_VAULT_FIX)?;
     let note = crate::util::inventory_guard(vault, project_id, entries.len())?;
     Ok((entries, note))
 }

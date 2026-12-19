@@ -771,8 +771,10 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         use phantom_runtime::EngineeringAction;
 
-        let inspection = phantom_workspace::inspect_workspace(&self.project_dir)
-            .map_err(|e| internal_err(format!("Workspace inspection failed: {e}")))?;
+        // The proposal reports only the workspace fingerprint; a full
+        // inspection would walk and parse every dotenv in the tree for it.
+        let workspace_fingerprint = phantom_workspace::workspace_fingerprint(&self.project_dir)
+            .map_err(|e| internal_err(format!("Workspace fingerprint failed: {e}")))?;
         let action_digest = params
             .action
             .canonical_digest()
@@ -833,7 +835,7 @@ impl PhantomMcpServer {
                 "required_operation": "run_engineering_check",
                 "effect_class": "local_write"
             },
-            "workspace_fingerprint": inspection.workspace_fingerprint,
+            "workspace_fingerprint": workspace_fingerprint,
             "authority_state": "no_locus_seal",
             "execution_state": "production_unavailable",
             "blockers": blockers,
@@ -1025,9 +1027,11 @@ impl PhantomMcpServer {
         description = "Return a value-free capability card for the small conversation-native facade: allowed local verbs, requestable verbs, place/seal state, expiry, and facade hard denials. This is not a policy oracle for the advanced compatibility catalog, whose mutating tools retain separate legacy confirm plus out-of-band local approval gates and are not Locus-sealed."
     )]
     fn phantom_capability(&self) -> Result<CallToolResult, McpError> {
-        let inspection = phantom_workspace::inspect_workspace(&self.project_dir)
-            .map_err(|e| internal_err(format!("Workspace inspection failed: {e}")))?;
-        let card = phantom_workspace::build_capability_card(&inspection);
+        // The card carries only the workspace fingerprint, so skip the full
+        // inspection: this is every session's first call.
+        let workspace_fingerprint = phantom_workspace::workspace_fingerprint(&self.project_dir)
+            .map_err(|e| internal_err(format!("Workspace fingerprint failed: {e}")))?;
+        let card = phantom_workspace::build_capability_card(&workspace_fingerprint);
         json_object_result(&card)
     }
 
@@ -4184,7 +4188,7 @@ impl PhantomMcpServer {
                     format!(
                         "Secret accessed after a dormant period (>=7 quiet days). \
                          Last access: {}. Total accesses: {}.",
-                        phantom_core::analytics::unix_to_iso8601(s.last_access),
+                        phantom_core::calendar::unix_to_iso8601(s.last_access),
                         s.access_count
                     )
                 } else {
@@ -4199,7 +4203,7 @@ impl PhantomMcpServer {
                     "anomaly_type": anomaly_type,
                     "anomaly_score": s.anomaly_score,
                     "access_count": s.access_count,
-                    "last_access": phantom_core::analytics::unix_to_iso8601(s.last_access),
+                    "last_access": phantom_core::calendar::unix_to_iso8601(s.last_access),
                     "daily_avg": s.daily_avg,
                     "max_daily": s.max_daily,
                     "context": context,
@@ -4286,7 +4290,7 @@ impl PhantomMcpServer {
 
         // Already highest score first: the cut keeps the strongest findings.
         let base = serde_json::json!({
-            "checked_at": phantom_core::analytics::unix_to_iso8601(now_ts),
+            "checked_at": phantom_core::calendar::unix_to_iso8601(now_ts),
             "threshold": threshold,
             "name_filter": params.name,
             "total_findings": findings.len(),
@@ -4384,7 +4388,7 @@ impl PhantomMcpServer {
         // Unacked first, then fastest: the cut keeps the most urgent alerts.
         // ack=true above acknowledged every matching alert, listed or not.
         let base = serde_json::json!({
-            "generated_at": phantom_core::analytics::unix_to_iso8601(now_ts),
+            "generated_at": phantom_core::calendar::unix_to_iso8601(now_ts),
             "total_alerts": alert_records.len(),
             "ack_performed": params.ack,
             "snooze_seconds": params.snooze_seconds,
@@ -4479,7 +4483,7 @@ impl PhantomMcpServer {
             std::collections::BTreeMap<String, u64>,
         > = std::collections::BTreeMap::new();
         for rec in records {
-            let day = phantom_core::analytics::unix_to_iso8601(rec.ts / 86400 * 86400);
+            let day = phantom_core::calendar::unix_to_iso8601(rec.ts / 86400 * 86400);
             let day_key = &day[..10]; // YYYY-MM-DD
             *daily_buckets
                 .entry(rec.name.as_str())
@@ -5092,7 +5096,7 @@ impl PhantomMcpServer {
                 }));
                 continue;
             };
-            let expires_iso = m.expires_at.map(phantom_core::analytics::unix_to_iso8601);
+            let expires_iso = m.expires_at.map(phantom_core::calendar::unix_to_iso8601);
             let has_rotation_policy = m.rotation_policy.is_some();
             // One clock read per entry: negative days_remaining is exactly
             // "expired", so the bucket and the reported number agree.
@@ -5827,8 +5831,8 @@ impl PhantomMcpServer {
             }
         };
 
-        let next_iso = next_unix.map(phantom_core::analytics::unix_to_iso8601);
-        let last_iso = last_rotated_unix.map(phantom_core::analytics::unix_to_iso8601);
+        let next_iso = next_unix.map(phantom_core::calendar::unix_to_iso8601);
+        let last_iso = last_rotated_unix.map(phantom_core::calendar::unix_to_iso8601);
 
         let out = serde_json::json!({
             "name": params.name,
@@ -6737,8 +6741,8 @@ fn realtime_incident_summaries(
                 "secret_name":    inc.secret_name,
                 "location_label": inc.location_label,
                 "confidence":     inc.confidence,
-                "first_seen":     phantom_core::analytics::unix_to_iso8601(inc.first_seen_ts),
-                "last_seen":      phantom_core::analytics::unix_to_iso8601(inc.last_seen_ts),
+                "first_seen":     phantom_core::calendar::unix_to_iso8601(inc.first_seen_ts),
+                "last_seen":      phantom_core::calendar::unix_to_iso8601(inc.last_seen_ts),
                 "event_count":    inc.event_count,
                 "remediation":    inc.remediation,
             })
@@ -13900,6 +13904,40 @@ mod tests {
             assert!(hard_nos.iter().any(|entry| entry["verb"] == verb));
         }
         assert!(!text.contains("sk-test-key"));
+    }
+
+    /// The card and proposals report the inspection's fingerprint without
+    /// running the inspection, so a malformed nested dotenv (which fails a
+    /// full inspection closed) neither slows nor breaks either tool.
+    #[test]
+    fn test_capability_and_do_fingerprint_without_inspecting_dotenvs() {
+        let _environment = TestEnvironment::new();
+        let (server, dir) = setup_test_project();
+        let expected = phantom_workspace::inspect_workspace(dir.path())
+            .unwrap()
+            .workspace_fingerprint;
+        let nested = dir.path().join("app");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join(".env"), "BROKEN_RECORD\n").unwrap();
+        assert!(phantom_workspace::inspect_workspace(dir.path()).is_err());
+
+        let card: serde_json::Value =
+            serde_json::from_str(&extract_content_text(&server.phantom_capability().unwrap()))
+                .unwrap();
+        assert_eq!(card["workspace_fingerprint"], expected.as_str());
+
+        let proposal: serde_json::Value = serde_json::from_str(&extract_content_text(
+            &server
+                .phantom_do(Parameters(EngineeringDoParams {
+                    phase: EngineeringDoPhase::Propose,
+                    action: phantom_runtime::EngineeringAction::CargoFmtCheck {
+                        cwd: phantom_runtime::RelativeCwd::workspace_root(),
+                    },
+                }))
+                .unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(proposal["workspace_fingerprint"], expected.as_str());
     }
 
     #[test]

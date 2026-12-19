@@ -852,18 +852,9 @@ impl HttpTransport for FakeGithub {
 }
 
 fn test_pem() -> Zeroizing<String> {
-    use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
-    static PEM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    Zeroizing::new(
-        PEM.get_or_init(|| {
-            let mut rng = rand::thread_rng();
-            let key = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen");
-            key.to_pkcs1_pem(LineEnding::LF)
-                .expect("serialize PKCS#1 PEM")
-                .to_string()
-        })
-        .clone(),
-    )
+    static PEM: std::sync::OnceLock<Zeroizing<String>> = std::sync::OnceLock::new();
+    PEM.get_or_init(crate::issuance::github_app::generate_test_pem)
+        .clone()
 }
 
 fn narrow_scope() -> GithubTokenScope {

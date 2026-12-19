@@ -177,7 +177,7 @@ fn json_without_dry_run_is_refused_before_any_config_or_vault_work() {
     let output = phantom(&dir).args(["sync", "--json"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(
-        stderr.contains("`phantom sync --json` is currently supported with `--dry-run` only"),
+        stderr.contains("`phantom sync --json` only works with a dry run"),
         "{stderr}"
     );
     assert!(stderr.contains("phantom sync --dry-run --json"), "{stderr}");
@@ -253,7 +253,19 @@ fn platform_filter_that_matches_no_configured_target_is_a_clean_refusal() {
         .failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(stderr.contains("No matching sync targets"), "{stderr}");
-    assert!(stderr.contains("Drop --platform"), "{stderr}");
+    assert!(stderr.contains("phantom sync --dry-run"), "{stderr}");
+}
+
+#[test]
+fn live_sync_with_an_empty_vault_names_the_command_that_stores_a_secret() {
+    let dir = common::canonical_tempdir();
+    // `init --from .env` would import secrets; the vault must stay empty.
+    phantom(&dir).args(["init", "--empty"]).assert().success();
+
+    let output = phantom(&dir).args(["sync"]).assert().failure();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(stderr.contains("No secrets in vault to sync"), "{stderr}");
+    assert!(stderr.contains("phantom add <NAME>"), "{stderr}");
 }
 
 #[test]
@@ -283,7 +295,7 @@ fn dry_run_with_a_blocked_target_names_the_fix_and_the_retry() {
     let output = phantom(&dir).args(["sync", "--dry-run"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(stderr.contains("blocking target conditions"), "{stderr}");
-    assert!(stderr.contains("token env var"), "{stderr}");
+    assert!(stderr.contains("blocked targets listed above"), "{stderr}");
     assert!(
         stderr.contains("rerun `phantom sync --dry-run`"),
         "{stderr}"

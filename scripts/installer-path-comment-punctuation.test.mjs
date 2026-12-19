@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // Unrelated comments in a startup file may carry shell-significant punctuation
 // (quotes, $, backticks, backslashes, globs, &, |, ;, !, %, sed/awk
@@ -33,16 +34,6 @@ const comments = [
   '\t# tab-indented — em dash, café, 日本語, 🚀',
   'export KEEP="a#b" # inline comment with "quotes" & $vars',
 ];
-
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + '\n}\n'.length);
-}
 
 for (const [label, url] of Object.entries(installers)) {
   const source = readFileSync(fileURLToPath(url), 'utf8');

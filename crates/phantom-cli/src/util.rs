@@ -197,6 +197,12 @@ pub fn load_project_config_exact(
 pub const LOAD_CONFIG_FIX: &str = "Failed to load .phantom.toml; check it is a readable \
      regular file (never a symlink) and fix the reported problem, then retry";
 
+/// The "could not list vault names" headline shared by every command that
+/// starts from the vault inventory. The cause under it says what failed; this
+/// adds the value-free diagnosis command.
+pub const LIST_VAULT_FIX: &str =
+    "Failed to list secrets; check the vault backend with `phantom doctor`, then retry";
+
 /// Open the vault for `project_id`. Tests install a stub backend with
 /// [`test_seam::TestProject`].
 pub fn open_vault(project_id: &str) -> anyhow::Result<Box<dyn VaultBackend>> {
@@ -1343,6 +1349,13 @@ mod proxy_start_error_tests {
 #[cfg(test)]
 mod challenge_retry_tests {
     use super::*;
+
+    #[test]
+    fn shared_inventory_and_config_failures_name_the_diagnosis_command() {
+        assert!(LIST_VAULT_FIX.starts_with("Failed to list secrets"));
+        assert!(LIST_VAULT_FIX.contains("`phantom doctor`"));
+        assert!(LOAD_CONFIG_FIX.contains("never a symlink"));
+    }
 
     #[test]
     fn challenge_retry_names_the_exact_command() {

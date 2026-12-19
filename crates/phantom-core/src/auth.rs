@@ -19,6 +19,8 @@ fn os_keychain_entry(service: &str, account: &str) -> keyring_core::Result<keyri
     #[cfg(target_os = "macos")]
     {
         use keyring_core::api::CredentialStoreApi;
+        crate::noninteractive::require()
+            .map_err(|e| keyring_core::Error::NoStorageAccess(Box::new(e)))?;
         apple_native_keyring_store::keychain::Store::new()?.build(service, account, None)
     }
     #[cfg(target_os = "windows")]

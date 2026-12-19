@@ -23,12 +23,6 @@ impl BrokerTransport for DenyAllTransport {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransportKind {
-    UnixSocket,
-    WindowsNamedPipe,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnixSocketDescriptor {
     endpoint_sha256: Sha256Digest,

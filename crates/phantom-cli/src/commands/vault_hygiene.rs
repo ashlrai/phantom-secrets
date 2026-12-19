@@ -39,18 +39,32 @@ fn read_names(scope: &Scope) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-fn build_report(scope: &Scope) -> Result<Report> {
+fn build_report(scope: &Scope, include_unmapped: bool) -> Result<Report> {
     let items = sprawl::list_items().map_err(anyhow::Error::msg)?;
-    report_for_items(scope, items)
+    report_for_items(scope, items, include_unmapped)
 }
 
-fn report_for_items(scope: &Scope, items: Vec<ItemMeta>) -> Result<Report> {
+fn report_for_items(scope: &Scope, items: Vec<ItemMeta>, include_unmapped: bool) -> Result<Report> {
     let roots = if scope.roots.is_empty() {
         vec![dirs_home()?]
     } else {
         scope.roots.clone()
     };
-    let mut paths = sprawl::scan_project_dirs(&roots, scope.max_depth);
+    let mut paths = if include_unmapped {
+        let mut incomplete = None;
+        let paths = sprawl::scan_project_dirs_with_errors(&roots, scope.max_depth, |dir, error| {
+            incomplete.get_or_insert_with(|| anyhow::anyhow!(
+                "Cannot include unmapped vaults after an incomplete checkout scan at {}: {error}. Check directory access and --root, then retry.",
+                dir.display()
+            ));
+        });
+        if let Some(error) = incomplete {
+            return Err(error);
+        }
+        paths
+    } else {
+        sprawl::scan_project_dirs(&roots, scope.max_depth)
+    };
     if let Some(file) = &scope.paths_file {
         let text = std::fs::read_to_string(file).with_context(|| {
             format!(
@@ -85,7 +99,7 @@ fn report_for_items(scope: &Scope, items: Vec<ItemMeta>) -> Result<Report> {
 
 fn dirs_home() -> Result<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).context(
-        "HOME is not set; set it to your user directory, or pass --roots to scan explicit paths",
+        "HOME is not set; set it to your user directory, or pass --root to scan explicit paths",
     )
 }
 
@@ -127,7 +141,7 @@ fn summary_json(report: &Report, candidates: &BTreeSet<String>) -> serde_json::V
 }
 
 pub fn run_doctor(scope: &Scope, json: bool) -> Result<()> {
-    let report = build_report(scope)?;
+    let report = build_report(scope, false)?;
     let candidates = sprawl::candidate_names(&report, &read_names(scope)?);
     let summary = summary_json(&report, &candidates);
     if json {
@@ -193,7 +207,7 @@ fn gc_targets(report: &Report, opts: &GcOptions, candidates: &BTreeSet<String>) 
 }
 
 pub fn run_gc(scope: &Scope, opts: &GcOptions, json: bool) -> Result<()> {
-    let report = build_report(scope)?;
+    let report = build_report(scope, opts.include_unmapped)?;
     let candidates = sprawl::candidate_names(&report, &read_names(scope)?);
     let doomed = gc_targets(&report, opts, &candidates);
     let live_kept: usize = report
@@ -389,7 +403,8 @@ mod tests {
             names_file: None,
         };
         // The supplied path cannot be resolved to its owner's namespace.
-        let err = report_for_items(&scope, vec![item("phantom-secrets:unknown", "K")]).unwrap_err();
+        let err = report_for_items(&scope, vec![item("phantom-secrets:unknown", "K")], false)
+            .unwrap_err();
         assert!(err.to_string().contains("Cannot verify checkout"));
         assert!(err.to_string().contains("check access to the path"));
     }
@@ -405,12 +420,46 @@ mod tests {
             max_depth: 0,
             names_file: None,
         };
-        let error = report_for_items(&scope, Vec::new()).unwrap_err();
+        let error = report_for_items(&scope, Vec::new(), false).unwrap_err();
         assert!(error.to_string().contains("--paths-file"), "{error:#}");
 
         let error = gc_failures_error(2).to_string();
         assert!(error.contains("2 item(s)"), "{error}");
         assert!(error.contains("`phantom vault gc --apply`"), "{error}");
+    }
+
+    #[test]
+    fn include_unmapped_requires_every_scan_root_to_be_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join(".phantom.toml"), "").unwrap();
+        let id = phantom_core::config::PhantomConfig::project_id_from_path(&checkout);
+        let items = vec![
+            item(&format!("phantom-secrets:{id}"), "K"),
+            item("phantom-secrets:unknown", "K"),
+        ];
+        let mut scope = Scope {
+            roots: vec![checkout.clone()],
+            names_file: None,
+            paths_file: None,
+            max_depth: 0,
+        };
+        let complete = report_for_items(&scope, items.clone(), true).unwrap();
+        assert_eq!(complete.count(Report::is_live), (1, 1));
+        assert_eq!(sprawl::deletable(&complete, true).len(), 1);
+
+        // Both a typo and a regular file used as a scan root make the
+        // inventory incomplete, even after another root scanned successfully.
+        for invalid in [dir.path().join("missing"), checkout.join(".phantom.toml")] {
+            scope.roots = vec![invalid, checkout.clone()];
+            let error = report_for_items(&scope, items.clone(), true).unwrap_err();
+            assert!(error.to_string().contains("incomplete checkout scan"));
+            assert!(error.to_string().contains("--root"));
+            let report = report_for_items(&scope, items.clone(), false).unwrap();
+            assert_eq!(report.count(Report::is_live), (1, 1));
+            assert!(sprawl::deletable(&report, false).is_empty());
+        }
     }
 
     #[test]

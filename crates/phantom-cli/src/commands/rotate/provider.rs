@@ -1,4 +1,5 @@
 use super::*;
+use phantom_core::calendar::unix_to_iso8601;
 use phantom_core::clock::now_unix;
 
 #[derive(Debug, serde::Serialize)]
@@ -124,11 +125,6 @@ pub(super) fn persist_provider_rotation_metadata(
         })
 }
 
-/// Format a Unix timestamp as an ISO-8601 UTC string for display.
-fn chrono_iso(secs: u64) -> String {
-    phantom_core::analytics::unix_to_iso8601(secs)
-}
-
 /// Reject the legacy shadow-candidate path.
 ///
 /// It generated only a local `phm_cand_` placeholder, not a provider-issued
@@ -220,7 +216,7 @@ pub fn run_with_provider(
             "Project config changed while opening the provider-rotation vault; no provider or project payload was used."
         );
     }
-    let vault_names = vault.list().context("Failed to list secrets")?;
+    let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     let env_path = resolve_managed_dotenv_path(
         &transaction_lock,
         &reviewed_project_root,
@@ -523,7 +519,7 @@ pub fn run_with_provider(
                     println!("   The phm_ token for {name} in .env was refreshed.");
                 }
                 if let Some(ts) = expires_at {
-                    println!("   Expires at: {}", chrono_iso(ts));
+                    println!("   Expires at: {}", unix_to_iso8601(ts));
                 }
                 match stages.cleanup_outcome {
                     Some(phantom_core::rotation_provider::CleanupOutcome::Succeeded) => {
@@ -615,7 +611,7 @@ pub fn run_batch(
         crate::util::open_vault(config.local_project_id()).context("Failed to initialize vault")?;
 
     // Gather all secrets with their expiry metadata and provider config.
-    let names = vault.list().context("Failed to list secrets")?;
+    let names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     // A locked file vault would otherwise read as "No secrets in vault" or
     // "No secrets are due for rotation".
     let note =
@@ -728,11 +724,11 @@ pub fn run_batch(
         for outcome in &outcomes {
             let old_exp = outcome
                 .old_expires_at
-                .map(chrono_iso)
+                .map(unix_to_iso8601)
                 .unwrap_or_else(|| "none".to_string());
             let new_exp = outcome
                 .new_expires_at
-                .map(chrono_iso)
+                .map(unix_to_iso8601)
                 .unwrap_or_else(|| "none".to_string());
             let status = if let Some(ref err) = outcome.error {
                 format!(
@@ -796,12 +792,6 @@ fn empty_batch_stdout(json_output: bool, notice: String) -> String {
 #[cfg(test)]
 mod consolidation_tests {
     use super::*;
-    #[test]
-    fn expiry_columns_print_the_real_calendar_date() {
-        assert_eq!(chrono_iso(1_793_016_000), "2026-10-26T12:00:00Z");
-        assert_eq!(chrono_iso(1_798_718_400), "2026-12-31T12:00:00Z");
-        assert_eq!(chrono_iso(1_835_481_599), "2028-02-29T23:59:59Z");
-    }
     #[test]
     fn empty_batch_json_stdout_is_an_empty_array() {
         let json: serde_json::Value =
