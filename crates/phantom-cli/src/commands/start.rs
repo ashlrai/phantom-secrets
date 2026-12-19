@@ -378,7 +378,7 @@ fn start_vault_names(
     project_id: &str,
 ) -> Result<Vec<String>> {
     let names = vault.list().map_err(|error| {
-        anyhow::anyhow!("Failed to list protected vault entries before proxy start: {error}")
+        anyhow::anyhow!("Failed to list protected vault entries before proxy start: {error}. The proxy was not started; run `phantom doctor` to check the vault, then retry")
     })?;
     crate::util::inventory_guard(vault, project_id, names.len())?;
     Ok(names)

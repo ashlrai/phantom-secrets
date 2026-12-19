@@ -407,7 +407,7 @@ pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)>
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
-        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored");
+        anyhow::bail!(".phantom.toml changed during preflight; no secret was read or stored. Another process or an editor changed it: let that finish, then re-run `phantom add`");
     }
     Ok((config, before))
 }

@@ -10,6 +10,15 @@ use colored::Colorize;
 use phantom_core::validation_scheduler::{state_file_path, Schedule, SchedulerState, MAX_HISTORY};
 
 /// Run `phantom validate schedule [interval] [--status] [--disable]`.
+/// Parse a user-supplied interval; a bad one lists what is accepted.
+fn parse_interval(raw: &str) -> Result<Schedule> {
+    Schedule::parse(raw).map_err(|e| {
+        anyhow::anyhow!(
+            "{e}. Accepted: hourly, 6h, 30m, daily, weekly, disabled; nothing was changed"
+        )
+    })
+}
+
 pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: bool) -> Result<()> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
@@ -43,7 +52,7 @@ pub fn run_schedule(interval: Option<&str>, status: bool, disable: bool, json: b
 
     // Set new interval
     let raw = interval.unwrap();
-    let sched = Schedule::parse(raw).map_err(|e| anyhow::anyhow!("{}", e))?;
+    let sched = parse_interval(raw)?;
 
     let description = sched.description();
     require_trusted_terminal_schedule(
@@ -85,7 +94,7 @@ fn require_trusted_terminal_schedule(
     schedule: &Schedule,
 ) -> Result<()> {
     if !crate::util::terminals_attached() {
-        anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written");
+        anyhow::bail!("validation schedule changes require attached stdin, stdout, and stderr terminals; scheduler state was not written. Re-run the same command from an interactive terminal, not a pipe, CI job, or agent shell");
     }
     let digest = phantom_core::digest::sha256_hex_parts(&[
         b"phantom-validation-schedule-v1\0",
@@ -260,6 +269,18 @@ fn history_footer(shown: usize, total: usize) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bad_interval_lists_the_accepted_values_and_never_changes_state() {
+        let error = super::parse_interval("6x").unwrap_err().to_string();
+        assert!(error.contains("'6x'"), "{error}");
+        assert!(
+            error.contains("hourly, 6h, 30m, daily, weekly, disabled"),
+            "{error}"
+        );
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(super::parse_interval("6h").is_ok());
+    }
+
     /// `schedule 6h --json` printed `{"schedule":"{\"interval\":21600}"}`:
     /// the schedule as a string holding JSON, unlike `--status --json`.
     #[test]
@@ -294,6 +315,7 @@ mod tests {
             .unwrap_err()
             .to_string();
             assert!(error.contains("scheduler state was not written"));
+            assert!(error.contains("interactive terminal"), "{error}");
         }
     }
 

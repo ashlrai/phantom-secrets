@@ -33,6 +33,10 @@ fn gate_sync_selection(
     )
 }
 
+/// Shown when a sync has nothing to send: says why and the commands that
+/// put secrets in the vault.
+const NO_SYNC_SECRETS: &str = "This project's vault holds no secrets, so there is nothing to sync. Protect the secrets in your .env with `phantom init`, or store one with `phantom add NAME`, then re-run `phantom sync`. `phantom list` shows what is stored.";
+
 fn no_sync_targets_message() -> String {
     format!(
         "No sync targets configured.\n\n\
@@ -171,10 +175,10 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets.");
+        anyhow::bail!("{}", NO_SYNC_SECRETS);
     }
     if secret_names.is_empty() {
-        anyhow::bail!("No secrets in vault to sync.");
+        anyhow::bail!("{}", NO_SYNC_SECRETS);
     }
 
     // Determine sync targets
@@ -252,7 +256,9 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets.");
+        anyhow::bail!(
+            "No sync target in .phantom.toml matches the --platform filter. Check the `platform` values under [[sync]] in .phantom.toml, or drop --platform to sync every configured target."
+        );
     }
 
     if dry_run {
@@ -598,7 +604,9 @@ fn run_dry_run(
     if report.exit_code == 0 {
         Ok(())
     } else {
-        anyhow::bail!("Sync dry run found one or more blocking target conditions.");
+        anyhow::bail!(
+            "Sync dry run found blocking target conditions (listed above); nothing was sent. Fix each blocked target (token env var, project id, environment), then re-run `phantom sync --dry-run`."
+        );
     }
 }
 
@@ -794,6 +802,19 @@ fn filter_key_names(secret_names: &[String], patterns: &[String]) -> (Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_vault_message_names_why_and_the_commands_that_fix_it() {
+        for needle in [
+            "holds no secrets",
+            "`phantom init`",
+            "`phantom add NAME`",
+            "`phantom sync`",
+            "`phantom list`",
+        ] {
+            assert!(NO_SYNC_SECRETS.contains(needle), "missing {needle}");
+        }
+    }
 
     #[test]
     fn platform_filter_is_case_insensitive_and_refuses_unknown_names() {
