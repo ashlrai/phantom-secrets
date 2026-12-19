@@ -41,7 +41,7 @@ pub fn run_migrate_linux(json: bool) -> Result<()> {
         let config_before = phantom_core::fs::read_regular_file(&config_path)?
             .context("Project is not initialized. Run `phantom init --empty` first.")?;
         let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-            .context("Failed to load exact .phantom.toml snapshot")?;
+            .context(crate::util::LOAD_CONFIG_FIX)?;
         super::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
 
         let preview =

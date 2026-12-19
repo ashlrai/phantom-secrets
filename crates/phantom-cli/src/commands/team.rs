@@ -598,7 +598,7 @@ fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig
         .context("Failed to safely read .phantom.toml")?
         .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to load .phantom.toml")?;
+        .context(crate::util::LOAD_CONFIG_FIX)?;
     if !phantom_core::fs::file_unchanged(&config_path, Some(config_before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {

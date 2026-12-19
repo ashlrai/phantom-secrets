@@ -274,7 +274,7 @@ pub fn run_apply(request_id: &str) -> Result<()> {
                 )?;
             }
             clear_setup_plan_journal(&journal)?;
-            bail!("recovered and rolled back an interrupted workspace transaction; create a fresh plan before applying again");
+            bail!("Recovered and rolled back an interrupted workspace transaction, so the old request is no longer valid. Create a fresh plan with `phantom workspace plan`, then run `phantom workspace apply <REQUEST>` again.");
         }
         JournalRecovery::Absent => {}
     }
@@ -597,7 +597,7 @@ impl VaultSetupParticipant {
              inside the project directory",
         )?;
         if !workspace_root.is_dir() {
-            bail!("workspace root is not a directory; run the workspace command from inside the project directory");
+            bail!("The workspace root is not a directory. `cd` into the project directory (the one with .phantom.toml) and re-run the `phantom workspace` command.");
         }
         if strict_dotenv_preflight {
             inspect_workspace(&workspace_root).context(

@@ -193,7 +193,7 @@ fn planned_claude_files(project_dir: &Path) -> Result<ClaudePlan> {
     let claude_dir = project_dir.join(".claude");
     match std::fs::symlink_metadata(&claude_dir) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            anyhow::bail!("Refusing to inspect a symlinked .claude directory");
+            anyhow::bail!("Refusing to inspect .claude because it is a symlink, and Phantom will not follow one to write settings. Replace it with a real directory (`rm .claude && mkdir .claude`, after checking where it pointed), then re-run `phantom init --dry-run`.");
         }
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => {
