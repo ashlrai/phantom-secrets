@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // An initially empty shell configuration has two real shapes: no startup file
 // at all (first install on a fresh account) and a zero-byte startup file
@@ -52,16 +53,6 @@ const empties = {
     assert.equal(statSync(rc).size, 0, 'fixture must start as a zero-byte file');
   },
 };
-
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + 3);
-}
 
 function run(harness, config, home, bin) {
   const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {

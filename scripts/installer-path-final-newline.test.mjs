@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // A hand-edited shell startup file may not end in a newline. The installer
 // appends its PATH block through a candidate copy with a leading newline, so
@@ -128,19 +129,6 @@ for (const [label, url] of Object.entries(installers)) {
 // bytes must survive untouched and the managed block must occupy lines of
 // its own.
 const marker = '# phantom-secrets PATH';
-
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  assert.ok(lineEnd > start, `${file}: locate end of ${name}`);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) {
-    return source.slice(start, lineEnd + 1);
-  }
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + '\n}\n'.length);
-}
 
 const pathUpdateHarness = (source, file) => ['set -euo pipefail', 'umask 077',
   ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']

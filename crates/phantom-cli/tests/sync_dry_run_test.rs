@@ -251,5 +251,17 @@ fn platform_filter_that_matches_no_configured_target_is_a_clean_refusal() {
         .failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(stderr.contains("No matching sync targets"), "{stderr}");
-    assert!(stderr.contains("without --platform"), "{stderr}");
+    assert!(stderr.contains("phantom sync --dry-run"), "{stderr}");
+}
+
+#[test]
+fn live_sync_with_an_empty_vault_names_the_command_that_stores_a_secret() {
+    let dir = common::canonical_tempdir();
+    // `init --from .env` would import secrets; the vault must stay empty.
+    phantom(&dir).args(["init", "--empty"]).assert().success();
+
+    let output = phantom(&dir).args(["sync"]).assert().failure();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(stderr.contains("No secrets in vault to sync"), "{stderr}");
+    assert!(stderr.contains("phantom add <NAME>"), "{stderr}");
 }

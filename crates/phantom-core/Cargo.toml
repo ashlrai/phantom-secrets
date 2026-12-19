@@ -67,6 +67,7 @@ x-wing = { version = "0.1.1", default-features = false, features = ["getrandom",
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
+security-framework = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-keyutils-keyring-store = "1"
@@ -88,7 +89,6 @@ pq-hybrid = ["dep:x-wing"]
 
 [dev-dependencies]
 # Generate a throwaway RSA keypair at test runtime so the issuance/JWT tests
-# stay hermetic and offline WITHOUT committing any private-key material. See the
-# `[profile.dev.package.*]` opt-level overrides in the workspace Cargo.toml that
-# keep keygen fast in the debug/test profile.
-rsa = "0.9"
+# stay hermetic and offline WITHOUT committing any private-key material. Reuses
+# the `aws-lc-rs` backend already pulled in by `jsonwebtoken`.
+aws-lc-rs = "1"

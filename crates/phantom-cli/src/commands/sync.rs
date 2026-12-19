@@ -171,15 +171,17 @@ async fn run_async(
                 exit_code: 1,
             })?
         );
-        anyhow::bail!("Sync dry run found no vault secrets for this project, so there is nothing to push. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `phantom sync --dry-run`.");
+        anyhow::bail!("Sync dry run found no vault secrets. Store one with `phantom add <NAME>` (or `phantom init` to protect an existing .env), then rerun `phantom sync --dry-run`.");
     }
     if secret_names.is_empty() {
+        // A plain `--dry-run` (no `--json`) lands here too; name the command
+        // that actually ran so the retry is the same check.
         let retry = if dry_run {
             "phantom sync --dry-run"
         } else {
             "phantom sync"
         };
-        anyhow::bail!("No secrets in the vault to sync for this project. Store one with `phantom add <NAME> --stdin` (or import a .env with `phantom init`), then re-run `{retry}`.");
+        anyhow::bail!("No secrets in vault to sync. Store one with `phantom add <NAME>` (or `phantom init` to protect an existing .env), then rerun `{retry}`.");
     }
 
     // Determine sync targets
@@ -257,7 +259,7 @@ async fn run_async(
     };
 
     if targets.is_empty() {
-        anyhow::bail!("No matching sync targets: the --platform filter excluded every [[sync]] entry in .phantom.toml. Run `phantom sync` without --platform, or pass a platform that appears in .phantom.toml (for example `--platform vercel`).");
+        anyhow::bail!("No matching sync targets. The --platform/--project filter matches nothing in .phantom.toml; run `phantom sync --dry-run` to list the configured targets, or drop the filter.");
     }
 
     if dry_run {
@@ -603,7 +605,7 @@ fn run_dry_run(
     if report.exit_code == 0 {
         Ok(())
     } else {
-        anyhow::bail!("Sync dry run found blocking target conditions (listed above). Fix the items marked blocked in .phantom.toml or the environment (for example, export the target's token_env variable), then re-run `phantom sync --dry-run`.");
+        anyhow::bail!("Sync dry run found one or more blocking target conditions. Fix the blocked targets listed above (add `--json` for detail), then rerun `phantom sync --dry-run`.");
     }
 }
 

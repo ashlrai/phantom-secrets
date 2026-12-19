@@ -103,6 +103,68 @@ fn exec_print_base_url(f: &Fixture, dir: &Path, bind: Option<&Path>) -> Output {
 }
 
 #[test]
+fn linked_worktree_uses_one_vault_and_identifies_its_owners_legacy_namespace() {
+    use phantom_vault::VaultBackend;
+
+    let source = common::canonical_tempdir();
+    let worktree = common::canonical_tempdir();
+    git(source.path(), &["init", "-q"]);
+    common::phantom(&source, VAULT_PASS)
+        .args(["init", "--empty"])
+        .assert()
+        .success();
+    common::open_vault(&source, VAULT_PASS)
+        .store("EXAMPLE", "inventory fixture")
+        .unwrap();
+    git(source.path(), &["add", ".phantom.toml"]);
+    git(source.path(), &["commit", "-q", "-m", "fixture"]);
+    git(
+        source.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            worktree.path().to_str().unwrap(),
+        ],
+    );
+
+    let inventory = common::phantom_with_home(&worktree, &source, VAULT_PASS)
+        .args(["list", "--json"])
+        .assert()
+        .success();
+    let names: Vec<serde_json::Value> =
+        serde_json::from_slice(&inventory.get_output().stdout).unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(names[0]["name"], "EXAMPLE");
+
+    // Simulate GC with only the linked checkout in the scan. Old items of
+    // the main checkout must never be deleted as unmapped, even after the
+    // linked checkout disappears.
+    use phantom_core::config::PhantomConfig;
+    use phantom_vault::sprawl;
+    let known = sprawl::known_namespaces([worktree.path()]);
+    let legacy = PhantomConfig::legacy_project_id_from_path(source.path());
+    assert_eq!(
+        known.get(&legacy).map(PathBuf::as_path),
+        Some(source.path())
+    );
+    git(
+        source.path(),
+        &["worktree", "remove", worktree.path().to_str().unwrap()],
+    );
+    let report = sprawl::classify(
+        vec![sprawl::ItemMeta {
+            service: format!("phantom-secrets:{legacy}"),
+            account: "EXAMPLE".into(),
+            created: None,
+        }],
+        &known,
+    );
+    assert!(sprawl::deletable(&report, true).is_empty());
+}
+
+#[test]
 fn without_opt_in_a_worktree_gets_no_source_custody() {
     let f = fixture();
     let output = exec_print_base_url(&f, &f.worktree, None);

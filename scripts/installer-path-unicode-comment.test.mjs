@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // An unrelated Unicode comment in a shell startup file must survive the PATH
 // update byte-for-byte, in any locale. Covers composed and decomposed accents,
@@ -30,16 +31,6 @@ const comment = Buffer.concat([
 ]);
 
 const locales = ['C', 'POSIX', 'en_US.UTF-8'];
-
-function extractFunction(source, name, file) {
-  const start = source.indexOf(`${name}()`);
-  assert.ok(start >= 0, `${file}: locate ${name}`);
-  const lineEnd = source.indexOf('\n', start);
-  if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd + 1);
-  const end = source.indexOf('\n}\n', start);
-  assert.ok(end > start, `${file}: locate end of ${name}`);
-  return source.slice(start, end + '\n}\n'.length);
-}
 
 // Where the comment sits relative to other content in the file.
 const layouts = {

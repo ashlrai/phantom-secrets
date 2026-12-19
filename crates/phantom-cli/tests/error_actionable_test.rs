@@ -285,7 +285,7 @@ fn sync_with_an_empty_vault_names_add_and_the_retry() {
             .unwrap();
         assert!(init.status.success(), "init --empty failed");
         let stderr = stderr_of(&dir, args);
-        for needle in ["phantom add <NAME> --stdin", retry] {
+        for needle in ["phantom add <NAME>`", retry] {
             assert!(
                 stderr.contains(needle),
                 "{args:?} missing {needle:?}: {stderr}"

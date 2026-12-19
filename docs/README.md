@@ -50,14 +50,9 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Keep both displayed staging commands consistent | [Quickstart staging copy check](quickstart-staging-copy-check.md) |
 | Understand the Unix quickstart temporary directory fallback | [Quickstart temporary directory fallback](quickstart-temp-fallback.md) |
 | Compare quickstart temporary prefixes and fallbacks | [Quickstart temporary prefix reference](quickstart-temp-prefix-reference.md) |
-| Locate temporary installer files and their environment inputs | [Installer temporary locations](installer-temp-environment.md) |
-| Find staging and PATH-update temporary paths in both Unix installers | [Installer temporary paths](installer-temporary-paths.md) |
+| Find the Unix installer's staging directory, temporary paths, failure messages, and cleanup limits | [Installer staging and cleanup](installer-staging.md) |
 | Identify PATH update temporary files, steps, and cleanup | [Installer PATH update steps](installer-path-update-steps.md) |
 | Review both Unix installer copies after edits | [Installer copy maintenance](installer-copy-maintenance.md) |
-| Find the Unix installer's staging parent and directory name | [Installer stage parent](installer-stage-parent.md) |
-| Reference the repository installer's staging directory | [Installer staging directory reference](installer-staging-directory-reference.md) |
-| Interpret the Unix installer staging prefix | [Installer staging prefix](installer-staging-prefix.md) |
-| Identify the staging prefix and parent in each Unix installer copy | [Installer staging prefixes](installer-staging-prefixes.md) |
 | See a measured Linux install and the agent-CLI audit | [First run](FIRST-RUN.md) |
 | Compare install, exec, and memory with dotenvx and SOPS | [Benchmarks](BENCHMARKS.md) |
 | Delegate one bounded task to an AI coding client | [Safe delegation quickstart](delegation-quickstart.md) |
@@ -184,8 +179,6 @@ and the published site can be newer than the copies on `main`.
 - [Unix installer copy source map](installer-copy-source-map.md)
 - [Unix installer platform detection](installer-platforms.md)
 - [Unix installer staging and cleanup](installer-staging.md)
-- [Repository installer staging review](installer-staging-review.md)
-- [Repository Unix installer staging error map](installer-staging-error-map.md)
 - [Unix installer PATH update steps](installer-path-update-steps.md)
 - [Original provider-issuance design contract](design/issuance-contract.md)
 - [Contributing guide](../CONTRIBUTING.md)

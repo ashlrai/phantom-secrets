@@ -10,6 +10,7 @@ mod common;
 use phantom_core::analytics::{
     check_windowed_anomaly, compute_windowed_anomalies, AuditThresholdConfig,
 };
+use phantom_core::clock::now_unix;
 use std::io::Write;
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -247,10 +248,7 @@ fn compute_windowed_anomalies_empty_log_returns_empty() {
 fn compute_windowed_anomalies_spike_detected() {
     with_audit_home(|tmp| {
         let log_path = tmp.join(".phantom/audit.log");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = now_unix();
 
         // 120 accesses within the last 30 minutes → exceeds max_per_hour=100
         let window_start = now - 1800;

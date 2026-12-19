@@ -1,4 +1,3 @@
-use crate::WorkspaceInspection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -61,7 +60,7 @@ pub struct CapabilityCard {
 /// private Locus broker exists.
 /// Only workspace setup currently has a real governed request object. Future
 /// verbs remain hard denied until their corresponding workflows exist.
-pub fn build_capability_card(inspection: &WorkspaceInspection) -> CapabilityCard {
+pub fn build_capability_card(workspace_fingerprint: &str) -> CapabilityCard {
     CapabilityCard {
         schema_version: CAPABILITY_SCHEMA_VERSION,
         scope: CapabilityScope::ConversationFacadeV1,
@@ -71,7 +70,7 @@ pub fn build_capability_card(inspection: &WorkspaceInspection) -> CapabilityCard
             mutation_gate: "legacy_confirm_plus_out_of_band_local_approval".to_string(),
             warning: "Advanced compatibility tools have separate legacy approval gates and are not governed by this facade capability card.".to_string(),
         },
-        workspace_fingerprint: inspection.workspace_fingerprint.clone(),
+        workspace_fingerprint: workspace_fingerprint.to_string(),
         place: None,
         authority: AuthorityState::NoLocusSeal,
         seal_id: None,
@@ -147,26 +146,12 @@ fn unsealed_hard_nos() -> BTreeSet<HardNo> {
 mod tests {
     use super::*;
 
-    fn inspection() -> WorkspaceInspection {
-        WorkspaceInspection {
-            schema_version: 1,
-            workspace_root: "/tmp/phantom-capability-test".to_string(),
-            workspace_fingerprint: "b".repeat(64),
-            phantom_initialized: true,
-            env_example_exists: false,
-            env_files: Vec::new(),
-            git: None,
-            place_hints: Vec::new(),
-            warnings: Vec::new(),
-        }
-    }
-
     /// The serialized card is the wire contract agents consume. Field names,
     /// enum spellings, and absent-when-empty fields are pinned so a rename is
     /// a deliberate version bump, never a silent drift.
     #[test]
     fn serialized_card_is_the_agent_facing_contract() {
-        let card = build_capability_card(&inspection());
+        let card = build_capability_card(&"b".repeat(64));
         let json = serde_json::to_value(&card).unwrap();
 
         assert_eq!(json["schema_version"], 1);
@@ -191,10 +176,8 @@ mod tests {
     }
 
     #[test]
-    fn card_carries_the_inspection_fingerprint_verbatim() {
-        let mut inspection = inspection();
-        inspection.workspace_fingerprint = "c".repeat(64);
-        let card = build_capability_card(&inspection);
+    fn card_carries_the_workspace_fingerprint_verbatim() {
+        let card = build_capability_card(&"c".repeat(64));
         assert_eq!(card.workspace_fingerprint, "c".repeat(64));
     }
 
@@ -202,7 +185,7 @@ mod tests {
     /// every denial carries a reason — a bare verb list would invite guessing.
     #[test]
     fn hard_nos_are_sorted_by_verb_and_each_explains_itself() {
-        let card = build_capability_card(&inspection());
+        let card = build_capability_card(&"b".repeat(64));
         let verbs: Vec<&str> = card.hard_nos.iter().map(|no| no.verb.as_str()).collect();
         let mut sorted = verbs.clone();
         sorted.sort_unstable();

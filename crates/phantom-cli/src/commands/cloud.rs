@@ -125,7 +125,7 @@ fn push_after_consent(
 
     // Encrypt with cloud passphrase (stored in keychain, never transmitted)
     let passphrase =
-        auth::get_or_create_cloud_passphrase().context("Failed to access cloud encryption key")?;
+        auth::get_or_create_cloud_passphrase().context("Could not open the cloud encryption key in the OS keychain. Unlock the keychain (or run `phantom doctor`), then retry")?;
     let encrypted = phantom_vault::crypto::encrypt(plaintext.as_bytes(), &passphrase)?;
     let blob_b64 = BASE64.encode(&encrypted);
 
@@ -231,14 +231,14 @@ pub fn run_pull(force: bool) -> Result<()> {
 
     // Decrypt the blob
     let passphrase =
-        auth::get_or_create_cloud_passphrase().context("Failed to access cloud encryption key")?;
+        auth::get_or_create_cloud_passphrase().context("Could not open the cloud encryption key in the OS keychain. Unlock the keychain (or run `phantom doctor`), then retry")?;
     let encrypted = BASE64
         .decode(&pull_data.encrypted_blob)
-        .context("Invalid cloud vault data")?;
+        .context("The cloud copy is not valid encrypted data. Run `phantom cloud push` from the machine that holds the good vault, then retry the pull")?;
     // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
     let plaintext = phantom_vault::crypto::decrypt(&encrypted, &passphrase)?;
     let secrets = SensitiveCloudSecrets::parse_json(&plaintext)
-        .context("Failed to parse cloud vault data")?;
+        .context("The cloud copy decrypted but is unreadable, or was encrypted with another key. Run `phantom login` with the account that pushed it, or `phantom cloud push` again from the source machine")?;
 
     let (added, skipped) = apply_cloud_pull_transaction(
         &project_dir,

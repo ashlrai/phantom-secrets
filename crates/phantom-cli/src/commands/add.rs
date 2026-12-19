@@ -228,7 +228,7 @@ fn read_secret_value(name: &str, from_stdin: bool, lines: StdinLines) -> Result<
         return read_stdin_value(std::io::stdin().lock(), lines);
     }
     let secret = rpassword::prompt_password(format!("Value for {name}: "))
-        .context("Failed to read the secret from the terminal. Run `phantom add <NAME>` from an interactive terminal, or pipe the value in with `phantom add <NAME> --stdin`")?;
+        .context("Could not read the hidden secret prompt. Run `phantom add <NAME>` from an interactive terminal, or pipe the value with `phantom add <NAME> --stdin`")?;
     if secret.is_empty() {
         anyhow::bail!(
             "Empty value; nothing was stored. Re-run `phantom add {name}` and type or paste the value at the hidden prompt."
@@ -256,7 +256,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
     reader
         .take(MAX_STDIN_VALUE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .context("Failed to read the value from stdin. Check that the piped command succeeded, then retry `phantom add <NAME> --stdin`")?;
+        .context("Could not read the secret from stdin. Check that the producing command succeeded, then rerun `phantom add <NAME> --stdin`")?;
     if bytes.len() > MAX_STDIN_VALUE_BYTES {
         anyhow::bail!(
             "Value on stdin exceeds {} KiB, the limit for one secret; nothing was stored. Pipe only the value itself, for example `printf %s \"$VALUE\" | phantom add NAME --stdin`, not a whole file or a command's full output.",
@@ -407,7 +407,7 @@ pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)>
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
         .context("Failed to recheck .phantom.toml")?
     {
-        anyhow::bail!(".phantom.toml changed while `phantom add` was checking it, so no secret was read or stored. Another process edited it; finish that edit, then re-run the same `phantom add` command.");
+        anyhow::bail!(".phantom.toml changed while `phantom add` was preparing; no secret was read or stored. Make sure no other phantom command or editor is writing it, then rerun `phantom add <NAME>`");
     }
     Ok((config, before))
 }
@@ -428,18 +428,18 @@ pub(super) fn snapshot_secret(
 pub(super) fn rewrite_dotenv(before: Option<&[u8]>, name: &str) -> Result<Vec<u8>> {
     let content = Zeroizing::new(match before {
         Some(bytes) => String::from_utf8(bytes.to_vec())
-            .context("Managed dotenv is not valid UTF-8; refusing to rewrite it")?,
+            .context("Managed dotenv is not valid UTF-8, so `phantom add` will not rewrite it. Re-save the file as UTF-8 (or point `.phantom.toml` at another dotenv), then rerun `phantom add <NAME>`")?,
         None => String::new(),
     });
     let dotenv = DotenvFile::parse_str(content.as_str());
     dotenv
         .validate_for_mutation()
-        .context("Managed dotenv is malformed; no vault, config, or file mutation was prepared")?;
+        .context("Managed dotenv is malformed; nothing was changed. Fix the line it names (KEY=value form), or run `phantom doctor`, then rerun `phantom add <NAME>`")?;
     let mut tokens = TokenMap::new();
     tokens.insert(name.to_string());
     let (rewritten, mut originals) = dotenv
         .upsert_with_phantoms(&tokens)
-        .context("Managed dotenv cannot be rewritten safely")?;
+        .context("Managed dotenv cannot be rewritten safely; nothing was changed. Run `phantom doctor` to see which entry blocks it, fix that line, then rerun `phantom add <NAME>`")?;
     for original in originals.values_mut() {
         original.zeroize();
     }
@@ -733,6 +733,24 @@ mod tests {
             let error = rewrite_dotenv(Some(source), "API_KEY").unwrap_err();
             assert!(error.to_string().contains("malformed"));
         }
+    }
+
+    #[test]
+    fn dotenv_rewrite_refusals_name_the_next_command() {
+        let non_utf8 = rewrite_dotenv(Some(&[0xff, 0xfe, b'=']), "API_KEY")
+            .unwrap_err()
+            .to_string();
+        assert!(non_utf8.contains("not valid UTF-8"), "{non_utf8}");
+        assert!(
+            non_utf8.contains("rerun `phantom add <NAME>`"),
+            "{non_utf8}"
+        );
+
+        let malformed = rewrite_dotenv(Some(b"BROKEN_RECORD\n"), "API_KEY")
+            .unwrap_err()
+            .to_string();
+        assert!(malformed.contains("nothing was changed"), "{malformed}");
+        assert!(malformed.contains("`phantom doctor`"), "{malformed}");
     }
 
     #[test]

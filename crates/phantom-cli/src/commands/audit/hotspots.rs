@@ -30,7 +30,7 @@ fn render_hotspots(
     if json {
         let now_ts = phantom_core::clock::now_unix();
         let envelope = serde_json::json!({
-            "generated_at": phantom_core::analytics::unix_to_iso8601(now_ts),
+            "generated_at": phantom_core::calendar::unix_to_iso8601(now_ts),
             "total_alerts": alerts.len(),
             "alerts": alerts.iter().map(|a| a.to_json()).collect::<Vec<_>>(),
         });

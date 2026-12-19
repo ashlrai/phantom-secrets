@@ -29,6 +29,6 @@ pub use replay_store::{
     ReplayUseState, TerminalDisposition,
 };
 pub use transport::{
-    BrokerTransport, DenyAllTransport, TransportError, TransportKind, UnixSocketDescriptor,
+    BrokerTransport, DenyAllTransport, TransportError, UnixSocketDescriptor,
     WindowsNamedPipeDescriptor, BROKER_IO_TIMEOUT,
 };
