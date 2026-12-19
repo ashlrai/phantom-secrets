@@ -17,8 +17,8 @@ pub use capability::{
     CompatibilityCatalogNotice, HardNo,
 };
 pub use discovery::{
-    inspect_workspace, EnvFileObservation, GitIdentity, GitRemoteIdentity, PlaceHint,
-    PlaceHintConfidence, WorkspaceInspection,
+    inspect_workspace, workspace_fingerprint, EnvFileObservation, GitIdentity, GitRemoteIdentity,
+    PlaceHint, PlaceHintConfidence, WorkspaceInspection,
 };
 pub use plan::{build_setup_plan, SetupAction, SetupActionKind, SetupPlan};
 pub use transaction::{
