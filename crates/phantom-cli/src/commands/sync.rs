@@ -257,7 +257,7 @@ async fn run_async(
 
     if targets.is_empty() {
         anyhow::bail!(
-            "No sync target in .phantom.toml matches the --platform filter. Check the `platform` values under [[sync]] in .phantom.toml, or drop --platform to sync every configured target."
+            "No matching sync targets: no [[sync]] entry in .phantom.toml matches the --platform filter. Check the `platform` values under [[sync]] in .phantom.toml, or drop --platform to sync every configured target."
         );
     }
 
