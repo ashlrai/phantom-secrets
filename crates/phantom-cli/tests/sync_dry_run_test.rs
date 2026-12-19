@@ -257,11 +257,8 @@ fn platform_filter_that_matches_no_configured_target_is_a_clean_refusal() {
 #[test]
 fn live_sync_with_an_empty_vault_names_the_command_that_stores_a_secret() {
     let dir = common::canonical_tempdir();
-    init_project(&dir);
-    add_sync_target(
-        &dir,
-        "[[sync]]\nplatform = \"vercel\"\ntoken_env = \"PHANTOM_TEST_SYNC_TOKEN_7c4d2f\"\nproject_id = \"prj_demo\"\n",
-    );
+    // `init --from .env` would import secrets; the vault must stay empty.
+    phantom(&dir).args(["init", "--empty"]).assert().success();
 
     let output = phantom(&dir).args(["sync"]).assert().failure();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
