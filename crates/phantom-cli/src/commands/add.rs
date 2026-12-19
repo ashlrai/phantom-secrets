@@ -331,7 +331,7 @@ fn prepare_add_plan(
     let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     if vault_names.iter().any(|existing| existing == name) {
         anyhow::bail!(
-            "Secret '{name}' became protected during add preflight; refusing replacement"
+            "Secret '{name}' became protected during add preflight; refusing replacement. Another phantom process added it first: check `phantom list`, and use that value or `phantom remove {name}` before adding again"
         );
     }
     let resolved =
@@ -342,7 +342,7 @@ fn prepare_add_plan(
     let before = snapshot_secret(vault, name)?;
     if before.is_some() {
         anyhow::bail!(
-            "Secret '{name}' became protected during add preflight; refusing replacement"
+            "Secret '{name}' became protected during add preflight; refusing replacement. Another phantom process added it first: check `phantom list`, and use that value or `phantom remove {name}` before adding again"
         );
     }
 

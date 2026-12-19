@@ -102,11 +102,11 @@ pub fn run() -> Result<()> {
 
                     let token = poll.access_token.ok_or_else(|| {
                         anyhow::anyhow!(
-                            "Login approval did not include a bearer; nothing was stored"
+                            "Login approval did not include a bearer; nothing was stored. Run `phantom login` again; if it repeats, run `phantom doctor` and report it"
                         )
                     })?;
                     auth::store_token(&token)
-                        .context("Failed to persist login authorization in the OS keychain")?;
+                        .context("Failed to persist login authorization in the OS keychain; you are not signed in. Unlock the keychain (or start the Secret Service on Linux), run `phantom doctor`, then run `phantom login` again")?;
 
                     let user = poll.user.unwrap_or(auth::UserInfo {
                         email: None,

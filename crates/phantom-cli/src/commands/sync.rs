@@ -196,7 +196,7 @@ async fn run_async(
             let token = Zeroizing::new(std::env::var(token_env).unwrap_or_default());
 
             let project_id = project_override.clone().context(
-                "No project ID specified. Use --project <id> or add [[sync]] to .phantom.toml",
+                "No project ID specified and no [[sync]] target in .phantom.toml to take one from. Pass it, for example `phantom sync --platform vercel --project <project-id>`, or add a [[sync]] block to .phantom.toml",
             )?;
 
             vec![SyncTargetSpec {

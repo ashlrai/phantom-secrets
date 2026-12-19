@@ -93,7 +93,7 @@ pub fn run(
         mutations,
         vec![config_transaction_guard(&project)],
     )
-    .context("Encrypted restore transaction failed")?;
+    .context("Encrypted restore transaction failed; the destination was rolled back where verifiable. Run `phantom doctor` to check the vault and dotenv, then rerun `phantom import`")?;
 
     println!(
         "{} Imported {} secret(s) ({} skipped, {} failed)",
@@ -224,7 +224,7 @@ fn verify_import_source(expected: &ImportSource) -> Result<()> {
         || current.digest != expected.digest
     {
         anyhow::bail!(
-            "Import source changed after trusted-terminal review; no destination mutation was committed"
+            "Import source changed after trusted-terminal review; no destination mutation was committed. Stop whatever is writing the file, then rerun the same `phantom import` command and review again"
         );
     }
     Ok(())
@@ -336,7 +336,7 @@ pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
         mutations,
         vec![config_transaction_guard(&project)],
     )
-    .context("Competitor import transaction failed")?;
+    .context("Competitor import transaction failed; the destination was rolled back where verifiable. Run `phantom doctor` to check the vault and dotenv, then rerun `phantom import`")?;
 
     println!(
         "{} Imported {} secret(s) from {} ({} skipped, {} failed)",
@@ -400,7 +400,7 @@ fn parse_competitor_source(
 
 fn parse_env_source(bytes: &[u8]) -> Result<BTreeMap<String, Zeroizing<String>>> {
     phantom_core::importers::refuse_non_utf8_encoding("env", bytes)?;
-    let content = std::str::from_utf8(bytes).context("File is not valid UTF-8")?;
+    let content = std::str::from_utf8(bytes).context("File is not valid UTF-8; nothing was imported. Re-save it as UTF-8 and rerun `phantom import`")?;
     let dotenv = phantom_core::dotenv::DotenvFile::parse_str(content);
     dotenv
         .validate_for_mutation()
@@ -685,6 +685,19 @@ mod fail_closed_tests {
     /// restoring an old backup laundered an overdue value. The restore gate
     /// runs on every entry the restore would write, before the
     /// trusted-terminal challenge and before any vault write.
+    /// A non-UTF-8 env export says nothing was imported and how to fix the
+    /// file. The CLI refuses a headless `phantom import --from` before it
+    /// reads the file, so the parser is checked directly.
+    #[test]
+    fn non_utf8_env_source_says_nothing_was_imported_and_names_the_fix() {
+        let Err(error) = parse_env_source(&[0x4b, 0x3d, 0xff, 0xfe, 0x0a]) else {
+            panic!("non-UTF-8 env source parsed");
+        };
+        let message = error.to_string();
+        assert!(message.contains("nothing was imported"), "{message}");
+        assert!(message.contains("rerun `phantom import`"), "{message}");
+    }
+
     /// A backup that will not decrypt, and one that decrypts to something
     /// else, each say nothing was imported and name the command to rerun.
     #[test]

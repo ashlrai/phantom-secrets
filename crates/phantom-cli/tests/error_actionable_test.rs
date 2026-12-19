@@ -246,6 +246,17 @@ fn exec_of_a_missing_command_names_the_path_checks() {
     assert!(!stderr.contains("stack backtrace"), "{stderr}");
 }
 
+/// `phantom reveal --yes` is refused before any vault access; the message
+/// names the command that works instead.
+#[test]
+fn reveal_yes_names_the_interactive_command() {
+    assert_actionable(
+        &["reveal", "SOME_KEY", "--yes"],
+        &["--yes is no longer supported", "phantom reveal <NAME>"],
+        false,
+    );
+}
+
 /// `--json` is only valid with `--dry-run`; the refusal names the working
 /// command instead of just restating the limit.
 #[test]
