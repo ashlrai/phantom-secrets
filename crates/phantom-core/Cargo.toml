@@ -27,7 +27,12 @@ rand = { workspace = true }
 hex = { workspace = true }
 zeroize = { workspace = true }
 serde_json = { workspace = true }
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "json"], default-features = false }
+# reqwest 0.13's `rustls` backend bakes the aws-lc-rs crypto provider and
+# verifies through the OS trust store (rustls-platform-verifier), the same
+# stack self_update already uses. It replaces reqwest 0.12's ring provider so
+# the tree links one TLS crypto backend (aws-lc-rs, also required for the
+# post-quantum key exchange the proxy offers) and one reqwest.
+reqwest = { version = "0.13", features = ["blocking", "rustls", "json", "query", "form"], default-features = false }
 base64 = { workspace = true }
 memchr = { workspace = true }
 cap-std = { workspace = true }
