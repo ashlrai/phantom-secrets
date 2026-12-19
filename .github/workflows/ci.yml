@@ -414,6 +414,8 @@ jobs:
           fetch-depth: 0
       - name: Check internal notes local links
         run: node --test scripts/internal-notes-links.test.mjs
+      - name: Check Markdown fence balance
+        run: node --test scripts/internal-notes-fences.test.mjs
       - name: Select Rust scope
         id: scope
         env:

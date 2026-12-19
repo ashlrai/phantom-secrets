@@ -34,6 +34,11 @@ test('internal notes: every fenced code block has a matching closing fence', () 
   assert.equal(line, null, `docs/internal/notes.md: fence opened at line ${line} is never closed`);
 });
 
+test('INTEGRATION.md: every fenced code block has a matching closing fence', () => {
+  const line = unclosedFence(read('INTEGRATION.md'));
+  assert.equal(line, null, `INTEGRATION.md: fence opened at line ${line} is never closed`);
+});
+
 test('every repository markdown file keeps fenced code blocks closed', () => {
   const ignored = new Set(['.git', '.next', 'coverage', 'dist', 'node_modules', 'out', 'target']);
   const files = readdirSync(root, { recursive: true })
