@@ -771,8 +771,10 @@ impl PhantomMcpServer {
     ) -> Result<CallToolResult, McpError> {
         use phantom_runtime::EngineeringAction;
 
-        let inspection = phantom_workspace::inspect_workspace(&self.project_dir)
-            .map_err(|e| internal_err(format!("Workspace inspection failed: {e}")))?;
+        // The proposal reports only the workspace fingerprint; a full
+        // inspection would walk and parse every dotenv in the tree for it.
+        let workspace_fingerprint = phantom_workspace::workspace_fingerprint(&self.project_dir)
+            .map_err(|e| internal_err(format!("Workspace fingerprint failed: {e}")))?;
         let action_digest = params
             .action
             .canonical_digest()
@@ -833,7 +835,7 @@ impl PhantomMcpServer {
                 "required_operation": "run_engineering_check",
                 "effect_class": "local_write"
             },
-            "workspace_fingerprint": inspection.workspace_fingerprint,
+            "workspace_fingerprint": workspace_fingerprint,
             "authority_state": "no_locus_seal",
             "execution_state": "production_unavailable",
             "blockers": blockers,
@@ -1025,9 +1027,11 @@ impl PhantomMcpServer {
         description = "Return a value-free capability card for the small conversation-native facade: allowed local verbs, requestable verbs, place/seal state, expiry, and facade hard denials. This is not a policy oracle for the advanced compatibility catalog, whose mutating tools retain separate legacy confirm plus out-of-band local approval gates and are not Locus-sealed."
     )]
     fn phantom_capability(&self) -> Result<CallToolResult, McpError> {
-        let inspection = phantom_workspace::inspect_workspace(&self.project_dir)
-            .map_err(|e| internal_err(format!("Workspace inspection failed: {e}")))?;
-        let card = phantom_workspace::build_capability_card(&inspection);
+        // The card carries only the workspace fingerprint, so skip the full
+        // inspection: this is every session's first call.
+        let workspace_fingerprint = phantom_workspace::workspace_fingerprint(&self.project_dir)
+            .map_err(|e| internal_err(format!("Workspace fingerprint failed: {e}")))?;
+        let card = phantom_workspace::build_capability_card(&workspace_fingerprint);
         json_object_result(&card)
     }
 
@@ -13900,6 +13904,40 @@ mod tests {
             assert!(hard_nos.iter().any(|entry| entry["verb"] == verb));
         }
         assert!(!text.contains("sk-test-key"));
+    }
+
+    /// The card and proposals report the inspection's fingerprint without
+    /// running the inspection, so a malformed nested dotenv (which fails a
+    /// full inspection closed) neither slows nor breaks either tool.
+    #[test]
+    fn test_capability_and_do_fingerprint_without_inspecting_dotenvs() {
+        let _environment = TestEnvironment::new();
+        let (server, dir) = setup_test_project();
+        let expected = phantom_workspace::inspect_workspace(dir.path())
+            .unwrap()
+            .workspace_fingerprint;
+        let nested = dir.path().join("app");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join(".env"), "BROKEN_RECORD\n").unwrap();
+        assert!(phantom_workspace::inspect_workspace(dir.path()).is_err());
+
+        let card: serde_json::Value =
+            serde_json::from_str(&extract_content_text(&server.phantom_capability().unwrap()))
+                .unwrap();
+        assert_eq!(card["workspace_fingerprint"], expected.as_str());
+
+        let proposal: serde_json::Value = serde_json::from_str(&extract_content_text(
+            &server
+                .phantom_do(Parameters(EngineeringDoParams {
+                    phase: EngineeringDoPhase::Propose,
+                    action: phantom_runtime::EngineeringAction::CargoFmtCheck {
+                        cwd: phantom_runtime::RelativeCwd::workspace_root(),
+                    },
+                }))
+                .unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(proposal["workspace_fingerprint"], expected.as_str());
     }
 
     #[test]
