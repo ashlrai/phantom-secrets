@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Shown when there is no dotenv file for `phantom watch` to follow.
+const NO_DOTENV_TO_WATCH: &str = "No managed or conventional dotenv files found to watch. Create a .env, or run `phantom init` to protect one, then re-run `phantom watch`.";
+
 /// Extended entry point used by the CLI `--auto-rotate` flag.
 pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
     if auto_rotate {
@@ -27,7 +30,7 @@ pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
 
     if watched.is_empty() {
         anyhow::bail!(
-            "No managed or conventional dotenv files found to watch.\n  {}",
+            "{NO_DOTENV_TO_WATCH}\n  {}",
             crate::util::docs_url("getting-started")
         );
     }
@@ -115,7 +118,7 @@ fn validate_watched_dotenvs(project_dir: &Path, watched: &[PathBuf]) -> Result<(
             .validate_for_mutation()
             .with_context(|| {
                 format!(
-                    "{} is malformed; watcher did not announce readiness or start",
+                    "{} is malformed, so the watcher did not start. Use one KEY=value per line, fix the file, then re-run `phantom watch`",
                     path.display()
                 )
             })?;
@@ -142,7 +145,7 @@ fn watched_dotenv_paths(project_dir: &Path, config: &PhantomConfig) -> Result<Ve
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
                 anyhow::bail!(
-                    "Refusing dotenv watch target that is not a regular, non-symlink file: {}",
+                    "Refusing dotenv watch target that is not a regular, non-symlink file: {}. Replace it with a plain file (or remove it), then re-run `phantom watch`",
                     path.display()
                 )
             }
@@ -242,6 +245,25 @@ fn handle_env_change(project_dir: &Path, env_path: &Path) -> ChangeOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_to_watch_names_the_setup_command_and_the_retry() {
+        assert!(NO_DOTENV_TO_WATCH.contains("`phantom init`"));
+        assert!(NO_DOTENV_TO_WATCH.contains("`phantom watch`"));
+    }
+
+    #[test]
+    fn malformed_dotenv_names_the_fix_and_never_echoes_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "not a pair sk-FAKE-watch-canary\n").unwrap();
+        let error = validate_watched_dotenvs(dir.path(), &[path]).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("is malformed"), "{text}");
+        assert!(text.contains("KEY=value"), "{text}");
+        assert!(text.contains("`phantom watch`"), "{text}");
+        assert!(!text.contains("sk-FAKE-watch-canary"), "{text}");
+    }
     use notify::event::ModifyKind;
 
     #[test]

@@ -428,7 +428,7 @@ mod tests {
         );
         assert_eq!(
             unwrap,
-            "Failed to parse package.json: trailing comma at line 1 column 32"
+            "Failed to parse package.json: invalid JSON at line 1 column 32; nothing was changed. Fix the syntax there, then rerun `phantom unwrap`."
         );
     }
 
@@ -442,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             unwrap,
-            "package.json is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 26"
+            "package.json is not valid UTF-8; nothing was changed. Save it as UTF-8, then rerun `phantom unwrap`."
         );
     }
 
