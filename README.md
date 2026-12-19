@@ -10,10 +10,10 @@ Phantom Secrets replaces managed secrets in `.env` with `phm_` placeholders. Age
 [![CI](https://img.shields.io/github/actions/workflow/status/ashlrai/phantom-secrets/ci.yml?style=for-the-badge&label=CI&logo=github&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/actions/workflows/ci.yml)
 <!-- fresh:begin readme-release-badges -->
 [![Verified GitHub release](https://img.shields.io/badge/verified_GitHub_release-v0.8.11-2f81f7?style=for-the-badge&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11)
-[![Source version](https://img.shields.io/badge/source_version-v0.8.27-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0827---2026-12-19)
+[![Source version](https://img.shields.io/badge/source_version-v0.8.28-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0828---2026-12-19)
 <!-- fresh:end -->
 
-The independently verified GitHub release is `v0.8.11`. Source version `0.8.27` is the release candidate and is not yet a verified public release.
+The independently verified GitHub release is `v0.8.11`. Source version `0.8.28` is the release candidate and is not yet a verified public release.
 
 [![Pinned toolchain: Rust 1.95](https://img.shields.io/badge/pinned_toolchain-Rust_1.95-CE412B?style=for-the-badge&logo=rust&labelColor=0b0b14)](rust-toolchain.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=for-the-badge&labelColor=0b0b14)](LICENSE)

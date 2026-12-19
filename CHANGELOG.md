@@ -4,6 +4,16 @@ Notable user-facing changes are recorded here. Phantom follows [Semantic Version
 
 ## [Unreleased]
 
+## [0.8.28] - 2026-12-19
+
+### Breaking changes and migration
+
+No breaking changes since v0.8.27 for the `phantom` CLI, the MCP server or the `phantom-secrets-*` crates. Existing installations require no migration. v0.8.27 and v0.8.26 were tagged but never released, so this release also carries the [0.8.27 changes](https://github.com/ashlrai/phantom-secrets/blob/main/CHANGELOG.md#0827---2026-12-19) and the [0.8.26 changes](https://github.com/ashlrai/phantom-secrets/blob/main/CHANGELOG.md#0826---2026-12-19).
+
+### CI (release qualification)
+
+- The `phantom-secrets-runtime` test backend retries a spawn that fails with ETXTBSY ("Text file busy"), which happens when another test forks while a fixture script is still being written. That race failed the v0.8.27 crate-packaging step (`runtime::tests::flood`), so v0.8.27 was never released. Shipped code is unchanged.
+
 ## [0.8.27] - 2026-12-19
 
 ### Breaking changes and migration
@@ -5730,8 +5740,9 @@ remain separate evidence gates.
 For older release notes and downloadable artifacts, see [GitHub Releases](https://github.com/ashlrai/phantom-secrets/releases).
 
 <!-- fresh:begin changelog-unreleased-compare -->
-[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.27...HEAD
+[Unreleased]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.28...HEAD
 <!-- fresh:end -->
+[0.8.28]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.27...v0.8.28
 [0.8.27]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.26...v0.8.27
 [0.8.26]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.25...v0.8.26
 [0.8.25]: https://github.com/ashlrai/phantom-secrets/compare/v0.8.24...v0.8.25
