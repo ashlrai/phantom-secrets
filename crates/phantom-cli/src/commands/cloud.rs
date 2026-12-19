@@ -348,7 +348,7 @@ fn confirm_cloud_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Cloud vault effects require stdin, stdout, and stderr attached to a trusted terminal before credential, vault-value, or network access"
+            "Cloud vault effects require stdin, stdout, and stderr attached to a trusted terminal before credential, vault-value, or network access. Nothing was read or sent: re-run this command from an interactive terminal, not a pipe, CI job, or agent shell"
         );
     }
     writeln!(writer, "Cloud effect: {}", plan.effect)?;
@@ -1192,6 +1192,10 @@ mod tests {
 
         let error = confirm_cloud_effect(&plan, false, &mut reader, &mut output).unwrap_err();
         assert!(error.to_string().contains("trusted terminal"));
+        assert!(
+            error.to_string().contains("interactive terminal"),
+            "names where to rerun: {error}"
+        );
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
     }
