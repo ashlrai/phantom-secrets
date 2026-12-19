@@ -14,25 +14,25 @@ into an agent conversation.
 ## Install an exact published version
 
 <!-- fresh:begin npm-mcp-wrapper-version -->
-This wrapper is version `0.8.26`. Its manifest and this README do not prove npm,
+This wrapper is version `0.8.27`. Its manifest and this README do not prove npm,
 GitHub, or MCP Registry publication. Verify the exact npm version before
 installing it:
 <!-- fresh:end -->
 
 <!-- fresh:begin npm-mcp-install -->
 ```bash
-npm view phantom-secrets-mcp@0.8.26 version dist.integrity dist.tarball --registry=https://registry.npmjs.org/
-npm install --global phantom-secrets-mcp@0.8.26 --registry=https://registry.npmjs.org/
+npm view phantom-secrets-mcp@0.8.27 version dist.integrity dist.tarball --registry=https://registry.npmjs.org/
+npm install --global phantom-secrets-mcp@0.8.27 --registry=https://registry.npmjs.org/
 phantom-mcp --version
 ```
 <!-- fresh:end -->
 
 The first invocation downloads the matching native binary from the exact
-[`v0.8.26` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.26),
+[`v0.8.27` GitHub release](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.27),
 verifies the archive against its `.sha256` sidecar, extracts only the expected
 binary from the closed two-binary archive, and records a private local cache
 manifest. The wrapper does not itself verify GitHub attestations or publisher
-identity. If the npm query, release, checksum, or expected `phantom-mcp 0.8.26`
+identity. If the npm query, release, checksum, or expected `phantom-mcp 0.8.27`
 version is unavailable, stop instead of substituting an unpinned launcher.
 
 The wrapper supports macOS arm64/x64, glibc Linux arm64/x64, and Windows
@@ -52,7 +52,7 @@ phantom setup --client codex
 phantom setup --client gemini
 ```
 
-Version `0.8.26` records the installed local `phantom mcp serve` command when it
+Version `0.8.27` records the installed local `phantom mcp serve` command when it
 can resolve that executable, otherwise it looks for a local `phantom-mcp`.
 Setup has no network package-runner fallback and fails closed when neither
 local runtime is available. Inspect the generated command before trusting it.
@@ -155,7 +155,7 @@ a new vault to the intended fixed membership.
 This directory is the source for a thin native-binary wrapper. The local
 `package.json` version is not proof of npm publication, native artifact parity,
 MCP Registry publication, or platform acceptance. Verify
-`phantom-secrets-mcp@0.8.26` with the exact `npm view` command above, then verify
+`phantom-secrets-mcp@0.8.27` with the exact `npm view` command above, then verify
 the matching immutable GitHub release. An npm publication still does not prove
 the separate MCP Registry entry. Maintainers should follow the guarded
 [npm](https://github.com/ashlrai/phantom-secrets/blob/main/docs/npm-publication.md)
