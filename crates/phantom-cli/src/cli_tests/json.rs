@@ -198,18 +198,20 @@ fn global_json_routing_follows_the_flags_that_change_output() {
     assert_eq!(route(&["add", "OPENAI_API_KEY"]), Err("phantom add"));
 }
 
-/// The hidden legacy `export --json` must stay routed to its own fail-closed
-/// refusal, and the global flag must never switch a plaintext export on.
+/// clap hands the global flag to the hidden legacy `export --json`, which
+/// only fails closed ("Plaintext JSON export is disabled"). It must never
+/// also acknowledge plaintext.
 #[test]
-fn global_json_never_turns_on_plaintext_export() {
+fn global_json_reaches_only_the_fail_closed_legacy_export_flag() {
     let mut cli = crate::Cli::try_parse_from(["phantom", "--json", "export"]).unwrap();
-    assert_eq!(
-        crate::cli_json::apply_global_json(&mut cli.command),
-        Err("phantom export")
-    );
+    assert_eq!(crate::cli_json::apply_global_json(&mut cli.command), Ok(()));
     assert!(matches!(
         cli.command,
-        crate::Commands::Export { json: false, .. }
+        crate::Commands::Export {
+            json: true,
+            allow_plaintext: false,
+            ..
+        }
     ));
     assert_eq!(route(&["export", "--json"]), Ok(()));
 }
