@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -24,9 +25,8 @@ function find(element, predicate) {
 }
 
 test("staging snippet count and comparison match the displayed platform commands", () => {
-  const docs = path.join(__dirname, "../../../docs");
-  const guide = fs.readFileSync(path.join(docs, "quickstart-stage-snippet-count.md"), "utf8");
-  const reference = fs.readFileSync(path.join(docs, "quickstart-temp-prefix-reference.md"), "utf8");
+  const guide = part("Staging snippets compared");
+  const reference = subsection(part("Temporary staging and cleanup"), "Temporary parent and fallback");
   let selected = "macOS";
   const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
     if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -66,6 +66,5 @@ test("staging snippet count and comparison match the displayed platform commands
   for (const fragment of ["**two**", "macOS", "Linux", "**match exactly**", "Windows", "`$env:TEMP`", "does not create a staging directory", "cleanup", "not guaranteed"]) {
     assert.ok(guide.includes(fragment), `guide: ${fragment}`);
   }
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-stage-snippet-count\.md\)/);
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-temp-prefix-reference\.md\)/);
+  assertIndexed();
 });

@@ -26,30 +26,7 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Give an agent one copy-paste setup path | [Agent quickstart](agent-quickstart.md) |
 | Run GitHub PR operations through Phantom with curl | [GitHub box runners](github-box-runners.md) |
 | Protect a project for the first time | [Getting started](getting-started.md) |
-| Understand the landing-page install commands | [Quickstart reading guide](quickstart-reading-guide.md) |
-| Locate and compare the landing-page command controls | [Quickstart command presentation](quickstart-command-presentation.md) |
-| Read and copy multiline commands for each platform | [Quickstart command rendering](quickstart-command-rendering.md) |
-| Review quickstart platform rendering and line breaks | [Quickstart rendering review](quickstart-rendering-review.md) |
-| Follow the order of quickstart staging and cleanup | [Quickstart command sequence](quickstart-command-sequence.md) |
-| Copy the landing-page install command safely | [Quickstart copy checklist](quickstart-copy-checklist.md) |
-| Review platform labels, readability, and cleanup | [Quickstart reader checklist](quickstart-reader-checklist.md) |
-| Review the clarity of landing-page installation copy | [Quickstart copy review](quickstart-copy-review.md) |
-| Maintain landing-page quickstart content after a change | [Quickstart content maintenance](quickstart-content-maintenance.md) |
-| Review platform-specific landing-page copy | [Quickstart platform copy review](quickstart-platform-copy-review.md) |
-| Review landing-page quickstart accessibility | [Quickstart accessibility review](quickstart-accessibility-review.md) |
-| Compare the landing-page install commands by platform | [Quickstart platform comparison](quickstart-platform-comparison.md) |
-| Find each landing-page platform section and command block | [Quickstart platform sections](quickstart-platform-sections.md) |
-| Map displayed quickstart steps to their platform and source | [Quickstart platform step map](quickstart-platform-step-map.md) |
-| Understand when quickstart commands use temporary directories | [Quickstart temporary directory usage](quickstart-temp-directory-usage.md) |
-| Review temporary installer cleanup by platform | [Quickstart cleanup review](quickstart-temp-cleanup-review.md) |
-| Find the displayed installer staging and cleanup steps | [Quickstart staging and cleanup](quickstart-stage-cleanup.md) |
-| Identify the quickstart temporary directory template and cleanup trap | [Quickstart temporary directory note](quickstart-temp-directory-note.md) |
-| Trace each displayed command's staging lifecycle | [Quickstart staging lifecycle](quickstart-staging-lifecycle.md) |
-| Locate and compare temporary directory snippets | [Quickstart staging snippet count](quickstart-stage-snippet-count.md) |
-| Compare shared and platform-specific staging lines | [Quickstart staging comparison](quickstart-staging-comparison.md) |
-| Keep both displayed staging commands consistent | [Quickstart staging copy check](quickstart-staging-copy-check.md) |
-| Understand the Unix quickstart temporary directory fallback | [Quickstart temporary directory fallback](quickstart-temp-fallback.md) |
-| Compare quickstart temporary prefixes and fallbacks | [Quickstart temporary prefix reference](quickstart-temp-prefix-reference.md) |
+| Understand, copy, and review the landing-page install commands | [Landing-page quickstart](quickstart.md) |
 | Find the Unix installer's staging directory, temporary paths, failure messages, and cleanup limits | [Installer staging and cleanup](installer-staging.md) |
 | Identify PATH update temporary files, steps, and cleanup | [Installer PATH update steps](installer-path-update-steps.md) |
 | Review both Unix installer copies after edits | [Installer copy maintenance](installer-copy-maintenance.md) |

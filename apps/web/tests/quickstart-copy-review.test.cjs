@@ -5,8 +5,9 @@ const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
 
-const root = path.join(__dirname, "../../..");
-const review = fs.readFileSync(path.join(root, "docs/quickstart-copy-review.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+
+const review = part("Review checklists");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -53,11 +54,10 @@ test("copy review describes the rendered platform choices and shared steps", () 
 });
 
 test("review raises actionable questions and is discoverable without copying command blocks", () => {
-  const questions = review.split("## Questions for copy review\n")[1];
-  assert.ok(questions);
+  const questions = subsection(review, "Copy questions");
   for (const topic of ["Starting point", "Download choice", "Trust and policy", "Version checks", "First project", "Vault choice", "Result and cleanup"]) {
     assert.match(questions, new RegExp(`\\*\\*${topic}:\\*\\*[^]*?\\?`));
   }
   assert.doesNotMatch(review, /```|phm_[A-Za-z0-9]+/);
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-copy-review\.md\)/);
+  assertIndexed();
 });

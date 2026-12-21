@@ -32,8 +32,8 @@ function ordered(text, fragments) {
   }
 }
 
-const docs = path.join(__dirname, "../../../docs");
-const guide = fs.readFileSync(path.join(docs, "quickstart-temp-directory-usage.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+const guide = part("Temporary staging and cleanup");
 let selected = "macOS";
 const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
   if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -44,9 +44,7 @@ const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
 });
 
 function section(name) {
-  const value = guide.split(`## ${name}\n`)[1]?.split("\n## ")[0];
-  assert.ok(value, `missing ${name} section`);
-  return value;
+  return subsection(guide, name);
 }
 
 function commands(platform) {
@@ -59,7 +57,7 @@ test("guide accounts for every displayed platform and links from the docs index"
   assert.deepEqual(platforms, ["macOS", "Windows", "Linux"]);
   for (const platform of platforms) section(platform);
   assert.match(guide, /copying it does not create a directory/);
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-temp-directory-usage\.md\)/);
+  assertIndexed();
 });
 
 test("Unix guide describes creation before download, use, and cleanup", () => {

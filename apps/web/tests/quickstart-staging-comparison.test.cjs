@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
+const { text, part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -23,8 +24,7 @@ function find(element, predicate) {
   ];
 }
 
-const docs = path.join(__dirname, "../../../docs");
-const guide = fs.readFileSync(path.join(docs, "quickstart-staging-comparison.md"), "utf8");
+const guide = part("Staging snippets compared");
 const release = load("src/lib/public-release.ts");
 let selected = "macOS";
 const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
@@ -61,9 +61,7 @@ const normalized = {
 };
 
 function section(name) {
-  const value = guide.split(`## ${name}\n`)[1]?.split("\n## ")[0];
-  assert.ok(value, `missing ${name} section`);
-  return value;
+  return subsection(guide, name);
 }
 
 function fenced(sectionText, fence) {
@@ -168,14 +166,18 @@ test("shared steps map to the actual platform-specific lines", () => {
 });
 
 test("the guide is discoverable and stays in scope", () => {
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"),
-    /\]\(quickstart-staging-comparison\.md\)/);
-  for (const fragment of ["QuickStart.tsx", "public-release.ts",
-    "<release tag>", "<pinned source commit>", "<pinned installer digest>",
-    "not the install directory", "not guaranteed",
-    "quickstart-staging-lifecycle.md", "quickstart-temp-cleanup-review.md",
-    "installer-staging.md", "getting-started.md#exact-github-assets-macos-linux-and-windows"]) {
+  assertIndexed();
+  for (const fragment of ["QuickStart.tsx", "<release tag>", "<pinned source commit>",
+    "<pinned installer digest>", "not the install directory"]) {
     assert.ok(guide.includes(fragment), `guide: ${fragment}`);
+  }
+  // The intro names the sources and the guides for ordering, failure cases,
+  // installer staging, and the full workflow.
+  for (const fragment of ["](../apps/web/src/components/landing/QuickStart.tsx)",
+    "](../apps/web/src/lib/public-release.ts)", "](installer-staging.md)",
+    "](getting-started.md#exact-github-assets-macos-linux-and-windows)", "not guaranteed",
+    "\n## Platform commands\n", "\n### Leftovers\n"]) {
+    assert.ok(text.includes(fragment), `guide: ${fragment}`);
   }
   assert.doesNotMatch(guide, /phantom init|phantom (?:add|remove|rotate|sync)\b/i);
 });

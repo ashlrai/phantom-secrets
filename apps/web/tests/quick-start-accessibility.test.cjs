@@ -115,11 +115,11 @@ test("a successful QuickStart copy displays feedback for the selected command", 
   }
 });
 test("accessibility review is discoverable and covers the review workflow", () => {
-  const docs = path.join(__dirname, "../../../docs");
-  const review = fs.readFileSync(path.join(docs, "quickstart-accessibility-review.md"), "utf8");
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-accessibility-review\.md\)/);
+  const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+  const review = subsection(part("Review checklists"), "Accessibility");
+  assertIndexed();
   for (const heading of ["Controls inventory", "Headings and structure", "Platform selection", "Command readability", "Keyboard access"]) {
-    assert.ok(review.includes(`## ${heading}`), `missing checklist section: ${heading}`);
+    assert.ok(review.includes(`\n#### ${heading}\n`), `missing checklist section: ${heading}`);
   }
   for (const item of [
     "macOS",

@@ -32,8 +32,8 @@ function ordered(text, fragments) {
   }
 }
 
-const docs = path.join(__dirname, "../../../docs");
-const guide = fs.readFileSync(path.join(docs, "quickstart-stage-cleanup.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+const guide = part("Temporary staging and cleanup");
 let selected = "macOS";
 const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
   if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -44,9 +44,7 @@ const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
 });
 
 function section(name) {
-  const value = guide.split(`## ${name}\n`)[1]?.split("\n## ")[0];
-  assert.ok(value, `missing ${name} section`);
-  return value;
+  return subsection(guide, name);
 }
 
 function command(platform) {
@@ -59,7 +57,7 @@ test("guide covers every displayed platform and is discoverable", () => {
   assert.deepEqual(find(QuickStart(), (node) => node.type === "button").map((node) => node.props.children),
     ["macOS", "Windows", "Linux"]);
   for (const platform of ["macOS", "Windows", "Linux"]) section(platform);
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-stage-cleanup\.md\)/);
+  assertIndexed();
   assert.match(guide, /Selecting or copying a\ncommand creates nothing/);
 });
 
@@ -89,7 +87,7 @@ test("Windows stages a file and attempts cleanup in finally", () => {
 });
 
 test("temporary directory note matches the displayed template and cleanup", () => {
-  const note = fs.readFileSync(path.join(docs, "quickstart-temp-directory-note.md"), "utf8");
+  const note = guide;
   for (const platform of ["macOS", "Linux"]) {
     const lines = command(platform).split("\n");
     for (const prefix of ["phantom_stage=", "trap '"]) {
@@ -106,6 +104,5 @@ test("temporary directory note matches the displayed template and cleanup", () =
   const windows = command("Windows");
   assert.match(windows, /Join-Path \$env:TEMP[\s\S]*\[Guid\]::NewGuid\(\)/);
   assert.match(windows, /finally \{[\s\S]*Remove-Item -LiteralPath \$Installer -Force -ErrorAction SilentlyContinue/);
-  assert.match(note, /Windows command instead[\s\S]*`finally`[\s\S]*suppresses removal errors/);
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-temp-directory-note\.md\)/);
+  assert.match(note, /Windows instead uses[\s\S]*`finally`[\s\S]*suppresses removal errors/);
 });

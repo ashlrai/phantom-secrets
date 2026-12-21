@@ -5,8 +5,10 @@ const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
 
-const root = path.join(__dirname, "../../..");
-const review = fs.readFileSync(path.join(root, "docs/quickstart-platform-copy-review.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+
+const cards = part("Platform cards");
+const review = part("Review checklists");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -46,7 +48,7 @@ test("platform review matches the rendered commands, targets, prompts, and cavea
     selected = platform;
     const card = find(QuickStart(), (node) => node.type === "article")[0];
     const copy = find(card, (node) => typeof node.props.text === "string")[0];
-    const row = review.split("\n").find((line) => line.startsWith(`| ${platform} |`));
+    const row = cards.split("\n").find((line) => line.startsWith(`| ${platform} |`));
     assert.ok(row, `${platform}: review row`);
     for (const fragment of [script, digest, ...targets]) {
       assert.ok(row.includes(fragment), `${platform}: review missing ${fragment}`);
@@ -66,11 +68,11 @@ test("review covers shared steps and actionable copy checks", () => {
   assert.deepEqual(find(steps, (node) => typeof node.props.text === "string").map((node) => node.props.text),
     ["phantom --version\nphantom-mcp --version", "phantom init"]);
   for (const topic of ["Selection and copying", "Trust and order", "Temporary files", "Evidence and results", "Vault and recovery"]) {
-    assert.match(review, new RegExp(`\\*\\*${topic}:\\*\\*[^]*?\\?`));
+    assert.match(subsection(review, "Copy questions"), new RegExp(`\\*\\*${topic}:\\*\\*[^]*?\\?`));
   }
   for (const phrase of ["`phantom --version`", "`phantom-mcp --version`", "`phantom init`", "illustrative", "`TMPDIR`", "`$env:TEMP`", "not guaranteed"]) {
     assert.ok(review.includes(phrase), `review missing ${phrase}`);
   }
   assert.doesNotMatch(review, /```|phm_[A-Za-z0-9]+/);
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-platform-copy-review\.md\)/);
+  assertIndexed();
 });

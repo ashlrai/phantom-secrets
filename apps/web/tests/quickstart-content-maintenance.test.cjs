@@ -5,8 +5,10 @@ const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
 
+const { text, part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+
 const root = path.join(__dirname, "../../..");
-const guide = fs.readFileSync(path.join(root, "docs/quickstart-content-maintenance.md"), "utf8");
+const guide = subsection(part("Review checklists"), "Maintenance");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -67,11 +69,20 @@ test("maintenance checklist follows each rendered platform and command", () => {
 });
 
 test("maintenance checklist is discoverable and points to review evidence", () => {
-  for (const link of ["../apps/web/src/components/landing/QuickStart.tsx", "../apps/web/src/lib/public-release.ts", "quickstart-platform-step-map.md", "quickstart-command-sequence.md", "quickstart-temp-cleanup-review.md", "getting-started.md#exact-github-assets-macos-linux-and-windows"]) {
-    assert.ok(guide.includes(`](${link})`), `missing link to ${link}`);
-    assert.ok(fs.existsSync(path.resolve(root, "docs", link.split("#")[0])), `missing target ${link}`);
+  for (const link of ["../apps/web/src/components/landing/QuickStart.tsx", "../apps/web/src/lib/public-release.ts"]) {
+    assert.ok(text.includes(`](${link})`), `missing link to ${link}`);
+    assert.ok(fs.existsSync(path.resolve(root, "docs", link)), `missing target ${link}`);
+  }
+  assert.ok(guide.includes("](getting-started.md#exact-github-assets-macos-linux-and-windows)"));
+  // The checklist points at the guide's own command, staging, and comparison parts.
+  const headings = [...text.matchAll(/^#{2,4} (.+)$/gm)].map((match) =>
+    match[1].toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-"));
+  for (const anchor of ["platform-commands", "temporary-staging-and-cleanup", "staging-snippets-compared"]) {
+    assert.ok(guide.includes(`](#${anchor})`), `missing link to #${anchor}`);
+    assert.ok(headings.includes(anchor), `missing heading for #${anchor}`);
   }
   assert.match(guide, /- \[ \] \*\*Verify:\*\*/);
-  assert.doesNotMatch(guide, /```|phm_[A-Za-z0-9]+/);
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-content-maintenance\.md\)/);
+  assert.doesNotMatch(guide, /```/);
+  assert.doesNotMatch(text, /phm_[A-Za-z0-9]+/);
+  assertIndexed();
 });

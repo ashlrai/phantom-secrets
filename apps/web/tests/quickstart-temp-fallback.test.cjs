@@ -5,6 +5,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const React = require("react");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
 const ts = require("typescript");
 
 function load(file, localRequire = require) {
@@ -26,8 +27,7 @@ function find(element, predicate) {
 }
 
 test("both documented staging assignments match the displayed commands and their fallback behavior", (t) => {
-  const root = path.join(__dirname, "../../..");
-  const guide = fs.readFileSync(path.join(root, "docs/quickstart-temp-fallback.md"), "utf8");
+  const guide = part("Temporary staging and cleanup");
   let selected = "macOS";
   const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
     if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -48,8 +48,7 @@ test("both documented staging assignments match the displayed commands and their
     const card = find(QuickStart(), (node) => node.type === "article")[0];
     const command = find(card, (node) => typeof node.props.text === "string")[0].props.text;
     const assignment = command.split("\n").find((line) => line.startsWith("phantom_stage="));
-    const section = guide.split(`## ${platform}\n`)[1]?.split("\n## ")[0];
-    assert.ok(section, `${platform} section`);
+    const section = subsection(guide, platform);
     assert.ok(section.includes(`\n${assignment}\n`), `${platform} documented assignment`);
     for (const term of ["`TMPDIR`", "`/tmp`", "unset or empty", "`phantom-install.`"]) {
       assert.ok(section.includes(term), `${platform} documentation: ${term}`);
@@ -80,7 +79,7 @@ test("both documented staging assignments match the displayed commands and their
   assert.match(windowsCommand, /Join-Path \$env:TEMP/);
   assert.doesNotMatch(windowsCommand, /TMPDIR|mktemp/);
   assert.match(guide, /Windows instead uses a temporary installer file under `\$env:TEMP`/);
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-temp-fallback\.md\)/);
+  assertIndexed();
 });
 
 test("unset TMPDIR stages the generated command under /tmp and cleans up on exit", () => {

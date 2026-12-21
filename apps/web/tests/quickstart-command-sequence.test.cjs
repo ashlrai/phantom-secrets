@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -33,7 +34,7 @@ function ordered(text, fragments) {
 }
 
 test("command sequence follows the displayed staging, verification, and cleanup", () => {
-  const guide = fs.readFileSync(path.join(__dirname, "../../../docs/quickstart-command-sequence.md"), "utf8");
+  const guide = part("Platform commands");
   let selected = "macOS";
   const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
     if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -43,10 +44,9 @@ test("command sequence follows the displayed staging, verification, and cleanup"
     return require(name);
   });
 
-  ordered(guide, ["## macOS and Linux", "## Windows", "## After the platform command"]);
-  const unix = guide.split("## macOS and Linux\n")[1].split("## Windows\n")[0];
-  ordered(unix, ["subshell", "`umask 077`", "`mktemp -d`", "`TMPDIR`", "`/tmp`", "`install.sh`", "`EXIT` trap", "downloads", "SHA-256", "`shasum -a 256 -c -`", "`sha256sum -c -`", "verified script runs", "both installed binaries", "On subshell exit", "remove the script", "empty staging", "not guaranteed"]);
+  ordered(guide, ["### macOS", "### Windows", "### Linux"]);
   for (const [platform, digest] of [["macOS", "shasum -a 256 -c -"], ["Linux", "sha256sum -c -"]]) {
+    ordered(subsection(guide, platform), ["subshell", "`umask 077`", "`mktemp -d`", "`TMPDIR`", "`/tmp`", "`install.sh`", "exit trap", "downloads", "SHA-256", `\`${digest}\``, "verified script run", "both installed binaries", "On subshell exit", "remove the script", "empty staging", "not guaranteed"]);
     selected = platform;
     const card = find(QuickStart(), (node) => node.type === "article")[0];
     const command = find(card, (node) => typeof node.props.text === "string")[0].props.text;
@@ -57,12 +57,13 @@ test("command sequence follows the displayed staging, verification, and cleanup"
   const card = find(QuickStart(), (node) => node.type === "article")[0];
   const command = find(card, (node) => typeof node.props.text === "string")[0].props.text;
   ordered(command, ["$ErrorActionPreference", "$Installer =", "$env:TEMP", "try {", "Invoke-WebRequest", "Get-FileHash", "if ($Actual -ne $Expected)", "& $Installer", "phantom.exe", "phantom-mcp.exe", "finally", "Remove-Item"]);
-  const windows = guide.split("## Windows\n")[1].split("## After the platform command\n")[0];
-  ordered(windows, ["errors to stop", "`$env:TEMP`", "creates neither", "`try`", "downloads", "`Get-FileHash`", "mismatch", "verified script runs", "both installed executables", "`finally`", "remove", "not guaranteed"]);
+  const windows = subsection(guide, "Windows");
+  ordered(windows, ["errors to stop", "`$env:TEMP`", "creates neither", "`try`", "downloads", "`Get-FileHash -Algorithm SHA256`", "mismatch", "verified script runs", "both installed executables", "`finally`", "remove", "not guaranteed"]);
 
   const steps = find(QuickStart(), (node) => typeof node.props.text === "string").map((node) => node.props.text).join("\n");
   ordered(steps, ["phantom --version\nphantom-mcp --version", "phantom init"]);
-  ordered(guide.split("## After the platform command\n")[1], ["`phantom --version`", "`phantom-mcp --version`", "PATH-based", "`phantom init`", "illustrative"]);
-  assert.doesNotMatch(guide, /```/); // The panel remains the source of copyable commands.
-  assert.match(fs.readFileSync(path.join(__dirname, "../../../docs/README.md"), "utf8"), /\]\(quickstart-command-sequence\.md\)/);
+  ordered(part("Shared numbered steps"), ["`phantom --version`", "`phantom-mcp --version`", "PATH-based", "`phantom init`", "illustrative"]);
+  // The panel remains the source of copyable commands.
+  assert.doesNotMatch(guide + part("Shared numbered steps"), /```/);
+  assertIndexed();
 });

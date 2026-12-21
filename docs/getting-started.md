@@ -48,7 +48,7 @@ plus the aggregate [`SHA256SUMS`](https://github.com/ashlrai/phantom-secrets/rel
 file. All six release targets passed native acceptance before publication in
 [workflow 43947823026](https://github.com/ashlrai/phantom-secrets/actions/runs/43947823026).
 
-The macOS and Linux installer commands on the [landing page](https://phm.dev/#install)
+The macOS and Linux installer commands on the [landing page](https://phm.dev/secrets#install)
 create a temporary `phantom-install.*` staging directory under `TMPDIR`, or
 `/tmp` when `TMPDIR` is unset or empty. It holds the downloaded installer script,
 not the installed binaries. Once the exit trap is installed, it attempts to

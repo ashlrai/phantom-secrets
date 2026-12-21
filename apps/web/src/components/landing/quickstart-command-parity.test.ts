@@ -239,15 +239,15 @@ test("the install note and public docs describe the same temporary staging the c
   }
 
   // The public docs that describe these commands document the same staging.
-  for (const file of ["docs/quickstart-reading-guide.md", "docs/getting-started.md"]) {
+  for (const file of ["docs/quickstart.md", "docs/getting-started.md"]) {
     const doc = readFileSync(path.join(repoRoot, file), "utf8");
     for (const fragment of ["phantom-install", "TMPDIR", "/tmp"]) {
       assert.ok(doc.includes(fragment), `${file}: ${fragment}`);
     }
   }
-  const guide = readFileSync(path.join(repoRoot, "docs/quickstart-reading-guide.md"), "utf8");
-  assert.ok(guide.includes("$env:TEMP"), "quickstart-reading-guide.md: Windows staging");
-  assert.ok(guide.includes("exit trap"), "quickstart-reading-guide.md: Unix cleanup");
+  const guide = readFileSync(path.join(repoRoot, "docs/quickstart.md"), "utf8");
+  assert.ok(guide.includes("$env:TEMP"), "quickstart.md: Windows staging");
+  assert.ok(guide.includes("exit trap"), "quickstart.md: Unix cleanup");
 
   // The documented staging matches what the commands actually contain.
   assert.ok(unix.includes("${TMPDIR:-/tmp}"), "macOS: documented TMPDIR fallback is displayed");
@@ -256,10 +256,11 @@ test("the install note and public docs describe the same temporary staging the c
 });
 
 test("cleanup review covers each displayed platform's staging and cleanup", () => {
-  const review = readFileSync(path.join(repoRoot, "docs/quickstart-temp-cleanup-review.md"), "utf8");
-  assert.ok(review.includes("../apps/web/src/components/landing/QuickStart.tsx"));
+  const guide = readFileSync(path.join(repoRoot, "docs/quickstart.md"), "utf8");
+  assert.ok(guide.includes("../apps/web/src/components/landing/QuickStart.tsx"));
+  const review = guide.split("\n## Temporary staging and cleanup\n")[1]?.split(/\n## /)[0] ?? "";
   for (const { name, installer, checksum } of platforms) {
-    const section = review.split(`## ${name}\n`)[1]?.split("\n## ")[0];
+    const section = review.split(`\n### ${name}\n`)[1]?.split(/\n### /)[0];
     assert.ok(section, `${name}: review section`);
     const { command } = displayedInstall(name);
     const fragments = installer === "install.sh"

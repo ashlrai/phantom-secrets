@@ -258,7 +258,7 @@ test("internal notes describe the displayed installer staging override", () => {
 
 test("public installation guide describes the landing command's staging cleanup", () => {
   const guide = fs.readFileSync(path.join(__dirname, "../../../docs/getting-started.md"), "utf8");
-  assert.match(guide, /landing page\]\(https:\/\/phm\.dev\/#install\)/);
+  assert.match(guide, /landing page\]\(https:\/\/phm\.dev\/secrets#install\)/);
   assert.match(guide, /under `TMPDIR`, or\s+`\/tmp` when `TMPDIR` is unset or empty/);
   assert.match(guide, /Once the exit trap is installed, it attempts to\s+remove the script and then the directory on exit, including after a command\s+fails/);
   assert.match(guide, /directory is removed only if it is empty; cleanup can fail and is\s+not guaranteed/);
