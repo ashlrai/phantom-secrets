@@ -163,18 +163,49 @@ pub fn run_tail(op: Option<&str>, name: Option<&str>) -> Result<()> {
         path.display().to_string().dimmed()
     );
 
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            // No new data - wait and retry
+    follow_events(
+        &mut reader,
+        op,
+        name,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+        &mut || {
             std::thread::sleep(std::time::Duration::from_millis(250));
+            true
+        },
+    )?;
+    Ok(())
+}
+
+/// Write each complete matching event from `reader` to `out` as it arrives.
+/// `wait` runs whenever the reader has no complete line; returning false
+/// ends the follow.
+///
+/// A line counts only once its newline has arrived: a poll that lands in the
+/// middle of an append holds the first part until the rest follows, instead
+/// of reporting two malformed lines (or, under a filter, dropping the event).
+pub(super) fn follow_events(
+    reader: &mut dyn BufRead,
+    op: Option<&str>,
+    name: Option<&str>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    wait: &mut dyn FnMut() -> bool,
+) -> std::io::Result<()> {
+    let mut line = String::new();
+    loop {
+        reader.read_line(&mut line)?;
+        if !line.ends_with('\n') {
+            if !wait() {
+                return Ok(());
+            }
             continue;
         }
-        let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
-        if matches_filters(trimmed, op, name) {
-            print_event(trimmed);
+        let event = line.trim_end_matches('\n').trim_end_matches('\r');
+        if matches_filters(event, op, name) {
+            write_event(event, out, err)?;
         }
+        line.clear();
     }
 }
 
