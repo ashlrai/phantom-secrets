@@ -34,8 +34,8 @@ function ordered(text, fragments) {
   }
 }
 
-const docs = path.join(__dirname, "../../../docs");
-const guide = fs.readFileSync(path.join(docs, "quickstart-staging-lifecycle.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+const guide = part("Temporary staging and cleanup");
 let selected = "macOS";
 const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
   if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -46,9 +46,7 @@ const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
 });
 
 function section(name) {
-  const value = guide.split(`## ${name}\n`)[1]?.split("\n## ")[0];
-  assert.ok(value, `missing ${name} section`);
-  return value;
+  return subsection(guide, name);
 }
 
 function commands(platform) {
@@ -60,7 +58,7 @@ test("lifecycle covers each platform and is discoverable", () => {
   assert.deepEqual(find(QuickStart(), (node) => node.type === "button").map((node) => node.props.children),
     ["macOS", "Windows", "Linux"]);
   for (const platform of ["macOS", "Windows", "Linux"]) section(platform);
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"), /\]\(quickstart-staging-lifecycle\.md\)/);
+  assertIndexed();
 });
 
 test("Unix lifecycle matches the displayed ordering and cleanup limits", () => {
@@ -139,6 +137,6 @@ test("Windows and later commands do not explicitly create a staging directory", 
   for (const phrase of ["creates neither a directory nor a file", "no staging directory", "no fallback",
     "does not remove that parent directory", "removal failure"]) assert.ok(section("Windows").includes(phrase), phrase);
   assert.deepEqual(later, ["phantom --version\nphantom-mcp --version", "phantom init"]);
-  assert.match(section("Later command blocks and scope"), /no explicit staging directory or cleanup/);
-  assert.match(section("Later command blocks and scope"), /internal temporary files/);
+  assert.match(section("Later commands and scope"), /no explicit staging directory or cleanup/);
+  assert.match(section("Later commands and scope"), /internal temporary files/);
 });

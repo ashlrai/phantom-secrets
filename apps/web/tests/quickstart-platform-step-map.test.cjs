@@ -5,9 +5,9 @@ const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
 
-const root = path.join(__dirname, "../../..");
-const doc = fs.readFileSync(path.join(root, "docs/quickstart-platform-step-map.md"), "utf8");
-const source = fs.readFileSync(path.join(root, "apps/web/src/components/landing/QuickStart.tsx"), "utf8");
+const { text, part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+
+const commands = part("Platform commands");
 
 function load(file, localRequire = require) {
   const input = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -56,8 +56,7 @@ test("step map follows each rendered platform command and architecture", () => {
     selected = platform;
     const card = find(QuickStart(), (node) => node.type === "article")[0];
     const command = find(card, (node) => typeof node.props.text === "string")[0].props.text;
-    const row = doc.split("\n").find((line) => line.startsWith(`| [${platform}]`));
-    assert.ok(row, `${platform}: map row`);
+    const row = subsection(commands, platform);
     ordered(command, commandStages);
     ordered(row, mapStages);
     for (const architecture of architectures) {
@@ -68,7 +67,7 @@ test("step map follows each rendered platform command and architecture", () => {
   }
 });
 
-test("shared steps and source citations stay aligned with the component", () => {
+test("shared steps stay aligned with the component", () => {
   const view = QuickStart();
   const steps = find(view, (node) => node.type === "ol")[0];
   assert.deepEqual(find(steps, (node) => typeof node.props.text === "string").map((node) => node.props.text),
@@ -76,13 +75,9 @@ test("shared steps and source citations stay aligned with the component", () => 
   const headings = find(steps, (node) => node.type === "h3").map((node) => node.props.children);
   assert.match(headings[0], /^Verify both .+ binaries$/);
   assert.equal(headings[1], "Protect one supported project");
-  ordered(doc.split("## Shared numbered steps\n")[1], ["Verify both binaries", "`phantom --version`", "`phantom-mcp --version`", "Protect one supported project", "independent provider recovery copy", "supported HTTP API key", "`phantom init`", "illustrative"]);
-
-  const lines = source.split("\n");
-  for (const [range, marker] of [["130-L199", "PLATFORMS.filter"], ["40-L66", 'name: "macOS"'], ["67-L100", 'name: "Windows"'], ["101-L127", 'name: "Linux"'], ["201-L221", "platform-install-note"], ["15-L28", "const STEPS"], ["224-L241", "STEPS.map"]]) {
-    assert.ok(doc.includes(`QuickStart.tsx#L${range}`), `missing source citation ${range}`);
-    const [start, end] = range.split("-L").map(Number);
-    assert.ok(lines.slice(start - 1, end).join("\n").includes(marker), `stale source citation ${range}`);
-  }
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-platform-step-map\.md\)/);
+  ordered(part("Shared numbered steps"), ["Verify both `<release tag>` binaries", "`phantom --version`", "`phantom-mcp --version`", "Protect one supported project", "independent provider recovery copy", "supported HTTP API key", "`phantom init`", "illustrative"]);
+  // The guide cites the component file, not line ranges that drift on every edit.
+  assert.ok(text.includes("](../apps/web/src/components/landing/QuickStart.tsx)"));
+  assert.doesNotMatch(text, /QuickStart\.tsx#L\d/);
+  assertIndexed();
 });

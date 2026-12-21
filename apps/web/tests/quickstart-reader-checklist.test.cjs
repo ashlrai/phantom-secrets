@@ -5,8 +5,8 @@ const test = require("node:test");
 const React = require("react");
 const ts = require("typescript");
 
-const root = path.join(__dirname, "../../..");
-const checklist = fs.readFileSync(path.join(root, "docs/quickstart-reader-checklist.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
+const checklist = subsection(part("Review checklists"), "Reader checklist");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -58,7 +58,7 @@ test("reader checklist tracks the selector, architecture labels and prompts", ()
     assert.equal(copy.props.prompt || "$", prompt);
     assert.ok(checklist.includes(`\`${prompt}\``));
   }
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-reader-checklist\.md\)/);
+  assertIndexed();
 });
 
 test("reader checklist describes each command's verification and cleanup boundaries", () => {

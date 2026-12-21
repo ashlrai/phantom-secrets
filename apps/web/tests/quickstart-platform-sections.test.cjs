@@ -28,21 +28,41 @@ const copy = load("components/landing/CopyButton.tsx", {
   "./Icons": load("components/landing/Icons.tsx"),
   "@/lib/posthog": { capturePostHog: async () => {} },
 });
+const release = load("lib/public-release.ts");
 const { QuickStart } = load("components/landing/QuickStart.tsx", {
   "./CopyButton": copy,
-  "@/lib/public-release": load("lib/public-release.ts"),
+  "@/lib/public-release": release,
   "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
 });
 
-const root = path.join(__dirname, "../../..");
-const guide = fs.readFileSync(path.join(root, "docs/quickstart-platform-sections.md"), "utf8");
+const { part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
 
-function blocks(section) {
-  const heading = `## ${section}\n`;
-  assert.ok(guide.includes(heading), `missing section: ${section}`);
-  const content = guide.split(heading)[1].split(/^## /m)[0];
-  return [...content.matchAll(/^\s*```(?:bash|powershell)\n([\s\S]*?)^\s*```/gm)]
-    .map((match) => match[1].replace(/^ {3}/gm, "").replace(/\n$/, ""));
+const commands = part("Platform commands");
+const snippets = part("Staging snippets compared");
+
+// The guide writes pinned values as placeholders so it holds no copyable
+// command; normalize the displayed text the same way before comparing.
+function normalize(text) {
+  return text
+    .split(release.PUBLIC_RELEASE_SOURCE_COMMIT).join("<pinned source commit>")
+    .split(release.PUBLIC_RELEASE_UNIX_INSTALLER_SHA256).join("<pinned installer digest>")
+    .split(release.PUBLIC_RELEASE_WINDOWS_INSTALLER_SHA256).join("<pinned installer digest>")
+    .split(release.PUBLIC_RELEASE_TAG).join("<release tag>");
+}
+
+// The documented command for one platform: snippet one without the other Unix
+// platform's checksum line, or snippet two for Windows.
+function documented(platform) {
+  const [heading, fence] = platform === "Windows"
+    ? ["Snippet two: the Windows PowerShell block", "powershell"]
+    : ["Snippet one: the Unix subshell (macOS and Linux)", "sh"];
+  const block = subsection(snippets, heading).split(`\`\`\`${fence}\n`)[1]?.split("\n```")[0];
+  assert.ok(block, `missing ${fence} block`);
+  const other = platform === "macOS" ? "Linux" : "macOS";
+  return block.split("\n")
+    .filter((line) => !line.endsWith(`# ${other} only`))
+    .map((line) => line.replace(/\s+# (?:macOS|Linux) only$/, ""))
+    .join("\n");
 }
 
 function commandText(button) {
@@ -58,8 +78,8 @@ test("platform sections match the selectable cards and their displayed commands"
     const selector = screen.getByRole("group", { name: "Choose an operating system" });
     const platforms = within(selector).getAllByRole("button");
     assert.deepEqual(platforms.map((button) => button.textContent), ["macOS", "Windows", "Linux"]);
-    assert.deepEqual([...guide.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
-      [...platforms.map((button) => button.textContent), "Shared numbered steps"]);
+    assert.deepEqual([...commands.matchAll(/^### (.+)$/gm)].map((match) => match[1]),
+      platforms.map((button) => button.textContent));
     assert.equal(platforms[0].getAttribute("aria-pressed"), "true");
 
     for (const button of platforms) {
@@ -70,10 +90,10 @@ test("platform sections match the selectable cards and their displayed commands"
       assert.equal(within(card).getByRole("heading", { level: 3 }).textContent, platform);
       assert.equal(within(card).getByText("Download, verify, install, and check both binaries").tagName, "STRONG");
       const command = within(card.querySelector(".platform-install-card__command")).getByRole("button");
-      assert.deepEqual(blocks(platform), [commandText(command)], `${platform} command differs from the page`);
+      assert.equal(documented(platform), normalize(commandText(command)), `${platform} command differs from the page`);
       assert.equal(command.querySelector('[aria-hidden="true"]').textContent.trim(), platform === "Windows" ? "PS>" : "$");
       for (const architecture of within(card.querySelector(".platform-install-card__targets")).getAllByRole("link", { name: /^Download Phantom / })) {
-        assert.ok(guide.split(`## ${platform}\n`)[1].split(/^## /m)[0].includes(architecture.textContent.split("archive")[0]),
+        assert.ok(subsection(commands, platform).includes(architecture.textContent.split("archive")[0]),
           `${platform} architecture missing from guide`);
       }
     }
@@ -83,12 +103,13 @@ test("platform sections match the selectable cards and their displayed commands"
 });
 
 test("rendering review tracks the visible platform cards and manual checks", () => {
-  const review = fs.readFileSync(path.join(root, "docs/quickstart-rendering-review.md"), "utf8");
+  const cards = part("Platform cards");
+  const review = subsection(part("Review checklists"), "Rendering");
   const { container } = render(React.createElement(QuickStart));
   try {
     const selector = screen.getByRole("group", { name: "Choose an operating system" });
     const platforms = within(selector).getAllByRole("button");
-    const rows = [...review.matchAll(/^\| (macOS|Windows|Linux) \|.*$/gm)].map((match) => match[0]);
+    const rows = [...cards.matchAll(/^\| (macOS|Windows|Linux) \|.*$/gm)].map((match) => match[0]);
     assert.deepEqual(rows.map((row) => row.split("|")[1].trim()), platforms.map((button) => button.textContent));
     const checks = {
       macOS: ["install.sh", "shasum -a 256 -c -", "not notarized"],
@@ -116,7 +137,7 @@ test("rendering review tracks the visible platform cards and manual checks", () 
     for (const fragment of ["320px", "375px", "original line breaks and indentation", "visual", "without running it", "illustrative"]) {
       assert.ok(review.includes(fragment), `manual review missing ${fragment}`);
     }
-    assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-rendering-review\.md\)/);
+    assertIndexed();
   } finally {
     cleanup();
   }
@@ -127,11 +148,16 @@ test("shared command blocks and documentation index stay in sync", () => {
   try {
     const steps = container.querySelector(".passage-steps");
     const buttons = within(steps).getAllByRole("button");
-    assert.deepEqual(blocks("Shared numbered steps"), buttons.map(commandText));
-    for (const heading of within(steps).getAllByRole("heading", { level: 3 })) {
-      assert.ok(guide.includes(heading.textContent), `missing shared step: ${heading.textContent}`);
+    const shared = part("Shared numbered steps");
+    assert.deepEqual(buttons.map(commandText), ["phantom --version\nphantom-mcp --version", "phantom init"]);
+    for (const line of buttons.map(commandText).join("\n").split("\n")) {
+      assert.ok(shared.includes(`\`${line}\``), `missing shared command: ${line}`);
     }
-    assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-platform-sections\.md\)/);
+    for (const heading of within(steps).getAllByRole("heading", { level: 3 })) {
+      const name = normalize(heading.textContent).replace("<release tag>", "`<release tag>`");
+      assert.ok(shared.includes(name), `missing shared step: ${name}`);
+    }
+    assertIndexed();
   } finally {
     cleanup();
     dom.window.close();

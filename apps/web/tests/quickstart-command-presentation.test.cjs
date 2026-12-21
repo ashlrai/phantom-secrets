@@ -5,6 +5,7 @@ const test = require("node:test");
 const { JSDOM } = require("jsdom");
 const ts = require("typescript");
 const React = require("react");
+const { part, assertIndexed } = require("./quickstart-doc.cjs");
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 global.window = dom.window;
@@ -131,9 +132,9 @@ test("installer and numbered controls appear in order and copy only their comman
 
 test("rendering guide describes selection, wrapping, and copying", () => {
   const root = path.join(__dirname, "../../..");
-  const guide = fs.readFileSync(path.join(root, "docs/quickstart-command-rendering.md"), "utf8");
+  const guide = part("Copying a command");
   const css = fs.readFileSync(path.join(root, "apps/web/src/app/globals.css"), "utf8");
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-command-rendering\.md\)/);
+  assertIndexed();
   for (const phrase of ["macOS", "Windows", "Linux", "selected initially", "Enter or\nSpace", "line breaks and indentation", "wrap visually", "without the prompt", "select and copy", "illustrative"]) {
     assert.ok(guide.includes(phrase), `guide describes ${phrase}`);
   }
@@ -142,9 +143,8 @@ test("rendering guide describes selection, wrapping, and copying", () => {
 
 test("presentation guide is discoverable and describes the styled controls", () => {
   const root = path.join(__dirname, "../../..");
-  const guide = fs.readFileSync(path.join(root, "docs/quickstart-command-presentation.md"), "utf8");
+  const guide = part("Copying a command");
   const css = fs.readFileSync(path.join(root, "apps/web/src/app/globals.css"), "utf8");
-  assert.match(fs.readFileSync(path.join(root, "docs/README.md"), "utf8"), /\]\(quickstart-command-presentation\.md\)/);
   for (const phrase of ["macOS is selected initially", "Windows and Linux", "`PS>`", "`$`", "on PATH", "illustrative", "clipboard without the decorative prompt", "receipt moves below"]) {
     assert.ok(guide.includes(phrase), `guide describes ${phrase}`);
   }

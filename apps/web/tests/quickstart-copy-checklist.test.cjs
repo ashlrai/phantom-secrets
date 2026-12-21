@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
+const { part, assertIndexed } = require("./quickstart-doc.cjs");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -24,7 +25,7 @@ function find(element, predicate) {
 }
 
 test("copy checklist tracks each displayed install command and its cleanup", () => {
-  const doc = fs.readFileSync(path.join(__dirname, "../../../docs/quickstart-copy-checklist.md"), "utf8");
+  const doc = part("Copying a command");
   let selected = "macOS";
   const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
     if (name === "react") return { ...React, useState: (initial) => { assert.equal(initial, "macOS"); return [selected, () => {}]; } };
@@ -57,5 +58,5 @@ test("copy checklist tracks each displayed install command and its cleanup", () 
     "exit trap attempts", "once the trap", "`finally` attempts", "not guaranteed", "not the install directory",
     "`phantom --version`", "`phantom-mcp --version`", "`phantom init`",
   ]) assert.ok(doc.includes(fragment), `checklist: ${fragment}`);
-  assert.match(fs.readFileSync(path.join(__dirname, "../../../docs/README.md"), "utf8"), /\]\(quickstart-copy-checklist\.md\)/);
+  assertIndexed();
 });

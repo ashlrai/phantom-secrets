@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
+const { part, assertIndexed } = require("./quickstart-doc.cjs");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -24,7 +25,8 @@ function find(element, predicate) {
 }
 
 test("platform comparison tracks the displayed cards and their temporary staging", () => {
-  const guide = fs.readFileSync(path.join(__dirname, "../../../docs/quickstart-platform-comparison.md"), "utf8");
+  const guide = part("Platform cards");
+  const commands = part("Platform commands");
   let selected = "macOS";
   const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
     if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -68,8 +70,8 @@ test("platform comparison tracks the displayed cards and their temporary staging
     assert.ok(guide.includes(fragment), `guide: ${fragment}`);
   }
   for (const fragment of ["`TMPDIR`", "`/tmp`", "`$env:TEMP`", "`finally`", "not guaranteed", "not the install directory", "`phantom --version`", "`phantom-mcp --version`"]) {
-    assert.ok(guide.includes(fragment), `guide: ${fragment}`);
+    assert.ok(commands.includes(fragment), `platform commands: ${fragment}`);
   }
-  assert.doesNotMatch(guide, /phantom init|phantom (?:add|remove|rotate|sync)\b/i);
-  assert.match(fs.readFileSync(path.join(__dirname, "../../../docs/README.md"), "utf8"), /\]\(quickstart-platform-comparison\.md\)/);
+  assert.doesNotMatch(guide + commands, /phantom init|phantom (?:add|remove|rotate|sync)\b/i);
+  assertIndexed();
 });

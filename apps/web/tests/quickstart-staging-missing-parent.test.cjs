@@ -25,7 +25,7 @@ function find(element, predicate) {
   ];
 }
 
-const guide = fs.readFileSync(path.join(__dirname, "../../../docs/quickstart-temp-fallback.md"), "utf8");
+const guide = require("./quickstart-doc.cjs").part("Temporary staging and cleanup");
 const release = load("src/lib/public-release.ts");
 let selected = "macOS";
 const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {

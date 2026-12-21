@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 const React = require("react");
+const { text, part, subsection, assertIndexed } = require("./quickstart-doc.cjs");
 
 function load(file, localRequire = require) {
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -23,8 +24,8 @@ function find(element, predicate) {
   ];
 }
 
-const docs = path.join(__dirname, "../../../docs");
-const guide = fs.readFileSync(path.join(docs, "quickstart-staging-copy-check.md"), "utf8");
+const docsDir = path.join(__dirname, "../../../docs");
+const guide = part("Staging snippets compared");
 let selected = "macOS";
 const { QuickStart } = load("src/components/landing/QuickStart.tsx", (name) => {
   if (name === "react") return { ...React, useState: () => [selected, () => {}] };
@@ -88,16 +89,17 @@ test("the documented check holds: both occurrences match except the checksum lin
 });
 
 test("the guide is discoverable and names its automated check", () => {
-  assert.match(fs.readFileSync(path.join(docs, "README.md"), "utf8"),
-    /\]\(quickstart-staging-copy-check\.md\)/);
-  assert.ok(guide.includes("node --test tests/quickstart-staging-copy-check.test.cjs"));
+  assertIndexed();
+  const check = subsection(guide, "Keeping the two Unix occurrences consistent");
+  assert.ok(check.includes("node --test tests/quickstart-staging-copy-check.test.cjs"));
+  // The check sits beside the two snippets it compares.
+  subsection(guide, "Snippet one: the Unix subshell (macOS and Linux)");
+  subsection(guide, "Snippet two: the Windows PowerShell block");
   for (const link of [
     "../apps/web/src/components/landing/QuickStart.tsx",
     "../apps/web/src/lib/public-release.ts",
-    "quickstart-staging-comparison.md",
-    "quickstart-stage-snippet-count.md",
   ]) {
-    assert.ok(guide.includes(`](${link})`), `missing link to ${link}`);
-    assert.ok(fs.existsSync(path.resolve(docs, link.split("#")[0])), `missing target ${link}`);
+    assert.ok(text.includes(`](${link})`), `missing link to ${link}`);
+    assert.ok(fs.existsSync(path.resolve(docsDir, link)), `missing target ${link}`);
   }
 });
