@@ -608,20 +608,9 @@ fn request_file_name(request_id: &str) -> String {
     format!("{request_id}.json")
 }
 
-/// Workspace request, journal and lock state lives under `~/.phantom`, so it
-/// uses the shared state-directory helper: symlinked or non-directory
-/// components are refused, missing `.phantom` ancestors are created 0700, and
-/// only a directory the caller owns is tightened (through a no-follow handle).
-///
-/// A refused (symlinked or non-directory) component keeps reporting
-/// `ErrorKind::InvalidData`, as this store always has.
-fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
-    crate::fs::ensure_private_dir_strict(path)
-}
-
 /// The held request lock and the verified `~/.phantom` it lives in.
 ///
-/// `~/.phantom` is created and judged by [`ensure_private_dir`], then retained
+/// `~/.phantom` is created and judged by [`crate::fs::ensure_private_dir_strict`], then retained
 /// by descriptor: the lock, keys, request directory and records are opened,
 /// created, replaced and removed relative to that verified directory, so a
 /// directory renamed away and replaced after the check cannot redirect them.
@@ -641,7 +630,9 @@ impl RequestLock {
 
 fn acquire_lock() -> std::io::Result<RequestLock> {
     let home = phantom_home()?;
-    ensure_private_dir(&home)?;
+    // Symlinked or non-directory components are refused (as
+    // `ErrorKind::InvalidData`), missing `.phantom` ancestors are created 0700.
+    crate::fs::ensure_private_dir_strict(&home)?;
     let home = PrivateStateDir::ensure(&home)?;
     let file = home.open_file(REQUEST_LOCK_FILE, true)?;
     FileExt::lock_exclusive(&file)?;
@@ -765,6 +756,7 @@ fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs::ensure_private_dir_strict;
     use crate::test_support::with_temp_home;
     use std::sync::{Arc, Barrier};
     use tempfile::{Builder, TempDir};
@@ -782,7 +774,7 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, base.path().join("home/.phantom")).unwrap();
 
         let target = base.path().join("home/.phantom/nested");
-        assert!(ensure_private_dir(&target).is_err());
+        assert!(ensure_private_dir_strict(&target).is_err());
         assert!(!elsewhere.join("nested").exists());
     }
 
@@ -799,7 +791,7 @@ mod tests {
         let link = base.path().join(".phantom");
         std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
 
-        assert!(ensure_private_dir(&link).is_err());
+        assert!(ensure_private_dir_strict(&link).is_err());
         let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o755);
     }
@@ -814,12 +806,12 @@ mod tests {
         let state = base.path().join("home/.phantom");
         let nested = state.join("nested");
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        ensure_private_dir(&nested).unwrap();
+        ensure_private_dir_strict(&nested).unwrap();
         assert_eq!(mode(&state), 0o700);
         assert_eq!(mode(&nested), 0o700);
 
         std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o750)).unwrap();
-        ensure_private_dir(&nested).unwrap();
+        ensure_private_dir_strict(&nested).unwrap();
         assert_eq!(mode(&nested), 0o700);
     }
 
@@ -839,7 +831,7 @@ mod tests {
         std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::chown(&state, Some(65534), Some(65534)).unwrap();
 
-        ensure_private_dir(&state).unwrap();
+        ensure_private_dir_strict(&state).unwrap();
         let mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o755);
     }

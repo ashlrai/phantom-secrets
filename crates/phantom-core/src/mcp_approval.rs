@@ -95,17 +95,6 @@ fn approval_home() -> std::io::Result<PathBuf> {
     Ok(home_dir()?.join(".phantom"))
 }
 
-/// The approval store is Phantom state under `~/.phantom`, so it shares the
-/// state-directory helper: symlinked or non-directory components are refused,
-/// missing `.phantom` ancestors are created 0700, and only a directory the
-/// caller owns is tightened (through a no-follow handle).
-///
-/// A refused (symlinked or non-directory) component keeps reporting
-/// `ErrorKind::InvalidData`, as this store always has.
-fn ensure_private_approval_home(path: &Path) -> std::io::Result<()> {
-    crate::fs::ensure_private_dir_strict(path)
-}
-
 fn require_regular_file_if_present(path: &Path, label: &str) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -121,7 +110,7 @@ fn require_regular_file_if_present(path: &Path, label: &str) -> std::io::Result<
 }
 
 /// Take the approval storage lock. `~/.phantom` is created and judged by
-/// [`ensure_private_approval_home`], then retained by descriptor: the lock,
+/// [`crate::fs::ensure_private_dir_strict`], then retained by descriptor: the lock,
 /// key and records are opened, created and replaced relative to that
 /// verified directory, so a directory renamed away and replaced after the
 /// check cannot redirect them. A symlinked, non-regular, multiply linked or
@@ -132,7 +121,9 @@ fn acquire_storage_lock() -> std::io::Result<ApprovalStorageLock> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = approval_home()?;
-    ensure_private_approval_home(&home)?;
+    // Symlinked or non-directory components are refused (as
+    // `ErrorKind::InvalidData`), missing `.phantom` ancestors are created 0700.
+    crate::fs::ensure_private_dir_strict(&home)?;
     let dir = PrivateStateDir::ensure(&home)?;
     let file = dir.open_file(APPROVAL_LOCK_FILE, true)?;
     fs2::FileExt::lock_exclusive(&file)?;
@@ -1110,6 +1101,7 @@ fn approval_home_is_real_dir_if_present() -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs::ensure_private_dir_strict;
     use crate::test_support::with_temp_home;
     use tempfile::TempDir;
 
@@ -1126,7 +1118,7 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, base.path().join("home/.phantom")).unwrap();
 
         let target = base.path().join("home/.phantom/nested");
-        assert!(ensure_private_approval_home(&target).is_err());
+        assert!(ensure_private_dir_strict(&target).is_err());
         assert!(!elsewhere.join("nested").exists());
     }
 
@@ -1143,7 +1135,7 @@ mod tests {
         let link = base.path().join(".phantom");
         std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
 
-        assert!(ensure_private_approval_home(&link).is_err());
+        assert!(ensure_private_dir_strict(&link).is_err());
         let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o755);
     }
@@ -1158,12 +1150,12 @@ mod tests {
         let state = base.path().join("home/.phantom");
         let nested = state.join("nested");
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        ensure_private_approval_home(&nested).unwrap();
+        ensure_private_dir_strict(&nested).unwrap();
         assert_eq!(mode(&state), 0o700);
         assert_eq!(mode(&nested), 0o700);
 
         std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o750)).unwrap();
-        ensure_private_approval_home(&nested).unwrap();
+        ensure_private_dir_strict(&nested).unwrap();
         assert_eq!(mode(&nested), 0o700);
     }
 
@@ -1183,7 +1175,7 @@ mod tests {
         std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::chown(&state, Some(65534), Some(65534)).unwrap();
 
-        ensure_private_approval_home(&state).unwrap();
+        ensure_private_dir_strict(&state).unwrap();
         let mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o755);
     }

@@ -15,15 +15,6 @@ const VAULT_PASSPHRASE_ENV: &str = "PHANTOM_VAULT_PASSPHRASE";
 
 mod coverage;
 
-fn header_auth_only() -> bool {
-    matches!(
-        std::env::var("PHANTOM_PROXY_HEADER_AUTH_ONLY")
-            .ok()
-            .as_deref(),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
-}
-
 /// Print one of exec's own progress lines.
 ///
 /// Progress goes to stderr so the child's stdout stays byte-for-byte what the
@@ -320,7 +311,7 @@ async fn run_async(
 
     // Generate proxy session token
     let proxy_token = ProxyServer::generate_proxy_token();
-    let header_auth_only = header_auth_only();
+    let header_auth_only = crate::util::header_auth_only();
     let allow_query_token_auth = !header_auth_only;
 
     // Start the proxy

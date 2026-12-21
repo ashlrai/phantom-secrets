@@ -110,15 +110,6 @@ fn shell_hint(syntax: ShellSyntax) -> &'static str {
     }
 }
 
-fn header_auth_only() -> bool {
-    matches!(
-        std::env::var("PHANTOM_PROXY_HEADER_AUTH_ONLY")
-            .ok()
-            .as_deref(),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
-}
-
 /// `phantom start` found no `phm_` token in the managed dotenv that maps to a
 /// stored secret, so the proxy would have nothing to inject.
 const NO_TOKENS_TO_PROXY: &str = "No phantom tokens to proxy: the project's .env has no phm_ token backed by a stored secret, so the proxy would inject nothing. Run `phantom init` to protect the secrets in .env, or `phantom list` to see what is stored, then run `phantom start` again.";
@@ -220,7 +211,7 @@ async fn run_async() -> Result<()> {
         ProxyConfig {
             port: 0,
             proxy_token: proxy_token.clone(),
-            allow_query_token_auth: !header_auth_only(),
+            allow_query_token_auth: !crate::util::header_auth_only(),
             ..ProxyConfig::default()
         },
         registry.clone(),
@@ -249,7 +240,7 @@ async fn run_async() -> Result<()> {
         "->".blue().bold()
     );
     let syntax = detect_shell_syntax();
-    let header_auth_only = header_auth_only();
+    let header_auth_only = crate::util::header_auth_only();
     let overrides = if header_auth_only {
         exported_routes.base_url_overrides(port)
     } else {

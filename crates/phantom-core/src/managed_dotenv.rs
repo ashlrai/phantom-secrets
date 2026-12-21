@@ -256,26 +256,57 @@ fn has_tokens(dotenv: &DotenvFile) -> bool {
         .any(|entry| PhantomToken::is_phantom_token(&entry.value))
 }
 
-/// Resolve a managed dotenv. Repository config cannot escape the config
-/// directory. Legacy configs may select exactly one token-bearing conventional
-/// dotenv; protected state with no such file fails closed.
-pub fn resolve_dotenv(
+/// Why [`resolve_dotenv_with`] stopped.
+#[derive(Debug)]
+pub enum ResolveError<E> {
+    /// The caller's reader failed; its own error, untouched.
+    Read(E),
+    /// Project state the user fixes (bad config, missing, tokenless or
+    /// ambiguous dotenv). The message names the fix.
+    Refused(anyhow::Error),
+}
+
+impl ResolveError<anyhow::Error> {
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            Self::Read(error) | Self::Refused(error) => error,
+        }
+    }
+}
+
+/// The one managed-dotenv selection rule, independent of how a candidate is
+/// read. Repository config cannot escape the config directory. Legacy configs
+/// may select exactly one token-bearing conventional dotenv; protected state
+/// with no such file fails closed.
+///
+/// `read(path, name)` returns the parsed candidate, or `None` when it is
+/// absent; each caller supplies its own reader (a plain no-follow read, or one
+/// anchored under a project transaction lock) and its own error type.
+/// `operation` completes "Phantom will not run ..." in the refusals, such as
+/// [`UNPROTECTED_DIRECT_LAUNCH`].
+pub fn resolve_dotenv_with<E>(
     project_dir: &Path,
     config: &PhantomConfig,
-    vault_names: &[String],
-) -> Result<ResolvedDotenv> {
-    let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
-
+    protected_state: bool,
+    operation: &str,
+    mut read: impl FnMut(&Path, &str) -> std::result::Result<Option<DotenvFile>, E>,
+) -> std::result::Result<ResolvedDotenv, ResolveError<E>> {
     if let Some(configured) = config.phantom.dotenv_path.as_deref() {
-        let name = validate_dotenv_basename(configured)?;
+        let name = validate_dotenv_basename(configured).map_err(ResolveError::Refused)?;
         let path = project_dir.join(&name);
-        let file = parse_regular_dotenv(project_dir, &name)?
-            .ok_or_else(|| anyhow::anyhow!("{}", missing_configured_dotenv_message(&name)))?;
+        let file = read(&path, &name)
+            .map_err(ResolveError::Read)?
+            .ok_or_else(|| {
+                ResolveError::Refused(anyhow::anyhow!(
+                    "{}",
+                    missing_configured_dotenv_message(&name)
+                ))
+            })?;
         if protected_state && !has_tokens(&file) {
-            anyhow::bail!(
+            return Err(ResolveError::Refused(anyhow::anyhow!(
                 "{}",
-                tokenless_protected_dotenv_message(&name, UNPROTECTED_DIRECT_LAUNCH)
-            );
+                tokenless_protected_dotenv_message(&name, operation)
+            )));
         }
         return Ok(ResolvedDotenv {
             path,
@@ -287,7 +318,7 @@ pub fn resolve_dotenv(
     let mut token_bearing = Vec::new();
     for name in KNOWN_DOTENV_NAMES {
         let path = project_dir.join(name);
-        if let Some(file) = parse_regular_dotenv(project_dir, name)? {
+        if let Some(file) = read(&path, name).map_err(ResolveError::Read)? {
             if has_tokens(&file) {
                 token_bearing.push(existing.len());
             }
@@ -304,14 +335,19 @@ pub fn resolve_dotenv(
                 file: Some(file),
             });
         }
-        count if count > 1 => anyhow::bail!("{}", ambiguous_legacy_dotenv_message(count)),
+        count if count > 1 => {
+            return Err(ResolveError::Refused(anyhow::anyhow!(
+                "{}",
+                ambiguous_legacy_dotenv_message(count)
+            )));
+        }
         _ => {}
     }
     if protected_state {
-        anyhow::bail!(
+        return Err(ResolveError::Refused(anyhow::anyhow!(
             "{}",
-            unresolved_protected_dotenv_message(UNPROTECTED_DIRECT_LAUNCH)
-        );
+            unresolved_protected_dotenv_message(operation)
+        )));
     }
     let (path, file) = existing
         .into_iter()
@@ -319,6 +355,24 @@ pub fn resolve_dotenv(
         .map(|(path, file)| (path, Some(file)))
         .unwrap_or_else(|| (project_dir.join(".env"), None));
     Ok(ResolvedDotenv { path, file })
+}
+
+/// Resolve a managed dotenv by reading candidates straight from the project
+/// directory (no transaction lock held). See [`resolve_dotenv_with`].
+pub fn resolve_dotenv(
+    project_dir: &Path,
+    config: &PhantomConfig,
+    vault_names: &[String],
+) -> Result<ResolvedDotenv> {
+    let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
+    resolve_dotenv_with(
+        project_dir,
+        config,
+        protected_state,
+        UNPROTECTED_DIRECT_LAUNCH,
+        |_, name| parse_regular_dotenv(project_dir, name),
+    )
+    .map_err(ResolveError::into_anyhow)
 }
 
 #[cfg(test)]

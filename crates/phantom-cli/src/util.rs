@@ -76,6 +76,17 @@ pub fn human_age(secs: u64) -> String {
     }
 }
 
+/// Whether `PHANTOM_PROXY_HEADER_AUTH_ONLY` asks the proxy to accept only
+/// header auth (no `/_phantom/TOKEN/` URL form). Shared by `exec` and `start`.
+pub fn header_auth_only() -> bool {
+    matches!(
+        std::env::var("PHANTOM_PROXY_HEADER_AUTH_ONLY")
+            .ok()
+            .as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 /// The async runtime for a one-shot command that `block_on`s one future.
 /// Requests, child waiting and signal forwarding stay asynchronous on a
 /// single thread, so there is no reason to start and join one worker per
