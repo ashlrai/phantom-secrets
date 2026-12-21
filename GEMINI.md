@@ -9,7 +9,7 @@ Quick reference (details and exceptions live in [AGENTS.md](AGENTS.md), [CLAUDE.
 - Toolchain: Rust `1.95.0` with `rustfmt` and `clippy` (pinned by `rust-toolchain.toml`)
 - Setup: `cargo build --workspace --locked`
 - Iterate: `scripts/fast-check.sh main` (checks affected crates when only crate `src/*.rs` changed; whole workspace otherwise; on a fork, pass `upstream/main`)
-- Full local gate (pull request CI does not run the Rust test suite, so run this once before opening a pull request):
+- Full local gate (pull request CI does not run the Rust test suite for the whole workspace (only Ubuntu tests for the affected crates), so run this once before opening a pull request):
   - `cargo test --workspace --all-targets --locked --no-fail-fast`
   - `cargo fmt --all -- --check`
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`

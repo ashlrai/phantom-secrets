@@ -1,5 +1,5 @@
 // Every file a coding agent may start from must point at the contributor path,
-// say that pull request CI does not run the Rust test suite, and name the two
+// say that pull request CI does not run the whole Rust test suite, and name the two
 // pre-push checks, so an agent that begins in Cursor, Copilot,
 // Devin, Claude Code, or an llms.txt reader does not push a malformed changelog
 // fragment or a token-shaped string. Pull request CI validates neither the
@@ -67,14 +67,23 @@ for (const file of ENTRY_POINTS) {
     assert.ok(text.includes("upstream/main"), `${file} does not mention upstream/main`);
   });
 
-  // Pull request CI skips the Rust tests, so an agent that does not learn this
-  // opens a pull request with no test evidence. Whitespace is normalized
+  // Pull request CI runs only the Ubuntu tests for the affected crates (the
+  // `affected-tests` job), so an agent that does not learn this opens a pull
+  // request with no full-suite evidence. The sentence must carry that scope:
+  // a bare "does not run the Rust test suite" is false, because `CI Gate`
+  // requires the affected tests on every Rust change. Whitespace is normalized
   // because each file wraps the sentence differently.
-  test(`${file} says pull request CI does not run the Rust test suite`, () => {
+  test(`${file} says pull request CI does not run the whole Rust test suite`, () => {
+    const flat = text.replace(/\s+/g, " ");
     assert.match(
-      text.replace(/\s+/g, " "),
-      /does not run the Rust test suite/i,
-      `${file} does not say pull request CI skips the Rust test suite`,
+      flat,
+      /does not run the Rust test suite (for the whole workspace|across every crate)/i,
+      `${file} does not say pull request CI skips the whole Rust test suite`,
+    );
+    assert.doesNotMatch(
+      flat,
+      /does not run the Rust test suite(?! (for the whole workspace|across every crate))/i,
+      `${file} says pull request CI runs no Rust tests, but it runs the affected crates' tests`,
     );
   });
 
