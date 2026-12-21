@@ -8,16 +8,12 @@
 use crate::clock::now_unix;
 use crate::fs::PrivateStateDir;
 use fs2::FileExt;
-use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
-
-type HmacSha256 = Hmac<Sha256>;
 
 const REQUEST_TTL_SECS: u64 = 600;
 const CLAIM_EXECUTION_TTL_SECS: u64 = 1_800;
@@ -82,9 +78,7 @@ pub fn load_or_create_workspace_plan_key() -> Result<Zeroizing<[u8; 32]>> {
 pub fn load_or_create_workspace_plan_key_with_status() -> Result<(Zeroizing<[u8; 32]>, bool)> {
     let lock = acquire_lock()?;
     let (root, created) = load_or_create_fixed_key(&lock.home, PLAN_KEY_FILE)?;
-    let mut mac = HmacSha256::new_from_slice(root.as_ref()).expect("HMAC accepts any key size");
-    mac.update(PLAN_KEY_DOMAIN);
-    let derived: [u8; 32] = mac.finalize().into_bytes().into();
+    let derived = crate::digest::hmac_sha256_parts(root.as_ref(), &[PLAN_KEY_DOMAIN]);
     Ok((Zeroizing::new(derived), created))
 }
 
@@ -96,9 +90,7 @@ pub fn load_or_create_workspace_plan_key_with_status() -> Result<(Zeroizing<[u8;
 pub fn load_existing_workspace_plan_key() -> Result<Zeroizing<[u8; 32]>> {
     let home = PrivateStateDir::open_existing(&phantom_home()?)?;
     let root = parse_fixed_key(&read_file(home.open_file_readonly(PLAN_KEY_FILE)?)?)?;
-    let mut mac = HmacSha256::new_from_slice(root.as_ref()).expect("HMAC accepts any key size");
-    mac.update(PLAN_KEY_DOMAIN);
-    let derived: [u8; 32] = mac.finalize().into_bytes().into();
+    let derived = crate::digest::hmac_sha256_parts(root.as_ref(), &[PLAN_KEY_DOMAIN]);
     Ok(Zeroizing::new(derived))
 }
 
@@ -112,10 +104,10 @@ pub fn load_or_create_workspace_journal(
     let lock = acquire_lock()?;
     let directory = lock.home.ensure_child(JOURNAL_DIR)?;
     let (root, _created) = load_or_create_fixed_key(&lock.home, JOURNAL_KEY_FILE)?;
-    let mut mac = HmacSha256::new_from_slice(root.as_ref()).expect("HMAC accepts any key size");
-    mac.update(JOURNAL_KEY_DOMAIN);
-    mac.update(request_id.as_bytes());
-    let derived: [u8; 32] = mac.finalize().into_bytes().into();
+    let derived = crate::digest::hmac_sha256_parts(
+        root.as_ref(),
+        &[JOURNAL_KEY_DOMAIN, request_id.as_bytes()],
+    );
     Ok((
         directory.path().join(format!("{request_id}.journal")),
         Zeroizing::new(derived),
@@ -289,13 +281,10 @@ impl AuthenticatedRecord {
     fn verify(&self, key: &[u8]) -> Result<()> {
         let provided =
             hex::decode(&self.authentication).map_err(|_| WorkspaceRequestError::Tampered)?;
-        let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
-        mac.update(RECORD_DOMAIN);
-        let basis =
-            serde_json::to_vec(&self.basis()).map_err(|_| WorkspaceRequestError::Serialization)?;
-        mac.update(&basis);
-        mac.verify_slice(&provided)
-            .map_err(|_| WorkspaceRequestError::Tampered)?;
+        let expected = record_authentication_bytes(&self.basis(), key)?;
+        if !crate::digest::constant_time_eq(&expected, &provided) {
+            return Err(WorkspaceRequestError::Tampered);
+        }
         Ok(())
     }
 }
@@ -746,12 +735,12 @@ fn record_authentication(basis: &RecordBasis<'_>, key: &[u8]) -> Result<String> 
     Ok(hex::encode(record_authentication_bytes(basis, key)?))
 }
 
-fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<Vec<u8>> {
+fn record_authentication_bytes(basis: &RecordBasis<'_>, key: &[u8]) -> Result<[u8; 32]> {
     let bytes = serde_json::to_vec(basis).map_err(|_| WorkspaceRequestError::Serialization)?;
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
-    mac.update(RECORD_DOMAIN);
-    mac.update(&bytes);
-    Ok(mac.finalize().into_bytes().to_vec())
+    Ok(crate::digest::hmac_sha256_parts(
+        key,
+        &[RECORD_DOMAIN, &bytes],
+    ))
 }
 
 #[cfg(test)]
