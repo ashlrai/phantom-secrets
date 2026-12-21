@@ -7,6 +7,7 @@ import {
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import test from 'node:test';
+import { escapeRegExp } from './lib/installer-staging-fixture.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 const installers = [
@@ -14,10 +15,6 @@ const installers = [
   ['public', join(repo, 'apps', 'web', 'public', 'install.sh')],
 ];
 const isRoot = process.getuid?.() === 0;
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function permissionDiagnostic(stderr, paths, invocation = null) {
   const names = paths.map(escapeRegExp).join('|');

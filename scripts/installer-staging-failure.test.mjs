@@ -7,16 +7,13 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { escapeRegExp } from './lib/installer-staging-fixture.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 const installers = [
   ['repository', join(repo, 'scripts', 'install.sh')],
   ['public', join(repo, 'apps', 'web', 'public', 'install.sh')],
 ];
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 // Point-failure shims for every staging-creation step. PHANTOM_TEST_FAIL_SEAM
 // names the one step that fails; every shim delegates all other calls to the

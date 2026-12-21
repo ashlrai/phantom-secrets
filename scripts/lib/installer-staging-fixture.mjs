@@ -56,3 +56,8 @@ process.stdout.write(digest + '  ' + target + '\\n');
   }
   return hashLog;
 }
+
+/** Escape `value` for literal use inside a `RegExp` source. */
+export function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

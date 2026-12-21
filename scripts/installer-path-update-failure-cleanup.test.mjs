@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { escapeRegExp } from './lib/installer-staging-fixture.mjs';
 import { extractFunction } from './lib/installer-path-harness.mjs';
 
 // The PATH update builds its replacement through two private siblings of the
@@ -438,10 +439,6 @@ function makeReleaseFixture(root) {
   const digest = createHash('sha256').update(readFileSync(join(fixture, archive))).digest('hex');
   writeFileSync(join(fixture, `${archive}.sha256`), `${digest}  ${archive}\n`);
   return fixture;
-}
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function runInstaller(t, installer, { seam, rcState }) {
