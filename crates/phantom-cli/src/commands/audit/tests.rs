@@ -737,3 +737,170 @@ fn audit_log_failures_name_a_next_step() {
     let detailed = home_dir_error(Some(&"no HOME")).to_string();
     assert!(detailed.contains("(no HOME)"), "{detailed}");
 }
+
+// ── audit tail ──────────────────────────────────────────────────────────────
+
+/// Follow `path` the way `phantom audit tail` does: open it, then append one
+/// of `appends` each time the follower has caught up, and stop once none are
+/// left. Returns (stdout, stderr).
+fn tail_output(
+    path: &std::path::Path,
+    op: Option<&str>,
+    name: Option<&str>,
+    appends: &[&str],
+) -> (String, String) {
+    colored::control::set_override(false);
+    let mut reader = open_log_for_follow(path).unwrap();
+    let mut pending = appends.iter();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    follow_events(&mut reader, op, name, &mut out, &mut err, &mut || {
+        let Some(chunk) = pending.next() else {
+            return false;
+        };
+        let mut log = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        log.write_all(chunk.as_bytes()).unwrap();
+        true
+    })
+    .unwrap();
+    (
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+fn line(event: &str) -> String {
+    format!("{event}\n")
+}
+
+#[test]
+fn tail_waits_on_a_home_with_no_log_and_shows_a_new_event_as_one_line() {
+    let home = tempdir().unwrap();
+    let path = home.path().join(".phantom").join("audit.log");
+
+    let (out, err) = tail_output(&path, None, None, &[&line(LINE_STORE)]);
+
+    assert_eq!(
+        out,
+        "2023-11-14 22:13:20  vault.store  OPENAI_API_KEY  (phantom 1)\n"
+    );
+    assert_eq!(err, "");
+    // The follower created the log it waits on; the event is still in it.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), line(LINE_STORE));
+}
+
+#[test]
+fn tail_shows_only_events_appended_after_it_started() {
+    let home = tempdir().unwrap();
+    let path = write_fixture(home.path(), &[LINE_STORE, LINE_RETRIEVE]);
+
+    let (quiet, _) = tail_output(&path, None, None, &[]);
+    assert_eq!(quiet, "", "history is `audit show`'s job");
+
+    // An event with no secret name has no name column.
+    let (out, err) = tail_output(&path, None, None, &[&line(LINE_PUSH), &line(LINE_STRIPE)]);
+    assert_eq!(
+        out,
+        "2023-11-14 22:15:20  cloud.push  (phantom 3)\n\
+         2023-11-14 22:16:20  vault.store  STRIPE_KEY  (phantom 4)\n"
+    );
+    assert_eq!(err, "");
+}
+
+#[test]
+fn tail_filters_by_op_and_by_name() {
+    let appended = [LINE_STORE, LINE_RETRIEVE, LINE_PUSH, LINE_STRIPE]
+        .map(line)
+        .concat();
+    for (op, name, expected) in [
+        (
+            Some("vault.store"),
+            None,
+            vec!["(phantom 1)", "(phantom 4)"],
+        ),
+        (
+            None,
+            Some("OPENAI_API_KEY"),
+            vec!["(phantom 1)", "(phantom 2)"],
+        ),
+        (Some("vault.store"), Some("STRIPE_KEY"), vec!["(phantom 4)"]),
+        (Some("vault.delete"), None, vec![]),
+        // Filters match whole values, not prefixes.
+        (Some("vault"), None, vec![]),
+        (None, Some("OPENAI"), vec![]),
+    ] {
+        let home = tempdir().unwrap();
+        let path = write_fixture(home.path(), &[]);
+        let (out, err) = tail_output(&path, op, name, &[&appended]);
+        let shown: Vec<&str> = out.lines().collect();
+        assert_eq!(shown.len(), expected.len(), "{op:?} {name:?}: {out}");
+        for (shown, suffix) in shown.iter().zip(&expected) {
+            assert!(shown.ends_with(suffix), "{op:?} {name:?}: {out}");
+        }
+        assert_eq!(err, "", "{op:?} {name:?}");
+    }
+}
+
+/// A poll can land between the two halves of an append. Each half used to
+/// count as a line: unfiltered, both were echoed to stderr as malformed and
+/// the event never showed; filtered, the event vanished without a word.
+#[test]
+fn tail_shows_an_event_once_when_it_arrives_in_pieces() {
+    let whole = line(LINE_RETRIEVE);
+    let (head, rest) = whole.split_at(whole.len() / 2);
+    let (mid, end) = rest.split_at(rest.len() - 1);
+    for (op, name) in [
+        (None, None),
+        (Some("vault.retrieve"), Some("OPENAI_API_KEY")),
+    ] {
+        let home = tempdir().unwrap();
+        let path = write_fixture(home.path(), &[]);
+        // The newline arrives last and alone, then a whole second event.
+        let (out, err) = tail_output(&path, op, name, &[head, mid, end, &line(LINE_RETRIEVE)]);
+        let expected = "2023-11-14 22:14:20  vault.retrieve  OPENAI_API_KEY  (phantom 2)\n";
+        assert_eq!(out, expected.repeat(2), "{op:?} {name:?}");
+        assert_eq!(err, "", "{op:?} {name:?}");
+    }
+}
+
+#[test]
+fn tail_keeps_following_after_a_line_that_is_not_an_audit_event() {
+    let home = tempdir().unwrap();
+    let path = write_fixture(home.path(), &[]);
+
+    let (out, err) = tail_output(
+        &path,
+        None,
+        None,
+        &[
+            &line(LINE_MALFORMED),
+            "\r\n",
+            &line(LINE_STORE).replace('\n', "\r\n"),
+        ],
+    );
+
+    // The bad lines are reported on stderr only; CRLF events still parse.
+    assert_eq!(
+        out,
+        "2023-11-14 22:13:20  vault.store  OPENAI_API_KEY  (phantom 1)\n"
+    );
+    assert_eq!(err.matches("Skipping malformed line").count(), 2, "{err}");
+
+    // Under a filter a line that cannot match is skipped without comment.
+    let (out, err) = tail_output(&path, Some("vault.store"), None, &[&line(LINE_MALFORMED)]);
+    assert_eq!((out.as_str(), err.as_str()), ("", ""));
+}
+
+#[cfg(unix)]
+#[test]
+fn tail_refuses_a_symlinked_log_and_names_the_repair() {
+    let home = tempdir().unwrap();
+    let real = write_fixture(home.path(), &[LINE_STORE]);
+    let link = home.path().join("linked.log");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let error = open_log_for_follow(&link).err().unwrap().to_string();
+
+    assert!(error.contains("Failed to open audit log"), "{error}");
+    assert!(error.contains("`phantom audit tail`"), "{error}");
+    assert!(!error.contains("OPENAI_API_KEY"), "{error}");
+}

@@ -530,17 +530,9 @@ fn matches_filters(line: &str, op: Option<&str>, name: Option<&str>) -> bool {
     true
 }
 
-/// Pretty-print a single JSONL line.
-///
-/// Format: `[YYYY-MM-DD HH:MM:SS]  op  name  (process pid)`
-fn print_event(line: &str) {
-    // A closed stdout or stderr ends the tail like println! would.
-    write_event(line, &mut std::io::stdout(), &mut std::io::stderr())
-        .expect("failed to write audit event");
-}
-
-/// One human-readable event line into `out`; a malformed line is reported
-/// to `err` and skipped.
+/// One human-readable event line into `out`:
+/// `YYYY-MM-DD HH:MM:SS  op  name  (process pid)`. A malformed line is
+/// reported to `err` and skipped.
 fn write_event(line: &str, out: &mut dyn Write, err: &mut dyn Write) -> std::io::Result<()> {
     let v: Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -593,7 +585,7 @@ fn format_unix_ts(secs: u64) -> String {
 #[cfg(test)]
 use analytics::{prepare_analytics_export_in, render_stats_analytics};
 #[cfg(test)]
-use log::run_show_at;
+use log::{follow_events, run_show_at};
 #[cfg(test)]
 use report::render_export_range;
 

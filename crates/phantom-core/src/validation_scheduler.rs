@@ -65,7 +65,7 @@ impl Schedule {
             if n == 0 {
                 return Err("schedule interval must be > 0".to_string());
             }
-            return Ok(Schedule::Interval(n * 3600));
+            return Self::every(n, 3600, s);
         }
 
         // e.g. "30m", "90m"
@@ -76,7 +76,7 @@ impl Schedule {
             if n == 0 {
                 return Err("schedule interval must be > 0".to_string());
             }
-            return Ok(Schedule::Interval(n * 60));
+            return Self::every(n, 60, s);
         }
 
         // e.g. bare integer seconds (useful in tests)
@@ -90,6 +90,16 @@ impl Schedule {
         Err(format!(
             "unrecognized schedule '{s}'. Use: hourly, 6h, daily, daily@2am, weekly, disabled"
         ))
+    }
+
+    /// `count` units of `unit_secs` seconds. A count too large to hold in
+    /// seconds is refused: it used to overflow, which panicked in debug
+    /// builds and stored an unrelated, shorter interval in release builds.
+    fn every(count: u64, unit_secs: u64, raw: &str) -> Result<Self, String> {
+        count
+            .checked_mul(unit_secs)
+            .map(Schedule::Interval)
+            .ok_or_else(|| format!("schedule interval '{raw}' is too long"))
     }
 
     /// Return the interval duration, or `None` if disabled.
@@ -199,7 +209,12 @@ impl SchedulerState {
     pub fn load_exact(path: &Path) -> anyhow::Result<(Self, Option<Vec<u8>>)> {
         let before = crate::fs::read_regular_file(path)?;
         let state = match before.as_deref() {
-            Some(raw) => serde_json::from_slice(raw)?,
+            Some(raw) => serde_json::from_slice(raw).map_err(|error| {
+                anyhow::anyhow!(
+                    "Validation state {} is not valid ({error}). Move that file aside to start a fresh validation history, then run the command again",
+                    path.display()
+                )
+            })?,
             None => Self::default(),
         };
         Ok((state, before))
@@ -337,6 +352,42 @@ mod tests {
     #[test]
     fn parse_unknown_returns_err() {
         assert!(Schedule::parse("bogus-schedule").is_err());
+    }
+
+    /// `9999999999999999h` overflowed the seconds count: a panic in debug
+    /// builds, an unrelated shorter interval in release builds.
+    #[test]
+    fn parse_refuses_an_interval_too_long_to_count_in_seconds() {
+        for raw in ["9999999999999999h", "999999999999999999m"] {
+            let error = Schedule::parse(raw).unwrap_err();
+            assert!(error.contains(raw), "{error}");
+            assert!(error.contains("too long"), "{error}");
+        }
+        // The largest counts that still fit are kept exactly.
+        assert_eq!(
+            Schedule::parse(&format!("{}h", u64::MAX / 3600)).unwrap(),
+            Schedule::Interval(u64::MAX / 3600 * 3600)
+        );
+        assert_eq!(
+            Schedule::parse(&u64::MAX.to_string()).unwrap(),
+            Schedule::Interval(u64::MAX)
+        );
+    }
+
+    /// A state file that is not valid state named neither the file nor a
+    /// way forward ("expected value at line 1 column 1").
+    #[test]
+    fn state_load_names_an_unreadable_state_file_and_the_way_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("validation-state.json");
+        for corrupt in ["", "not json", r#"{"schedule":"sometimes"}"#] {
+            std::fs::write(&path, corrupt).unwrap();
+            let error = SchedulerState::load(&path).unwrap_err().to_string();
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(error.contains("Move that file aside"), "{error}");
+            // Nothing was repaired or removed behind the user's back.
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+        }
     }
 
     #[test]
