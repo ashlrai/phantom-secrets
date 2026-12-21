@@ -29,14 +29,37 @@ function unclosedFence(markdown) {
   return open?.line ?? null;
 }
 
+function assertClosedFences(markdown, path) {
+  const line = unclosedFence(markdown);
+  assert.equal(line, null, `${path}: fence opened at line ${line} is never closed`);
+}
+
 test('internal notes: every fenced code block has a matching closing fence', () => {
-  const line = unclosedFence(read('docs/internal/notes.md'));
-  assert.equal(line, null, `docs/internal/notes.md: fence opened at line ${line} is never closed`);
+  assertClosedFences(read('docs/internal/notes.md'), 'docs/internal/notes.md');
 });
 
 test('INTEGRATION.md: every fenced code block has a matching closing fence', () => {
-  const line = unclosedFence(read('INTEGRATION.md'));
-  assert.equal(line, null, `INTEGRATION.md: fence opened at line ${line} is never closed`);
+  assertClosedFences(read('INTEGRATION.md'), 'INTEGRATION.md');
+});
+
+test('landing-page quickstart: every fenced code block has a matching closing fence', () => {
+  // The former platform-sections guide is now part of docs/quickstart.md.
+  assertClosedFences(read('docs/quickstart.md'), 'docs/quickstart.md');
+});
+
+test('landing-page quickstart: an unclosed fence fails with its opening line', () => {
+  const path = 'docs/quickstart.md';
+  const markdown = read(path).trimEnd();
+  const line = markdown.split(/\r\n?|\n/).length + 2;
+  for (const broken of ['```sh', '~~~~text', '````sh\n```', '~~~~text\n~~~', '```sh\n~~~', '~~~text\n```']) {
+    assert.throws(
+      () => assertClosedFences(`${markdown}\n\n${broken}\n`, path),
+      {
+        code: 'ERR_ASSERTION',
+        message: new RegExp(`^docs/quickstart\\.md: fence opened at line ${line} is never closed`),
+      },
+    );
+  }
 });
 
 test('every repository markdown file keeps fenced code blocks closed', () => {
