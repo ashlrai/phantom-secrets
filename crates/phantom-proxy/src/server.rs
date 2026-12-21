@@ -1735,7 +1735,7 @@ fn path_has_dot_segment_or_encoded_separator(path: &str) -> bool {
     path.split('/').any(|segment| {
         let mut layer = segment.as_bytes().to_vec();
         for _ in 0..MAX_PATH_DECODE_LAYERS {
-            let decoded = percent_decode_bytes(&layer, false);
+            let decoded = phantom_core::percent::decode(&layer, false);
             if is_dot_segment_or_has_separator(&decoded) {
                 return true;
             }
@@ -1776,7 +1776,7 @@ fn filter_query(raw: Option<&str>, owned_params: &[&str]) -> String {
         .split('&')
         .filter(|pair| {
             let name = pair.split_once('=').map_or(*pair, |(name, _)| name);
-            let decoded = percent_decode_query_component(name);
+            let decoded = phantom_core::percent::decode(name.as_bytes(), true);
             !std::iter::once("phantom_token")
                 .chain(owned_params.iter().copied())
                 .any(|owned| decoded.eq_ignore_ascii_case(owned.as_bytes()))
@@ -1795,55 +1795,6 @@ fn carries_phantom_token(value: &[u8]) -> bool {
     value
         .windows(4)
         .any(|window| window.eq_ignore_ascii_case(b"phm_"))
-}
-
-/// Decode `%XX` escapes and `+` in a query component. Malformed escapes are
-/// kept literally, matching how lenient servers treat them.
-fn percent_decode_query_component(component: &str) -> Vec<u8> {
-    percent_decode(component, true)
-}
-
-/// Decode `%XX` escapes, and `+` as a space when `plus_as_space` is set
-/// (query components only; `+` is literal in a path). Malformed escapes are
-/// kept literally.
-fn percent_decode(component: &str, plus_as_space: bool) -> Vec<u8> {
-    percent_decode_bytes(component.as_bytes(), plus_as_space)
-}
-
-/// [`percent_decode`] over raw bytes, so already-decoded (possibly
-/// non-UTF-8) path segments can be decoded again.
-fn percent_decode_bytes(bytes: &[u8], plus_as_space: bool) -> Vec<u8> {
-    fn hex(byte: u8) -> Option<u8> {
-        match byte {
-            b'0'..=b'9' => Some(byte - b'0'),
-            b'a'..=b'f' => Some(byte - b'a' + 10),
-            b'A'..=b'F' => Some(byte - b'A' + 10),
-            _ => None,
-        }
-    }
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' => {
-                match (
-                    bytes.get(i + 1).copied().and_then(hex),
-                    bytes.get(i + 2).copied().and_then(hex),
-                ) {
-                    (Some(high), Some(low)) => {
-                        out.push(high << 4 | low);
-                        i += 3;
-                        continue;
-                    }
-                    _ => out.push(b'%'),
-                }
-            }
-            b'+' if plus_as_space => out.push(b' '),
-            byte => out.push(byte),
-        }
-        i += 1;
-    }
-    out
 }
 
 /// Extract the username from a client `Authorization: Basic` value when it
@@ -1906,7 +1857,8 @@ fn strip_path_proxy_token(path: &str) -> (String, Option<String>) {
 /// percent-decoding.
 fn path_has_path_auth_segment(path: &str) -> bool {
     path.split('/').any(|segment| {
-        percent_decode(segment, false).eq_ignore_ascii_case(PATH_AUTH_SEGMENT.as_bytes())
+        phantom_core::percent::decode(segment.as_bytes(), false)
+            .eq_ignore_ascii_case(PATH_AUTH_SEGMENT.as_bytes())
     })
 }
 

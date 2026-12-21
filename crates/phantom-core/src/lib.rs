@@ -29,6 +29,7 @@ pub mod managed_dotenv;
 pub mod mcp_approval;
 pub mod noninteractive;
 pub mod package_scripts;
+pub mod percent;
 pub mod precommit_hook;
 mod provider_http;
 pub mod redact;

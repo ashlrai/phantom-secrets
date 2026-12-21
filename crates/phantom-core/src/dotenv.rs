@@ -1467,31 +1467,10 @@ fn parse_url_pairs_split(pairs: &str, separators: &[char]) -> Vec<UrlParam> {
         .split(separators)
         .filter_map(|pair| pair.split_once('='))
         .map(|(name, value)| UrlParam {
-            name: percent_decode_lossy(name).to_ascii_lowercase(),
-            value: percent_decode_lossy(value),
+            name: crate::percent::decode_lossy(name, false).to_ascii_lowercase(),
+            value: crate::percent::decode_lossy(value, false),
         })
         .collect()
-}
-
-/// Decode `%XX` escapes once, as a server would. Malformed escapes are kept
-/// literally and invalid UTF-8 is replaced, so this never fails.
-fn percent_decode_lossy(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = |b: u8| (b as char).to_digit(16);
-            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                out.push((hi * 16 + lo) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A parameter that carries a credential for both the public and non-public

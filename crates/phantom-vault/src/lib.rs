@@ -363,6 +363,25 @@ fn generate_passphrase() -> Zeroizing<String> {
     Zeroizing::new(hex::encode(bytes.as_ref()))
 }
 
+/// Helpers shared by this crate's unit tests.
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// Run `work` on its own thread and fail instead of hanging when it does
+    /// not finish in time, which is how a lock-order deadlock shows up.
+    pub(crate) fn finishes_within<T: Send + 'static>(
+        limit: std::time::Duration,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(work());
+        });
+        finished
+            .recv_timeout(limit)
+            .expect("work must finish within its bound (no lock-order deadlock)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
