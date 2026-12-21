@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const notesPath = fileURLToPath(new URL('../docs/internal/notes.md', import.meta.url));
+const quickstartPath = fileURLToPath(new URL('../docs/quickstart.md', import.meta.url));
 
 function localFileLinks(markdown) {
   // Inline links and reference definitions can use angle brackets or a title.
@@ -26,6 +27,12 @@ test('internal notes: every relative Markdown file link resolves from the docume
   const markdown = readFileSync(notesPath, 'utf8');
   assert.ok(localFileLinks(markdown).length > 0, 'internal notes must contain local file links');
   assert.deepEqual(missingLocalLinks(markdown, notesPath), [], 'missing links in docs/internal/notes.md');
+});
+
+test('landing-page quickstart: every relative Markdown file link resolves from the document directory', () => {
+  const markdown = readFileSync(quickstartPath, 'utf8');
+  assert.ok(localFileLinks(markdown).length > 0, 'quickstart must contain local file links');
+  assert.deepEqual(missingLocalLinks(markdown, quickstartPath), [], 'missing links in docs/quickstart.md');
 });
 
 test('local link check reports missing targets and ignores external and same-page links', (t) => {
