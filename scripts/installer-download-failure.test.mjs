@@ -30,6 +30,8 @@ while [ $# -gt 0 ]; do
   url="$1"
   shift
 done
+printf '%s\\n' "$out" >> "$PHANTOM_TEST_CURL_LOG"
+[ -d "$(dirname "$out")" ] && printf 'present\\n' >> "$PHANTOM_TEST_CURL_LOG"
 # With PHANTOM_TEST_FAIL_ONLY set, downloads succeed until a URL ends with it.
 if [ -n "$PHANTOM_TEST_FAIL_ONLY" ]; then
   case "$url" in
@@ -37,8 +39,6 @@ if [ -n "$PHANTOM_TEST_FAIL_ONLY" ]; then
     *) printf 'stub-bytes' > "$out"; printf '%s' "$url"; exit 0 ;;
   esac
 fi
-printf '%s\\n' "$out" >> "$PHANTOM_TEST_CURL_LOG"
-[ -d "$(dirname "$out")" ] && printf 'present\\n' >> "$PHANTOM_TEST_CURL_LOG"
 printf 'partial-download' > "$out"
 printf 'curl: (22) The requested URL returned error: 404\\n' >&2
 exit 22
@@ -84,6 +84,7 @@ for (const [name, installer] of Object.entries(installers)) {
     const parent = dirname(install);
 
     assert.ifError(result.error);
+    assert.equal(result.signal, null);
     assert.notEqual(result.status, 0, 'a failed download must fail the install');
     assert.match(result.stderr, /download failed/);
     assert.match(result.stdout, /downloading /);
@@ -105,6 +106,7 @@ for (const [name, installer] of Object.entries(installers)) {
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const { result, install, curlLog } = runInstaller(installer, root, { fresh: true });
     assert.ifError(result.error);
+    assert.equal(result.signal, null);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /download failed/);
     const [stagedPath, present] = readFileSync(curlLog, 'utf8').trim().split('\n');
@@ -125,13 +127,21 @@ for (const [name, installer] of Object.entries(installers)) {
       const label = `failOnly=${failOnly}`;
 
       assert.ifError(result.error);
+      assert.equal(result.signal, null, label);
       assert.notEqual(result.status, 0, `${label}: a failed download must fail the install`);
       assert.match(result.stderr, /download failed/, label);
       assert.doesNotMatch(result.stdout, /installed to/, label);
-      const [stagedPath, present] = readFileSync(curlLog, 'utf8').trim().split('\n');
-      assert.equal(present, 'present', `${label}: staging existed during download`);
+      const lines = readFileSync(curlLog, 'utf8').trim().split('\n');
+      const [stagedPath] = lines;
+      assert.match(stagedPath, /\.tar\.gz$/, `${label}: archive downloaded first`);
+      const expectedAttempts = [stagedPath, 'present'];
+      if (failOnly === '.sha256') {
+        expectedAttempts.push(`${stagedPath}.sha256`, 'present');
+      }
+      assert.deepEqual(lines, expectedAttempts, `${label}: downloads stop at the failing request`);
       assert.equal(existsSync(dirname(dirname(stagedPath))), false, `${label}: staging removed`);
       assert.deepEqual(readdirSync(dirname(install)), ['bin'], `${label}: no staging or lock leftovers`);
+      assert.equal(readFileSync(join(install, 'old-install'), 'utf8'), 'preserve-me', label);
       assert.equal(readFileSync(live, 'utf8'), '#!/bin/sh\necho phantom old\n', label);
       assert.equal(statSync(live).mode & 0o777, 0o755, `${label}: executable bit preserved`);
       assert.deepEqual(readdirSync(install).sort(), ['old-install', 'phantom'], label);
