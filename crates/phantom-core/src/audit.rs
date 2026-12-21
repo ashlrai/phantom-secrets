@@ -1207,9 +1207,8 @@ pub fn audit_stats() -> std::io::Result<AuditStats> {
             continue;
         }
         // Must have "op" to count as an event.
-        let op = match v.get("op").and_then(|o| o.as_str()) {
-            Some(op) => op.to_string(),
-            None => continue,
+        let Some(op) = v.get("op").and_then(|o| o.as_str()) else {
+            continue;
         };
 
         total_events += 1;
@@ -1228,19 +1227,25 @@ pub fn audit_stats() -> std::io::Result<AuditStats> {
 
         if let Some(name) = v.get("name").and_then(|n| n.as_str()) {
             secret_events += 1;
-            let entry = by_name
-                .entry(name.to_string())
-                .or_insert_with(|| SecretStats {
-                    name: name.to_string(),
-                    total: 0,
-                    stores: 0,
-                    retrieves: 0,
-                    deletes: 0,
-                    last_seen_ts: 0,
-                    first_seen_ts: u64::MAX,
-                });
+            // Look up by &str first: a name repeats on most events, so
+            // allocating a key per event is wasted work.
+            if !by_name.contains_key(name) {
+                by_name.insert(
+                    name.to_string(),
+                    SecretStats {
+                        name: name.to_string(),
+                        total: 0,
+                        stores: 0,
+                        retrieves: 0,
+                        deletes: 0,
+                        last_seen_ts: 0,
+                        first_seen_ts: u64::MAX,
+                    },
+                );
+            }
+            let entry = by_name.get_mut(name).expect("inserted above");
             entry.total += 1;
-            match op.as_str() {
+            match op {
                 "vault.store" => entry.stores += 1,
                 "vault.retrieve" => entry.retrieves += 1,
                 "vault.delete" => entry.deletes += 1,
