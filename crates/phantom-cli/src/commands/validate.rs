@@ -511,7 +511,7 @@ fn require_trusted_terminal_validation(
 ) -> Result<()> {
     if !crate::util::terminals_attached() {
         anyhow::bail!(
-            "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made"
+            "live validation requires attached stdin, stdout, and stderr terminals; no credential was retrieved and no provider request was made. Run `phantom validate` from an interactive terminal, not a pipe, CI job, or agent shell."
         );
     }
     let jobs_le = jobs.to_le_bytes();

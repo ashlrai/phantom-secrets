@@ -368,7 +368,7 @@ fn confirm_audit_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Audit network or persistence effects require stdin, stdout, and stderr attached to a trusted terminal; no network request was sent and no report or alert record was written"
+            "Audit network or persistence effects require stdin, stdout, and stderr attached to a trusted terminal; no network request was sent and no report or alert record was written. Re-run the command from an interactive terminal."
         );
     }
     let plan_json = serde_json::to_string_pretty(plan)?;

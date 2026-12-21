@@ -301,12 +301,15 @@ pub(super) fn write_export(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<()> {
-    let period = phantom_core::analytics::Period::parse(period)
-        .ok_or_else(|| anyhow::anyhow!("Invalid period '{period}'. Use: 7d, 30d, or all"))?;
+    let period = phantom_core::analytics::Period::parse(period).ok_or_else(|| {
+        anyhow::anyhow!(
+            "Invalid period '{period}'. Use: 7d, 30d, or all (for example `--period 30d`)"
+        )
+    })?;
 
     if !matches!(format, "csv" | "json") {
         return Err(anyhow::anyhow!(
-            "Invalid format '{format}'. Use: csv or json"
+            "Invalid format '{format}'. Use: csv or json (for example `--format json`)"
         ));
     }
 
@@ -351,7 +354,7 @@ pub fn run_analytics(
 
     if !matches!(format, "json" | "csv") {
         return Err(anyhow::anyhow!(
-            "Invalid format '{}'. Use: json or csv",
+            "Invalid format '{}'. Use: json or csv (for example `--format json`)",
             format
         ));
     }
@@ -495,9 +498,31 @@ pub(super) fn prepare_analytics_export_in(
         .is_some()
     {
         anyhow::bail!(
-            "Analytics export destination already exists; refusing to overwrite {}",
+            "Analytics export destination already exists; refusing to overwrite {}. Choose a new --output path, or move the old file away first.",
             path.display()
         );
     }
     Ok(AnalyticsExportPlan { path })
+}
+
+#[cfg(test)]
+mod errmsg_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_period_and_format_show_a_working_flag() {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let error = write_export("json", "yearly", None, &mut out, &mut err)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`--period 30d`"), "{error}");
+        let error = write_export("xml", "30d", None, &mut out, &mut err)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`--format json`"), "{error}");
+        let error = run_analytics(30, None, "xml", None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`--format json`"), "{error}");
+    }
 }

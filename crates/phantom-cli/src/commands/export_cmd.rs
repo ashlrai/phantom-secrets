@@ -262,7 +262,7 @@ fn open_passphrase_file(path: &Path) -> std::io::Result<File> {
 fn validate_passphrase(passphrase: &str) -> Result<()> {
     if passphrase.len() < MIN_PASSPHRASE_BYTES {
         anyhow::bail!(
-            "Backup passphrase must be at least {} bytes; use a dedicated high-entropy passphrase",
+            "Backup passphrase must be at least {} bytes; nothing was written. Re-run the command and enter a longer, dedicated passphrase at the prompt.",
             MIN_PASSPHRASE_BYTES
         );
     }
@@ -282,8 +282,9 @@ fn ensure_private_permissions(path: &Path, metadata: &std::fs::Metadata) -> Resu
     let mode = metadata.permissions().mode() & 0o777;
     if mode & 0o077 != 0 {
         anyhow::bail!(
-            "Passphrase file permissions are {:03o}; expected 0600 or stricter: {}",
+            "Passphrase file permissions are {:03o}; expected 0600 or stricter: {}. Run `chmod 600 {}`, then retry.",
             mode,
+            path.display(),
             path.display()
         );
     }
@@ -775,6 +776,31 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_passphrase_error_says_what_to_do() {
+        let error = validate_passphrase("short").unwrap_err().to_string();
+        assert!(error.contains("nothing was written"), "{error}");
+        assert!(error.contains("enter a longer"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_passphrase_file_error_names_the_chmod_fix() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pass");
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        let error = ensure_private_permissions(&path, &metadata)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("chmod 600 {}", path.display())),
+            "{error}"
+        );
+    }
 
     /// An encrypted backup carried every vault value out, overdue enforced
     /// secrets included, and a later restore stamped them fresh. Export now
