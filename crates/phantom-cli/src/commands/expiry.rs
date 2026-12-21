@@ -45,9 +45,12 @@ pub fn run(warn_days: u64, auto_rotate: bool, sync_after: bool, json: bool) -> R
     let project_dir = crate::util::project_dir()?;
     let config = crate::util::load_project_config(&project_dir)?;
     if auto_rotate {
-        crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config).context(
-            "Managed dotenv is malformed; auto-rotate stopped before vault, metadata, or output effects",
-        )?;
+        crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config)
+            .with_context(|| {
+                crate::util::malformed_dotenv_message(
+                    "auto-rotate stopped before vault, metadata, or output effects",
+                )
+            })?;
     }
     let vault = crate::util::open_vault(config.local_project_id())?;
 
@@ -448,8 +451,12 @@ fn enforce_report(fail_closed: bool) -> Result<phantom_vault::metadata::ExpiryEn
 pub fn run_rotate(key: &str) -> Result<()> {
     let project_dir = crate::util::project_dir()?;
     let config = crate::util::load_project_config(&project_dir)?;
-    crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config).context(
-        "Managed dotenv is malformed; expiry token remap stopped before vault, metadata, or output effects",
+    crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config).with_context(
+        || {
+            crate::util::malformed_dotenv_message(
+                "expiry token remap stopped before vault, metadata, or output effects",
+            )
+        },
     )?;
     let vault = crate::util::open_vault(config.local_project_id())?;
 

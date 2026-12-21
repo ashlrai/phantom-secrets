@@ -172,9 +172,9 @@ pub(super) fn validate_managed_dotenv_preflight(
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])
         .context("Failed to resolve the managed dotenv before vault access or secret input")?;
     if let Some(dotenv) = resolved.file.as_ref() {
-        dotenv.validate_for_mutation().context(
-            "Managed dotenv is malformed; add stopped before vault access or secret input",
-        )?;
+        dotenv.validate_for_mutation().with_context(|| {
+            crate::util::malformed_dotenv_message("add stopped before vault access or secret input")
+        })?;
     }
     Ok(())
 }
@@ -754,6 +754,25 @@ mod tests {
             let error = rewrite_dotenv(Some(source), "API_KEY").unwrap_err();
             assert!(error.to_string().contains("malformed"));
         }
+    }
+
+    /// The preflight shared by `add`, `expiry` and provider rotation stops on
+    /// a dotenv that does not parse, before any vault access, with the repair.
+    #[test]
+    fn managed_dotenv_preflight_refusal_names_the_fix() {
+        let project = tempfile::tempdir().unwrap();
+        let config = PhantomConfig::new_with_defaults("add-preflight-malformed".into());
+        std::fs::write(project.path().join(".env"), "BROKEN_RECORD\n").unwrap();
+
+        let error = validate_managed_dotenv_preflight(project.path(), &config).unwrap_err();
+        let text = format!("{error:#}");
+
+        assert!(
+            text.starts_with("Managed dotenv is malformed; add stopped before vault access"),
+            "{text}"
+        );
+        assert!(text.contains(crate::util::DOTENV_LINE_FIX), "{text}");
+        assert!(text.contains("line 1"), "{text}");
     }
 
     #[test]

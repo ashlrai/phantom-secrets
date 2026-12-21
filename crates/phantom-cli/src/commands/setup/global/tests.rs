@@ -143,6 +143,38 @@ fn adding_to_an_existing_file_backs_it_up_and_creating_records_no_backup() {
     assert!(m.entries[1].sha256_before.is_none());
 }
 
+/// A Codex config Phantom cannot merge into is left byte-for-byte as it was,
+/// and the refusal says what is wrong with it and the command to rerun.
+#[test]
+fn codex_config_that_cannot_be_merged_names_the_fix() {
+    for (original, problem) in [
+        (b"model = \n".as_slice(), "is not valid TOML"),
+        (b"mcp_servers = 1\n".as_slice(), "is not a table"),
+        (&[0xff, 0xfe, b'\n'], "is not valid UTF-8"),
+    ] {
+        let home = tempdir().unwrap();
+        let rel = Path::new(".codex/config.toml");
+        let path = home.path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, original).unwrap();
+
+        let error = setup_codex_at(home.path(), rel, &fake_mcp(), false, || {}).unwrap_err();
+        let text = error.to_string();
+
+        assert!(text.contains(problem), "{text}");
+        assert!(text.contains("Nothing was changed"), "{text}");
+        assert!(
+            text.contains("`mv ~/.codex/config.toml ~/.codex/config.toml.bak`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("rerun `phantom setup --client codex`"),
+            "{text}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+}
+
 #[test]
 fn codex_refuses_a_differing_entry_and_replaces_with_replace() {
     let home = tempdir().unwrap();

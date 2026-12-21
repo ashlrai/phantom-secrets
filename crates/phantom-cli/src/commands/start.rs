@@ -135,9 +135,11 @@ async fn run_async() -> Result<()> {
     super::exec::validate_routes_for_launch(&config)?;
 
     let preflight = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])?;
-    validate_start_dotenv(&preflight).context(
-        "Managed dotenv is malformed; proxy start stopped before lifecycle or vault access",
-    )?;
+    validate_start_dotenv(&preflight).with_context(|| {
+        crate::util::malformed_dotenv_message(
+            "proxy start stopped before lifecycle or vault access",
+        )
+    })?;
     let preflight_protected_keys: std::collections::HashSet<&str> = preflight
         .file
         .iter()
@@ -178,8 +180,9 @@ async fn run_async() -> Result<()> {
     let vault_names = start_vault_names(vault.as_ref(), config.local_project_id())?;
     let resolved =
         phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &vault_names)?;
-    validate_start_dotenv(&resolved)
-        .context("Managed dotenv is malformed; proxy start stopped before secret resolution")?;
+    validate_start_dotenv(&resolved).with_context(|| {
+        crate::util::malformed_dotenv_message("proxy start stopped before secret resolution")
+    })?;
     let StartSecrets {
         active_env,
         token_to_secret,

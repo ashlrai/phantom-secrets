@@ -21,7 +21,7 @@ fn run_in(
 ) -> Result<()> {
     let pkg_path = project_dir.join("package.json");
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Could not lock the project; package.json was not changed")?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     after_lock();
     let target = transaction_lock.target(&pkg_path)?;
     let before = read_package_json(&target, "wrap")?;
@@ -183,6 +183,39 @@ mod tests {
     use super::*;
 
     use phantom_core::package_scripts::{selected_by_default, wrapped_script_command};
+
+    /// `wrap` and `unwrap` report a project lock they could not take with the
+    /// shared wording, and keep the real reason as the cause.
+    #[test]
+    fn unlockable_project_is_reported_with_the_shared_next_step() {
+        let container = tempfile::tempdir().unwrap();
+        let missing = container.path().join("no-such-project");
+
+        for error in [
+            run_in(&missing, &None, &None, true, || {}).unwrap_err(),
+            crate::commands::unwrap::run_in(&missing, true, || {}).unwrap_err(),
+        ] {
+            assert_eq!(error.to_string(), crate::util::PROJECT_LOCK_BUSY);
+            assert!(error.chain().nth(1).is_some(), "{error:#}");
+        }
+    }
+
+    /// `unwrap` shares the `wrap` refusal for a `scripts` layout that cannot
+    /// be edited in place, naming its own command.
+    #[test]
+    fn unsupported_layout_names_the_command_to_rerun() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().join("package.json");
+        let source = r#"{"scripts":{},"scripts":{"dev":"phantom exec -- vite","dev:raw":"vite"}}"#;
+        std::fs::write(&path, source).unwrap();
+
+        let error = crate::commands::unwrap::run_in(project.path(), true, || {}).unwrap_err();
+        let text = error.to_string();
+
+        assert!(text.contains("nothing was changed"), "{text}");
+        assert!(text.contains("rerun `phantom unwrap`"), "{text}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    }
 
     #[test]
     fn generated_script_uses_installed_local_binary() {

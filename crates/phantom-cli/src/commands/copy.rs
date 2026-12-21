@@ -63,9 +63,12 @@ pub fn run(
     let target_preflight =
         phantom_core::managed_dotenv::resolve_dotenv(&target_dir, &target_config, &[])?;
     if let Some(dotenv) = target_preflight.file.as_ref() {
-        dotenv.validate_for_mutation().context(
-            "Target managed dotenv is malformed; copy stopped before opening either vault",
-        )?;
+        dotenv.validate_for_mutation().with_context(|| {
+            format!(
+                "Target managed dotenv is malformed; copy stopped before opening either vault. {}",
+                crate::util::DOTENV_LINE_FIX
+            )
+        })?;
     }
 
     let target_vault = phantom_vault::try_create_vault(target_config.local_project_id())?;
@@ -372,9 +375,12 @@ fn dotenv_has_key(before: Option<&[u8]>, name: &str) -> Result<bool> {
     let content = std::str::from_utf8(bytes)
         .context("Target managed dotenv is not valid UTF-8; refusing to inspect or rewrite it")?;
     let dotenv = DotenvFile::parse_str(content);
-    dotenv.validate_for_mutation().context(
-        "Target managed dotenv is malformed; copy made no vault, config, or file changes",
-    )?;
+    dotenv.validate_for_mutation().with_context(|| {
+        format!(
+            "Target managed dotenv is malformed; copy made no vault, config, or file changes. {}",
+            crate::util::DOTENV_LINE_FIX
+        )
+    })?;
     Ok(dotenv.entries().iter().any(|entry| entry.key == name))
 }
 

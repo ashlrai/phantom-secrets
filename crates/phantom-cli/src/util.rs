@@ -22,6 +22,24 @@ pub fn missing_dotenv_message() -> String {
     )
 }
 
+/// How to repair a dotenv file that does not parse. The parse error in the
+/// same report names the line and column, or the duplicated name.
+pub const DOTENV_LINE_FIX: &str = "Fix the line this error names (one KEY=value per line, each name once), then rerun the command";
+
+/// The refusal for a managed dotenv that does not parse, prefixed by the
+/// action that was skipped (`status is indeterminate`, `doctor made no
+/// repairs`). One wording for every command that reads the managed dotenv.
+pub fn malformed_dotenv_message(skipped: &str) -> String {
+    format!(
+        "Managed dotenv is malformed; {skipped}. {DOTENV_LINE_FIX}; `phantom doctor` reports the same line"
+    )
+}
+
+/// The context for a project transaction lock that could not be taken. The
+/// lock waits up to 120 seconds, so this almost always means another phantom
+/// command is still writing to the project; the cause names anything else.
+pub const PROJECT_LOCK_BUSY: &str = "Could not lock this project, so no further change was made. Another phantom command is probably still writing to it: wait for it to finish, then rerun the command";
+
 /// Whether stdin, stdout, and stderr are all attached to a terminal: the
 /// precondition every trusted-terminal ceremony checks before it prompts.
 /// Each caller keeps its own refusal message.
@@ -1385,6 +1403,25 @@ mod challenge_retry_tests {
 #[cfg(test)]
 mod missing_dotenv_tests {
     use super::*;
+
+    /// The two refusals most commands share each say what stopped, why, and
+    /// what to do next, in one wording.
+    #[test]
+    fn shared_dotenv_and_lock_refusals_name_the_next_step() {
+        let malformed = malformed_dotenv_message("status is indeterminate");
+        assert!(
+            malformed.starts_with("Managed dotenv is malformed; status is indeterminate. "),
+            "{malformed}"
+        );
+        assert!(malformed.contains(DOTENV_LINE_FIX), "{malformed}");
+        assert!(malformed.contains("`phantom doctor`"), "{malformed}");
+        assert!(DOTENV_LINE_FIX.contains("one KEY=value per line"));
+        assert!(DOTENV_LINE_FIX.contains("rerun the command"));
+
+        assert!(PROJECT_LOCK_BUSY.starts_with("Could not lock this project"));
+        assert!(PROJECT_LOCK_BUSY.contains("Another phantom command"));
+        assert!(PROJECT_LOCK_BUSY.contains("wait for it to finish, then rerun the command"));
+    }
 
     #[test]
     fn missing_dotenv_names_what_to_create_or_run() {

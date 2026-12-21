@@ -56,7 +56,7 @@ fn write_human(project_dir: &Path, oneline: bool, out: &mut dyn Write) -> Result
     if let Some(dotenv) = managed.file.as_ref() {
         dotenv
             .validate_for_mutation()
-            .context("Managed dotenv is malformed; status is indeterminate")?;
+            .with_context(|| crate::util::malformed_dotenv_message("status is indeterminate"))?;
     }
     let names: Vec<String> = managed
         .file
@@ -308,6 +308,33 @@ mod tests {
             assert_eq!(report["schema_version"], report["schemaVersion"]);
             assert_eq!(report["initialized"], initialized);
         }
+    }
+
+    /// A dotenv that does not parse stops status with the line to fix and
+    /// the repair, and never echoes the offending text.
+    #[test]
+    fn malformed_dotenv_names_the_line_and_the_fix() {
+        let project = tempfile::tempdir().unwrap();
+        phantom_core::config::PhantomConfig::new_with_defaults("status-malformed".into())
+            .save(&project.path().join(".phantom.toml"))
+            .unwrap();
+        std::fs::write(
+            project.path().join(".env"),
+            "OK=1\nnot-a-pair canary-text\n",
+        )
+        .unwrap();
+
+        let error = super::write_human(project.path(), false, &mut Vec::new()).unwrap_err();
+        let text = format!("{error:#}");
+
+        assert!(
+            text.starts_with("Managed dotenv is malformed; status is indeterminate. "),
+            "{text}"
+        );
+        assert!(text.contains(crate::util::DOTENV_LINE_FIX), "{text}");
+        assert!(text.contains("`phantom doctor`"), "{text}");
+        assert!(text.contains("line 2"), "{text}");
+        assert!(!text.contains("canary-text"), "{text}");
     }
 
     #[test]

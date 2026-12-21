@@ -10,6 +10,10 @@ use phantom_core::fs::{
 };
 use std::path::Path;
 
+/// The next step when the existing Codex config cannot be merged into. Setup
+/// reads the file before it writes anything, so the file is left as it was.
+const CODEX_CONFIG_FIX: &str = "Nothing was changed. Fix the file, or move it aside with `mv ~/.codex/config.toml ~/.codex/config.toml.bak`, then rerun `phantom setup --client codex`";
+
 // ─────────────────────────── Cursor ────────────────────────────
 
 pub(super) fn setup_cursor(mcp: &McpCommand, replace: bool) -> Result<()> {
@@ -109,9 +113,12 @@ fn setup_codex_at(
             .read_regular()
             .with_context(|| format!("Failed to safely read {}", path.display()))?;
         let mut doc: toml::Table = if let Some(content) = before.as_ref() {
-            let content = std::str::from_utf8(content.bytes())
-                .context("~/.codex/config.toml is not valid UTF-8")?;
-            toml::from_str(content).context("Failed to parse ~/.codex/config.toml")?
+            let content = std::str::from_utf8(content.bytes()).with_context(|| {
+                format!("~/.codex/config.toml is not valid UTF-8. {CODEX_CONFIG_FIX}")
+            })?;
+            toml::from_str(content).with_context(|| {
+                format!("~/.codex/config.toml is not valid TOML. {CODEX_CONFIG_FIX}")
+            })?
         } else {
             toml::Table::new()
         };
@@ -121,7 +128,7 @@ fn setup_codex_at(
             .entry("mcp_servers".to_string())
             .or_insert_with(|| toml::Value::Table(toml::Table::new()));
         let servers = mcp_servers.as_table_mut().ok_or_else(|| {
-            anyhow::anyhow!("[mcp_servers] is not a table in ~/.codex/config.toml")
+            anyhow::anyhow!("`mcp_servers` in ~/.codex/config.toml is not a table, so Phantom cannot add its entry. {CODEX_CONFIG_FIX}")
         })?;
 
         let judged = setup_plan::judge(

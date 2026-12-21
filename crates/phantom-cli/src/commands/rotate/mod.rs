@@ -36,7 +36,7 @@ fn acquire_reviewed_project_lock(
 ) -> Result<phantom_vault::ProjectTransactionLock> {
     before_project_lock();
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_root)
-        .with_context(|| format!("Failed to acquire project transaction lock for {operation}"))?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     if transaction_lock.project_root_at_acquisition() != project_root {
         anyhow::bail!(
             "Project root changed while acquiring the {operation} lock; no project state was used."
@@ -477,12 +477,7 @@ fn remap_phantom_tokens_with(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .with_context(|| {
-            format!(
-                "Failed to acquire transaction lock for {}",
-                project_dir.display()
-            )
-        })?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     remap_phantom_tokens_locked_with(&transaction_lock, env_path, names, before_commit)
 }
 
@@ -518,7 +513,7 @@ fn validate_protected_placeholders(env_path: &Path, names: &[String], before: &[
     let dotenv = DotenvFile::parse_str(content);
     dotenv
         .validate_for_mutation()
-        .context("Managed dotenv is malformed; no token remap was prepared")?;
+        .with_context(|| crate::util::malformed_dotenv_message("no token remap was prepared"))?;
     for name in names {
         let entry = dotenv
             .entries()

@@ -17,12 +17,12 @@ pub(crate) fn run_in(
 ) -> Result<()> {
     let pkg_path = project_dir.join("package.json");
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     after_lock();
     let target = transaction_lock.target(&pkg_path)?;
     let before = target
         .read_regular()
-        .context("Failed to inspect package.json")?
+        .context("Could not read package.json, so no script was restored. Check it is a regular file you can read (`ls -l package.json`), then rerun `phantom unwrap`")?
         .ok_or_else(|| anyhow::anyhow!("No package.json found in this directory, so there is nothing to unwrap. cd to the project root that has one, then run `phantom unwrap`."))?;
     let (content, mut pkg) = super::wrap::parse_package_json(&before, "unwrap")?;
     let restored = apply_unwrap(&mut pkg);
@@ -39,24 +39,8 @@ pub(crate) fn run_in(
     // `:raw` literal back and the `:raw` member is removed with its
     // separator; nothing else in the file is reformatted.
     let output = phantom_core::package_scripts::rewrite_scripts_in_place(content, &pkg)
-        .context("No scripts were restored")?;
-    match target.replace_if_exact_with_permissions(
-        Some(&before),
-        output.as_bytes(),
-        before.permissions(),
-    )? {
-        phantom_core::fs::AnchoredEffect::Durable(_) => {}
-        phantom_core::fs::AnchoredEffect::CommittedVerifiedButDurabilityUncertain { .. } => {
-            eprintln!(
-                "warning: package.json replacement committed and was verified, but directory crash durability is not provable on this platform"
-            );
-        }
-        phantom_core::fs::AnchoredEffect::CommittedButUncertain { error, .. } => {
-            anyhow::bail!(
-                "package.json was replaced, but durability could not be verified: {error}"
-            )
-        }
-    }
+        .map_err(|error| super::wrap::unsupported_layout(error, "unwrap"))?;
+    super::wrap::replace_package_json(&target, &before, output.as_bytes(), "unwrap")?;
 
     if quiet {
         return Ok(());

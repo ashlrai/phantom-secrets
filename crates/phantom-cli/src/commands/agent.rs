@@ -8,10 +8,6 @@ use phantom_core::dotenv::DotenvFile;
 /// loaded; the fix is the file, not the command flags.
 const AGENT_CONFIG_FIX: &str = "Failed to load .phantom.toml; agent setup made no changes. Fix or restore it — `phantom doctor` shows the failing check — then retry";
 
-/// A contended project transaction lock almost always means another phantom
-/// command is mid-write on this project.
-const AGENT_LOCK_FIX: &str = "Failed to acquire the project transaction lock; another phantom command may be writing to this project. Wait for it to finish, then retry";
-
 /// Readiness report for the current directory, for the combined doctor.
 pub fn readiness_for_cwd() -> Result<AgentReadinessReport> {
     Ok(readiness_report(&std::env::current_dir()?))
@@ -382,7 +378,7 @@ fn agent_dotenv_guard(
         DotenvFile::parse_str(text)
             .validate_for_mutation()
             .with_context(|| {
-                super::doctor::malformed_dotenv_message("agent setup made no changes")
+                crate::util::malformed_dotenv_message("agent setup made no changes")
             })?;
     }
     Ok((target, before))
@@ -414,8 +410,8 @@ fn ensure_agent_dotenv_unchanged(
 
 fn ensure_gitignore(project_dir: &std::path::Path) -> Result<bool> {
     let path = project_dir.join(".gitignore");
-    let lock =
-        phantom_vault::acquire_project_transaction_lock(project_dir).context(AGENT_LOCK_FIX)?;
+    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     let config_path = project_dir.join(".phantom.toml");
     let config = lock
         .target(&config_path)?
@@ -459,8 +455,8 @@ fn ensure_gitignore(project_dir: &std::path::Path) -> Result<bool> {
 }
 
 fn ensure_env_example(project_dir: &std::path::Path) -> Result<bool> {
-    let lock =
-        phantom_vault::acquire_project_transaction_lock(project_dir).context(AGENT_LOCK_FIX)?;
+    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     let config_path = project_dir.join(".phantom.toml");
     let config = lock
         .target(&config_path)?
@@ -492,7 +488,7 @@ fn ensure_env_example(project_dir: &std::path::Path) -> Result<bool> {
 
     let content = dotenv
         .generate_example_content(config.as_ref())
-        .with_context(|| super::doctor::malformed_dotenv_message("no .env.example was written"))?;
+        .with_context(|| crate::util::malformed_dotenv_message("no .env.example was written"))?;
     ensure_agent_dotenv_unchanged(&dotenv_target, Some(&dotenv_before))?;
     replace_agent_target(&example_target, None, content.as_bytes(), &example_path)?;
     println!("{} Generated .env.example", "ok".green().bold());
@@ -517,8 +513,8 @@ fn write_agent_file_exact_with(
     content: &[u8],
     before_commit: impl FnOnce(),
 ) -> Result<()> {
-    let lock =
-        phantom_vault::acquire_project_transaction_lock(project_dir).context(AGENT_LOCK_FIX)?;
+    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     let target = lock.target(path)?;
     let reviewed = target.read_regular().with_context(|| {
         format!(
