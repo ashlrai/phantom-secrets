@@ -16,7 +16,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import {
+  pathUpdateHarness,
+  runPathUpdate,
+} from './lib/installer-path-harness.mjs';
 
 // A hand-edited shell startup file may not end in a newline. The installer
 // appends its PATH block through a candidate copy with a leading newline, so
@@ -129,23 +132,6 @@ for (const [label, url] of Object.entries(installers)) {
 // bytes must survive untouched and the managed block must occupy lines of
 // its own.
 const marker = '# phantom-secrets PATH';
-
-const pathUpdateHarness = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
-
-function runPathUpdate(harness, config, home, bin) {
-  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
-}
 
 // The third field is the separator the update inserts between the gained
 // terminator and the marker block: a last line ending in an odd backslash run

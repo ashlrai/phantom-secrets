@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness, runPathUpdate } from './lib/installer-path-harness.mjs';
 
 // When the installer adds Phantom's bin dir to a startup file that has no
 // Phantom block yet, every byte already in the file must survive, including an
@@ -24,12 +24,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const marker = '# phantom-secrets PATH';
 const shells = {
@@ -62,22 +56,11 @@ const shells = {
 // Unrelated export: odd spacing, quotes, a dollar sign, a tab and non-ASCII.
 const unrelatedExport = shells.bash.exportLine;
 
-function runUpdate(harness, config, home, bin) {
-  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
-}
-
 // Final-line endings the original file may have: the export must survive each.
 const endings = { 'final newline': '\n', 'no final newline': '', 'CRLF final line': '\r\n' };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
    for (const [ending, tail] of Object.entries(endings)) {
     test(`${file} keeps an unrelated export byte-for-byte when updating a ${name} PATH (${ending})`, (t) => {
@@ -120,7 +103,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // lines survive byte-for-byte, and a repeat update then short-circuits on the
 // real marker line without touching the file.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     test(`${file} wires PATH past an unrelated ${name} export that mentions the marker`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-mention-')));
@@ -137,7 +120,7 @@ for (const [file, installer] of Object.entries(copies)) {
       );
       writeFileSync(rc, original, { mode: 0o600 });
 
-      const result = runUpdate(harness, config, home, bin);
+      const result = runPathUpdate(harness, config, home, bin);
       assert.match(result.stdout, /added .* to PATH/);
 
       const after = readFileSync(rc);
@@ -151,7 +134,7 @@ for (const [file, installer] of Object.entries(copies)) {
         'exactly one real marker line after the update');
       assert.ok(lines.includes(config.mention), 'the mentioning export is intact');
 
-      const second = runUpdate(harness, config, home, bin);
+      const second = runPathUpdate(harness, config, home, bin);
       assert.match(second.stdout, /already wired into/);
       assert.equal(readFileSync(rc).equals(after), true,
         'the repeat update leaves the file byte-for-byte unchanged');
@@ -163,7 +146,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // unrelated export keeps its bytes whether it sits before the block or was
 // appended below it by the user after the installer ran.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     for (const position of ['before', 'after']) {
       test(`${file} keeps an unrelated ${name} export ${position} an already-wired block byte-for-byte`, (t) => {
@@ -181,7 +164,7 @@ for (const [file, installer] of Object.entries(copies)) {
           : `# user config\n${block}${config.exportLine}\n`, 'utf8');
         writeFileSync(rc, original, { mode: 0o600 });
 
-        const result = runUpdate(harness, config, home, bin);
+        const result = runPathUpdate(harness, config, home, bin);
         assert.match(result.stdout, /already wired into/);
         assert.doesNotMatch(result.stdout, /added .* to PATH/);
         assert.ok(readFileSync(rc).equals(original),

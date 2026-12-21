@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // Both HOME (where the shell configuration lives) and the install directory
 // (the PATH entry itself) contain spaces. The shell configuration must gain
@@ -16,12 +16,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-const harness = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
-
 const shells = {
   bash: { shell: '/bin/bash', rc: ['.bashrc'], line: (bin) => `export PATH="${bin}:$PATH"` },
   zsh: { shell: '/bin/zsh', rc: ['.zshrc'], line: (bin) => `export PATH="${bin}:$PATH"` },
@@ -29,7 +23,7 @@ const shells = {
 };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const script = harness(readFileSync(installer, 'utf8'), file);
+  const script = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, cfg] of Object.entries(shells)) {
     test(`${file} adds a spaced install dir to ${name} PATH once`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-spaced-bin-')));

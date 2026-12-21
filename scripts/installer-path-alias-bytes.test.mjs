@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // An unrelated shell alias must survive the PATH update byte-for-byte, even
 // when it holds characters a sloppy rewrite would mangle: quotes, `$`,
@@ -15,12 +15,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const marker = '# phantom-secrets PATH';
 const shells = {
@@ -35,7 +29,7 @@ const shells = {
 const invalidUtf8 = Buffer.from([0xff, 0xfe, 0x0a]);
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     for (const wired of [false, true]) {
       test(`${file} keeps a ${name} alias byte-for-byte (${wired ? 'already wired' : 'PATH appended'})`, (t) => {

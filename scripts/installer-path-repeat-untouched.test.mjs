@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, u
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // The second PATH update must not even touch the startup file: same bytes,
 // same inode, same mtime. Byte equality alone would pass a rewrite that
@@ -16,12 +16,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const run = (harness, shell, home, bin) => {
   const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
@@ -35,7 +29,7 @@ const run = (harness, shell, home, bin) => {
 };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   test(`${file} second PATH update does not rewrite the startup file`, (t) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-untouched-')));
     t.after(() => rmSync(root, { recursive: true, force: true }));

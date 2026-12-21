@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // End-to-end with the real mktemp, cp, mv and cmp (no shims): when the shell
 // configuration's parent contains spaces, the PATH update must change the
@@ -26,12 +26,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-const harness = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
-
 const marker = '# phantom-secrets PATH';
 const shells = {
   bash: { shell: '/bin/bash', rcParts: ['.bashrc'], line: (b) => `export PATH="${b}:$PATH"` },
@@ -41,7 +35,7 @@ const shells = {
 const existing = 'export EDITOR=vim\n';
 
 for (const [file, installer] of Object.entries(copies)) {
-  const script = harness(readFileSync(installer, 'utf8'), file);
+  const script = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, cfg] of Object.entries(shells)) {
     for (const [mode, hasRc, viaSymlink] of [
       ['existing startup file', true, false],

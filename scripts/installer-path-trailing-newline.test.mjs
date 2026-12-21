@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -14,7 +13,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import {
+  pathUpdateHarness,
+  runPathUpdate,
+} from './lib/installer-path-harness.mjs';
 
 // Companion to installer-path-final-newline.test.mjs, which covers startup
 // files that lack a final newline. This file covers the ordinary case: a
@@ -49,23 +51,6 @@ const shells = {
 };
 
 const marker = '# phantom-secrets PATH';
-
-const pathUpdateHarness = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
-
-function runPathUpdate(harness, config, home, bin) {
-  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
-}
 
 // Newline-terminated shapes a startup file can take. In every case the
 // pre-existing bytes, terminators included, must survive untouched.

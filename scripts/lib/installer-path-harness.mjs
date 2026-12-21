@@ -28,6 +28,28 @@ export function pathUpdateHarness(source, file) {
   ].join('\n');
 }
 
+// The whole shipped add_to_user_path definition as source text: it ends where
+// the installer's top-level checks begin.
+export function pathUpdateFunction(source, file) {
+  const start = source.indexOf('add_to_user_path() {\n');
+  const end = source.indexOf('\n}\n\ncommand -v curl', start);
+  assert.ok(start >= 0 && end > start, `${file}: locate the installer PATH-update function`);
+  return source.slice(start, end + '\n}'.length);
+}
+
+// Run a pathUpdateHarness body against `bin` with a bounded, credential-free
+// environment for the shell under test, and require it to succeed.
+export function runPathUpdate(harness, config, home, bin) {
+  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result;
+}
+
 // Own each synthetic startup-file fixture and exercise the shipped harness with
 // the same bounded, credential-free shell invocation for every preservation case.
 export function createPathUpdateFixture(t, { prefix, harness, config }) {
@@ -38,16 +60,7 @@ export function createPathUpdateFixture(t, { prefix, harness, config }) {
   const rc = config.rc(home);
   mkdirSync(dirname(rc), { recursive: true });
   mkdirSync(bin, { recursive: true });
-  const run = () => {
-    const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-      encoding: 'utf8',
-      timeout: 30000,
-      env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr);
-    return result;
-  };
+  const run = () => runPathUpdate(harness, config, home, bin);
   return { root, home, bin, rc, run };
 }
 
