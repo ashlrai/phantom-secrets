@@ -147,7 +147,10 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            anyhow::bail!("{label} must not be a symlink: {}", path.display())
+            anyhow::bail!(
+                "{label} must not be a symlink: {}. Nothing was read; pass the real file instead (`realpath` prints it).",
+                path.display()
+            )
         }
         Err(error) => {
             return Err(error)
@@ -163,7 +166,10 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
         } else {
             "changed while it was being opened"
         };
-        anyhow::bail!("Encrypted backup {refusal}: {}", path.display());
+        anyhow::bail!(
+            "Encrypted backup {refusal}: {}. Nothing was imported; pass the ordinary file written by `phantom export`.",
+            path.display()
+        );
     }
     let opened_metadata = file.metadata()?;
     if opened_metadata.len() > MAX_ENCRYPTED_BACKUP_BYTES {
@@ -200,7 +206,7 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     })?;
     if !fs::reopened_is_same_file(&file, &reopened)? {
         anyhow::bail!(
-            "Encrypted backup path changed while it was being read: {}",
+            "Encrypted backup path changed while it was being read: {}. Nothing was imported; let whatever is writing it finish, then re-run `phantom import`.",
             path.display()
         );
     }

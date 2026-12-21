@@ -92,7 +92,10 @@ fn read_competitor_export_with_hook(
         Ok(file) => file,
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            anyhow::bail!("Import source must not be a symlink: {}", path.display())
+            anyhow::bail!(
+                "Import source must not be a symlink: {}. Nothing was imported; point --file at the real file (for example `phantom import --from env --file \"$(realpath <link>)\"`).",
+                path.display()
+            )
         }
         Err(error) => {
             return Err(error)
@@ -107,7 +110,10 @@ fn read_competitor_export_with_hook(
         } else {
             "is not a regular file"
         };
-        anyhow::bail!("Import source {refusal}: {}", path.display());
+        anyhow::bail!(
+            "Import source {refusal}: {}. Nothing was imported; export the secrets to an ordinary file and pass it with --file.",
+            path.display()
+        );
     }
     let metadata = opened.metadata()?;
     if metadata.len() > MAX_COMPETITOR_IMPORT_BYTES {
@@ -136,7 +142,7 @@ fn read_competitor_export_with_hook(
         .with_context(|| format!("Cannot re-open import file {}", path.display()))?;
     if !fs::reopened_is_same_file(&opened, &reopened)? {
         anyhow::bail!(
-            "Import source changed while it was being read: {}",
+            "Import source changed while it was being read: {}. Nothing was imported; wait for whatever is writing it to finish, then re-run `phantom import`.",
             path.display()
         );
     }
@@ -371,7 +377,7 @@ pub fn refuse_dotenvx_ciphertext(dotenv: &crate::dotenv::DotenvFile) -> Result<(
 pub(crate) fn env_importer(input: &[u8]) -> Result<SecretMap> {
     refuse_non_utf8_encoding("env", input)?;
     let content =
-        std::str::from_utf8(input).map_err(|_| anyhow::anyhow!("File is not valid UTF-8"))?;
+        std::str::from_utf8(input).map_err(|_| anyhow::anyhow!("File is not valid UTF-8; nothing was imported. Re-save it as UTF-8 and re-run `phantom import`"))?;
     let dotenv = crate::dotenv::DotenvFile::parse_str(content);
     dotenv
         .validate_for_mutation()
@@ -518,7 +524,16 @@ mod secure_read_tests {
         std::fs::write(&real, b"TOKEN=secret").unwrap();
         symlink(&real, &link).unwrap();
         let error = read_competitor_export(&link).unwrap_err();
-        assert!(error.to_string().contains("must not be a symlink"));
+        let text = error.to_string();
+        assert!(text.contains("must not be a symlink"));
+        assert!(text.contains("Nothing was imported"), "{text}");
+    }
+
+    #[test]
+    fn invalid_utf8_env_import_says_how_to_fix_it() {
+        let error = env_importer(b"KEY=\xFF\xFE\x80").unwrap_err().to_string();
+        assert!(error.contains("nothing was imported"), "{error}");
+        assert!(error.contains("re-run `phantom import`"), "{error}");
     }
 
     #[cfg(unix)]

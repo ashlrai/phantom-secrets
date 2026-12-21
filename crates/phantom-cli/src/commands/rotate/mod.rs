@@ -526,13 +526,13 @@ fn validate_protected_placeholders(env_path: &Path, names: &[String], before: &[
             .find(|entry| entry.key == *name)
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Cannot remap '{name}': it is not present in {}.",
+                    "Cannot remap '{name}': it is not present in {}. Run `phantom list` to see the stored names (they are case-sensitive).",
                     env_path.display()
                 )
             })?;
         if !entry.is_phantom {
             anyhow::bail!(
-                "Cannot remap '{name}': its value in {} is not a protected phm_ token.",
+                "Cannot remap '{name}': its value in {} is not a protected phm_ token. Nothing was changed; run `phantom doctor` to see which entries are protected.",
                 env_path.display()
             );
         }

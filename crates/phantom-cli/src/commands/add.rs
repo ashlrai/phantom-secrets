@@ -44,7 +44,7 @@ pub fn run(
     if let Some(mut value) = value_arg {
         value.zeroize();
         anyhow::bail!(
-            "Positional secret values are disabled because command-line arguments can be exposed by process inspection. Omit the value for a hidden terminal prompt, or use --stdin."
+            "Positional secret values are disabled because command-line arguments can be exposed by process inspection. Omit the value for a hidden terminal prompt (`phantom add NAME`), or pipe it in (`phantom add NAME --stdin < file`)."
         );
     }
     validate_secret_name(name)?;
@@ -280,7 +280,7 @@ fn read_stdin_value(reader: impl std::io::Read, lines: StdinLines) -> Result<Zer
                 bytes.truncate(end);
             }
             StdinLines::SingleOnly => anyhow::bail!(
-                "Input on stdin has {line_count} lines; pass --multiline to store all of it or --first-line to store only the first; nothing was stored."
+                "Input on stdin has {line_count} lines; pass --multiline to store all of it or --first-line to store only the first; nothing was stored. For example: `phantom add NAME --stdin --multiline < key.pem`."
             ),
         }
     }
@@ -451,6 +451,27 @@ pub(super) fn rewrite_dotenv(before: Option<&[u8]>, name: &str) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positional_value_error_shows_the_working_commands() {
+        let error = run(
+            "API_KEY",
+            Some("not-a-real-value".into()),
+            false,
+            StdinLines::SingleOnly,
+            false,
+            false,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("`phantom add NAME`"), "{error}");
+        assert!(
+            error.contains("`phantom add NAME --stdin < file`"),
+            "{error}"
+        );
+        assert!(!error.contains("not-a-real-value"), "{error}");
+    }
     use crate::util::test_seam::{tree_snapshot, EnvRestore};
     use phantom_core::error::Result as PhantomResult;
     use phantom_vault::file::FileVault;

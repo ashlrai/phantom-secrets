@@ -508,7 +508,7 @@ fn dotenv_scan_paths(project_dir: &Path) -> Result<Vec<PathBuf>> {
     let config_path = project_dir.join(".phantom.toml");
     let bytes = phantom_core::fs::read_regular_file(&config_path).map_err(|_| {
         anyhow::anyhow!(
-            "Refusing .phantom.toml that is not a readable regular, non-symlink file; clean status is indeterminate"
+            "Refusing .phantom.toml that is not a readable regular, non-symlink file; clean status is indeterminate. Run `phantom doctor` to see what is wrong with it, or restore it from version control (`git checkout -- .phantom.toml`)."
         )
     })?;
     let configured = match bytes {
@@ -979,6 +979,15 @@ fn staged_added_lines(cwd: &Path, file: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_config_error_names_doctor_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".phantom.toml")).unwrap();
+        let error = dotenv_scan_paths(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("`phantom doctor`"), "{error}");
+        assert!(error.contains("git checkout -- .phantom.toml"), "{error}");
+    }
     use phantom_core::token::PhantomToken;
 
     #[test]
