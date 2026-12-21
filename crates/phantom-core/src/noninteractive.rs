@@ -14,6 +14,15 @@
 
 use std::io::IsTerminal;
 
+/// Whether stdin, stdout, and stderr are all attached to a terminal: the
+/// precondition every trusted-terminal ceremony checks before it prompts.
+/// This is the one implementation; callers keep their own refusal message.
+pub fn terminals_attached() -> bool {
+    std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+}
+
 /// Whether this process must never trigger a Keychain dialog.
 pub fn must_not_prompt() -> bool {
     must_not_prompt_with(

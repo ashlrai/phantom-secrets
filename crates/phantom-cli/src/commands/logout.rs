@@ -4,10 +4,12 @@ use phantom_core::auth;
 #[cfg(test)]
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 pub fn run() -> Result<()> {
-    require_logout_terminals()?;
+    if !crate::util::terminals_attached() {
+        anyhow::bail!(LOGOUT_HEADLESS);
+    }
     let plan = LogoutPlan {
         operation: "delete-persistent-phantom-cloud-auth",
         storage: "os-keychain",
@@ -26,22 +28,10 @@ struct LogoutPlan {
     consequence: &'static str,
 }
 
-fn require_logout_terminals() -> Result<()> {
-    validate_logout_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
-}
-
-fn validate_logout_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()> {
-    if !stdin || !stdout || !stderr {
-        anyhow::bail!(
-            "`phantom logout` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. The OS keychain was not read or changed."
-        );
-    }
-    Ok(())
-}
+/// The refusal when stdin, stdout or stderr is not a terminal
+/// ([`crate::util::terminals_attached`]).
+const LOGOUT_HEADLESS: &str =
+    "`phantom logout` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. The OS keychain was not read or changed.";
 
 fn require_trusted_terminal_logout(plan: &LogoutPlan) -> Result<()> {
     let nonce = crate::util::fresh_confirmation_nonce();
@@ -89,20 +79,11 @@ mod tests {
 
     #[test]
     fn headless_logout_is_rejected_before_keychain_authority() {
-        for attached in [
-            (false, true, true),
-            (true, false, true),
-            (true, true, false),
-        ] {
-            let error = validate_logout_terminals(attached.0, attached.1, attached.2).unwrap_err();
-            assert!(error
-                .to_string()
-                .contains("keychain was not read or changed"));
-        }
+        assert!(LOGOUT_HEADLESS.contains("keychain was not read or changed"));
 
         let source = include_str!("logout.rs");
         assert!(
-            source.find("require_logout_terminals()?").unwrap()
+            source.find("bail!(LOGOUT_HEADLESS)").unwrap()
                 < source.find("auth::clear_token()?").unwrap()
         );
         assert!(

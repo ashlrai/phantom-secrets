@@ -2,7 +2,7 @@ use colored::Colorize;
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, IsTerminal, Read, Seek, Write};
+use std::io::{BufRead, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 const INSTALL_SOURCE_RECEIPT: &str = ".phantom-install-source.json";
@@ -356,7 +356,9 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    require_upgrade_terminals()?;
+    if !crate::util::terminals_attached() {
+        anyhow::bail!(UPGRADE_HEADLESS);
+    }
     let install_path = current_install_path()?;
     let initial_plan =
         build_upgrade_plan(&install_path, current, "latest-unresolved", target, source)?;
@@ -664,22 +666,10 @@ fn build_upgrade_plan(
     })
 }
 
-fn require_upgrade_terminals() -> anyhow::Result<()> {
-    validate_upgrade_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
-}
-
-fn validate_upgrade_terminals(stdin: bool, stdout: bool, stderr: bool) -> anyhow::Result<()> {
-    if !stdin || !stdout || !stderr {
-        anyhow::bail!(
-            "Live `phantom upgrade` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No release metadata was requested, no artifact was downloaded, and no install target was read or replaced. `phantom upgrade --check-only` remains read-only."
-        );
-    }
-    Ok(())
-}
+/// The refusal when stdin, stdout or stderr is not a terminal
+/// ([`crate::util::terminals_attached`]).
+const UPGRADE_HEADLESS: &str =
+    "Live `phantom upgrade` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No release metadata was requested, no artifact was downloaded, and no install target was read or replaced. `phantom upgrade --check-only` remains read-only.";
 
 fn require_trusted_terminal_upgrade(plan: &UpgradePlan, phase: &str) -> anyhow::Result<()> {
     let nonce = crate::util::fresh_confirmation_nonce();
@@ -1314,21 +1304,12 @@ mod tests {
 
     #[test]
     fn headless_upgrade_is_rejected_before_install_or_network_access() {
-        for attached in [
-            (false, true, true),
-            (true, false, true),
-            (true, true, false),
-        ] {
-            let error = validate_upgrade_terminals(attached.0, attached.1, attached.2).unwrap_err();
-            assert!(error
-                .to_string()
-                .contains("No release metadata was requested"));
-            assert!(error.to_string().contains("no install target was read"));
-        }
+        assert!(UPGRADE_HEADLESS.contains("No release metadata was requested"));
+        assert!(UPGRADE_HEADLESS.contains("no install target was read"));
 
         let source = include_str!("upgrade.rs");
         assert!(
-            source.find("require_upgrade_terminals()?").unwrap()
+            source.find("bail!(UPGRADE_HEADLESS)").unwrap()
                 < source
                     .find("let install_path = current_install_path()?")
                     .unwrap()
