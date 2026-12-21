@@ -15,13 +15,10 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
+import { escapeRegExp } from './lib/installer-staging-fixture.mjs';
 import { fileURLToPath } from 'node:url';
 
 const installer = fileURLToPath(new URL('install.sh', import.meta.url));
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 // Every shim keeps a line-per-argument argv record so a word-split path shows
 // up as extra lines, then delegates to the real tool. Only the staging

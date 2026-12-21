@@ -125,10 +125,6 @@ mod tests {
     use super::*;
     use phantom_core::config::PhantomConfig;
 
-    fn now() -> u64 {
-        now_unix()
-    }
-
     fn rp(provider: &str, enabled: bool) -> RotationProviderConfig {
         RotationProviderConfig {
             provider: provider.to_string(),
@@ -149,7 +145,7 @@ mod tests {
 
     #[test]
     fn state_follows_enabled_flag_provider_kind_and_expiry() {
-        let t = now();
+        let t = now_unix();
         let day = 86_400;
         let gh = rp("github", true);
         assert_eq!(grant_state(&gh, None), "active");
@@ -170,7 +166,7 @@ mod tests {
 
     #[test]
     fn expiring_window_is_seven_days_inclusive() {
-        let t = now();
+        let t = now_unix();
         let gh = rp("github", true);
         assert_eq!(grant_state(&gh, Some(t + 7 * 86_400)), "expiring");
         assert_eq!(grant_state(&gh, Some(t + 8 * 86_400)), "active");
