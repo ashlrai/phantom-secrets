@@ -103,7 +103,7 @@ You can verify with:
 phantom doctor
 ```
 
-### "Refusing to reveal secret in non-interactive context"
+### "Refusing to reveal a secret without attached stdin and stderr terminals"
 
 This is a security feature. `phantom reveal` blocks in non-interactive contexts (pipes, scripts, AI agents) to prevent secrets from leaking into AI context windows.
 
