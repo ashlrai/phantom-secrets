@@ -213,7 +213,8 @@ or move it aside rather than deleting it.
 Phantom does not use a fixed proxy port. `phantom exec` and `phantom start` both
 ask the OS for a free loopback port (`127.0.0.1`, port 0) every time, so another
 program holding a port such as 8080 cannot collide with them. Read the actual
-port from the startup line (`Proxy started on 127.0.0.1:PORT`) or from the
+port from the startup line (`Proxy running on 127.0.0.1:PORT` from `phantom exec`,
+`Proxy started on 127.0.0.1:PORT` from `phantom start`) or from the
 `PHANTOM_PROXY_PORT` variable that `phantom exec` sets for the child. Do not
 hardcode a port in your app or `.env`.
 

@@ -54,7 +54,8 @@ iterate with `scripts/fast-check.sh upstream/main`, which checks only the
 affected crates when every changed file is Rust source under a crate's `src/`
 and the whole workspace otherwise; run the full `cargo test`,
 `cargo fmt --check`, and strict Clippy gate once before opening the pull
-request, because pull request CI does not run the Rust test suite; for a
+request, because pull request CI does not run the Rust test suite for the
+whole workspace (only Ubuntu tests for the affected crates); for a
 documentation-only change, skip `scripts/fast-check.sh` (a non-Rust path
 checks the whole workspace) and run the docs drift checks instead, which pull
 request CI also skips: `node --test scripts/release/readme-mcp-catalog.test.mjs`,

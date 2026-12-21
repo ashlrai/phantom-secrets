@@ -38,8 +38,13 @@ for (const file of ["public/llms.txt", "public/llms-full.txt"]) {
     }
   });
 
-  test(`${file} says pull request CI skips the Rust tests and the docs drift checks`, () => {
-    assert.match(flat, /pull request CI does not run the Rust test suite/);
+  // Pull request CI runs the affected crates' tests on Ubuntu, so the sentence
+  // must say which part it skips rather than that it runs no Rust tests.
+  test(`${file} says pull request CI skips the whole Rust test suite and the docs drift checks`, () => {
+    assert.match(
+      flat,
+      /pull request CI does not run the Rust test suite for the whole workspace \(only Ubuntu tests for the affected crates\)/,
+    );
     assert.match(flat, /run the docs drift checks instead, which pull request CI also skips/);
   });
 }
