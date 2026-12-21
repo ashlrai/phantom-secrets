@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness, runPathUpdate } from './lib/installer-path-harness.mjs';
 
 // Re-running the installer must never stack PATH entries. Each invocation of
 // the shipped add_to_user_path appends the `# phantom-secrets PATH` marker
@@ -76,19 +76,6 @@ for (const [file, installer] of Object.entries(copies)) {
     assert.match(result.stdout, /added .* to PATH/);
     check(`${bin}:/usr/bin:/bin`);
   });
-}
-
-// One invocation of the extracted update — the same unit the installer runs
-// at the end of every successful install.
-function runPathUpdate(harness, config, home, bin) {
-  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
 }
 
 for (const [file, installer] of Object.entries(copies)) {

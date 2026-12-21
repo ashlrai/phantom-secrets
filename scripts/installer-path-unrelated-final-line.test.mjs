@@ -55,11 +55,6 @@ const shells = {
 
 const marker = '# phantom-secrets PATH';
 
-// add_to_user_path runs under `set -euo pipefail` in the installer and calls
-// these helpers; extract the exact same text so the exercised code is the
-// shipped code.
-const harnessFor = pathUpdateHarness;
-
 // spawnSync feeds the child a socketpair as stdin, and bash treats a socket
 // on fd 0 as a remote-shell invocation: it sources ~/.bashrc before running
 // the -c string. That would execute the very startup file under test — a
@@ -128,7 +123,7 @@ function assertNoTempFiles(rc) {
 }
 
 for (const [label, url] of Object.entries(installers)) {
-  const harness = harnessFor(readFileSync(fileURLToPath(url), 'utf8'), label);
+  const harness = pathUpdateHarness(readFileSync(fileURLToPath(url), 'utf8'), label);
   for (const [shellName, config] of Object.entries(shells)) {
     for (const [shape, raw] of unterminatedUnrelated) {
       test(`${label} preserves an unterminated ${shellName} line with ${shape}`, (t) => {

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // Edge cases for alias preservation in add_to_user_path: an alias that merely
 // *mentions* the managed marker or the install dir must not be mistaken for the
@@ -16,12 +16,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
-
 const marker = '# phantom-secrets PATH';
 const cases = {
   'an alias mentioning the marker text': (bin) =>
@@ -30,7 +24,7 @@ const cases = {
 };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, makeOriginal] of Object.entries(cases)) {
     test(`${file} appends the PATH block and keeps ${name} byte-for-byte`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-alias-lookalike-')));

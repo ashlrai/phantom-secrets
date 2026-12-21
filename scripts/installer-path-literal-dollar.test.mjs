@@ -15,8 +15,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-const harnessFor = pathUpdateHarness;
-
 const marker = '# phantom-secrets PATH';
 const shells = {
   bash: { shell: '/bin/bash', rc: (h) => join(h, '.bashrc'), line: (b) => `export PATH="${b}:$PATH"` },
@@ -38,7 +36,7 @@ const dollarLines = [
 ];
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     for (const wired of [false, true]) {
       test(`${file} keeps literal-dollar lines byte-for-byte (${name}, ${wired ? 'already wired' : 'PATH appended'})`, (t) => {
@@ -85,9 +83,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-// Same extraction as installer-path-unrelated-export.test.mjs: run the shipped text.
-const harnessFor = pathUpdateHarness;
-
 const marker = '# phantom-secrets PATH';
 const shells = {
   bash: {
@@ -113,7 +108,7 @@ const shells = {
 const endings = { 'with final newline': '\n', 'without final newline': '' };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [shellName, config] of Object.entries(shells)) {
     for (const [ending, tail] of Object.entries(endings)) {
       test(`${file} keeps an unrelated ${shellName} line with a literal $ byte-for-byte (${ending})`, (t) => {
@@ -122,7 +117,6 @@ for (const [file, installer] of Object.entries(copies)) {
         });
         const original = Buffer.concat([Buffer.from('# mine\n'), config.dollar, Buffer.from(tail)]);
         writeFileSync(rc, original, { mode: 0o600 });
-
 
         const first = run();
         assert.match(first.stdout, /added .* to PATH/);

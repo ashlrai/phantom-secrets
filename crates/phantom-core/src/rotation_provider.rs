@@ -130,6 +130,39 @@ pub enum CleanupOutcome {
     SkippedPriorCredentialNotFound,
 }
 
+/// Value-free receipt of how far one provider rotation got before it stopped.
+///
+/// `phantom rotate --provider` and the MCP `phantom_rotate_provider` tool
+/// serialize the same receipt into a partial-failure message, so an operator
+/// reconciles provider, vault, token, metadata and cleanup state from one shape.
+/// `vault_committed` is `"true"`, `"false"` or `"unknown"`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ProviderRotationStages {
+    pub provider_issued: bool,
+    pub vault_committed: &'static str,
+    pub token_remapped: bool,
+    pub metadata_committed: bool,
+    pub old_cleanup_attempted: bool,
+    pub old_cleanup_succeeded: bool,
+    pub cleanup_semantics: CleanupSemantics,
+    pub cleanup_outcome: Option<CleanupOutcome>,
+}
+
+impl Default for ProviderRotationStages {
+    fn default() -> Self {
+        Self {
+            provider_issued: false,
+            vault_committed: "false",
+            token_remapped: false,
+            metadata_committed: false,
+            old_cleanup_attempted: false,
+            old_cleanup_succeeded: false,
+            cleanup_semantics: CleanupSemantics::NotApplicable,
+            cleanup_outcome: None,
+        }
+    }
+}
+
 pub trait RotationProvider: Send + Sync {
     /// Human-readable provider name, e.g. `"stripe"`.
     fn name(&self) -> &str;
@@ -1536,6 +1569,16 @@ fn generate_batch_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The CLI and MCP partial-failure messages embed this exact receipt, so
+    /// its field names, order and "nothing happened yet" defaults are pinned.
+    #[test]
+    fn default_stage_receipt_serializes_every_stage_as_not_done() {
+        assert_eq!(
+            serde_json::to_string(&ProviderRotationStages::default()).unwrap(),
+            r#"{"provider_issued":false,"vault_committed":"false","token_remapped":false,"metadata_committed":false,"old_cleanup_attempted":false,"old_cleanup_succeeded":false,"cleanup_semantics":"not_applicable","cleanup_outcome":null}"#
+        );
+    }
 
     /// RFC 9700 regression: the shared rotation client must NOT follow
     /// redirects. reqwest re-sends the POST body on 307/308, so a 3xx from a

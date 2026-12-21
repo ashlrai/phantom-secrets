@@ -1,39 +1,13 @@
 use super::*;
 use phantom_core::calendar::unix_to_iso8601;
 use phantom_core::clock::now_unix;
-
-#[derive(Debug, serde::Serialize)]
-struct CliProviderStages {
-    provider_issued: bool,
-    vault_committed: &'static str,
-    token_remapped: bool,
-    metadata_committed: bool,
-    old_cleanup_attempted: bool,
-    old_cleanup_succeeded: bool,
-    cleanup_semantics: phantom_core::rotation_provider::CleanupSemantics,
-    cleanup_outcome: Option<phantom_core::rotation_provider::CleanupOutcome>,
-}
-
-impl Default for CliProviderStages {
-    fn default() -> Self {
-        Self {
-            provider_issued: false,
-            vault_committed: "false",
-            token_remapped: false,
-            metadata_committed: false,
-            old_cleanup_attempted: false,
-            old_cleanup_succeeded: false,
-            cleanup_semantics: phantom_core::rotation_provider::CleanupSemantics::NotApplicable,
-            cleanup_outcome: None,
-        }
-    }
-}
+use phantom_core::rotation_provider::ProviderRotationStages;
 
 fn cli_provider_partial_error(
     name: &str,
     stage: &str,
     _error: impl std::fmt::Display,
-    stages: &CliProviderStages,
+    stages: &ProviderRotationStages,
 ) -> anyhow::Error {
     let receipt = serde_json::to_string(stages).unwrap_or_else(|_| "receipt_unavailable".into());
     anyhow::anyhow!(
@@ -46,7 +20,7 @@ fn persist_cli_provider_value(
     name: &str,
     before: Option<&zeroize::Zeroizing<String>>,
     issued: &str,
-    stages: &mut CliProviderStages,
+    stages: &mut ProviderRotationStages,
 ) -> Result<()> {
     match vault.compare_and_swap(name, before.map(|value| value.as_str()), Some(issued)) {
         Ok(true) => {}
@@ -84,7 +58,7 @@ fn verify_cli_provider_value(
     name: &str,
     issued: &str,
     stage: &str,
-    stages: &mut CliProviderStages,
+    stages: &mut ProviderRotationStages,
 ) -> Result<()> {
     match vault.retrieve(name) {
         Ok(value) if value.as_str() == issued => Ok(()),
@@ -398,9 +372,9 @@ pub fn run_with_provider(
 
     match new_value {
         Some(secret) => {
-            let mut stages = CliProviderStages {
+            let mut stages = ProviderRotationStages {
                 provider_issued: true,
-                ..CliProviderStages::default()
+                ..ProviderRotationStages::default()
             };
             persist_cli_provider_value(
                 vault.as_ref(),
@@ -810,7 +784,7 @@ mod consolidation_tests {
             "KEY",
             "vault commit",
             anyhow::anyhow!(canary.clone()),
-            &CliProviderStages::default(),
+            &ProviderRotationStages::default(),
         );
         for rendered in [
             format!("{error}"),
@@ -943,7 +917,7 @@ mod provider_stage_tests {
 
     #[test]
     fn stage_receipt_serializes_vault_committed_as_a_string() {
-        let stages = CliProviderStages {
+        let stages = ProviderRotationStages {
             provider_issued: true,
             ..Default::default()
         };
@@ -964,7 +938,7 @@ mod provider_stage_tests {
     fn persist_marks_vault_committed_true_only_after_verify() {
         let vault = CasVault::default();
         vault.store("K", "before").unwrap();
-        let mut stages = CliProviderStages::default();
+        let mut stages = ProviderRotationStages::default();
         let before = vault.retrieve("K").unwrap();
         persist_cli_provider_value(&vault, "K", Some(&before), "issued", &mut stages).unwrap();
         assert_eq!(stages.vault_committed, "true");
@@ -977,7 +951,7 @@ mod provider_stage_tests {
             lose_value_race: true,
             ..CasVault::default()
         };
-        let mut stages = CliProviderStages::default();
+        let mut stages = ProviderRotationStages::default();
         let error =
             persist_cli_provider_value(&vault, "K", None, "issued", &mut stages).unwrap_err();
         let text = error.to_string();
@@ -995,7 +969,7 @@ mod provider_stage_tests {
             fail_cas: true,
             ..CasVault::default()
         };
-        let mut stages = CliProviderStages::default();
+        let mut stages = ProviderRotationStages::default();
         let error =
             persist_cli_provider_value(&vault, "K", None, "issued", &mut stages).unwrap_err();
         assert!(error.to_string().contains("vault persistence"));
@@ -1008,9 +982,9 @@ mod provider_stage_tests {
     fn verify_marks_vault_committed_false_when_value_differs() {
         let vault = CasVault::default();
         vault.store("K", "stale").unwrap();
-        let mut stages = CliProviderStages {
+        let mut stages = ProviderRotationStages {
             vault_committed: "true",
-            ..CliProviderStages::default()
+            ..ProviderRotationStages::default()
         };
         let error =
             verify_cli_provider_value(&vault, "K", "issued", "post-write verify", &mut stages)
@@ -1027,7 +1001,7 @@ mod provider_stage_tests {
             fail_retrieve: AtomicBool::new(true),
             ..CasVault::default()
         };
-        let mut stages = CliProviderStages::default();
+        let mut stages = ProviderRotationStages::default();
         let error =
             verify_cli_provider_value(&vault, "K", "issued", "post-write verify", &mut stages)
                 .unwrap_err();

@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { extractFunction, runPathUpdate } from './lib/installer-path-harness.mjs';
 
 // An initially empty shell configuration has two real shapes: no startup file
 // at all (first install on a fresh account) and a zero-byte startup file
@@ -53,17 +53,6 @@ const empties = {
     assert.equal(statSync(rc).size, 0, 'fixture must start as a zero-byte file');
   },
 };
-
-function run(harness, config, home, bin) {
-  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
-}
 
 // A startup file earns the "usable" claim only if sourcing it — exactly what
 // the installer tells the user to run — puts the install directory on PATH
@@ -158,7 +147,7 @@ for (const [label, url] of Object.entries(installers)) {
         }
         makeEmpty(rc);
 
-        const first = run(harness, config, home, bin);
+        const first = runPathUpdate(harness, config, home, bin);
         assert.match(first.stdout, /added .* to PATH/);
 
         const wired = readFileSync(rc, 'utf8');
@@ -173,7 +162,7 @@ for (const [label, url] of Object.entries(installers)) {
         assertUsableEntry(rc, shellName, bin, config.line(bin));
 
         // A repeat update must keep the single usable entry, not stack a second.
-        const second = run(harness, config, home, bin);
+        const second = runPathUpdate(harness, config, home, bin);
         assert.match(second.stdout, /already wired into/);
         assert.equal(readFileSync(rc, 'utf8'), wired, 'repeat update leaves the file unchanged');
         assert.deepEqual(

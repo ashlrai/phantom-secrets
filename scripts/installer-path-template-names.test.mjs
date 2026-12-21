@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { pathUpdateFunction } from './lib/installer-path-harness.mjs';
 
 const files = ['scripts/install.sh', 'apps/web/public/install.sh'];
 const sources = files.map((file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
-
-// Same function boundary as installer-path-temp-failure.test.mjs: the
-// PATH-update function ends where the installer's top-level checks begin.
-function pathUpdateFunction(source, file) {
-  const start = source.indexOf('add_to_user_path() {\n');
-  const end = source.indexOf('\n}\n\ncommand -v curl', start);
-  assert.ok(start >= 0 && end > start, `${file}: locate the installer PATH-update function`);
-  return source.slice(start, end + '\n}'.length);
-}
 
 function pathTemplate(body, variable, file) {
   const creations = [...body.matchAll(

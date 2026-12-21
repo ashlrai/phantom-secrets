@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // When the installer adds Phantom's bin dir to a startup file that has no
 // Phantom block yet, every byte already in the file must survive, including an
@@ -15,12 +15,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const marker = '# phantom-secrets PATH';
 const shells = {
@@ -40,7 +34,7 @@ const unrelatedCommand = 'cd -- "$HOME/projects/my work"\t# working directory';
 const endings = { 'final newline': '\n', 'no final newline': '', 'CRLF final line': '\r\n' };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
    for (const [ending, tail] of Object.entries(endings)) {
     test(`${file} keeps an unrelated working-directory command byte-for-byte when updating a ${name} PATH (${ending})`, (t) => {

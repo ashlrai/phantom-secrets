@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // First-time installs have no shell startup file yet. The PATH update must
 // still create its candidate (.phantom-path.candidate.XXXXXX) directly inside
@@ -24,14 +24,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-function harness(source, file) {
-  return ['set -euo pipefail', 'umask 077',
-    ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-      .map((name) => extractFunction(source, name, file)),
-    'add_to_user_path "$1"',
-  ].join('\n');
-}
 
 // Records the real path mktemp creates, then delegates to the real tool.
 function makeMktempShim(root) {
@@ -55,7 +47,7 @@ const shells = {
 const existing = 'alias ll="ls -l"\n';
 
 for (const [file, installer] of Object.entries(copies)) {
-  const script = harness(readFileSync(installer, 'utf8'), file);
+  const script = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, cfg] of Object.entries(shells)) {
     for (const hasRc of [false, true]) {
       test(`${file} creates the ${name} PATH candidate under a space-containing parent (${hasRc ? 'existing' : 'no'} startup file)`, (t) => {

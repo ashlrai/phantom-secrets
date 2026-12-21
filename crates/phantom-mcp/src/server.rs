@@ -4,6 +4,7 @@ use phantom_core::dotenv::{classify_with_reason, DotenvFile, SecretClassificatio
 use phantom_core::fs::{AnchoredEffect, AnchoredRead, AnchoredTarget, TrustedAnchor};
 use phantom_core::precommit_hook::{self, HookChange};
 use phantom_core::report::{CheckFinding, CheckIndeterminate, CheckReport, DoctorReport};
+use phantom_core::rotation_provider::ProviderRotationStages;
 use phantom_core::token::{PhantomToken, TokenMap};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -7006,33 +7007,6 @@ fn persist_provider_rotation_metadata(
         })?;
     stages.metadata_committed = true;
     Ok(expires_at)
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-struct ProviderRotationStages {
-    provider_issued: bool,
-    vault_committed: &'static str,
-    token_remapped: bool,
-    metadata_committed: bool,
-    old_cleanup_attempted: bool,
-    old_cleanup_succeeded: bool,
-    cleanup_semantics: phantom_core::rotation_provider::CleanupSemantics,
-    cleanup_outcome: Option<phantom_core::rotation_provider::CleanupOutcome>,
-}
-
-impl Default for ProviderRotationStages {
-    fn default() -> Self {
-        Self {
-            provider_issued: false,
-            vault_committed: "false",
-            token_remapped: false,
-            metadata_committed: false,
-            old_cleanup_attempted: false,
-            old_cleanup_succeeded: false,
-            cleanup_semantics: phantom_core::rotation_provider::CleanupSemantics::NotApplicable,
-            cleanup_outcome: None,
-        }
-    }
 }
 
 fn provider_rotation_partial_error(

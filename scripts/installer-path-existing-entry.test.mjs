@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // A startup file that already wires Phantom's bin dir must be left exactly as
 // it is, and the user's other PATH entries must survive untouched. The file
@@ -15,13 +15,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-// Same extraction as installer-path-idempotence.test.mjs: run the shipped text.
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const marker = '# phantom-secrets PATH';
 const shells = {
@@ -35,7 +28,7 @@ const shells = {
 };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     test(`${file} leaves an existing ${name} PATH entry alone and keeps unrelated PATH entries`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-existing-')));

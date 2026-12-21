@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // An unrelated shell function in the startup file must survive the PATH update
 // byte-for-byte, compared as raw Buffers (not decoded text), including tabs,
@@ -26,12 +26,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const fn = Buffer.concat([
   Buffer.from('my_func() {\r\n\techo "a\tb"  \r\n\tprintf \'%s\\n\' "caf'),
@@ -75,7 +69,7 @@ const shells = {
 };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const trailing of ['\n', '']) {
     test(`${file} keeps an unrelated shell function byte-for-byte (${trailing ? 'with' : 'without'} final newline)`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-fnbytes-')));

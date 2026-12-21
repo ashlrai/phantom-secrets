@@ -87,6 +87,18 @@ pub fn oneshot_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+/// Whether `PHANTOM_PROXY_HEADER_AUTH_ONLY` turns off the SDK-compatible
+/// `/_phantom/TOKEN/` URL form, so `phantom exec` and `phantom start` agree on
+/// when the proxy accepts its token from the auth header alone.
+pub fn proxy_header_auth_only() -> bool {
+    matches!(
+        std::env::var("PHANTOM_PROXY_HEADER_AUTH_ONLY")
+            .ok()
+            .as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 /// Error for a local proxy that failed to start. The proxy binds an ephemeral
 /// port on 127.0.0.1, so the usual cause is an environment that blocks local
 /// listeners, not a bad config. The error text is the bind or setup failure,

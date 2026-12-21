@@ -56,6 +56,18 @@ export function assertOriginalPrefixThenBlock(rc, original, config, bin, message
   return updated;
 }
 
+// Same contract for a caller that already holds the updated bytes: `after`
+// keeps `original` as an exact prefix and adds only the managed block.
+export function assertAppendedBlock(after, original, config, bin) {
+  assert.ok(after.subarray(0, original.length).equals(original),
+    'the startup file keeps its original bytes as an unchanged prefix');
+  assert.equal(
+    after.subarray(original.length).toString('utf8'),
+    managedBlock(config, bin),
+    'only the marker and PATH lines are appended',
+  );
+}
+
 // Forward scan: each expected line must appear at or after the position after
 // the previous match, so a missing or reordered line fails here. Exact
 // equality means 'export A=1' never satisfies 'export A=12'.

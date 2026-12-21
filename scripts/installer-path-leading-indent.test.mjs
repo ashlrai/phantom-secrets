@@ -15,9 +15,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-
-const harnessFor = pathUpdateHarness;
-
 const marker = '# phantom-secrets PATH';
 const shells = {
   bash: { shell: '/bin/bash', rc: (h) => join(h, '.bashrc'), line: (b) => `export PATH="${b}:$PATH"`,
@@ -29,7 +26,7 @@ const shells = {
 };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     for (const position of ['only', 'first', 'last']) {
       for (const finalNewline of [true, false]) {

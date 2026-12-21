@@ -14,7 +14,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness, runPathUpdate } from './lib/installer-path-harness.mjs';
+import { assertAppendedBlock } from './lib/installer-path-test-fixtures.mjs';
 
 // `export EDITOR` is the commonest unrelated line in a shell startup file,
 // and it must survive the installer's PATH update byte-for-byte: same bytes,
@@ -30,12 +31,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const marker = '# phantom-secrets PATH';
 const shells = {
@@ -87,17 +82,6 @@ const shells = {
   },
 };
 
-function runUpdate(harness, config, home, bin) {
-  const result = spawnSync('/bin/bash', ['-c', harness, 'path-test', bin], {
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { HOME: home, SHELL: config.shell, PATH: '/usr/bin:/bin' },
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
-}
-
 // The EDITOR line must keep its bytes, its byte offset, and its count.
 function assertEditorIntact(after, before, editor) {
   const needle = Buffer.from(editor, 'utf8');
@@ -109,23 +93,13 @@ function assertEditorIntact(after, before, editor) {
     `${JSON.stringify(editor)} appears exactly once`);
 }
 
-function assertAppendedBlock(after, original, config, bin) {
-  assert.ok(after.subarray(0, original.length).equals(original),
-    'the startup file keeps its original bytes as an unchanged prefix');
-  assert.equal(
-    after.subarray(original.length).toString('utf8'),
-    `\n${marker}\n${config.line(bin)}\n`,
-    'only the marker and PATH lines are appended',
-  );
-}
-
 // The EDITOR line is the last line of its startup file for each leg, so every
 // supported final-line ending exercises it: a newline, none at all, or CRLF
 // whose carriage return is part of the preserved bytes.
 const endings = { 'final newline': '\n', 'no final newline': '', 'CRLF final line': '\r\n' };
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     for (const [ending, tail] of Object.entries(endings)) {
       test(`${file} keeps the ${name} EDITOR line byte-for-byte (${ending})`, (t) => {
@@ -141,7 +115,7 @@ for (const [file, installer] of Object.entries(copies)) {
           `# user config\nexport PATH_NOTE=1\n${config.editor}${tail}`, 'utf8');
         writeFileSync(rc, original, { mode: 0o600 });
 
-        const result = runUpdate(harness, config, home, bin);
+        const result = runPathUpdate(harness, config, home, bin);
         assert.match(result.stdout, /added .* to PATH/);
 
         const after = readFileSync(rc);
@@ -164,7 +138,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // line-exact marker check must still run the update, and each variant must
 // keep its bytes. A repeat update then short-circuits without a rewrite.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     test(`${file} keeps every ${name} EDITOR variant byte-for-byte`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-editor-variants-')));
@@ -179,14 +153,14 @@ for (const [file, installer] of Object.entries(copies)) {
         `# user config\n${config.variants.join('\n')}\n`, 'utf8');
       writeFileSync(rc, original, { mode: 0o600 });
 
-      const result = runUpdate(harness, config, home, bin);
+      const result = runPathUpdate(harness, config, home, bin);
       assert.match(result.stdout, /added .* to PATH/);
 
       const after = readFileSync(rc);
       assertAppendedBlock(after, original, config, bin);
       for (const editor of config.variants) assertEditorIntact(after, original, editor);
 
-      const second = runUpdate(harness, config, home, bin);
+      const second = runPathUpdate(harness, config, home, bin);
       assert.match(second.stdout, /already wired into/);
       assert.ok(readFileSync(rc).equals(after),
         'the repeat update leaves the file byte-for-byte unchanged');
@@ -197,7 +171,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // When the managed block already exists the update is a no-op; an EDITOR line
 // keeps its bytes whether it sits above the block or below it.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     for (const position of ['before', 'after']) {
       test(`${file} keeps the ${name} EDITOR line ${position} an already-wired block byte-for-byte`, (t) => {
@@ -215,7 +189,7 @@ for (const [file, installer] of Object.entries(copies)) {
           : `# user config\n${block}${config.editor}\n`, 'utf8');
         writeFileSync(rc, original, { mode: 0o600 });
 
-        const result = runUpdate(harness, config, home, bin);
+        const result = runPathUpdate(harness, config, home, bin);
         assert.match(result.stdout, /already wired into/);
         assert.doesNotMatch(result.stdout, /added .* to PATH/);
         assert.ok(readFileSync(rc).equals(original),
@@ -229,7 +203,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // A startup file whose only content is the EDITOR line — no trailing newline —
 // is the smallest file the update can touch.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [name, config] of Object.entries(shells)) {
     test(`${file} keeps a sole ${name} EDITOR line byte-for-byte`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-editor-sole-')));
@@ -243,7 +217,7 @@ for (const [file, installer] of Object.entries(copies)) {
       const original = Buffer.from(config.editor, 'utf8');
       writeFileSync(rc, original, { mode: 0o600 });
 
-      const result = runUpdate(harness, config, home, bin);
+      const result = runPathUpdate(harness, config, home, bin);
       assert.match(result.stdout, /added .* to PATH/);
 
       const after = readFileSync(rc);
@@ -319,7 +293,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // Bytes are necessary but not sufficient: sourcing the updated .bashrc in a
 // clean bash must still evaluate the preserved line to its original value.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   test(`${file} keeps EDITOR live when the updated bashrc is sourced`, (t) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-editor-eval-')));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -330,7 +304,7 @@ for (const [file, installer] of Object.entries(copies)) {
     mkdirSync(bin, { recursive: true });
     writeFileSync(rc, `# user config\n${shells.bash.editor}\n`, { mode: 0o600 });
 
-    const result = runUpdate(harness, shells.bash, home, bin);
+    const result = runPathUpdate(harness, shells.bash, home, bin);
     assert.match(result.stdout, /added .* to PATH/);
 
     const check = spawnSync('/bin/bash', [

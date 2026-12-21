@@ -31,11 +31,6 @@ const copies = {
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
 
-// Same extraction as installer-path-idempotence.test.mjs: the exercised code
-// is the shipped code, including its `set -euo pipefail` environment.
-
-const harnessFor = pathUpdateHarness;
-
 const marker = '# phantom-secrets PATH';
 const exportLine = (bin) => `export PATH="${bin}:$PATH"`;
 const fishLine = (bin) => `set -gx PATH "${bin}" $PATH`;
@@ -76,7 +71,7 @@ const fallbackShells = [
 ];
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const [label, shellEnv] of fallbackShells) {
     test(`${file} wires the PATH entry into ~/.bashrc exactly once when SHELL is ${label}`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-fallback-')));
@@ -134,7 +129,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // file is predicted by asking the same interpreter what SHELL became rather
 // than hardcoding a host's login shell.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   test(`${file} wires the login shell's startup file exactly once when SHELL is unset`, (t) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-noshell-')));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -178,7 +173,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // The fallback still merges with pre-existing ~/.bashrc content: the managed
 // block is appended after the user's bytes, once.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   test(`${file} appends one PATH entry to a pre-existing ~/.bashrc when SHELL is empty`, (t) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-fallback-merge-')));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -246,7 +241,7 @@ for (const [file, installer] of Object.entries(copies)) {
 // Selection is exact in both directions: recognized shells wire only their
 // own startup file and never create the ~/.bashrc fallback.
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   const recognized = [
     ['/bin/zsh', '.zshrc', exportLine],
     ['zsh', '.zshrc', exportLine],

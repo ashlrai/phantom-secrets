@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { extractFunction } from './lib/installer-path-harness.mjs';
+import { pathUpdateHarness } from './lib/installer-path-harness.mjs';
 
 // Every other PATH-update test exports SHELL explicitly as /bin/bash,
 // /bin/zsh, or /usr/bin/fish. This file covers the startup-file fallbacks in
@@ -26,12 +26,6 @@ const copies = {
   'scripts/install.sh': resolve(import.meta.dirname, 'install.sh'),
   'apps/web/public/install.sh': resolve(import.meta.dirname, '..', 'apps', 'web', 'public', 'install.sh'),
 };
-
-const harnessFor = (source, file) => ['set -euo pipefail', 'umask 077',
-  ...['say', 'file_identity', 'file_link_count', 'add_to_user_path']
-    .map((name) => extractFunction(source, name, file)),
-  'add_to_user_path "$1"',
-].join('\n');
 
 const marker = '# phantom-secrets PATH';
 const bashAlias = Buffer.from('alias gs=\'git status -sb \\\n  && echo "done: $(date) `id -un`"\'\t  \r\n');
@@ -102,7 +96,7 @@ const os = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu' }[process.platfo
 const arch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
 
 for (const [file, installer] of Object.entries(copies)) {
-  const harness = harnessFor(readFileSync(installer, 'utf8'), file);
+  const harness = pathUpdateHarness(readFileSync(installer, 'utf8'), file);
   for (const config of fallbacks) {
     test(`${file} keeps an unrelated alias byte-for-byte with ${config.name}`, (t) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-path-alias-fallback-')));
