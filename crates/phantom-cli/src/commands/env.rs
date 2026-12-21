@@ -22,7 +22,7 @@ fn run_in(
 ) -> Result<()> {
     let output_path = validated_output_path(project_dir, output)?;
     let transaction_lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock; another phantom command may be writing to this project — wait for it to finish, then retry")?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     after_lock();
     let output_target = transaction_lock.target(&output_path)?;
     if output_target
@@ -56,9 +56,9 @@ fn run_in(
     };
     let dotenv =
         dotenv.ok_or_else(|| anyhow::anyhow!("{}", crate::util::missing_dotenv_message()))?;
-    dotenv.validate_for_mutation().context(
-        "Managed dotenv is malformed; no example was written. Fix the reported line, then retry (`phantom doctor` lists the problems)",
-    )?;
+    dotenv
+        .validate_for_mutation()
+        .with_context(|| crate::util::malformed_dotenv_message("no example was written"))?;
     let entries = dotenv.entries();
 
     if entries.is_empty() {
@@ -80,7 +80,7 @@ fn run_in(
     // Use shared generation logic from phantom-core
     let content = dotenv
         .generate_example_content(config.as_ref())
-        .context("Managed dotenv is malformed; no example was written. Fix the reported line, then retry (`phantom doctor` lists the problems)")?;
+        .with_context(|| crate::util::malformed_dotenv_message("no example was written"))?;
     let (durability_verified, warnings) = match output_target
         .replace_if_exact(None, content.as_bytes())?
     {

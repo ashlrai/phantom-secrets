@@ -146,9 +146,9 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
         anyhow::bail!("{}", crate::util::missing_dotenv_message());
     };
 
-    dotenv
-        .validate_for_mutation()
-        .context("Managed dotenv is malformed; protection status is indeterminate")?;
+    dotenv.validate_for_mutation().with_context(|| {
+        crate::util::malformed_dotenv_message("protection status is indeterminate")
+    })?;
     if json {
         let report =
             phantom_core::why::why_report_for(Surface::Cli, key, Some(&dotenv), config.as_ref());
@@ -269,6 +269,29 @@ mod tests {
         assert!(lines[1].contains("PHANTOM_VAULT_PASSPHRASE"));
         // Another project id has no file vault: only the backend line.
         assert_eq!(vault_lines(vault.as_ref(), "another-project").len(), 1);
+    }
+
+    /// `why` cannot classify a key in a dotenv that does not parse; the
+    /// refusal names the line and the repair without echoing the text.
+    #[test]
+    fn malformed_dotenv_names_the_line_and_the_fix() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project.path().join(".env"),
+            "OK=1\nnot-a-pair canary-text\n",
+        )
+        .unwrap();
+
+        let error = run_in(project.path(), "OK", true, false).unwrap_err();
+        let text = format!("{error:#}");
+
+        assert!(
+            text.starts_with("Managed dotenv is malformed; protection status is indeterminate. "),
+            "{text}"
+        );
+        assert!(text.contains(crate::util::DOTENV_LINE_FIX), "{text}");
+        assert!(text.contains("line 2"), "{text}");
+        assert!(!text.contains("canary-text"), "{text}");
     }
 
     #[test]

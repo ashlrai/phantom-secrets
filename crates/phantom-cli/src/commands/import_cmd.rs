@@ -408,9 +408,12 @@ fn parse_env_source(bytes: &[u8]) -> Result<BTreeMap<String, Zeroizing<String>>>
     phantom_core::importers::refuse_non_utf8_encoding("env", bytes)?;
     let content = std::str::from_utf8(bytes).context("File is not valid UTF-8; nothing was imported. Re-save it as UTF-8 and rerun `phantom import`")?;
     let dotenv = phantom_core::dotenv::DotenvFile::parse_str(content);
-    dotenv
-        .validate_for_mutation()
-        .context("Import source is malformed; no destination mutation was prepared")?;
+    dotenv.validate_for_mutation().with_context(|| {
+        format!(
+            "Import source is malformed; nothing was imported. {}",
+            crate::util::DOTENV_LINE_FIX
+        )
+    })?;
     phantom_core::importers::refuse_dotenvx_ciphertext(&dotenv)?;
     let mut secrets = BTreeMap::new();
     for entry in dotenv.entries() {
@@ -441,9 +444,9 @@ fn load_import_project_exact() -> Result<ImportProject> {
     let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context("Failed to resolve the managed dotenv before import")?;
     if let Some(dotenv) = managed.file.as_ref() {
-        dotenv
-            .validate_for_mutation()
-            .context("Managed dotenv is malformed; import made no vault or project mutation")?;
+        dotenv.validate_for_mutation().with_context(|| {
+            crate::util::malformed_dotenv_message("import made no vault or project mutation")
+        })?;
     }
     let local_project_id = config.local_project_id().to_string();
     let project = ImportProject {

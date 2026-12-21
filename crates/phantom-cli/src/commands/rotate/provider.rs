@@ -163,9 +163,11 @@ pub fn run_with_provider(
         );
     }
     crate::commands::add::validate_managed_dotenv_preflight(&reviewed_project_root, &config)
-        .context(
-            "Managed dotenv is malformed; provider rotation stopped before vault access, credential access, or network I/O",
-        )?;
+        .with_context(|| {
+            crate::util::malformed_dotenv_message(
+                "provider rotation stopped before vault access, credential access, or network I/O",
+            )
+        })?;
     // Vault construction may take PROCESS_ENV_LOCK, so it must complete before
     // the project transaction lock is acquired.
     let vault = crate::util::open_vault(&reviewed_local_project_id)
@@ -197,9 +199,11 @@ pub fn run_with_provider(
         &config,
         &vault_names,
     )?;
-    validate_managed_dotenv_for_mutation(&transaction_lock, &env_path).context(
-        "Managed dotenv is malformed; provider rotation stopped before credential access or network I/O",
-    )?;
+    validate_managed_dotenv_for_mutation(&transaction_lock, &env_path).with_context(|| {
+        crate::util::malformed_dotenv_message(
+            "provider rotation stopped before credential access or network I/O",
+        )
+    })?;
 
     // Resolve provider config from .phantom.toml.
     let provider_config = config

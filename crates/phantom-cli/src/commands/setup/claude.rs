@@ -47,7 +47,7 @@ fn setup_claude_code_in(
     after_lock: impl FnOnce(),
 ) -> Result<ClaudeSettingsPlan> {
     let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
-        .context("Failed to acquire the project transaction lock")?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     after_lock();
     let preparation = prepare_project_child(&lock, ".claude", "Claude settings")?;
     let settings_path = project_dir.join(".claude/settings.local.json");
@@ -129,7 +129,7 @@ pub(crate) fn prepare_claude_settings(
 ) -> Result<ClaudeSettingsPlan> {
     let project_root = claude_project_root(settings_path)?;
     let lock = phantom_vault::acquire_project_transaction_lock(project_root)
-        .context("Failed to acquire the project transaction lock")?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     let before = lock
         .target(settings_path)?
         .read_regular()
@@ -236,7 +236,7 @@ fn build_claude_settings_plan(
 fn apply_claude_settings(plan: &ClaudeSettingsPlan) -> Result<bool> {
     let project_root = claude_project_root(&plan.settings_path)?;
     let lock = phantom_vault::acquire_project_transaction_lock(project_root)
-        .context("Failed to acquire the project transaction lock")?;
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     apply_claude_targets(
         plan,
         &lock.target(&plan.settings_path)?,

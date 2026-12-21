@@ -29,7 +29,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("Dotenv disappeared during preflight"))?;
     dotenv
         .validate_for_mutation()
-        .context("Managed dotenv is malformed; initialization made no changes")?;
+        .with_context(|| crate::util::malformed_dotenv_message("initialization made no changes"))?;
     if let Some(entry) = dotenv.dotenvx_encrypted_entry() {
         anyhow::bail!(phantom_core::dotenv::dotenvx_ciphertext_refusal(entry));
     }

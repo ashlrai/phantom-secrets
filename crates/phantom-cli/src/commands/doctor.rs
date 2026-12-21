@@ -25,14 +25,6 @@ pub(crate) const UNSAFE_ENV_EXAMPLE_FIX: &str = "Phantom writes .env.example onl
 /// The fix for a managed dotenv that is not valid UTF-8.
 pub(crate) const NON_UTF8_DOTENV_FIX: &str = "Managed dotenv is not valid UTF-8; re-save it as UTF-8 or move it aside, then rerun the command";
 
-/// The fix for a managed dotenv that does not parse, prefixed by the action
-/// that was skipped (`doctor made no repairs`, `no .env.example was written`).
-pub(crate) fn malformed_dotenv_message(skipped: &str) -> String {
-    format!(
-        "Managed dotenv is malformed; {skipped}. Run `phantom doctor` to see the line that does not parse, fix it, then rerun the command"
-    )
-}
-
 fn commit_precommit_repair(project_dir: &std::path::Path) -> Result<Option<HookChange>> {
     let Some(plan) = precommit_hook::prepare_install_plan(project_dir)? else {
         return Ok(None);
@@ -60,7 +52,7 @@ fn prepare_dotenv_repair_guard(env_path: &std::path::Path) -> Result<DotenvRepai
         let text = std::str::from_utf8(bytes).context(NON_UTF8_DOTENV_FIX)?;
         DotenvFile::parse_str(text)
             .validate_for_mutation()
-            .with_context(|| malformed_dotenv_message("doctor made no repairs"))?;
+            .with_context(|| crate::util::malformed_dotenv_message("doctor made no repairs"))?;
     }
     Ok((env_path.to_path_buf(), before))
 }
@@ -526,7 +518,9 @@ fn run_checks(fix: bool, check_expiry: bool) -> Result<(usize, usize)> {
             if let Some(dotenv) = guarded_dotenv(repair_dotenv_guard.as_ref())? {
                 let content = dotenv
                     .generate_example_content(loaded_config.as_ref())
-                    .with_context(|| malformed_dotenv_message("no .env.example was written"))?;
+                    .with_context(|| {
+                        crate::util::malformed_dotenv_message("no .env.example was written")
+                    })?;
                 ensure_dotenv_repair_guard(repair_dotenv_guard.as_ref())?;
                 write_project_file_exact(
                     &project_dir,
@@ -867,7 +861,8 @@ fn write_project_file_exact_with(
     content: &[u8],
     before_commit: impl FnOnce(),
 ) -> Result<()> {
-    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)?;
+    let lock = phantom_vault::acquire_project_transaction_lock(project_dir)
+        .context(crate::util::PROJECT_LOCK_BUSY)?;
     let target = lock.target(path)?;
     let reviewed = target.read_regular()?;
     if reviewed.as_ref().map(phantom_core::fs::AnchoredRead::bytes) != before {
@@ -1164,7 +1159,7 @@ mod tests {
         assert!(super::UNSAFE_ENV_EXAMPLE_FIX
             .contains("`cp -L .env.example .env.example.tmp && mv .env.example.tmp .env.example`"));
         assert!(super::NON_UTF8_DOTENV_FIX.contains("re-save it as UTF-8"));
-        let malformed = super::malformed_dotenv_message("doctor made no repairs");
+        let malformed = crate::util::malformed_dotenv_message("doctor made no repairs");
         assert!(malformed.contains("`phantom doctor`"), "{malformed}");
         assert!(malformed.contains("made no repairs"), "{malformed}");
 

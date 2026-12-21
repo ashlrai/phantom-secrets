@@ -60,7 +60,7 @@ pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
         },
         notify::Config::default(),
     )
-    .context("Failed to create file watcher")?;
+    .context("Could not start the file watcher, so nothing is being watched. The operating system refused a new watch, usually because its watch or open-file limit is reached: close other watchers (editors, dev servers), then rerun `phantom watch`; `phantom check` scans once without one")?;
 
     for path in &watched {
         watcher

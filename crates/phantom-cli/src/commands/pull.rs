@@ -90,9 +90,11 @@ async fn run_async(
         .context("Failed to resolve the managed dotenv for platform-pull preflight")?
         .path;
     let env_before = crate::util::snapshot_regular_file(&env_path)?;
-    parse_pull_dotenv(env_before.as_deref()).context(
-        "Managed dotenv is malformed; pull stopped before vault, approval, credential, or provider access",
-    )?;
+    parse_pull_dotenv(env_before.as_deref()).with_context(|| {
+        crate::util::malformed_dotenv_message(
+            "pull stopped before vault, approval, credential, or provider access",
+        )
+    })?;
     let vercel_targets = match platform {
         Platform::Vercel => sync::vercel_pull_targets(&config.sync, project),
         Platform::Railway => Vec::new(),
@@ -375,9 +377,11 @@ fn apply_platform_pull_transaction(
             "Provider returned an unsafe environment-variable name; platform pull made no local mutation. Rename that variable in the provider project to letters, digits, and underscores (not starting with a digit), then rerun `phantom pull`"
         );
     }
-    let dotenv = parse_pull_dotenv(env_before.as_deref()).context(
-        "Managed dotenv is malformed; platform pull made no vault, config, or file mutation",
-    )?;
+    let dotenv = parse_pull_dotenv(env_before.as_deref()).with_context(|| {
+        crate::util::malformed_dotenv_message(
+            "platform pull made no vault, config, or file mutation",
+        )
+    })?;
     let mut counts = PullCounts::default();
     let mut token_map = TokenMap::new();
     let mut mutations = Vec::new();
