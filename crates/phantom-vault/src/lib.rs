@@ -76,12 +76,9 @@ pub(crate) fn require_durable_effect<T>(
 /// is exhausted partway through a large test run (`QuotaExceeded`).
 /// `PHANTOM_REQUIRE_KEYCHAIN=1` wins over the passphrase: it is the
 /// security-strict flag and keeps its hard-fail contract.
-pub fn create_vault(project_id: &str) -> Result<Box<dyn VaultBackend>> {
-    try_create_vault(project_id)
-}
-
-/// Fallible vault construction for workflows such as `phantom init` that must
-/// surface provisioning failures before preparing or committing project files.
+///
+/// Construction is fallible so workflows such as `phantom init` can surface
+/// provisioning failures before preparing or committing project files.
 pub fn try_create_vault(project_id: &str) -> Result<Box<dyn VaultBackend>> {
     let require_keychain = require_keychain_set();
 
@@ -492,11 +489,6 @@ mod tests {
         assert_eq!(generated.len(), 64);
         assert!(generated.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_ne!(generated.as_str(), generate_passphrase().as_str());
-    }
-
-    #[test]
-    fn public_vault_constructor_is_fallible() {
-        let _constructor: fn(&str) -> Result<Box<dyn VaultBackend>> = create_vault;
     }
 
     struct ScriptedPassphraseStore {
