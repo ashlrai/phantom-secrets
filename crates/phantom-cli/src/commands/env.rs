@@ -3,7 +3,6 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::DotenvFile;
-use phantom_core::token::PhantomToken;
 use serde_json::{json, to_string_pretty};
 
 /// Generate a .env.example file from the current .env.
@@ -181,92 +180,22 @@ pub(super) fn resolve_dotenv_anchored(
     project_dir: &std::path::Path,
     config: &PhantomConfig,
 ) -> Result<(std::path::PathBuf, Option<DotenvFile>)> {
-    let protected_state = !config.phantom.secrets.is_empty();
-    if let Some(name) = config.phantom.dotenv_path.as_deref() {
-        let name = phantom_core::managed_dotenv::validate_dotenv_basename(name)?;
-        let (path, dotenv) = read_dotenv_anchored(lock, project_dir.join(&name), &name)?;
-        if protected_state && !has_tokens(&dotenv) {
-            anyhow::bail!(
-                "{}",
-                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
-                    &name,
-                    phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
-                )
-            );
-        }
-        return Ok((path, Some(dotenv)));
-    }
-
-    let mut existing = Vec::new();
-    let mut token_bearing = Vec::new();
-    for name in [
-        ".env",
-        ".env.local",
-        ".env.development",
-        ".env.development.local",
-    ] {
-        let path = project_dir.join(name);
-        let Some(bytes) = lock.target(&path)?.read_regular()? else {
-            continue;
-        };
-        let content = std::str::from_utf8(bytes.bytes())
-            .with_context(|| format!("Failed to read {}", path.display()))?;
-        let dotenv = DotenvFile::parse_str(content);
-        if dotenv
-            .entries()
-            .iter()
-            .any(|entry| PhantomToken::is_phantom_token(&entry.value))
-        {
-            token_bearing.push((path.clone(), DotenvFile::parse_str(content)));
-        }
-        existing.push((path, dotenv));
-    }
-    if token_bearing.len() == 1 {
-        let (path, dotenv) = token_bearing.pop().expect("length checked");
-        return Ok((path, Some(dotenv)));
-    }
-    if token_bearing.len() > 1 {
-        anyhow::bail!(
-            "{}",
-            phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(token_bearing.len())
-        );
-    }
-    if protected_state {
-        anyhow::bail!(
-            "{}",
-            phantom_core::managed_dotenv::unresolved_protected_dotenv_message(
-                phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
-            )
-        );
-    }
-    Ok(existing
-        .into_iter()
-        .next()
-        .map(|(path, dotenv)| (path, Some(dotenv)))
-        .unwrap_or_else(|| (project_dir.join(".env"), None)))
-}
-
-fn has_tokens(dotenv: &DotenvFile) -> bool {
-    dotenv
-        .entries()
-        .iter()
-        .any(|entry| PhantomToken::is_phantom_token(&entry.value))
-}
-
-fn read_dotenv_anchored(
-    lock: &phantom_vault::ProjectTransactionLock,
-    path: std::path::PathBuf,
-    name: &str,
-) -> Result<(std::path::PathBuf, DotenvFile)> {
-    let bytes = lock.target(&path)?.read_regular()?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "{}",
-            phantom_core::managed_dotenv::missing_configured_dotenv_message(name)
-        )
-    })?;
-    let content = std::str::from_utf8(bytes.bytes())
-        .with_context(|| format!("Failed to read {}", path.display()))?;
-    Ok((path, DotenvFile::parse_str(content)))
+    let resolved = phantom_core::managed_dotenv::resolve_dotenv_with(
+        project_dir,
+        config,
+        !config.phantom.secrets.is_empty(),
+        phantom_core::managed_dotenv::UNPROTECTED_DIRECT_LAUNCH,
+        |path, _| {
+            let Some(bytes) = lock.target(path)?.read_regular()? else {
+                return Ok(None);
+            };
+            let content = std::str::from_utf8(bytes.bytes())
+                .with_context(|| format!("Failed to read {}", path.display()))?;
+            Ok(Some(DotenvFile::parse_str(content)))
+        },
+        |message| anyhow::anyhow!("{message}"),
+    )?;
+    Ok((resolved.path, resolved.file))
 }
 
 fn validated_output_path(
