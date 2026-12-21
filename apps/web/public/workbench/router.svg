@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 680 506" fill="none">
+  <defs>
+    <radialGradient id="glow">
+      <stop stop-color="#0d88ff" stop-opacity=".78"/><stop offset=".52" stop-color="#0566fc" stop-opacity=".21"/><stop offset="1" stop-color="#0059eb" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="side">
+      <stop stop-color="#0c3767"/><stop offset=".49" stop-color="#1149a0"/><stop offset=".5" stop-color="#64c7ff"/><stop offset=".51" stop-color="#0d3c84"/><stop offset="1" stop-color="#041a49"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".35" y2="1">
+      <stop stop-color="#1186ff"/><stop offset=".55" stop-color="#0351e5"/><stop offset="1" stop-color="#0e98ff"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".48" y2="1">
+      <stop stop-color="#9ef4ff"/><stop offset=".44" stop-color="#068dff" stop-opacity=".32"/><stop offset="1" stop-color="#7bdfff" stop-opacity=".65"/>
+    </linearGradient>
+    <pattern id="grid" width="60" height="36" patternUnits="userSpaceOnUse">
+      <path d="M0 0L60 36M0 36L60 0" stroke="#529dff" stroke-opacity=".23" stroke-width=".8"/>
+      <circle cx="30" cy="18" r="1.35" fill="#79cbff" fill-opacity=".55"/>
+    </pattern>
+    <radialGradient id="mask"><stop offset=".45" stop-color="white"/><stop offset="1"/></radialGradient>
+    <mask id="edges"><ellipse cx="340" cy="258" rx="340" ry="250" fill="url(#mask)"/></mask>
+    <filter id="shine" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="5"/></filter>
+    <path id="plate" d="M-128 -7L-13 -72Q0 -79 13 -72L128 -7Q140 0 128 7L13 72Q0 79 -13 72L-128 7Q-140 0 -128 -7Z"/>
+    <g id="layer" stroke-linejoin="round">
+      <path d="M-134 0v16q0 5 6 8l115 65q13 7 26 0l115 -65q6 -3 6 -8V0" fill="url(#side)" stroke="#3a90f3"/>
+      <use xlink:href="#plate" fill="#082553" stroke="#78dfff" stroke-width="2"/>
+      <use xlink:href="#plate" transform="scale(.91)" stroke="#217bde"/>
+      <path d="M-115 21l33 19m4 2 5 3m129 6 59-34" stroke="#49cdff" stroke-width="3"/>
+      <path d="M-61 52l36 20M25 72l17-10" stroke="#bfedff" stroke-width="3" stroke-dasharray="2 5"/>
+    </g>
+    <g id="wires">
+      <path d="M-50 0H116L179 38H272M-10 -12H126L188 26H282M-60 12H106L169 50H254M88 24H99L168 65H280M81 -25h57l62 37h90M160 -37l61 36h32l52 31" stroke="#238aff" stroke-width="1.4" stroke-opacity=".55"/>
+      <path d="M46 0H116L179 38H261" stroke="#16a5ff" stroke-width="7" filter="url(#shine)"/>
+      <path d="M46 0H116L179 38H261" stroke="#68d9ff" stroke-width="2.6"/>
+      <path d="M132 10l22 13m26 15h31" stroke="white" stroke-width="3"/>
+      <g fill="#8fdfff"><circle cx="169" cy="50" r="3"/><circle cx="160" cy="-37" r="3"/><circle cx="199" cy="12" r="2"/></g>
+    </g>
+    <g id="branch">
+      <path d="M0 10L78 -36v-24l87-50M12 18l80-48v-23l105-62M25 24l81-48v-22l103-60M38 31l82-48v-22l55-33" stroke="#388dfc"/>
+      <circle cx="175" cy="-72" r="3" fill="#5ecaff"/><circle cx="165" cy="-110" r="3" fill="#5ecaff"/>
+    </g>
+    <g id="glint"><circle r="8" fill="#0ad2ff" filter="url(#shine)"/><path d="M0 -8V8M-8 0H8" stroke="#99deff"/><circle r="2.8" fill="white"/></g>
+  </defs>
+  <ellipse cx="340" cy="255" rx="340" ry="251" fill="url(#glow)"/>
+  <g mask="url(#edges)">
+    <path fill="url(#grid)" d="M0 0h680v506H0z"/>
+    <g opacity=".65">
+      <use xlink:href="#branch" transform="translate(253 154)"/>
+      <use xlink:href="#branch" transform="translate(427 154) scale(-1 1)"/>
+      <use xlink:href="#branch" transform="translate(253 365) scale(1 -1)"/>
+      <use xlink:href="#branch" transform="translate(427 365) scale(-1 -1)"/>
+    </g>
+  </g>
+  <use xlink:href="#wires" transform="translate(0 156)"/>
+  <use xlink:href="#wires" transform="translate(680 156) scale(-1 1)"/>
+  <use xlink:href="#wires" transform="translate(0 352) scale(1 -1)"/>
+  <use xlink:href="#wires" transform="translate(680 352) scale(-1 -1)"/>
+  <g transform="translate(340 248)">
+    <use xlink:href="#plate" transform="translate(0 40) scale(1.36)" stroke="#1f87ff" stroke-dasharray="5 5"/>
+    <use xlink:href="#plate" transform="translate(0 40) scale(1.17)" fill="#0c3270" stroke="#4bacff"/>
+    <use xlink:href="#layer" y="35"/>
+    <use xlink:href="#plate" y="29" stroke="#15bbff" stroke-width="12" filter="url(#shine)"/>
+    <use xlink:href="#layer" y="6"/>
+    <use xlink:href="#plate" y="1" stroke="#2ee4ff" stroke-width="14" filter="url(#shine)"/>
+    <use xlink:href="#layer" y="-26"/>
+    <use xlink:href="#plate" y="-27" fill="url(#face)" stroke="#73dcff" stroke-width="2"/>
+    <use xlink:href="#plate" y="-27" fill="url(#grid)" stroke="#abfaff" stroke-width="3" filter="url(#shine)"/>
+    <path d="M-134 -70v42l121 70q13 7 26 0l121-70v-42" fill="url(#glass)" opacity=".68" stroke="#47c5ff"/>
+    <use xlink:href="#plate" y="-70" fill="url(#face)" stroke="#65e4ff" stroke-width="10" filter="url(#shine)"/>
+    <use xlink:href="#plate" y="-70" fill="url(#face)" stroke="#d3faff" stroke-width="2"/>
+    <use xlink:href="#plate" y="-70" fill="url(#glass)" opacity=".45"/>
+    <use xlink:href="#plate" transform="translate(0 -70) scale(.91)" stroke="#74e2ff"/>
+    <path d="M-131 -59v25M131 -59v25M0 6v32" stroke="#e5fbff" stroke-width="2"/>
+    <g transform="matrix(1 .55 -1 .55 0 -69)" stroke="white" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-20 -17l-16 17 16 17M20 -17l16 17-16 17M7 -25L-7 25"/>
+    </g>
+    <use xlink:href="#glint" x="-88" y="-100"/><use xlink:href="#glint" x="86" y="-8"/><use xlink:href="#glint" x="-75" y="46"/>
+  </g>
+  <g stroke="#97daff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="translate(24 125)">
+      <rect width="143" height="56" rx="13" fill="#092043" stroke="#286cbe" stroke-width="1.4"/>
+      <path d="M19 20l9 8-9 8m13 0h8"/>
+    </g>
+    <g transform="translate(12 324)">
+      <rect width="164" height="56" rx="13" fill="#092043" stroke="#286cbe" stroke-width="1.4"/>
+      <path d="M20 16h20v9H20zm0 15h20v9H20zm5-10h1m-1 14h1"/>
+    </g>
+    <g transform="translate(514 125)">
+      <rect width="143" height="56" rx="13" fill="#092043" stroke="#286cbe" stroke-width="1.4"/>
+      <circle cx="29" cy="28" r="11"/><path d="M24 28l4 4 7-8"/>
+    </g>
+    <g transform="translate(507 324)">
+      <rect width="160" height="56" rx="13" fill="#092043" stroke="#286cbe" stroke-width="1.4"/>
+      <path d="M21 16h18v25l-5-3-4 3-4-3-5 3zm5 7h8m-8 6h6"/>
+    </g>
+  </g>
+  <g fill="#e6f4ff" font-family="Arial,sans-serif" font-weight="bold" font-size="22">
+    <text x="76" y="161">Agents</text><text x="65" y="360">Compute</text>
+    <text x="564" y="161">Checks</text><text x="560" y="360">Receipts</text>
+  </g>
+</svg>

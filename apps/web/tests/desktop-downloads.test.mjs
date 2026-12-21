@@ -7,6 +7,7 @@ import {
   fetchReleaseManifest,
   normalizeSha256,
   parseDesktopDownloads,
+  pairedDownloads,
   parseReleaseManifest,
 } from "../src/lib/desktop-downloads.ts";
 
@@ -81,7 +82,7 @@ test("normalizeSha256 accepts only 64-character hex digests and normalizes to lo
 
 test("buildVerifyCommand formats OS-specific verification commands and rejects unsafe filenames", () => {
   assert.equal(buildVerifyCommand("linux", "ashlr-phantom-4.0.10.tgz"), "sha256sum ashlr-phantom-4.0.10.tgz");
-  assert.equal(buildVerifyCommand("macos", "Phantom_4.0.10_aarch64.app.tar.gz"), "sha256sum Phantom_4.0.10_aarch64.app.tar.gz");
+  assert.equal(buildVerifyCommand("macos", "Phantom_4.0.10_aarch64.app.tar.gz"), "shasum -a 256 Phantom_4.0.10_aarch64.app.tar.gz");
   assert.equal(buildVerifyCommand("windows", "ashlr-phantom-4.0.10.tgz"), "Get-FileHash -Algorithm SHA256 ashlr-phantom-4.0.10.tgz");
   assert.equal(buildVerifyCommand("linux", "bad name.tgz"), null);
   assert.equal(buildVerifyCommand("windows", "../evil.tgz"), null);
@@ -205,4 +206,27 @@ test("fetchReleaseManifest follows trusted GitHub asset redirects and blocks unt
   assert.equal(await fetchReleaseManifest("https://evil.example/manifest.json", async () => {
     throw new Error("should not fetch foreign URL");
   }), null);
+});
+
+test("only matching paired artifacts with digests and all detached signatures reach the front door", () => {
+  const tag = "v1.2.3";
+  const app = "Phantom_1.2.3_aarch64.app.tar.gz";
+  const cli = "ashlr-phantom-1.2.3.tgz";
+  const entry = filename => ({ filename, url: asset(tag, filename).browser_download_url, sha256: "a".repeat(64) });
+  const manifest = {
+    schemaVersion: 2, version: "1.2.3", repository: { nameWithOwner: "ashlrai/phantom" },
+    platform: "darwin-aarch64", kind: "phantom-paired-release", channel: "stable", app: entry(app), cli: entry(cli),
+  };
+  const assets = [app, cli, "manifest.json"].flatMap(name => [
+    asset(tag, name, { digest: "sha256:" + "a".repeat(64) }), asset(tag, name + ".sig"),
+  ]);
+  const listing = release(tag, assets);
+  const result = pairedDownloads(listing, manifest);
+  assert.equal(result.appSignatureUrl, manifest.app.url + ".sig");
+  assert.equal(result.manifestSignatureUrl, result.manifestUrl + ".sig");
+  for (const item of assets) assert.equal(pairedDownloads(release(tag, assets.filter(a => a !== item)), manifest), null);
+  for (const override of [{ version: "2.0.0" }, { platform: "x64" }, { channel: "beta" },
+    { app: { ...manifest.app, sha256: "b".repeat(64) } }, { cli: { ...manifest.cli, url: "https://example.com" } }]) {
+    assert.equal(pairedDownloads(listing, { ...manifest, ...override }), null);
+  }
 });

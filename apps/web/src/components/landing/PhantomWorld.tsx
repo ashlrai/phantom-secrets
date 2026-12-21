@@ -8,17 +8,22 @@ export function PhantomWorld({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = container.current?.querySelector<HTMLElement>("#phantom-world");
     if (!root) return;
-    if (typeof IntersectionObserver === "undefined") return initializePhantomWorld(root);
-
+    // A keyboard user can enter the rehearsal before it intersects the viewport.
+    const disclosure = root.closest("details");
+    if (!disclosure) return initializePhantomWorld(root);
     let dispose: (() => void) | undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (dispose || !entries.some((entry) => entry.isIntersecting)) return;
-      dispose = initializePhantomWorld(root);
-      observer.disconnect();
-    }, { rootMargin: "240px" });
-    observer.observe(root);
+    const sync = () => {
+      if (disclosure.open) {
+        dispose ??= initializePhantomWorld(root);
+      } else {
+        dispose?.();
+        dispose = undefined;
+      }
+    };
+    sync();
+    disclosure.addEventListener("toggle", sync);
     return () => {
-      observer.disconnect();
+      disclosure.removeEventListener("toggle", sync);
       dispose?.();
     };
   }, []);

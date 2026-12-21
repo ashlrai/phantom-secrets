@@ -32,13 +32,16 @@ export type DesktopDownloads = {
   cliPackage: DesktopAsset | null;
   cliSignatureUrl: string | null;
   manifestUrl: string | null;
+  source?: string;
+  updaterUrl?: string;
+  manifestSignatureUrl?: string;
+  appSignatureUrl?: string;
 };
 
 export const DESKTOP_RELEASES_LATEST = "https://github.com/ashlrai/phantom/releases/latest";
 export const WINDOWS_INSTALL_SCRIPT = "https://github.com/ashlrai/phantom/blob/master/install.ps1";
 export const UNIX_INSTALL_SCRIPT = "https://github.com/ashlrai/phantom/blob/master/install.sh";
 
-const RELEASES = "https://api.github.com/repos/ashlrai/phantom/releases?per_page=30";
 const DOWNLOAD_PREFIX = "https://github.com/ashlrai/phantom/releases/download/";
 const STABLE_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -104,6 +107,7 @@ export function parseDesktopDownloads(input: unknown): DesktopDownloads | null {
     const url = asset.browser_download_url;
     if (asset.state !== "uploaded" || typeof name !== "string" || typeof url !== "string") continue;
     if (url !== prefix + encodeURIComponent(name).replace(/%2B/g, "+") && url !== prefix + name) continue;
+    if (!SAFE_FILENAME.test(name)) continue;
     const size = typeof asset.size === "number" ? asset.size : 0;
 
     if (name === "manifest.json") {
@@ -159,7 +163,7 @@ export function buildVerifyCommand(platform: DesktopPlatform, filename: string):
   if (!SAFE_FILENAME.test(filename)) return null;
   return platform === "windows"
     ? "Get-FileHash -Algorithm SHA256 " + filename
-    : "sha256sum " + filename;
+    : (platform === "macos" ? "shasum -a 256 " : "sha256sum ") + filename;
 }
 
 function parseManifestEntry(raw: unknown): ReleaseManifestEntry | null {
@@ -235,11 +239,9 @@ export function applyReleaseManifest(downloads: DesktopDownloads, manifestInput:
   };
 }
 
-export async function fetchReleaseManifest(
-  manifestUrl: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<unknown> {
-  if (!manifestUrl.startsWith(DOWNLOAD_PREFIX) || !manifestUrl.endsWith("/manifest.json")) return null;
+export async function fetchReleaseEvidence(manifestUrl: string, fetchImpl: typeof fetch = fetch) {
+  if (!manifestUrl.startsWith(DOWNLOAD_PREFIX) ||
+      !/^v[0-9]+\.[0-9]+\.[0-9]+\/(latest\.json|manifest\.json|[A-Za-z0-9._+-]+\.sig)$/.test(manifestUrl.slice(DOWNLOAD_PREFIX.length))) return null;
   try {
     let response = await fetchImpl(manifestUrl, {
       headers: { accept: "application/json" },
@@ -251,7 +253,7 @@ export async function fetchReleaseManifest(
       const location = response.headers.get("location");
       if (!location) return null;
       const target = new URL(location, manifestUrl);
-      if (target.protocol !== "https:" || !ALLOWED_MANIFEST_HOSTS.has(target.hostname)) return null;
+      if (target.protocol !== "https:" || target.port || target.username || target.password || !ALLOWED_MANIFEST_HOSTS.has(target.hostname)) return null;
       response = await fetchImpl(target.toString(), {
         headers: { accept: "application/json" },
         redirect: "error",
@@ -259,27 +261,58 @@ export async function fetchReleaseManifest(
         next: { revalidate: 300 },
       });
     }
-    if (!response.ok) return null;
-    return await response.json();
+    if (!response.ok || Number(response.headers.get("content-length")) > 65536) return null;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return bytes.length <= 65536 ? bytes : null;
   } catch {
     return null;
   }
 }
 
-export async function getDesktopDownloads(): Promise<DesktopDownloads | null> {
+export async function fetchReleaseManifest(manifestUrl: string, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  if (!manifestUrl.endsWith("/manifest.json")) return null;
+  const bytes = await fetchReleaseEvidence(manifestUrl, fetchImpl);
   try {
-    const response = await fetch(RELEASES, {
-      headers: { accept: "application/vnd.github+json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(4000),
-      next: { revalidate: 300 },
-    });
-    if (!response.ok) return null;
-    const downloads = parseDesktopDownloads(await response.json());
-    if (!downloads || !downloads.manifestUrl) return downloads;
-    const manifest = await fetchReleaseManifest(downloads.manifestUrl);
-    return manifest ? applyReleaseManifest(downloads, manifest) : downloads;
+    return bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
   } catch {
     return null;
   }
+}
+
+// Only advertise the documented paired archive. Matching metadata is a
+// presentation check. The local installer must still authenticate every byte.
+export function pairedDownloads(raw: unknown, manifest: unknown): DesktopDownloads | null {
+  const listing = parseDesktopDownloads([raw]);
+  if (!listing?.manifestUrl || !listing.cliPackage || !listing.cliSignatureUrl) return null;
+  const checksums = parseReleaseManifest(manifest, listing.version);
+  const facts = manifest as Record<string, unknown>;
+  const repo = facts?.repository as Record<string, unknown> | undefined;
+  if (!checksums?.app || !checksums.cli || facts.kind !== "phantom-paired-release" ||
+      facts.channel !== "stable" || facts.platform !== "darwin-aarch64" ||
+      facts.schemaVersion !== 2 || repo?.nameWithOwner !== "ashlrai/phantom") return null;
+
+  const prefix = DOWNLOAD_PREFIX + "v" + listing.version + "/";
+  const assets = (raw as { assets: Record<string, unknown>[] }).assets;
+  function uploaded(name: string, sha256?: string) {
+    return assets.filter(a => a?.name === name && a.state === "uploaded" &&
+      a.browser_download_url === prefix + name && typeof a.size === "number" && a.size > 0 &&
+      (!sha256 || a.digest === "sha256:" + sha256)).length === 1;
+  }
+  const app = "Phantom_" + listing.version + "_aarch64.app.tar.gz";
+  const cli = "ashlr-phantom-" + listing.version + ".tgz";
+  for (const [name, entry] of [[app, checksums.app], [cli, checksums.cli]] as const) {
+    if (entry.filename !== name || entry.url !== prefix + name ||
+        !uploaded(name, entry.sha256) || !uploaded(name + ".sig")) return null;
+  }
+  if (!uploaded("manifest.json") || !uploaded("manifest.json.sig") ||
+      listing.cliSignatureUrl !== prefix + cli + ".sig" || listing.cliPackage.url !== prefix + cli) return null;
+  const paired = applyReleaseManifest(listing, manifest);
+  const macos = paired.platforms.macos.filter(asset => asset.url === prefix + app);
+  if (!macos[0]?.sha256 || !paired.cliPackage?.sha256) return null;
+  return {
+    ...paired,
+    platforms: { macos, windows: [], linux: [] },
+    appSignatureUrl: prefix + app + ".sig",
+    manifestSignatureUrl: prefix + "manifest.json.sig",
+  };
 }
