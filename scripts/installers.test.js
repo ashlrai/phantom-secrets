@@ -157,6 +157,7 @@ function runInstaller(options = {}) {
   delete env.PHANTOM_REPO;
   delete env.PHANTOM_TAG;
   delete env.PHANTOM_TEST_ALLOW_INSTALLER_OVERRIDES;
+  delete env.PHANTOM_TEST_LOCAL_RELEASE_DIR;
   delete env.PHANTOM_TEST_FAIL_AFTER_PROMOTION;
   if (!options.useCandidateDefaults) {
     env.PHANTOM_TAG = `v${options.version ?? version}`;
@@ -405,6 +406,48 @@ test('Unix installer cleans its staging directory after a successful fixture upg
   assert.equal(existsSync(join(install, 'old-install')), false);
   assert.equal(readFileSync(join(parent, 'unrelated'), 'utf8'), 'keep');
   assert.deepEqual(readdirSync(parent).sort(), ['bin', 'unrelated']);
+});
+
+test('Unix installer cleans only its own staging after a successful fresh install', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-fresh-cleanup-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const parent = join(home, '.phantom-secrets');
+  const abandoned = join(parent, '.bin.install.OLD123');
+  mkdirSync(abandoned, { recursive: true });
+  writeFileSync(join(abandoned, 'keep'), 'unrelated staging data');
+  const record = join(root, 'invocations.log');
+
+  const { install, result, log } = runInstaller({
+    root, home, defaultInstall: true, version: candidateVersion,
+    useCandidateDefaults: true, recordInvocations: record,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /installed to /);
+  const downloads = readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(downloads.length, 2, 'stub curl serves the archive and checksum');
+
+  const invocations = readFileSync(record, 'utf8').trim().split('\n');
+  const stage = dirname(dirname(invocations[0]));
+  assert.equal(dirname(stage), parent);
+  assert.match(basename(stage), /^\.bin\.install\.[A-Za-z0-9]{6}$/);
+  assert.notEqual(stage, abandoned);
+  assert.deepEqual(invocations, [
+    join(stage, 'candidate', 'phantom'), join(stage, 'candidate', 'phantom-mcp'),
+    join(install, 'phantom'), join(install, 'phantom-mcp'),
+  ], 'both staged and promoted executables were checked');
+  assert.equal(existsSync(stage), false, 'the actual populated staging tree is removed');
+  assert.deepEqual(readdirSync(parent).sort(), [basename(abandoned), 'bin']);
+  assert.equal(readFileSync(join(abandoned, 'keep'), 'utf8'), 'unrelated staging data');
+  for (const name of ['phantom', 'phantom-mcp']) {
+    const run = spawnSync(join(install, name), ['--version'], {
+      encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' },
+    });
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), `${name} ${candidateVersion}`);
+  }
 });
 
 for (const installer of [shellInstaller, join(repo, 'apps/web/public/install.sh')]) {
