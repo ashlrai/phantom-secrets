@@ -71,6 +71,11 @@ pub struct ResponseLeakAnalyzer {
     /// prefix. A streamed byte outside this set, with nothing pending, cannot
     /// start a match, so it is forwarded without running the matchers.
     candidate_starts: Box<[bool; 256]>,
+    /// Bitset over `(first << 8) | second` of the two-byte openings of every
+    /// managed value and credential prefix. A candidate byte followed by a
+    /// pair outside this set cannot begin or extend any match, which settles
+    /// most `s` and `e` bytes in ordinary text without the matchers.
+    pair_starts: Box<[u64; 1024]>,
 }
 
 impl ResponseLeakAnalyzer {
@@ -135,18 +140,44 @@ impl ResponseLeakAnalyzer {
                 candidate_starts[first as usize] = true;
             }
         }
+        let mut pair_starts = Box::new([0u64; 1024]);
+        let mut set_pair = |first: u8, second: u8| {
+            let bit = (usize::from(first) << 8) | usize::from(second);
+            pair_starts[bit / 64] |= 1 << (bit % 64);
+        };
+        for spec in FORMAT_SPECS {
+            // Every spec prefix is at least two bytes (pinned by a test).
+            set_pair(spec.prefix[0], spec.prefix[1]);
+        }
+        for (value, _) in &vault_values {
+            match value.as_str().as_bytes() {
+                [] => {}
+                // A one-byte value has no second byte to test: allow any.
+                [first] => (0..=u8::MAX).for_each(|second| set_pair(*first, second)),
+                [first, second, ..] => set_pair(*first, *second),
+            }
+        }
         Self {
             vault_values,
             partial_filter: any.then(|| bits.into_boxed_slice()),
             partial_starts,
             window_bytes,
             candidate_starts,
+            pair_starts,
         }
     }
 
     /// Whether `byte` can begin a managed value or unmanaged credential prefix.
     pub(crate) fn can_start_candidate(&self, byte: u8) -> bool {
         self.candidate_starts[byte as usize]
+    }
+
+    /// Whether `first` followed by `second` can begin or extend a managed
+    /// value or unmanaged credential prefix. `false` means `first` is plain
+    /// output when `second` is the next byte.
+    pub(crate) fn can_start_pair(&self, first: u8, second: u8) -> bool {
+        let bit = (usize::from(first) << 8) | usize::from(second);
+        self.pair_starts[bit / 64] & (1 << (bit % 64)) != 0
     }
 
     /// Whether any managed value is eligible for partial-run redaction.
@@ -752,6 +783,28 @@ impl Interceptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pair filter admits every two-byte opening of a credential prefix
+    /// and managed value, and an empty or one-byte value never narrows it.
+    #[test]
+    fn pair_filter_admits_every_match_opening() {
+        for spec in FORMAT_SPECS {
+            assert!(spec.prefix.len() >= 2, "{} prefix too short", spec.label);
+        }
+        let named: HashMap<String, String> = [
+            ("LONG".to_string(), "zq-value-0123".to_string()),
+            ("ONE".to_string(), "Q".to_string()),
+        ]
+        .into();
+        let analyzer = ResponseLeakAnalyzer::new(&named);
+        for spec in FORMAT_SPECS {
+            assert!(analyzer.can_start_pair(spec.prefix[0], spec.prefix[1]));
+        }
+        assert!(analyzer.can_start_pair(b'z', b'q'));
+        assert!((0..=u8::MAX).all(|second| analyzer.can_start_pair(b'Q', second)));
+        assert!(!analyzer.can_start_pair(b's', b'o'));
+        assert!(!analyzer.can_start_pair(b'z', b'z'));
+    }
 
     /// The first-byte scan and the substring searcher must both count and
     /// replace exactly like the standard library, including self-overlapping

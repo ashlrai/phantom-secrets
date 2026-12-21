@@ -321,6 +321,17 @@ impl ResponseScrubber {
                 index += run;
                 continue;
             }
+            if state.suppressing.is_none()
+                && state.pending.is_empty()
+                && input
+                    .get(index)
+                    .is_some_and(|&next| !self.analyzer.can_start_pair(byte, next))
+            {
+                // A candidate byte whose successor rules out every match
+                // opening (the `s` in "tokens") is plain output.
+                output.push(byte);
+                continue;
+            }
             if let Some(spec_index) = state.suppressing {
                 if FORMAT_SPECS[spec_index].continuation_contains(byte) {
                     continue;
