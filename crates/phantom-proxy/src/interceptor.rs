@@ -57,6 +57,16 @@ pub struct ResponseLeakAnalyzer {
     /// Holds hash bits only, never window plaintext; every bitset hit is
     /// verified against the value itself before anything is redacted.
     partial_filter: Option<Box<[u64]>>,
+    /// Eligible partial-window start offsets of each `vault_values` entry,
+    /// in the same order. Offsets only, derived once so a prefilter hit does
+    /// not re-scan every value to find its windows again.
+    partial_starts: Box<[std::ops::Range<usize>]>,
+    /// Bytes that occur in some eligible partial window (a byte set, never
+    /// an ordered fragment of any value). A response window
+    /// holding any other byte cannot match, so the scan hashes only windows
+    /// inside runs of these bytes (ordinary text and JSON punctuation break
+    /// runs constantly).
+    window_bytes: Box<[bool; 256]>,
     /// Bytes that can begin a managed value or an unmanaged credential
     /// prefix. A streamed byte outside this set, with nothing pending, cannot
     /// start a match, so it is forwarded without running the matchers.
@@ -97,13 +107,22 @@ impl ResponseLeakAnalyzer {
     }
 
     fn with_partial_filter(vault_values: Vec<(SecretValue, String)>) -> Self {
+        let partial_starts: Box<[_]> = vault_values
+            .iter()
+            .map(|(value, _)| partial_window_starts(value.as_str().as_bytes()))
+            .collect();
         let mut bits = vec![0u64; PARTIAL_FILTER_WORDS];
+        let mut window_bytes = Box::new([false; 256]);
         let mut any = false;
-        for (value, _) in &vault_values {
+        for ((value, _), starts) in vault_values.iter().zip(&partial_starts) {
             let value = value.as_str().as_bytes();
-            for start in partial_window_starts(value) {
-                let bit = partial_bit(window_hash(&value[start..start + PARTIAL_MIN_RUN]));
+            for start in starts.clone() {
+                let window = &value[start..start + PARTIAL_MIN_RUN];
+                let bit = window_bit(window);
                 bits[bit / 64] |= 1 << (bit % 64);
+                for &byte in window {
+                    window_bytes[byte as usize] = true;
+                }
                 any = true;
             }
         }
@@ -119,6 +138,8 @@ impl ResponseLeakAnalyzer {
         Self {
             vault_values,
             partial_filter: any.then(|| bits.into_boxed_slice()),
+            partial_starts,
+            window_bytes,
             candidate_starts,
         }
     }
@@ -148,27 +169,46 @@ impl ResponseLeakAnalyzer {
         if input.len() < PARTIAL_MIN_RUN {
             return Vec::new();
         }
+        let member = |byte: u8| self.window_bytes[byte as usize];
         let mut runs: Vec<(usize, usize, usize)> = Vec::new();
-        let mut hash = window_hash(&input[..PARTIAL_MIN_RUN]);
-        let mut start = 0;
-        loop {
-            let bit = partial_bit(hash);
-            if filter[bit / 64] & (1 << (bit % 64)) != 0 {
-                let window = &input[start..start + PARTIAL_MIN_RUN];
+        // Every PARTIAL_MIN_RUN-byte window covers exactly one sampled
+        // position `PARTIAL_MIN_RUN - 1 + k * PARTIAL_MIN_RUN`, and a window
+        // can match only if all its bytes are members. So test one byte in
+        // PARTIAL_MIN_RUN, and examine the surrounding run of members only
+        // when that sample is one.
+        let mut scanned_to = 0;
+        for sample in (PARTIAL_MIN_RUN - 1..input.len()).step_by(PARTIAL_MIN_RUN) {
+            if sample < scanned_to || !member(input[sample]) {
+                continue;
+            }
+            // The previous sample was not a member or its run ended before
+            // this one, so this walks back fewer than PARTIAL_MIN_RUN bytes.
+            let mut run_start = sample;
+            while run_start > scanned_to && member(input[run_start - 1]) {
+                run_start -= 1;
+            }
+            let mut run_end = sample + 1;
+            while run_end < input.len() && member(input[run_end]) {
+                run_end += 1;
+            }
+            scanned_to = run_end;
+            if run_end - run_start < PARTIAL_MIN_RUN {
+                continue;
+            }
+            for start in run_start..=run_end - PARTIAL_MIN_RUN {
+                let end = start + PARTIAL_MIN_RUN;
+                let window = &input[start..end];
+                let bit = window_bit(window);
+                if filter[bit / 64] & (1 << (bit % 64)) == 0 {
+                    continue;
+                }
                 if let Some(index) = self.verify_partial_window(window) {
-                    let end = start + PARTIAL_MIN_RUN;
                     match runs.last_mut() {
                         Some(last) if start <= last.1 => last.1 = last.1.max(end),
                         _ => runs.push((start, end, index)),
                     }
                 }
             }
-            let next = start + PARTIAL_MIN_RUN;
-            if next >= input.len() {
-                break;
-            }
-            hash = roll_hash(hash, input[start], input[next]);
-            start += 1;
         }
         runs
     }
@@ -187,21 +227,24 @@ impl ResponseLeakAnalyzer {
         (from..input.len())
             .find(|&j| {
                 let suffix = &input[j..];
-                self.vault_values.iter().any(|(value, _)| {
-                    let value = value.as_str().as_bytes();
-                    partial_window_starts(value)
-                        .any(|start| value[start..start + PARTIAL_MIN_RUN].starts_with(suffix))
-                })
+                (0..self.vault_values.len())
+                    .any(|index| self.eligible_windows(index).any(|w| w.starts_with(suffix)))
             })
             .unwrap_or(input.len())
     }
 
     fn verify_partial_window(&self, window: &[u8]) -> Option<usize> {
-        self.vault_values.iter().position(|(value, _)| {
-            let value = value.as_str().as_bytes();
-            partial_window_starts(value)
-                .any(|start| &value[start..start + PARTIAL_MIN_RUN] == window)
-        })
+        (0..self.vault_values.len())
+            .position(|index| self.eligible_windows(index).any(|w| w == window))
+    }
+
+    /// The [`PARTIAL_MIN_RUN`]-byte windows of value `index` that partial
+    /// matching may redact.
+    fn eligible_windows(&self, index: usize) -> impl Iterator<Item = &[u8]> {
+        let value = self.vault_values[index].0.as_str().as_bytes();
+        self.partial_starts[index]
+            .clone()
+            .map(move |start| &value[start..start + PARTIAL_MIN_RUN])
     }
 
     /// Replace every partial run in `input` with a vault-secret marker, one
@@ -473,7 +516,6 @@ const PARTIAL_MIN_VALUE_LEN: usize = 16;
 /// this-many bytes.
 const PUBLIC_PREFIX_SCAN: usize = 16;
 const PARTIAL_FILTER_WORDS: usize = 1024; // 65,536 bits, 8 KiB
-const WINDOW_HASH_BASE: u64 = 0x0000_0100_0000_01b3;
 
 /// Token-like values (API keys, JWTs) qualify for partial matching. Values
 /// with spaces, `:` or `@` (passphrases, connection strings) do not, because
@@ -498,7 +540,7 @@ fn public_prefix_len(value: &[u8]) -> usize {
 /// Window starts eligible for partial matching: token-like values only, and
 /// never a window that lies entirely inside the public prefix, so a masked
 /// form such as `sk-ant-api03-...wxyz` is not redacted.
-fn partial_window_starts(value: &[u8]) -> impl Iterator<Item = usize> {
+fn partial_window_starts(value: &[u8]) -> std::ops::Range<usize> {
     let eligible = is_token_like(value) && value.len() >= PARTIAL_MIN_RUN;
     let prefix = public_prefix_len(value);
     let first = prefix.saturating_sub(PARTIAL_MIN_RUN - 1);
@@ -510,33 +552,21 @@ fn partial_window_starts(value: &[u8]) -> impl Iterator<Item = usize> {
     first.min(last)..last
 }
 
-fn window_hash(window: &[u8]) -> u64 {
-    window.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(WINDOW_HASH_BASE)
-            .wrapping_add(u64::from(b) + 1)
-    })
-}
-
-/// `WINDOW_HASH_BASE ^ (PARTIAL_MIN_RUN - 1)`, the weight of a window's
-/// first byte.
-const WINDOW_HASH_TOP: u64 = {
-    let mut p = 1u64;
-    let mut i = 0;
-    while i < PARTIAL_MIN_RUN - 1 {
-        p = p.wrapping_mul(WINDOW_HASH_BASE);
-        i += 1;
-    }
-    p
-};
-
-fn roll_hash(hash: u64, outgoing: u8, incoming: u8) -> u64 {
-    hash.wrapping_sub((u64::from(outgoing) + 1).wrapping_mul(WINDOW_HASH_TOP))
-        .wrapping_mul(WINDOW_HASH_BASE)
-        .wrapping_add(u64::from(incoming) + 1)
-}
-
-fn partial_bit(hash: u64) -> usize {
-    (hash.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48) as usize
+/// Prefilter bit for one [`PARTIAL_MIN_RUN`]-byte window.
+///
+/// Each window is hashed on its own from two loads, so the scan can hash just
+/// the windows inside member runs without carrying rolling state across the
+/// gaps, and neighbouring windows do not wait on each other's multiplies.
+/// Collisions only cost a verification against the value.
+fn window_bit(window: &[u8]) -> usize {
+    const _: () = assert!(PARTIAL_MIN_RUN == 12);
+    let head = u64::from_le_bytes(window[..8].try_into().expect("8-byte head"));
+    let tail = u32::from_le_bytes(window[8..12].try_into().expect("4-byte tail"));
+    let hash = head.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ u64::from(tail).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    // A multiply only carries bits upward, so the high input bytes barely
+    // reach the top bits on their own; fold the high half back down first.
+    ((hash ^ (hash >> 32)).wrapping_mul(0xD6E8_FEB8_6659_FD93) >> 48) as usize
 }
 
 /// Return a value-independent label for an exact vault-secret match.
@@ -749,6 +779,69 @@ mod tests {
         }
         assert_eq!(count_occurrences(b"abc", b""), 0);
         assert_eq!(replace_bytes(b"abc", b"", b"[R]"), b"abc");
+    }
+
+    /// The sampled run scan finds exactly the runs a check of every window
+    /// finds: runs at any offset, of any length, crossing sample positions,
+    /// touching the input's ends, and separated by bytes no value contains.
+    #[test]
+    fn partial_runs_match_a_check_of_every_window() {
+        use rand::{Rng, SeedableRng};
+        let values = [
+            "fixture-partial-value-0123456789abcdefXYZ",
+            "fixture_other.value+0123/=~ghijklmnopq",
+            "fixture-aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ];
+        let analyzer = ResponseLeakAnalyzer::new(
+            &values
+                .iter()
+                .enumerate()
+                .map(|(n, value)| (format!("FIXTURE_KEY_{n}"), value.to_string()))
+                .collect(),
+        );
+        let reference = |input: &[u8]| {
+            let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+            for (start, window) in input.windows(PARTIAL_MIN_RUN).enumerate() {
+                let Some(index) = (0..analyzer.vault_values.len()).position(|index| {
+                    let value = analyzer.vault_values[index].0.as_str().as_bytes();
+                    partial_window_starts(value)
+                        .any(|at| &value[at..at + PARTIAL_MIN_RUN] == window)
+                }) else {
+                    continue;
+                };
+                let end = start + PARTIAL_MIN_RUN;
+                match runs.last_mut() {
+                    Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                    _ => runs.push((start, end, index)),
+                }
+            }
+            runs
+        };
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0x5eed);
+        let filler = b"abcdefXYZ0123456789-_ \":,{}\n\xff";
+        let mut cases_with_runs = 0;
+        for case in 0..3000 {
+            let len = rng.gen_range(0..200);
+            let mut input: Vec<u8> = (0..len)
+                .map(|_| filler[rng.gen_range(0..filler.len())])
+                .collect();
+            for _ in 0..rng.gen_range(0..4) {
+                let value = values[rng.gen_range(0..values.len())].as_bytes();
+                let from = rng.gen_range(0..value.len());
+                let to = rng.gen_range(from..=value.len());
+                let at = rng.gen_range(0..=input.len());
+                input.splice(at..at, value[from..to].iter().copied());
+            }
+            let runs = analyzer.partial_runs(&input);
+            assert_eq!(
+                runs,
+                reference(&input),
+                "case {case}, {} bytes",
+                input.len()
+            );
+            cases_with_runs += usize::from(!runs.is_empty());
+        }
+        assert!(cases_with_runs > 1000, "{cases_with_runs} cases had runs");
     }
 
     /// A value is found in a header-sized input and in a body-sized one, in
