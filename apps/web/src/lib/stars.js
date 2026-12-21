@@ -389,7 +389,6 @@ function isStarsResponse(value) {
 module.exports = {
   STAR_SCHEMA_VERSION,
   STAR_HISTORY_URL,
-  utcDate,
   formatUtcDate,
   formatUtcTimestamp,
   formatStarCount,

@@ -173,106 +173,10 @@ code, pre, .mono {
   background: #fff;
 }
 
-.sealed-hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border-bottom: 1px solid var(--rule);
-  background: var(--paper);
-  padding: clamp(4.5rem, 8vw, 8rem) 0 clamp(5rem, 9vw, 8.5rem);
-}
-
-.sealed-hero__field {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(rgba(7, 28, 38, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(7, 28, 38, 0.055) 1px, transparent 1px);
-  background-position: center;
-  background-size: 4.75rem 4.75rem;
-  mask-image: linear-gradient(to bottom, #000, transparent 86%);
-}
-
-.sealed-hero__layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(27rem, 0.95fr);
-  align-items: center;
-  gap: clamp(3rem, 7vw, 7rem);
-}
-
-.sealed-hero__copy,
 .request-trace,
 .connection-console,
 .questions-list {
   min-width: 0;
-}
-
-.sealed-hero__copy h1 {
-  max-width: 43rem;
-  color: var(--ink);
-  font-size: clamp(3.2rem, 6.7vw, 6rem);
-  font-weight: 700;
-  letter-spacing: -0.065em;
-  line-height: 0.9;
-}
-
-.sealed-hero__copy h1 span {
-  display: block;
-  margin-top: 0.16em;
-  color: var(--verified);
-}
-
-.sealed-hero__lede {
-  max-width: 39rem;
-  margin-top: 1.7rem;
-  color: var(--ink-soft);
-  font-size: clamp(1rem, 1.4vw, 1.17rem);
-  line-height: 1.65;
-}
-
-.sealed-hero__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  margin-top: 2rem;
-}
-
-.sealed-hero__command {
-  max-width: 38rem;
-  margin-top: 2.1rem;
-}
-
-.sealed-hero__command > span {
-  display: block;
-  margin-bottom: 0.55rem;
-  color: var(--ink-faint);
-  font-size: 0.73rem;
-  font-weight: 650;
-}
-
-.sealed-hero__facts {
-  display: grid;
-  grid-template-columns: 0.65fr 1fr 1.7fr;
-  max-width: 42rem;
-  margin-top: 2rem;
-  border-top: 1px solid var(--rule);
-}
-
-.sealed-hero__facts div {
-  padding: 0.85rem 0.75rem 0 0;
-}
-
-.sealed-hero__facts dt {
-  color: var(--ink-faint);
-  font-size: 0.7rem;
-}
-
-.sealed-hero__facts dd {
-  margin-top: 0.26rem;
-  color: var(--ink);
-  font-size: 0.8rem;
-  font-weight: 650;
 }
 
 .copy-command {
@@ -1365,15 +1269,10 @@ code, pre, .mono {
 }
 
 @media (max-width: 960px) {
-  .sealed-hero__layout,
   .connection-section__layout,
   .questions-section__layout,
   .closing-section__layout {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .sealed-hero__copy h1 {
-    max-width: 48rem;
   }
 
   .request-proof-section__heading {
@@ -1417,26 +1316,6 @@ code, pre, .mono {
 @media (max-width: 680px) {
   .landing-frame {
     width: min(100% - 2rem, 76rem);
-  }
-
-  .sealed-hero {
-    padding-top: 4rem;
-  }
-
-  .sealed-hero__copy h1 {
-    font-size: clamp(2.85rem, 15vw, 4.35rem);
-  }
-
-  .sealed-hero__facts {
-    grid-template-columns: 1fr;
-  }
-
-  .sealed-hero__facts div {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    border-bottom: 1px solid var(--rule);
-    padding: 0.65rem 0;
   }
 
   .request-proof-section__heading h2 {
@@ -2113,14 +1992,6 @@ code, pre, .mono {
   font-family: var(--font-mono);
   color: var(--phm-cyan);
   font-size: 0.9em;
-}
-
-.sealed-hero__community {
-  max-width: 37rem;
-  margin-top: 1rem;
-  color: var(--ink-faint);
-  font-size: 0.73rem;
-  line-height: 1.5;
 }
 
 .docs-gateway {
@@ -3135,11 +3006,6 @@ code, pre, .mono {
 .ecosystem-stars__number { font-size: clamp(2.6rem, 6vw, 3.6rem); font-weight: 600; letter-spacing: -.045em; }
 .ecosystem-stars__scope, .ecosystem-stars__delta, .ecosystem-stars__asof, .ecosystem-stars__unavailable { margin: 8px 0 0; color: #a1a1b5; font-size: .92rem; line-height: 1.4; }
 .ecosystem-stars__delta--up { color: #86efac; }
-.ecosystem-stars__delta--down { color: #f0a8a8; }
-.ecosystem-stars__growth { min-width: 0; margin: 0; }
-.ecosystem-stars__chart { display: block; width: 100%; height: auto; color: #60a5fa; }
-.ecosystem-stars__chart circle { fill: #f5f5f7; }
-.ecosystem-stars__growth figcaption { display: flex; justify-content: space-between; margin-top: 4px; color: #808096; font-size: .75rem; font-variant-numeric: tabular-nums; }
 .ecosystem-stars__repos, .ecosystem-stars__api { grid-column: 1 / -1; min-width: 0; }
 .ecosystem-stars__repos { margin-top: 8px; }
 .ecosystem-stars__repos summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }

@@ -277,11 +277,6 @@ function assertUntouchedRc({ beforeStat, rc }) {
   assert.equal(after.mode & 0o777, 0o600, 'startup file mode unchanged');
 }
 
-const updatedRc = (bin) =>
-  `${original}\n# phantom-secrets PATH\nexport PATH="${bin}:$PATH"\n`;
-const createdRc = (bin) =>
-  `\n# phantom-secrets PATH\nexport PATH="${bin}:$PATH"\n`;
-
 // Failure exits reachable while the startup file exists but is not changed
 // by another writer: inspection refusals, copy failures, the candidate
 // move, and the post-move validation. The startup file must remain
