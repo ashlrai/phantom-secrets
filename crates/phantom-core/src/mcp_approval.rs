@@ -39,11 +39,9 @@ use crate::clock::now_unix;
 use crate::digest::constant_time_eq;
 use crate::fs::PrivateStateDir;
 use crate::home::home_dir;
-use hmac::{Hmac, Mac};
 use lazy_static::lazy_static;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
@@ -52,8 +50,6 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use zeroize::Zeroizing;
-
-type HmacSha256 = Hmac<Sha256>;
 
 // ── TTL ────────────────────────────────────────────────────────────────────────
 
@@ -666,12 +662,11 @@ pub fn generate_pending_approval(
 // ── Approval token computation ─────────────────────────────────────────────────
 
 fn compute_typed_approval_token(nonce: &ApprovalNonce, arg_hash: &str, key: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
     let nonce_hex = hex::encode(nonce.bytes);
-    mac.update(nonce_hex.as_bytes());
-    mac.update(b":");
-    mac.update(arg_hash.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
+    hex::encode(crate::digest::hmac_sha256_parts(
+        key,
+        &[nonce_hex.as_bytes(), b":", arg_hash.as_bytes()],
+    ))
 }
 
 // ── CLI: approve a nonce ───────────────────────────────────────────────────────

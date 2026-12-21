@@ -35,11 +35,19 @@ pub fn names_digest(domain: &[u8], names: &[String]) -> String {
     hex::encode(digest.finalize())
 }
 
+/// Raw HMAC-SHA-256 over `parts` concatenated in order, under `key` (any key
+/// length).
+pub fn hmac_sha256_parts(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key size");
+    for part in parts {
+        mac.update(part);
+    }
+    mac.finalize().into_bytes().into()
+}
+
 /// Lowercase hex HMAC-SHA-256 of `data` under `key` (any key length).
 pub fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key size");
-    mac.update(data);
-    hex::encode(mac.finalize().into_bytes())
+    hex::encode(hmac_sha256_parts(key, &[data]))
 }
 
 /// `N` fresh CSPRNG bytes rendered as lowercase hex (`2 * N` characters).
@@ -123,6 +131,13 @@ mod tests {
         assert!(!constant_time_eq(b"Phantom", b"phantom"));
         assert!(!constant_time_eq(b"phantom", b"phantom\0"));
         assert!(!constant_time_eq(b"", b"\0"));
+    }
+
+    #[test]
+    fn hmac_sha256_parts_equals_the_concatenated_single_input() {
+        let whole = hmac_sha256_parts(b"key", &[b"abcdef"]);
+        assert_eq!(hmac_sha256_parts(b"key", &[b"abc", b"", b"def"]), whole);
+        assert_eq!(hex::encode(whole), hmac_sha256_hex(b"key", b"abcdef"));
     }
 
     #[test]
