@@ -264,18 +264,41 @@ pub fn resolve_dotenv(
     config: &PhantomConfig,
     vault_names: &[String],
 ) -> Result<ResolvedDotenv> {
-    let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
+    resolve_dotenv_with(
+        project_dir,
+        config,
+        !vault_names.is_empty() || !config.phantom.secrets.is_empty(),
+        UNPROTECTED_DIRECT_LAUNCH,
+        |_, name| parse_regular_dotenv(project_dir, name),
+        |message| anyhow::anyhow!("{message}"),
+    )
+}
 
+/// The one managed-dotenv selection rule, with the file read and the error
+/// type supplied by the caller: the plain resolver reads by name, the CLI and
+/// MCP transaction paths read through their retained project capability.
+///
+/// `read(path, name)` returns the parsed file, or `None` when it is absent.
+/// `refuse` turns a refusal message (a bad `dotenv_path`, a missing or
+/// tokenless protected dotenv, an ambiguous legacy choice) into the caller's
+/// error. `operation` names what the refusal protects, such as
+/// [`UNPROTECTED_DIRECT_LAUNCH`].
+pub fn resolve_dotenv_with<E>(
+    project_dir: &Path,
+    config: &PhantomConfig,
+    protected_state: bool,
+    operation: &str,
+    mut read: impl FnMut(&Path, &str) -> std::result::Result<Option<DotenvFile>, E>,
+    refuse: impl Fn(String) -> E,
+) -> std::result::Result<ResolvedDotenv, E> {
     if let Some(configured) = config.phantom.dotenv_path.as_deref() {
-        let name = validate_dotenv_basename(configured)?;
+        let name =
+            validate_dotenv_basename(configured).map_err(|error| refuse(error.to_string()))?;
         let path = project_dir.join(&name);
-        let file = parse_regular_dotenv(project_dir, &name)?
-            .ok_or_else(|| anyhow::anyhow!("{}", missing_configured_dotenv_message(&name)))?;
+        let file =
+            read(&path, &name)?.ok_or_else(|| refuse(missing_configured_dotenv_message(&name)))?;
         if protected_state && !has_tokens(&file) {
-            anyhow::bail!(
-                "{}",
-                tokenless_protected_dotenv_message(&name, UNPROTECTED_DIRECT_LAUNCH)
-            );
+            return Err(refuse(tokenless_protected_dotenv_message(&name, operation)));
         }
         return Ok(ResolvedDotenv {
             path,
@@ -287,7 +310,7 @@ pub fn resolve_dotenv(
     let mut token_bearing = Vec::new();
     for name in KNOWN_DOTENV_NAMES {
         let path = project_dir.join(name);
-        if let Some(file) = parse_regular_dotenv(project_dir, name)? {
+        if let Some(file) = read(&path, name)? {
             if has_tokens(&file) {
                 token_bearing.push(existing.len());
             }
@@ -304,14 +327,11 @@ pub fn resolve_dotenv(
                 file: Some(file),
             });
         }
-        count if count > 1 => anyhow::bail!("{}", ambiguous_legacy_dotenv_message(count)),
+        count if count > 1 => return Err(refuse(ambiguous_legacy_dotenv_message(count))),
         _ => {}
     }
     if protected_state {
-        anyhow::bail!(
-            "{}",
-            unresolved_protected_dotenv_message(UNPROTECTED_DIRECT_LAUNCH)
-        );
+        return Err(refuse(unresolved_protected_dotenv_message(operation)));
     }
     let (path, file) = existing
         .into_iter()
@@ -328,6 +348,28 @@ mod tests {
     thread_local! {
         /// Dotenv handles read on this thread; tests count reads with it.
         pub(super) static DOTENV_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn caller_supplied_reader_and_error_follow_the_same_selection_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = format!("phm_{}", "a".repeat(64));
+        std::fs::write(dir.path().join(".env.local"), format!("K={token}\n")).unwrap();
+        std::fs::write(dir.path().join(".env"), "PORT=1\n").unwrap();
+        let config = PhantomConfig::new_with_defaults("a".repeat(64));
+        let read = |path: &Path, _: &str| -> std::result::Result<_, String> {
+            Ok(std::fs::read_to_string(path)
+                .ok()
+                .map(|s| DotenvFile::parse_str(&s)))
+        };
+        let resolved =
+            resolve_dotenv_with(dir.path(), &config, true, "a test", read, |m| m).unwrap();
+        assert_eq!(resolved.path, dir.path().join(".env.local"));
+
+        std::fs::remove_file(dir.path().join(".env.local")).unwrap();
+        let refusal =
+            resolve_dotenv_with(dir.path(), &config, true, "a test", read, |m| m).unwrap_err();
+        assert!(refusal.contains("a test"), "{refusal}");
     }
 
     #[test]

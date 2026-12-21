@@ -7274,95 +7274,39 @@ fn resolve_env_path_anchored(
     config: &PhantomConfig,
     vault_names: &[String],
 ) -> Result<PathBuf, McpError> {
-    fn read_candidate(
-        transaction_lock: &phantom_vault::ProjectTransactionLock,
-        path: &Path,
-    ) -> Result<Option<DotenvFile>, McpError> {
-        let target = transaction_lock.target(path).map_err(|error| {
-            project_file_err(
-                &format!("managed dotenv candidate {}", path.display()),
-                error,
-            )
-        })?;
-        let Some(read) = target.read_regular().map_err(|error| {
-            project_file_err(
-                &format!("managed dotenv candidate {}", path.display()),
-                error,
-            )
-        })?
-        else {
-            return Ok(None);
-        };
-        let text = std::str::from_utf8(read.bytes()).map_err(|_| {
-            state_err(format!(
-                "Managed dotenv candidate {} is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
-                path.display()
-            ))
-        })?;
-        Ok(Some(DotenvFile::parse_str(text)))
-    }
-
-    fn has_tokens(dotenv: &DotenvFile) -> bool {
-        dotenv.entries().iter().any(|entry| entry.is_phantom)
-    }
-
-    let protected_state = !vault_names.is_empty() || !config.phantom.secrets.is_empty();
-    if let Some(configured) = config.phantom.dotenv_path.as_deref() {
-        // A bad config or a missing/unprotected dotenv is project state the
-        // user fixes, not a server fault: `state_err` (-32600) with the fix.
-        let basename = phantom_core::managed_dotenv::validate_dotenv_basename(configured)
-            .map_err(|error| state_err(error.to_string()))?;
-        let path = project_dir.join(&basename);
-        let dotenv = read_candidate(transaction_lock, &path)?.ok_or_else(|| {
-            state_err(phantom_core::managed_dotenv::missing_configured_dotenv_message(&basename))
-        })?;
-        if protected_state && !has_tokens(&dotenv) {
-            return Err(state_err(
-                phantom_core::managed_dotenv::tokenless_protected_dotenv_message(
-                    &basename,
-                    UNPROTECTED_OPERATION,
-                ),
-            ));
-        }
-        return Ok(path);
-    }
-
-    let mut existing = Vec::new();
-    let mut token_bearing = Vec::new();
-    for name in [
-        ".env",
-        ".env.local",
-        ".env.development",
-        ".env.development.local",
-    ] {
-        let path = project_dir.join(name);
-        if let Some(dotenv) = read_candidate(transaction_lock, &path)? {
-            if has_tokens(&dotenv) {
-                token_bearing.push(path.clone());
-            }
-            existing.push(path);
-        }
-    }
-    match token_bearing.len() {
-        1 => return Ok(token_bearing.pop().expect("length checked")),
-        count if count > 1 => {
-            return Err(state_err(
-                phantom_core::managed_dotenv::ambiguous_legacy_dotenv_message(count),
-            ));
-        }
-        _ => {}
-    }
-    if protected_state {
-        return Err(state_err(
-            phantom_core::managed_dotenv::unresolved_protected_dotenv_message(
-                UNPROTECTED_OPERATION,
-            ),
-        ));
-    }
-    Ok(existing
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| project_dir.join(".env")))
+    // A bad config or a missing/unprotected dotenv is project state the user
+    // fixes, not a server fault: `state_err` (-32600) with the fix.
+    phantom_core::managed_dotenv::resolve_dotenv_with(
+        project_dir,
+        config,
+        !vault_names.is_empty() || !config.phantom.secrets.is_empty(),
+        UNPROTECTED_OPERATION,
+        |path, _| {
+            let candidate = |error: &dyn std::fmt::Display| {
+                project_file_err(
+                    &format!("managed dotenv candidate {}", path.display()),
+                    error,
+                )
+            };
+            let target = transaction_lock
+                .target(path)
+                .map_err(|error| candidate(&error))?;
+            let Some(read) = target
+                .read_regular()
+                .map_err(|error| candidate(&error))? else {
+                return Ok(None);
+            };
+            let text = std::str::from_utf8(read.bytes()).map_err(|_| {
+                state_err(format!(
+                    "Managed dotenv candidate {} is not valid UTF-8; re-save it as UTF-8 (a text editor's encoding setting), then retry.",
+                    path.display()
+                ))
+            })?;
+            Ok(Some(DotenvFile::parse_str(text)))
+        },
+        state_err,
+    )
+    .map(|resolved| resolved.path)
 }
 
 /// Replace protected placeholders through a retained project capability and
