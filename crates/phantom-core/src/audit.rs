@@ -468,17 +468,14 @@ fn write_event(op: &str, name: Option<&str>, required: bool) -> std::io::Result<
         load_or_create_hmac_key(&path).ok()
     };
 
-    // Read the last line of the log to get the previous HMAC.
-    let prev_hmac = if key.is_some() {
-        read_last_hmac(&path).unwrap_or_else(|| "GENESIS".to_string())
+    // Chain to the previous signed event (tail read, not the whole log).
+    let (last_hmac, last_seq) = if key.is_some() {
+        read_chain_tail(&path)
     } else {
-        "GENESIS".to_string()
+        (None, 0)
     };
-    let seq = if key.is_some() {
-        read_last_seq(&path).saturating_add(1)
-    } else {
-        1
-    };
+    let prev_hmac = last_hmac.unwrap_or_else(|| "GENESIS".to_string());
+    let seq = last_seq.saturating_add(1);
 
     let requested_enc_mode = AuditEventEncryption::from_env();
     if requested_enc_mode == AuditEventEncryption::CloudSigned {
@@ -600,51 +597,76 @@ fn open_audit_file(path: &Path, append: bool) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Scan from the end of the log file to find the last `hmac` value.
-/// Returns `None` (i.e. "GENESIS") if the file is empty or has no signed lines.
-/// Malformed lines (a torn write, stray bytes) are skipped like in
-/// [`read_last_seq`], so the next event chains to the last signed event and
-/// verification reports only the malformed line, not a reset chain.
-fn read_last_hmac(path: &Path) -> Option<String> {
-    let content = read_state_text(path).ok()?;
-    for raw in content.lines().rev() {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            continue;
-        };
-        if let Some(h) = v.get("hmac").and_then(|h| h.as_str()) {
-            return Some(h.to_string());
-        }
-    }
-    None
-}
+/// First window [`read_chain_tail`] reads; it doubles until both values are found.
+const CHAIN_TAIL_START_BYTES: u64 = 16 * 1024;
 
-/// Scan from the end of the log file to find the last signed event sequence.
-/// Older signed lines did not carry `seq`; those are ignored so the first new
-/// sequenced event starts at 1 while preserving HMAC-chain compatibility.
-fn read_last_seq(path: &Path) -> u64 {
-    let Some(content) = read_state_text(path).ok() else {
-        return 0;
+/// The previous event's `hmac` and `seq`, found by reading only the tail of
+/// the log, so the cost of an event does not grow with the log's size.
+///
+/// Scans lines from the end. The `hmac` is the last signed line's. The `seq`
+/// is the last signed line's that carries one: older signed lines did not
+/// carry `seq`, so those are ignored and the first new sequenced event starts
+/// at 1 while HMAC-chain compatibility is kept. Malformed lines (a torn write,
+/// stray bytes, invalid UTF-8) are skipped, so the next event chains to the
+/// last signed event and verification reports only the malformed line, not a
+/// reset chain. A missing or unreadable log is `(None, 0)`.
+fn read_chain_tail(path: &Path) -> (Option<String>, u64) {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let Ok(mut file) = open_regular_for_read(path) else {
+        return (None, 0);
     };
-    for raw in content.lines().rev() {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return (None, 0);
+    };
+    let mut window = CHAIN_TAIL_START_BYTES;
+    loop {
+        let whole = window >= len;
+        let start = if whole { 0 } else { len - window };
+        let mut buf = Vec::new();
+        if file.seek(SeekFrom::Start(start)).is_err()
+            || (&mut file).take(len - start).read_to_end(&mut buf).is_err()
+        {
+            return (None, 0);
         }
-        let Some(v) = serde_json::from_str::<serde_json::Value>(trimmed).ok() else {
-            continue;
-        };
-        if v.get("hmac").is_none() {
-            continue;
+        // A window that starts mid-file begins inside a line: drop it.
+        let mut text: &[u8] = &buf;
+        if !whole {
+            text = match text.iter().position(|b| *b == b'\n') {
+                Some(end) => &text[end + 1..],
+                None => &[],
+            };
         }
-        if let Some(seq) = v.get("seq").and_then(|s| s.as_u64()) {
-            return seq;
+        let mut hmac = None;
+        let mut seq = None;
+        for raw in text.rsplit(|b| *b == b'\n') {
+            let Ok(raw) = std::str::from_utf8(raw) else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                continue;
+            };
+            if hmac.is_none() {
+                if let Some(h) = v.get("hmac").and_then(|h| h.as_str()) {
+                    hmac = Some(h.to_string());
+                }
+            }
+            if seq.is_none() && v.get("hmac").is_some() {
+                seq = v.get("seq").and_then(|s| s.as_u64());
+            }
+            if hmac.is_some() && seq.is_some() {
+                break;
+            }
         }
+        if whole || (hmac.is_some() && seq.is_some()) {
+            return (hmac, seq.unwrap_or(0));
+        }
+        window = window.saturating_mul(2);
     }
-    0
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -2643,6 +2665,103 @@ mod tests {
             // The fragment is still evidence: the log must not verify clean.
             assert!(!report.is_clean());
         });
+    }
+
+    /// The whole-file scan the tail reader replaced: the oracle it must match.
+    fn chain_tail_oracle(content: &str) -> (Option<String>, u64) {
+        let mut hmac = None;
+        for raw in content.lines().rev() {
+            let Ok(v) = serde_json::from_str::<Value>(raw.trim()) else {
+                continue;
+            };
+            if let Some(h) = v.get("hmac").and_then(|h| h.as_str()) {
+                hmac = Some(h.to_string());
+                break;
+            }
+        }
+        let mut seq = 0;
+        for raw in content.lines().rev() {
+            let Ok(v) = serde_json::from_str::<Value>(raw.trim()) else {
+                continue;
+            };
+            if v.get("hmac").is_none() {
+                continue;
+            }
+            if let Some(s) = v.get("seq").and_then(|s| s.as_u64()) {
+                seq = s;
+                break;
+            }
+        }
+        (hmac, seq)
+    }
+
+    /// The tail read matches a whole-file scan whatever the log looks like,
+    /// including logs far bigger than the first window and a signed event with
+    /// no `seq` sitting after the last sequenced one.
+    #[test]
+    fn chain_tail_matches_whole_file_scan() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("audit.log");
+        let signed = |seq: u64| format!("{{\"seq\":{seq},\"op\":\"x\",\"hmac\":\"h{seq}\"}}\n");
+        let legacy = |n: u64| format!("{{\"op\":\"old\",\"hmac\":\"legacy{n}\"}}\n");
+        let pad = "p".repeat(200);
+        let big = |n: u64| format!("{{\"seq\":{n},\"pad\":\"{pad}\",\"hmac\":\"h{n}\"}}\n");
+
+        let mut cases: Vec<String> = vec![
+            String::new(),
+            "\n\n".to_string(),
+            "{not json}\n".to_string(),
+            signed(1),
+            format!("{}{}", signed(1), "{torn"),
+            format!("{}{}{}", signed(1), "{not json}\n", "\n"),
+            format!("{}{}", signed(7), legacy(1)),
+            format!("{}{}\u{fffd}\n", signed(2), legacy(2)),
+            "x".repeat(70_000) + "\n",
+        ];
+        // Far past the first window, with the last sequenced event deep in it.
+        let mut deep: String = (1..=300).map(big).collect();
+        for n in 0..400 {
+            deep.push_str(&legacy(n));
+        }
+        cases.push(deep);
+        cases.push((1..=300).map(big).collect());
+
+        for content in cases {
+            std::fs::write(&path, &content).unwrap();
+            assert_eq!(
+                read_chain_tail(&path),
+                chain_tail_oracle(&content),
+                "mismatch for a {} byte log",
+                content.len()
+            );
+        }
+        assert_eq!(read_chain_tail(&dir.path().join("absent.log")), (None, 0));
+    }
+
+    /// Appending an event reads a bounded tail: a long log costs the same as a
+    /// short one (a whole-file read made each event slower than the last).
+    #[test]
+    fn chain_tail_reads_bounded_window_on_long_log() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("audit.log");
+        let pad = "p".repeat(200);
+        let content: String = (1..=50_000u64)
+            .map(|n| format!("{{\"seq\":{n},\"pad\":\"{pad}\",\"hmac\":\"h{n}\"}}\n"))
+            .collect();
+        std::fs::write(&path, &content).unwrap();
+        let t = std::time::Instant::now();
+        let got = read_chain_tail(&path);
+        let tail = t.elapsed();
+        assert_eq!(got, (Some("h50000".to_string()), 50_000));
+        assert_eq!(got, chain_tail_oracle(&content));
+        // Old cost: read the whole log (twice per event) before parsing a line.
+        let t = std::time::Instant::now();
+        let _ = std::fs::read(&path).unwrap();
+        eprintln!(
+            "chain tail on {} MB log: tail {tail:?} vs one whole-file read {:?}",
+            content.len() / 1_000_000,
+            t.elapsed()
+        );
     }
 
     /// A complete but unparsable last line must not reset the next event's
