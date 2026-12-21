@@ -167,38 +167,8 @@ async fn push_inner(
     }
     let skipped = members.len() - recipients.len();
 
-    // Serialise the secrets to JSON. We build the input as
-    // BTreeMap<&str, &str> so we never hand serde_json an owned String
-    // it might keep around — every byte stays in our control.
-    let plaintext_view: BTreeMap<&str, &str> = secrets
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    let plaintext = Zeroizing::new(serde_json::to_string(&plaintext_view).map_err(|error| {
-        partial_push_error(
-            "local vault serialization",
-            &receipt,
-            PhantomError::Other(format!("Serialize failed: {error}")),
-        )
-    })?);
-
-    // Per-push 32-byte symmetric key, never reused.
-    let sym_key = team_crypto::generate_sym_key();
-    let framed = crate::blob_format::seal_team_blob(
-        plaintext.as_bytes(),
-        &sym_key,
-        crate::blob_format::WriteFormat::from_env(),
-    )
-    .map_err(|error| partial_push_error("local vault encryption", &receipt, error))?;
-    let blob_b64 = B64.encode(&framed);
-
-    // Wrap the symmetric key for each recipient.
-    let mut shares: HashMap<String, KeyShare> = HashMap::new();
-    for m in &recipients {
-        let share = team_crypto::seal_sym_key(&sym_key, m.public_key.as_ref().unwrap())
-            .map_err(|error| partial_push_error("recipient key wrapping", &receipt, error))?;
-        shares.insert(m.user_id.clone(), share);
-    }
+    let (blob_b64, shares) = seal_for_recipients(secrets, &recipients)
+        .map_err(|error| partial_push_error("local vault encryption", &receipt, error))?;
 
     let expected_version = match teams::pull_team_vault(api_base, token, team_id, project_id).await
     {
@@ -248,6 +218,43 @@ async fn push_inner(
         skipped,
         secret_count: secrets.len(),
     })
+}
+
+/// Encrypt `secrets` under a fresh per-push symmetric key and wrap that key
+/// for each recipient. Returns the base64 blob and the shares by user_id.
+/// The JSON input is built from borrowed `&str` pairs so no owned copy of a
+/// value is handed to serde, and the serialized plaintext is zeroized.
+fn seal_for_recipients(
+    secrets: &BTreeMap<String, Zeroizing<String>>,
+    recipients: &[&teams::TeamMemberKey],
+) -> Result<(String, HashMap<String, KeyShare>)> {
+    let plaintext_view: BTreeMap<&str, &str> = secrets
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let plaintext = Zeroizing::new(
+        serde_json::to_string(&plaintext_view)
+            .map_err(|error| PhantomError::Other(format!("Serialize failed: {error}")))?,
+    );
+    // Per-push 32-byte symmetric key, never reused.
+    let sym_key = team_crypto::generate_sym_key();
+    let framed = crate::blob_format::seal_team_blob(
+        plaintext.as_bytes(),
+        &sym_key,
+        crate::blob_format::WriteFormat::from_env(),
+    )?;
+    let mut shares = HashMap::new();
+    for member in recipients {
+        // Recipients are pre-filtered to members with a registered key.
+        let Some(public_key) = member.public_key.as_deref() else {
+            continue;
+        };
+        shares.insert(
+            member.user_id.clone(),
+            team_crypto::seal_sym_key(&sym_key, public_key)?,
+        );
+    }
+    Ok((B64.encode(&framed), shares))
 }
 
 /// Pull the team vault for `project_id`, decrypt the caller's key share
@@ -333,28 +340,7 @@ pub async fn rotate_vault(
     let skipped = all_members.len() - recipients.len();
 
     // Re-encrypt with a fresh symmetric key.
-    let plaintext_view: std::collections::BTreeMap<&str, &str> = secrets
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    let plaintext = Zeroizing::new(
-        serde_json::to_string(&plaintext_view)
-            .map_err(|e| PhantomError::Other(format!("Serialize failed: {e}")))?,
-    );
-
-    let sym_key = team_crypto::generate_sym_key();
-    let framed = crate::blob_format::seal_team_blob(
-        plaintext.as_bytes(),
-        &sym_key,
-        crate::blob_format::WriteFormat::from_env(),
-    )?;
-    let blob_b64 = B64.encode(&framed);
-
-    let mut shares: HashMap<String, team_crypto::KeyShare> = HashMap::new();
-    for m in &recipients {
-        let share = team_crypto::seal_sym_key(&sym_key, m.public_key.as_ref().unwrap())?;
-        shares.insert(m.user_id.clone(), share);
-    }
+    let (blob_b64, shares) = seal_for_recipients(&secrets, &recipients)?;
 
     // OCC: use the version observed when we pulled+decrypted above, so a
     // concurrent push between pull and push is rejected rather than clobbered.
@@ -383,7 +369,7 @@ pub async fn rotate_vault(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Unit tests — pure crypto paths, no network
+// Tests: push/pull/rotate against an in-memory team server
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -391,46 +377,6 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-
-    /// Encrypt a plaintext map with a fresh sym key, returning `(blob_b64, sym_key)`.
-    fn encrypt_secrets_to_blob(
-        secrets: &BTreeMap<String, Zeroizing<String>>,
-    ) -> Result<(String, Zeroizing<[u8; 32]>)> {
-        let plaintext_view: BTreeMap<&str, &str> = secrets
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let plaintext = Zeroizing::new(
-            serde_json::to_string(&plaintext_view)
-                .map_err(|e| PhantomError::Other(format!("Serialize failed: {e}")))?,
-        );
-        let sym_key = team_crypto::generate_sym_key();
-        let framed = crate::blob_format::seal_team_blob(
-            plaintext.as_bytes(),
-            &sym_key,
-            crate::blob_format::WriteFormat::from_env(),
-        )?;
-        Ok((B64.encode(&framed), sym_key))
-    }
-
-    /// Decrypt a `blob_b64` produced by `encrypt_secrets_to_blob` using `sym_key`.
-    fn decrypt_blob_with_key(
-        blob_b64: &str,
-        sym_key: &[u8; 32],
-    ) -> Result<BTreeMap<String, Zeroizing<String>>> {
-        let framed = B64
-            .decode(blob_b64)
-            .map_err(|e| PhantomError::Other(format!("Bad ciphertext base64: {e}")))?;
-        if framed.len() < MIN_FRAMED_LEN {
-            return Err(PhantomError::Other(
-                "Encrypted blob too short to be valid".to_string(),
-            ));
-        }
-        let plaintext = crate::blob_format::open_team_blob(&framed, sym_key)?;
-        let secrets = crate::secret_json::parse_secret_map(&plaintext)
-            .map_err(|e| PhantomError::Other(format!("Bad vault JSON: {e}")))?;
-        Ok(secrets)
-    }
 
     #[test]
     fn min_framed_len_matches_chacha_poly_overhead() {
@@ -516,110 +462,449 @@ mod tests {
         assert!(!message.contains("remote version 4"));
     }
 
-    // ── Rotation unit tests (pure crypto, no network) ──────────────────
+    // ── Push / pull / rotate against an in-memory team server ──────────
+    //
+    // `FakeTeam` answers the four routes these flows use the way
+    // apps/web/src/app/api/v1/teams/[team_id]/{key,vaults/[project_id]}
+    // does: 404 for no vault, 412 for a member without a share, 409 with
+    // `server_version` on a stale `expected_version`, and 400 unless the
+    // key shares cover exactly the members with a registered key. The
+    // bearer token is the caller's user_id.
 
-    /// Helper: build a secrets map with one entry.
-    fn make_secrets(key: &str, val: &str) -> BTreeMap<String, Zeroizing<String>> {
-        let mut m = BTreeMap::new();
-        m.insert(key.to_string(), Zeroizing::new(val.to_string()));
-        m
+    use crate::cloud_http::test_http::{length_reply, read_request, unused_local_listener};
+    use serde_json::{json, Value};
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    const TEAM: &str = "team-1";
+    const PROJECT: &str = "proj-1";
+
+    struct StoredVault {
+        blob: String,
+        version: u64,
+        shares: serde_json::Map<String, Value>,
     }
 
-    #[test]
-    fn rotate_re_encrypts_same_plaintext() {
-        // Encrypt once, re-encrypt (rotate), both ciphertexts decrypt to same plaintext.
-        let secrets = make_secrets("API_KEY", "secret_value_123");
-
-        let (blob1, key1) = encrypt_secrets_to_blob(&secrets).expect("first encrypt");
-        let decrypted1 = decrypt_blob_with_key(&blob1, &key1).expect("first decrypt");
-        assert_eq!(decrypted1["API_KEY"].as_str(), "secret_value_123");
-
-        // Simulate rotation: decrypt then re-encrypt with new key.
-        let (blob2, key2) = encrypt_secrets_to_blob(&decrypted1).expect("re-encrypt");
-        assert_ne!(blob1, blob2, "rotated blob must differ from original");
-        assert_ne!(*key1, *key2, "rotated key must differ from original");
-
-        let decrypted2 = decrypt_blob_with_key(&blob2, &key2).expect("second decrypt");
-        assert_eq!(decrypted2["API_KEY"].as_str(), "secret_value_123");
+    #[derive(Default)]
+    struct FakeTeam {
+        /// Roster in join order: user_id and registered public key.
+        members: Vec<(String, Option<String>)>,
+        vault: Option<StoredVault>,
+        /// Every push body the server received, accepted or not.
+        pushes: Vec<Value>,
+        /// Stand-in for another member's push landing between a pull and
+        /// the push that follows it.
+        bump_after_next_pull: bool,
     }
 
-    #[test]
-    fn revoked_member_cannot_decrypt_new_vault() {
-        // Alice and Bob have keypairs. Encrypt for both, then rotate for Alice only.
-        let alice = team_crypto::MemberKeypair::generate();
-        let bob = team_crypto::MemberKeypair::generate();
+    impl FakeTeam {
+        fn with_members(members: &[(&str, Option<&MemberKeypair>)]) -> Self {
+            Self {
+                members: members
+                    .iter()
+                    .map(|(id, kp)| (id.to_string(), kp.map(|kp| kp.public_b64())))
+                    .collect(),
+                ..Self::default()
+            }
+        }
 
-        let secrets = make_secrets("DB_URL", "postgres://host/db");
+        fn route(&mut self, request: &str) -> (&'static str, Value) {
+            let mut line = request.lines().next().unwrap_or("").split(' ');
+            let (method, path) = (line.next().unwrap_or(""), line.next().unwrap_or(""));
+            let user = request
+                .lines()
+                .find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    let value = value.trim();
+                    (name.eq_ignore_ascii_case("authorization"))
+                        .then(|| value.strip_prefix("Bearer ").map(str::to_string))?
+                })
+                .unwrap_or_default();
+            let body: Value = request
+                .split_once("\r\n\r\n")
+                .and_then(|(_, b)| serde_json::from_str(b).ok())
+                .unwrap_or(Value::Null);
+            let key_path = format!("/teams/{TEAM}/key");
+            let vault_path = format!("/teams/{TEAM}/vaults/{PROJECT}");
 
-        // Initial vault: encrypted for both Alice and Bob.
-        let (blob_v1, sym_key_v1) = encrypt_secrets_to_blob(&secrets).expect("v1 encrypt");
-        let alice_share_v1 =
-            team_crypto::seal_sym_key(&sym_key_v1, &alice.public_b64()).expect("seal alice v1");
-        let bob_share_v1 =
-            team_crypto::seal_sym_key(&sym_key_v1, &bob.public_b64()).expect("seal bob v1");
+            if path == key_path && method == "POST" {
+                let Some(member) = self.members.iter_mut().find(|(id, _)| *id == user) else {
+                    return ("403 Forbidden", json!({ "error": "not_a_member" }));
+                };
+                member.1 = body["public_key"].as_str().map(str::to_string);
+                return ("200 OK", json!({}));
+            }
+            if path == key_path && method == "GET" {
+                let members: Vec<Value> = self
+                    .members
+                    .iter()
+                    .map(|(id, key)| json!({ "user_id": id, "public_key": key }))
+                    .collect();
+                return ("200 OK", json!({ "members": members }));
+            }
+            if path == vault_path && method == "GET" {
+                let Some(vault) = self.vault.as_mut() else {
+                    return ("404 Not Found", json!({ "error": "vault not found" }));
+                };
+                let Some(share) = vault.shares.get(&user).cloned() else {
+                    return ("412 Precondition Failed", json!({ "error": "no_share" }));
+                };
+                let reply = json!({
+                    "encrypted_blob": vault.blob,
+                    "version": vault.version,
+                    "my_share": share,
+                });
+                if std::mem::take(&mut self.bump_after_next_pull) {
+                    vault.version += 1;
+                }
+                return ("200 OK", reply);
+            }
+            if path == vault_path && method == "POST" {
+                self.pushes.push(body.clone());
+                let current = self.vault.as_ref().map_or(0, |v| v.version);
+                if body["expected_version"].as_u64() != Some(current) {
+                    return (
+                        "409 Conflict",
+                        json!({ "error": "version_conflict", "server_version": current }),
+                    );
+                }
+                let shares = body["key_shares"].as_object().cloned().unwrap_or_default();
+                let keyed: BTreeSet<&str> = self
+                    .members
+                    .iter()
+                    .filter(|(_, key)| key.is_some())
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                if shares.keys().map(String::as_str).collect::<BTreeSet<_>>() != keyed {
+                    return (
+                        "400 Bad Request",
+                        json!({ "error": "wrappedKeys mismatch" }),
+                    );
+                }
+                let version = current + 1;
+                self.vault = Some(StoredVault {
+                    blob: body["encrypted_blob"].as_str().unwrap_or("").to_string(),
+                    version,
+                    shares,
+                });
+                return ("200 OK", json!({ "version": version }));
+            }
+            ("404 Not Found", json!({ "error": "no route" }))
+        }
+    }
 
-        // Both can decrypt v1.
-        let alice_key_v1 =
-            team_crypto::open_sym_key(&alice_share_v1, &alice).expect("alice open v1");
-        let bob_key_v1 = team_crypto::open_sym_key(&bob_share_v1, &bob).expect("bob open v1");
-        assert_eq!(*alice_key_v1, *sym_key_v1);
-        assert_eq!(*bob_key_v1, *sym_key_v1);
+    /// Serve `team` on a loopback port until the test process exits.
+    fn serve(team: FakeTeam) -> (String, Arc<Mutex<FakeTeam>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let state = Arc::new(Mutex::new(team));
+        let shared = Arc::clone(&state);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let request = read_request(&mut stream);
+                let (status, body) = shared.lock().unwrap().route(&request);
+                let _ = stream.write_all(&length_reply(status, body.to_string().as_bytes()));
+            }
+        });
+        (base, state)
+    }
 
-        // Rotation: Alice is revoked. New vault encrypted only for Bob.
-        let decrypted_v1 =
-            decrypt_blob_with_key(&blob_v1, &sym_key_v1).expect("decrypt v1 for rotation");
-        let (blob_v2, sym_key_v2) = encrypt_secrets_to_blob(&decrypted_v1).expect("v2 encrypt");
-        assert_ne!(*sym_key_v1, *sym_key_v2, "new key must differ");
-        let bob_share_v2 =
-            team_crypto::seal_sym_key(&sym_key_v2, &bob.public_b64()).expect("seal bob v2");
+    fn secrets(pairs: &[(&str, &str)]) -> BTreeMap<String, Zeroizing<String>> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), Zeroizing::new(v.to_string())))
+            .collect()
+    }
 
-        // Bob can decrypt the new vault.
-        let bob_key_v2 = team_crypto::open_sym_key(&bob_share_v2, &bob).expect("bob open v2");
-        let bob_decrypted = decrypt_blob_with_key(&blob_v2, &bob_key_v2).expect("bob decrypt v2");
-        assert_eq!(bob_decrypted["DB_URL"].as_str(), "postgres://host/db");
+    fn plain(map: &BTreeMap<String, Zeroizing<String>>) -> BTreeMap<String, String> {
+        map.iter()
+            .map(|(k, v)| (k.clone(), v.to_string()))
+            .collect()
+    }
 
-        // Alice has no v2 share — attempting to use her old share against the new
-        // blob must fail (wrong key → AEAD tag mismatch).
-        let alice_key_wrong =
-            team_crypto::open_sym_key(&alice_share_v1, &alice).expect("alice still has old share");
-        // The key decrypts fine but produces wrong bytes for the new ciphertext.
-        assert_ne!(*alice_key_wrong, *sym_key_v2, "alice must not know v2 key");
-        let alice_attempt = decrypt_blob_with_key(&blob_v2, &alice_key_wrong);
+    fn cloud_status(error: PhantomError) -> u16 {
+        match error {
+            PhantomError::CloudError { status, .. } => status,
+            other => panic!("expected a cloud error, got {other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn pushed_vault_pulls_back_for_every_keyed_member_and_only_them() {
+        let alice = MemberKeypair::generate();
+        let bob = MemberKeypair::generate();
+        // Alice has not registered yet: push registers her first.
+        let (base, team) = serve(FakeTeam::with_members(&[
+            ("alice", None),
+            ("bob", Some(&bob)),
+            ("carol", None),
+        ]));
+        let pairs = [("API_KEY", "value-one"), ("DB_URL", "value-two")];
+
+        let outcome = push_for_project(&base, "alice", TEAM, PROJECT, secrets(&pairs), &alice)
+            .await
+            .unwrap();
+        assert_eq!(outcome.new_version, 1);
+        assert_eq!(outcome.recipients, 2);
+        assert_eq!(outcome.skipped, 1, "carol has no key");
+        assert_eq!(outcome.secret_count, 2);
+
+        {
+            let team = team.lock().unwrap();
+            assert_eq!(team.members[0].1, Some(alice.public_b64()));
+            assert_eq!(team.pushes[0]["expected_version"], 0, "create-only version");
+            let blob = team.pushes[0]["encrypted_blob"].as_str().unwrap();
+            assert!(!blob.contains("value-one"));
+            let framed = B64.decode(blob).unwrap();
+            assert!(!String::from_utf8_lossy(&framed).contains("value-one"));
+        }
+
+        let want = plain(&secrets(&pairs));
+        for (who, kp) in [("alice", &alice), ("bob", &bob)] {
+            let (pulled, version) = pull_for_project(&base, who, TEAM, PROJECT, kp)
+                .await
+                .unwrap();
+            assert_eq!(plain(&pulled), want, "{who}");
+            assert_eq!(version, 1);
+        }
+
+        // A member left out of the shares gets the server's refusal.
+        let carol = MemberKeypair::generate();
+        let error = pull_for_project(&base, "carol", TEAM, PROJECT, &carol)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(cloud_status(error), 412);
+    }
+
+    #[tokio::test]
+    async fn a_second_push_replaces_the_vault_at_the_version_it_read() {
+        let alice = MemberKeypair::generate();
+        let bob = MemberKeypair::generate();
+        let (base, team) = serve(FakeTeam::with_members(&[
+            ("alice", Some(&alice)),
+            ("bob", Some(&bob)),
+        ]));
+
+        push_for_project(
+            &base,
+            "alice",
+            TEAM,
+            PROJECT,
+            secrets(&[("A", "1")]),
+            &alice,
+        )
+        .await
+        .unwrap();
+        let second = push_for_project(&base, "bob", TEAM, PROJECT, secrets(&[("B", "2")]), &bob)
+            .await
+            .unwrap();
+        assert_eq!(second.new_version, 2);
+        assert_eq!(team.lock().unwrap().pushes[1]["expected_version"], 1);
+
+        let (pulled, version) = pull_for_project(&base, "alice", TEAM, PROJECT, &alice)
+            .await
+            .unwrap();
+        assert_eq!(plain(&pulled), plain(&secrets(&[("B", "2")])));
+        assert_eq!(version, 2);
+    }
+
+    #[tokio::test]
+    async fn push_of_an_empty_vault_fails_before_any_request() {
+        let (listener, base) = unused_local_listener();
+        let error = push_for_project(
+            &base,
+            "alice",
+            TEAM,
+            PROJECT,
+            BTreeMap::new(),
+            &MemberKeypair::generate(),
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(
-            alice_attempt.is_err(),
-            "revoked alice must not decrypt v2 vault"
+            error.to_string().contains("local vault is empty"),
+            "{error}"
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
     }
 
-    #[test]
-    fn remaining_members_can_decrypt_after_rotation() {
-        // Three members: Alice, Bob, Carol. Rotate (no revocation). All three can still decrypt.
-        let alice = team_crypto::MemberKeypair::generate();
-        let bob = team_crypto::MemberKeypair::generate();
-        let carol = team_crypto::MemberKeypair::generate();
+    #[tokio::test]
+    async fn push_by_a_non_member_stops_at_key_registration() {
+        // The server refuses the caller's key, so nothing is encrypted for
+        // or sent to the team vault.
+        let (base, team) = serve(FakeTeam::with_members(&[("bob", None)]));
+        let error = push_for_project(
+            &base,
+            "alice",
+            TEAM,
+            PROJECT,
+            secrets(&[("A", "1")]),
+            &MemberKeypair::generate(),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(cloud_status(error), 403);
+        assert!(team.lock().unwrap().pushes.is_empty());
+    }
 
-        let secrets = make_secrets("STRIPE_KEY", "sk_live_abc123");
+    #[tokio::test]
+    async fn pull_without_a_team_vault_names_the_next_step() {
+        let alice = MemberKeypair::generate();
+        let (base, _) = serve(FakeTeam::with_members(&[("alice", Some(&alice))]));
+        let error = pull_for_project(&base, "alice", TEAM, PROJECT, &alice)
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("No team vault for project proj-1 on team team-1"),
+            "{error}"
+        );
+        assert!(error.contains("Push from a member first"), "{error}");
+    }
 
-        let (blob_v2, sym_key_v2) = encrypt_secrets_to_blob(&secrets).expect("v2 encrypt");
-        let alice_share = team_crypto::seal_sym_key(&sym_key_v2, &alice.public_b64()).unwrap();
-        let bob_share = team_crypto::seal_sym_key(&sym_key_v2, &bob.public_b64()).unwrap();
-        let carol_share = team_crypto::seal_sym_key(&sym_key_v2, &carol.public_b64()).unwrap();
+    #[tokio::test]
+    async fn pull_refuses_a_truncated_or_tampered_blob() {
+        let alice = MemberKeypair::generate();
+        let share =
+            team_crypto::seal_sym_key(&team_crypto::generate_sym_key(), &alice.public_b64())
+                .unwrap();
+        let mut shares = serde_json::Map::new();
+        shares.insert("alice".to_string(), serde_json::to_value(&share).unwrap());
+        let mut fake = FakeTeam::with_members(&[("alice", Some(&alice))]);
+        fake.vault = Some(StoredVault {
+            blob: B64.encode([7_u8; MIN_FRAMED_LEN - 1]),
+            version: 3,
+            shares,
+        });
+        let (base, team) = serve(fake);
+        let error = pull_for_project(&base, "alice", TEAM, PROJECT, &alice)
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("too short"), "{error}");
 
-        for (name, share, kp) in [
-            ("alice", &alice_share, &alice),
-            ("bob", &bob_share, &bob),
-            ("carol", &carol_share, &carol),
-        ] {
-            let k = team_crypto::open_sym_key(share, kp)
-                .unwrap_or_else(|_| panic!("{name} open failed"));
-            let decrypted = decrypt_blob_with_key(&blob_v2, &k)
-                .unwrap_or_else(|_| panic!("{name} decrypt failed"));
-            assert_eq!(
-                decrypted["STRIPE_KEY"].as_str(),
-                "sk_live_abc123",
-                "{name} decrypted wrong value"
-            );
+        // Long enough, but sealed under a different key: the AEAD refuses it.
+        team.lock().unwrap().vault.as_mut().unwrap().blob = B64.encode([7_u8; 64]);
+        assert!(pull_for_project(&base, "alice", TEAM, PROJECT, &alice)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn rotation_re_keys_the_same_contents_for_current_members_only() {
+        let alice = MemberKeypair::generate();
+        let bob = MemberKeypair::generate();
+        let carol = MemberKeypair::generate();
+        let (base, team) = serve(FakeTeam::with_members(&[
+            ("alice", Some(&alice)),
+            ("bob", Some(&bob)),
+            ("carol", Some(&carol)),
+        ]));
+        let pairs = [("API_KEY", "value-one"), ("DB_URL", "value-two")];
+        push_for_project(&base, "alice", TEAM, PROJECT, secrets(&pairs), &alice)
+            .await
+            .unwrap();
+        let (v1_blob, carol_v1_share) = {
+            let mut team = team.lock().unwrap();
+            let vault = team.vault.as_ref().unwrap();
+            let carol_share: KeyShare =
+                serde_json::from_value(vault.shares["carol"].clone()).unwrap();
+            let blob = vault.blob.clone();
+            // Carol leaves the team; dave joins without a key yet.
+            team.members.retain(|(id, _)| id != "carol");
+            team.members.push(("dave".to_string(), None));
+            (blob, carol_share)
+        };
+
+        let outcome = rotate_vault(&base, "bob", TEAM, PROJECT, &bob)
+            .await
+            .unwrap();
+        assert_eq!(outcome.new_version, 2);
+        assert_eq!((outcome.recipients, outcome.skipped), (2, 1));
+        assert_eq!(outcome.secret_count, 2);
+        let v2_blob = team.lock().unwrap().vault.as_ref().unwrap().blob.clone();
+        assert_ne!(v2_blob, v1_blob, "rotation must re-encrypt");
+        assert_eq!(team.lock().unwrap().pushes[1]["expected_version"], 1);
+
+        let want = plain(&secrets(&pairs));
+        for (who, kp) in [("alice", &alice), ("bob", &bob)] {
+            let (pulled, version) = pull_for_project(&base, who, TEAM, PROJECT, kp)
+                .await
+                .unwrap();
+            assert_eq!(plain(&pulled), want, "{who}");
+            assert_eq!(version, 2);
         }
+
+        // Carol gets no new share, and the key she still holds from v1
+        // does not open the rotated blob.
+        let error = pull_for_project(&base, "carol", TEAM, PROJECT, &carol)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(cloud_status(error), 412);
+        let old_key = team_crypto::open_sym_key(&carol_v1_share, &carol).unwrap();
+        let framed = B64.decode(v2_blob).unwrap();
+        assert!(crate::blob_format::open_team_blob(&framed, &old_key).is_err());
+    }
+
+    #[tokio::test]
+    async fn rotation_refuses_to_overwrite_a_push_that_landed_after_its_pull() {
+        let alice = MemberKeypair::generate();
+        let (base, team) = serve(FakeTeam::with_members(&[("alice", Some(&alice))]));
+        push_for_project(
+            &base,
+            "alice",
+            TEAM,
+            PROJECT,
+            secrets(&[("A", "1")]),
+            &alice,
+        )
+        .await
+        .unwrap();
+        let before = team.lock().unwrap().vault.as_ref().unwrap().blob.clone();
+        team.lock().unwrap().bump_after_next_pull = true;
+
+        let error = rotate_vault(&base, "alice", TEAM, PROJECT, &alice)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            matches!(
+                error,
+                PhantomError::VersionConflict {
+                    local: 1,
+                    remote: 2
+                }
+            ),
+            "{error}"
+        );
+        let team = team.lock().unwrap();
+        assert_eq!(team.pushes[1]["expected_version"], 1, "the version it read");
+        assert_eq!(
+            team.vault.as_ref().unwrap().blob,
+            before,
+            "nothing replaced"
+        );
+    }
+
+    #[tokio::test]
+    async fn rotation_without_a_readable_vault_changes_nothing() {
+        let alice = MemberKeypair::generate();
+        let (base, team) = serve(FakeTeam::with_members(&[("alice", Some(&alice))]));
+        assert!(rotate_vault(&base, "alice", TEAM, PROJECT, &alice)
+            .await
+            .is_err());
+        assert!(team.lock().unwrap().pushes.is_empty());
     }
 
     #[test]

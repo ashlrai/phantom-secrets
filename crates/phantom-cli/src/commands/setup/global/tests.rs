@@ -391,3 +391,82 @@ fn codex_global_config_round_trips_bundled_command_with_escaped_path() {
         ]
     );
 }
+
+/// `phantom setup --print` output split into its comment line and body.
+fn printed(client: Client, mcp: &McpCommand) -> (String, String) {
+    let text = super::super::snippet(client, mcp).unwrap();
+    let (header, body) = text.split_once('\n').expect("header line");
+    assert!(header.starts_with("# "), "{header}");
+    (header.to_string(), body.to_string())
+}
+
+/// The bundled-runtime shape: a command plus arguments.
+fn bundled_mcp() -> McpCommand {
+    McpCommand::for_test("/opt/phantom/bin/phantom", &["mcp", "serve"])
+}
+
+#[test]
+fn print_shows_the_exact_entry_setup_writes_for_each_json_client() {
+    for client in [Client::Cursor, Client::Windsurf, Client::Gemini] {
+        let relative = client.global_config_relative_path().unwrap();
+        let home = tempdir().unwrap();
+        upsert_global_mcp_servers_json(home.path(), relative, &bundled_mcp(), false, || {})
+            .unwrap();
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(home.path().join(relative)).unwrap())
+                .unwrap();
+
+        let (header, body) = printed(client, &bundled_mcp());
+        let shown: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            shown["mcpServers"]["phantom"],
+            written["mcpServers"]["phantom"],
+            "{}",
+            client.label()
+        );
+        assert_eq!(shown.as_object().unwrap().len(), 1, "only mcpServers");
+        // The comment names the file setup would have written.
+        assert!(
+            header.contains(client.global_config_display().unwrap()),
+            "{header}"
+        );
+        assert!(header.contains(client.label()), "{header}");
+    }
+}
+
+#[test]
+fn print_shows_the_exact_codex_table_setup_writes() {
+    let relative = Client::Codex.global_config_relative_path().unwrap();
+    let home = tempdir().unwrap();
+    setup_codex_at(home.path(), relative, &bundled_mcp(), false, || {}).unwrap();
+    let written: toml::Table =
+        toml::from_str(&std::fs::read_to_string(home.path().join(relative)).unwrap()).unwrap();
+
+    let (header, body) = printed(Client::Codex, &bundled_mcp());
+    let shown: toml::Table = toml::from_str(&body).unwrap();
+    assert_eq!(
+        shown["mcp_servers"]["phantom"],
+        written["mcp_servers"]["phantom"]
+    );
+    assert!(header.contains("~/.codex/config.toml"), "{header}");
+}
+
+#[test]
+fn print_keeps_an_argument_free_command_as_an_empty_list() {
+    for client in [Client::Cursor, Client::Codex] {
+        let (_, body) = printed(client, &fake_mcp());
+        if client == Client::Codex {
+            let shown: toml::Table = toml::from_str(&body).unwrap();
+            assert_eq!(
+                shown["mcp_servers"]["phantom"]["args"],
+                toml::Value::Array(vec![])
+            );
+        } else {
+            let shown: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(
+                shown["mcpServers"]["phantom"]["args"],
+                serde_json::json!([])
+            );
+        }
+    }
+}

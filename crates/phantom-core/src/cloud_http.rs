@@ -121,7 +121,7 @@ pub(crate) mod test_http {
     }
 
     /// Read until the headers end and the declared body has arrived.
-    fn read_request(stream: &mut std::net::TcpStream) -> String {
+    pub(crate) fn read_request(stream: &mut std::net::TcpStream) -> String {
         let mut request = Vec::new();
         let mut buf = [0_u8; 4096];
         loop {

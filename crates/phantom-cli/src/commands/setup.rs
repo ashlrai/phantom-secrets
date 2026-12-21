@@ -185,7 +185,15 @@ pub(crate) fn mcp_servers_not_object_error(path: &Path) -> anyhow::Error {
 // ──────────────────────────── --print ──────────────────────────
 
 fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
-    match client {
+    print!("{}", snippet(client, mcp)?);
+    Ok(())
+}
+
+/// `phantom setup --print`: a comment naming the file `phantom setup` would
+/// write for `client`, then the exact entry it would write there, for a user
+/// who merges it by hand.
+fn snippet(client: Client, mcp: &McpCommand) -> Result<String> {
+    Ok(match client {
         Client::ClaudeCode | Client::Cursor | Client::Windsurf | Client::Gemini => {
             let body = serde_json::json!({
                 "mcpServers": {
@@ -202,19 +210,24 @@ fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
                     .global_config_display()
                     .expect("global MCP config path"),
             };
-            println!("# {} — {}", client.label(), target);
-            println!("{}", serde_json::to_string_pretty(&body)?);
+            format!(
+                "# {} — {}\n{}\n",
+                client.label(),
+                target,
+                serde_json::to_string_pretty(&body)?
+            )
         }
         Client::Codex => {
             let mut servers = toml::Table::new();
             servers.insert("phantom".to_string(), mcp.toml_entry());
             let mut doc = toml::Table::new();
             doc.insert("mcp_servers".to_string(), toml::Value::Table(servers));
-            println!("# Codex — ~/.codex/config.toml");
-            println!("{}", toml::to_string_pretty(&doc)?);
+            format!(
+                "# Codex — ~/.codex/config.toml\n{}\n",
+                toml::to_string_pretty(&doc)?
+            )
         }
-    }
-    Ok(())
+    })
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -222,34 +235,30 @@ fn print_snippet(client: Client, mcp: &McpCommand) -> Result<()> {
 // ──────────────────────────────────────────────────────────────────────────────
 
 fn run_audit_mode_setup(mode: AuditMode) -> Result<()> {
-    match mode {
-        AuditMode::None => {
-            println!(
-                "{} Audit encryption {} (set PHANTOM_AUDIT_ENCRYPTION=none or unset it).",
-                "->".blue().bold(),
-                "disabled".yellow()
-            );
-            println!("   Remove PHANTOM_AUDIT_ENCRYPTION from your shell profile to revert.");
-        }
-        AuditMode::Local => {
-            println!(
-                "{} Audit encryption set to {} (AES-256-GCM, keyed from local HMAC key).",
-                "->".blue().bold(),
-                "local".cyan().bold()
-            );
-            println!(
-                "   Add to your shell profile: {}",
-                audit_mode_profile_command(detect_shell_syntax()).cyan()
-            );
-            println!("   Use `phantom audit verify --with-context` to decrypt event metadata.");
-        }
-        AuditMode::CloudSigned => {
-            anyhow::bail!(
-                "cloud-signed audit delivery is not commissioned in this release; no key, file, or network state was changed. Use `phantom setup --audit-mode local` for supported local audit encryption"
-            );
-        }
-    }
+    print!("{}", audit_mode_text(mode, detect_shell_syntax())?);
     Ok(())
+}
+
+/// What `phantom setup --audit-mode` tells the user to do. It changes no
+/// file or environment itself: enabling local encryption is a line the user
+/// adds to their own shell profile.
+fn audit_mode_text(mode: AuditMode, syntax: ShellSyntax) -> Result<String> {
+    Ok(match mode {
+        AuditMode::None => format!(
+            "{} Audit encryption {} (set PHANTOM_AUDIT_ENCRYPTION=none or unset it).\n   Remove PHANTOM_AUDIT_ENCRYPTION from your shell profile to revert.\n",
+            "->".blue().bold(),
+            "disabled".yellow()
+        ),
+        AuditMode::Local => format!(
+            "{} Audit encryption set to {} (AES-256-GCM, keyed from local HMAC key).\n   Add to your shell profile: {}\n   Use `phantom audit verify --with-context` to decrypt event metadata.\n",
+            "->".blue().bold(),
+            "local".cyan().bold(),
+            audit_mode_profile_command(syntax).cyan()
+        ),
+        AuditMode::CloudSigned => anyhow::bail!(
+            "cloud-signed audit delivery is not commissioned in this release; no key, file, or network state was changed. Use `phantom setup --audit-mode local` for supported local audit encryption"
+        ),
+    })
 }
 
 fn audit_mode_profile_command(syntax: ShellSyntax) -> String {
@@ -284,6 +293,47 @@ mod tests {
         assert_eq!(
             audit_mode_profile_command(ShellSyntax::Bash),
             "export PHANTOM_AUDIT_ENCRYPTION='local'"
+        );
+    }
+
+    #[test]
+    fn audit_mode_local_hands_the_user_one_profile_line_and_the_way_to_read_it() {
+        colored::control::set_override(false);
+        let text = audit_mode_text(AuditMode::Local, ShellSyntax::Bash).unwrap();
+        assert!(
+            text.contains("Add to your shell profile: export PHANTOM_AUDIT_ENCRYPTION='local'\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("phantom audit verify --with-context"),
+            "{text}"
+        );
+
+        let fish = audit_mode_text(AuditMode::Local, ShellSyntax::Fish).unwrap();
+        assert!(
+            fish.contains("set -gx PHANTOM_AUDIT_ENCRYPTION 'local'"),
+            "{fish}"
+        );
+    }
+
+    #[test]
+    fn audit_mode_none_says_how_to_revert() {
+        colored::control::set_override(false);
+        let text = audit_mode_text(AuditMode::None, ShellSyntax::Bash).unwrap();
+        assert!(text.contains("Audit encryption disabled"), "{text}");
+        assert!(text.contains("Remove PHANTOM_AUDIT_ENCRYPTION"), "{text}");
+    }
+
+    #[test]
+    fn audit_mode_cloud_signed_is_refused_with_the_supported_alternative() {
+        let error = audit_mode_text(AuditMode::CloudSigned, ShellSyntax::Bash)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not commissioned"), "{error}");
+        assert!(error.contains("no key, file, or network state was changed"));
+        assert!(
+            error.contains("phantom setup --audit-mode local"),
+            "{error}"
         );
     }
 }

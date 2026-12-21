@@ -155,3 +155,24 @@ fn legacy_dotenv_grant_removal_is_exact_and_preserves_denies() {
     assert_eq!(permissions["deny"], expected_denies);
     assert!(!remove_legacy_dotenv_read_grants(permissions));
 }
+
+#[test]
+fn print_shows_the_exact_project_entry_setup_writes() {
+    let mcp = McpCommand::for_test("/opt/phantom/bin/phantom", &["mcp", "serve"]);
+    let tmp = tempdir().unwrap();
+    let project = tmp.path().canonicalize().unwrap();
+    setup_claude_code_in(&project, &mcp, || {}).unwrap();
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(project.join(".mcp.json")).unwrap()).unwrap();
+
+    let text = super::super::snippet(super::super::Client::ClaudeCode, &mcp).unwrap();
+    let (header, body) = text.split_once('\n').unwrap();
+    let shown: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        shown["mcpServers"]["phantom"],
+        written["mcpServers"]["phantom"]
+    );
+    // Project scope, and the approval stays with the user.
+    assert!(header.contains(".mcp.json (project;"), "{header}");
+    assert!(header.contains("approve this server"), "{header}");
+}
