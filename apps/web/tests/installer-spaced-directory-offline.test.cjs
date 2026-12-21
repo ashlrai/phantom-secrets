@@ -12,6 +12,7 @@ test("public installer downloads and extracts into a directory containing spaces
   const install = join(parent, "phantom bin");
   const curlLog = join(root, "curl.jsonl");
   const tarLog = join(root, "tar.args");
+  const mvLog = join(root, "mv.args");
   mkdirSync(home);
 
   // Replace every curl invocation: no network is used, and JSON preserves argv
@@ -40,7 +41,15 @@ process.stdout.write(url);
 if [ "$2" = '-xzf' ]; then printf '%s\\0' "$@" > "$TEST_TAR_LOG"; fi
 exec /usr/bin/tar "$@"
 `);
-  for (const name of ["curl", "tar"]) chmodSync(join(shims, name), 0o755);
+  // Observe promotion to the final install directory, while still performing
+  // the actual move. PATH configuration uses mv too, so record promotion only.
+  writeFileSync(join(shims, "mv"), `#!/bin/sh
+case "$1" in
+  */candidate) printf '%s\\0' "$@" > "$TEST_MV_LOG" ;;
+esac
+exec /bin/mv "$@"
+`);
+  for (const name of ["curl", "tar", "mv"]) chmodSync(join(shims, name), 0o755);
 
   const result = spawnSync("/bin/bash", [resolve(__dirname, "../public/install.sh")], {
     cwd: root,
@@ -54,6 +63,7 @@ exec /usr/bin/tar "$@"
       PHANTOM_TEST_ALLOW_INSTALLER_OVERRIDES: "1",
       PHANTOM_TAG: "v1.2.3",
       TEST_TAR_LOG: tarLog,
+      TEST_MV_LOG: mvLog,
     },
   });
   assert.ifError(result.error);
@@ -69,6 +79,9 @@ exec /usr/bin/tar "$@"
   assert.deepEqual(readFileSync(tarLog, "utf8").split("\0").slice(0, -1), [
     "--no-same-owner", "-xzf", destinations[0], "-C", join(stage, "candidate"),
   ], "tar receives each spaced path as one argument");
+  assert.deepEqual(readFileSync(mvLog, "utf8").split("\0"), [
+    join(stage, "candidate"), install, "",
+  ], "mv receives the complete installation directory as one argument");
 
   for (const name of ["phantom", "phantom-mcp"]) {
     assert.equal(readFileSync(join(install, name), "utf8"), `#!/bin/sh\necho "${name} 1.2.3"\n`);
@@ -77,6 +90,6 @@ exec /usr/bin/tar "$@"
   assert.deepEqual(readdirSync(parent), ["phantom bin"], "staging and lock are cleaned up");
   assert.equal(readFileSync(join(home, ".bashrc"), "utf8"), `\n# phantom-secrets PATH\nexport PATH="${install}:$PATH"\n`);
   assert.deepEqual(readdirSync(root).sort(), [
-    "curl.jsonl", "fixture", "home", "installation parent", "payload", "shims", "tar.args",
+    "curl.jsonl", "fixture", "home", "installation parent", "mv.args", "payload", "shims", "tar.args",
   ], "no files or directories are created from split path words");
 });
