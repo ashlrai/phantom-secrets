@@ -43,7 +43,7 @@ function entries() {
 
 test("sitemap enumerates every canonical HTML page exactly once and no private or machine resources", () => {
   const result = entries();
-  const expected = ["/", "/secrets", "/docs", "/pricing", "/enterprise", "/security", "/ecosystem", "/changelog",
+  const expected = ["/", "/secrets", "/docs", "/pricing", "/enterprise", "/security", "/ecosystem", "/world", "/changelog",
     ...PUBLIC_DOCS.map(({ slug }) => `/docs/${slug}`),
     ...SECRET_USE_CASES.map(({ slug }) => `/secrets/use-cases/${slug}`),
   ].map((pathname) => new URL(pathname, "https://phm.dev").href).sort();
