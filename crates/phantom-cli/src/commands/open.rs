@@ -3,7 +3,7 @@ use colored::Colorize;
 #[cfg(test)]
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 /// Resolve a friendly target through the closed, reviewed browser catalog.
 fn resolve_target(target: &str) -> Result<&'static str> {
@@ -36,7 +36,9 @@ fn resolve_target(target: &str) -> Result<&'static str> {
 
 pub fn run(target: &str) -> Result<()> {
     let url = resolve_target(target)?;
-    require_open_terminals()?;
+    if !crate::util::terminals_attached() {
+        anyhow::bail!(OPEN_HEADLESS);
+    }
     let plan = OpenPlan {
         operation: "open-reviewed-external-browser-page",
         requested_alias: if target.is_empty() {
@@ -67,22 +69,10 @@ struct OpenPlan<'a> {
     ambient_auth_context_may_be_sent: bool,
 }
 
-fn require_open_terminals() -> Result<()> {
-    validate_open_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
-}
-
-fn validate_open_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()> {
-    if !stdin || !stdout || !stderr {
-        anyhow::bail!(
-            "`phantom open` requires attached stdin, stdout, and stderr terminals and cannot launch a browser headlessly. No browser process was started."
-        );
-    }
-    Ok(())
-}
+/// The refusal when stdin, stdout or stderr is not a terminal
+/// ([`crate::util::terminals_attached`]).
+const OPEN_HEADLESS: &str =
+    "`phantom open` requires attached stdin, stdout, and stderr terminals and cannot launch a browser headlessly. No browser process was started.";
 
 fn require_trusted_terminal_open(plan: &OpenPlan<'_>) -> Result<()> {
     let nonce = crate::util::fresh_confirmation_nonce();
@@ -193,18 +183,10 @@ mod tests {
 
     #[test]
     fn headless_open_is_rejected_before_browser_launch() {
-        for attached in [
-            (false, true, true),
-            (true, false, true),
-            (true, true, false),
-        ] {
-            let error = validate_open_terminals(attached.0, attached.1, attached.2).unwrap_err();
-            assert!(error.to_string().contains("No browser process was started"));
-        }
+        assert!(OPEN_HEADLESS.contains("No browser process was started"));
         let source = include_str!("open.rs");
         assert!(
-            source.find("require_open_terminals()?").unwrap()
-                < source.find("open::that(url)").unwrap()
+            source.find("bail!(OPEN_HEADLESS)").unwrap() < source.find("open::that(url)").unwrap()
         );
         assert!(
             source

@@ -40,15 +40,9 @@ pub fn malformed_dotenv_message(skipped: &str) -> String {
 /// command is still writing to the project; the cause names anything else.
 pub const PROJECT_LOCK_BUSY: &str = "Could not lock this project, so no further change was made. Another phantom command is probably still writing to it: wait for it to finish, then rerun the command";
 
-/// Whether stdin, stdout, and stderr are all attached to a terminal: the
-/// precondition every trusted-terminal ceremony checks before it prompts.
-/// Each caller keeps its own refusal message.
-pub fn terminals_attached() -> bool {
-    use std::io::IsTerminal;
-    std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-}
+/// Whether stdin, stdout, and stderr are all attached to a terminal; see
+/// [`phantom_core::noninteractive::terminals_attached`].
+pub use phantom_core::noninteractive::terminals_attached;
 
 /// A fresh 128-bit hex nonce that binds a typed confirmation challenge to
 /// one prompt, so a challenge captured from an earlier run cannot be replayed.

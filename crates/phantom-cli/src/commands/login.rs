@@ -5,11 +5,13 @@ use phantom_core::auth;
 #[cfg(test)]
 use phantom_core::digest::sha256_hex;
 use serde::Serialize;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::time::Duration;
 
 pub fn run() -> Result<()> {
-    require_login_terminals()?;
+    if !crate::util::terminals_attached() {
+        anyhow::bail!(LOGIN_HEADLESS);
+    }
     let api_base = auth::api_base_url()?;
     validate_api_base(&api_base)?;
     let authority_plan = LoginAuthorityPlan {
@@ -189,22 +191,10 @@ fn polling_failed_error() -> anyhow::Error {
     )
 }
 
-fn require_login_terminals() -> Result<()> {
-    validate_login_terminals(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        std::io::stderr().is_terminal(),
-    )
-}
-
-fn validate_login_terminals(stdin: bool, stdout: bool, stderr: bool) -> Result<()> {
-    if !stdin || !stdout || !stderr {
-        anyhow::bail!(
-            "`phantom login` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No keychain token was read, no network request was sent, and no browser process was started."
-        );
-    }
-    Ok(())
-}
+/// The refusal when stdin, stdout or stderr is not a terminal
+/// ([`crate::util::terminals_attached`]).
+const LOGIN_HEADLESS: &str =
+    "`phantom login` requires attached stdin, stdout, and stderr terminals and cannot run headlessly. No keychain token was read, no network request was sent, and no browser process was started.";
 
 fn validate_api_base(api_base: &str) -> Result<()> {
     if api_base != "https://phm.dev/api/v1" {
@@ -323,17 +313,10 @@ mod tests {
 
     #[test]
     fn headless_login_is_rejected_before_keychain_network_or_browser() {
-        for attached in [
-            (false, true, true),
-            (true, false, true),
-            (true, true, false),
-        ] {
-            let error = validate_login_terminals(attached.0, attached.1, attached.2).unwrap_err();
-            assert!(error.to_string().contains("No keychain token was read"));
-            assert!(error.to_string().contains("no network request was sent"));
-        }
+        assert!(LOGIN_HEADLESS.contains("No keychain token was read"));
+        assert!(LOGIN_HEADLESS.contains("no network request was sent"));
         let source = include_str!("login.rs");
-        let terminal = source.find("require_login_terminals()?").unwrap();
+        let terminal = source.find("bail!(LOGIN_HEADLESS)").unwrap();
         let network_consent = source
             .find("require_trusted_terminal_login(&authority_plan")
             .unwrap();
