@@ -2090,21 +2090,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Run `work` on its own thread and fail instead of hanging when it does
-    /// not finish in time, which is how a lock-order deadlock shows up.
-    fn finishes_within<T: Send + 'static>(
-        limit: std::time::Duration,
-        work: impl FnOnce() -> T + Send + 'static,
-    ) -> T {
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = done.send(work());
-        });
-        finished
-            .recv_timeout(limit)
-            .expect("work must finish within its bound (no lock-order deadlock)")
-    }
-
     /// A cooperating writer on the source project (one that takes the source
     /// project's transaction lock, as every Phantom writer does) cannot land
     /// a change while a cross-project copy is committing: it waits until the
@@ -2223,11 +2208,12 @@ mod tests {
         let forward = copier(first.path().to_path_buf(), second.path().to_path_buf());
         let backward = copier(second.path().to_path_buf(), first.path().to_path_buf());
 
-        let outcomes = finishes_within(std::time::Duration::from_secs(120), move || {
-            let forward = std::thread::spawn(forward);
-            let backward = std::thread::spawn(backward);
-            (forward.join().unwrap(), backward.join().unwrap())
-        });
+        let outcomes =
+            crate::test_support::finishes_within(std::time::Duration::from_secs(120), move || {
+                let forward = std::thread::spawn(forward);
+                let backward = std::thread::spawn(backward);
+                (forward.join().unwrap(), backward.join().unwrap())
+            });
 
         assert_eq!(outcomes, (vec![true; 3], vec![true; 3]));
         for round in 0..3 {
@@ -2254,19 +2240,20 @@ mod tests {
         let project = dir.path().to_path_buf();
         let spelling = dir.path().join(".");
 
-        let committed = finishes_within(std::time::Duration::from_secs(60), move || {
-            let destination = vault_at(&project);
-            let source = vault_at(&project);
-            commit_init_with_source_vault(
-                &project,
-                &destination,
-                &spelling,
-                &source,
-                vec![copy_of_source(&read)],
-                Vec::new(),
-            )
-            .is_ok()
-        });
+        let committed =
+            crate::test_support::finishes_within(std::time::Duration::from_secs(60), move || {
+                let destination = vault_at(&project);
+                let source = vault_at(&project);
+                commit_init_with_source_vault(
+                    &project,
+                    &destination,
+                    &spelling,
+                    &source,
+                    vec![copy_of_source(&read)],
+                    Vec::new(),
+                )
+                .is_ok()
+            });
 
         assert!(committed);
         assert_eq!(

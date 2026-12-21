@@ -176,7 +176,7 @@ fn handle_connection(
                 for pair in query.split('&') {
                     if let Some((k, v)) = pair.split_once('=') {
                         if k != "code" && k != "state" {
-                            extra.insert(k.to_string(), percent_decode(v));
+                            extra.insert(k.to_string(), crate::percent::decode_lossy(v, true));
                         }
                     }
                 }
@@ -224,42 +224,11 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             if k == key {
-                return Some(percent_decode(v));
+                return Some(crate::percent::decode_lossy(v, true));
             }
         }
     }
     None
-}
-
-/// Minimal `application/x-www-form-urlencoded` decode (`+` → space, `%XX`).
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hi = (bytes[i + 1] as char).to_digit(16);
-                let lo = (bytes[i + 2] as char).to_digit(16);
-                if let (Some(hi), Some(lo)) = (hi, lo) {
-                    out.push((hi * 16 + lo) as u8);
-                    i += 3;
-                } else {
-                    out.push(bytes[i]);
-                    i += 1;
-                }
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 // ── Mock listener (unit tests only) ─────────────────────────────────────────

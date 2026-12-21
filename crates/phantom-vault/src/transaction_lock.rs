@@ -718,21 +718,6 @@ mod tests {
         assert_eq!(peak.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
-    /// Run `work` on its own thread and fail instead of hanging when it does
-    /// not finish in time, which is how a lock-order deadlock shows up.
-    fn finishes_within<T: Send + 'static>(
-        limit: std::time::Duration,
-        work: impl FnOnce() -> T + Send + 'static,
-    ) -> T {
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = done.send(work());
-        });
-        finished
-            .recv_timeout(limit)
-            .expect("work must finish within its bound (no lock-order deadlock)")
-    }
-
     fn pair_at(primary: &Path, secondary: &Path, root: &Path) -> ProjectTransactionLockPair {
         acquire_project_transaction_locks_at(
             lock_paths_at(primary, root).unwrap(),
@@ -775,7 +760,7 @@ mod tests {
         let forward = worker(first.path().to_path_buf(), second.path().to_path_buf());
         let backward = worker(second.path().to_path_buf(), first.path().to_path_buf());
 
-        finishes_within(std::time::Duration::from_secs(60), move || {
+        crate::test_support::finishes_within(std::time::Duration::from_secs(60), move || {
             let forward = std::thread::spawn(forward);
             let backward = std::thread::spawn(backward);
             forward.join().unwrap();
@@ -831,11 +816,13 @@ mod tests {
         let primary = project.path().to_path_buf();
         let spelling = project.path().join(".");
 
-        let held_once = finishes_within(std::time::Duration::from_secs(30), move || {
-            let pair = pair_at(&primary, &spelling, &root);
-            pair.secondary().is_none()
-                && pair.primary().project_root_at_acquisition() == primary.canonicalize().unwrap()
-        });
+        let held_once =
+            crate::test_support::finishes_within(std::time::Duration::from_secs(30), move || {
+                let pair = pair_at(&primary, &spelling, &root);
+                pair.secondary().is_none()
+                    && pair.primary().project_root_at_acquisition()
+                        == primary.canonicalize().unwrap()
+            });
         assert!(held_once);
     }
 
@@ -861,9 +848,10 @@ mod tests {
         let lock_root = tempdir().unwrap();
         let root = lock_root.path().canonicalize().unwrap();
 
-        let paired = finishes_within(std::time::Duration::from_secs(30), move || {
-            pair_at(&first, &second, &root).secondary().is_some()
-        });
+        let paired =
+            crate::test_support::finishes_within(std::time::Duration::from_secs(30), move || {
+                pair_at(&first, &second, &root).secondary().is_some()
+            });
         assert!(paired);
     }
 
