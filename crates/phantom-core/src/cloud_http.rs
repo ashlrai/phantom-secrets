@@ -108,6 +108,23 @@ pub(crate) mod test_http {
         (base, handle)
     }
 
+    /// Serve `replies` to consecutive connections, one per reply, and hand back
+    /// the raw requests in arrival order. For flows that make several calls.
+    pub(crate) fn serve_script(replies: Vec<Vec<u8>>) -> (String, JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                requests.push(read_request(&mut stream));
+                let _ = stream.write_all(&reply);
+            }
+            requests
+        });
+        (base, handle)
+    }
+
     /// [`serve_raw_once`] with a JSON `Content-Length` reply.
     pub(crate) fn serve_once(status_line: &str, body: &str) -> (String, JoinHandle<String>) {
         serve_raw_once(length_reply(status_line, body.as_bytes()))

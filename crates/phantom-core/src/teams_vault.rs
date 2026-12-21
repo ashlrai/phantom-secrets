@@ -27,6 +27,7 @@ const NONCE_LEN: usize = 12;
 pub const MIN_FRAMED_LEN: usize = NONCE_LEN + 16;
 
 /// Result of a push.
+#[derive(Debug)]
 pub struct PushOutcome {
     pub new_version: u64,
     pub recipients: usize,
@@ -156,14 +157,16 @@ async fn push_inner(
         members.iter().filter(|m| m.public_key.is_some()).collect();
     if recipients.is_empty() {
         receipt.member_key_roster = "succeeded_no_recipients";
-        return Err(partial_push_error(
+        // The stage receipt is value-blind and drops the cause, so name the
+        // fix here: it is the one thing the user can do next.
+        let error = partial_push_error(
             "recipient selection",
             &receipt,
-            PhantomError::Other(format!(
-                "No team members have registered public keys yet. \
-                 Each member should run `phantom team key-publish {team_id}` first."
-            )),
-        ));
+            PhantomError::Other("no team member has a registered public key".to_string()),
+        );
+        return Err(PhantomError::Other(format!(
+            "{error} No team member has a registered public key yet: each member should run `phantom team key-publish {team_id}` first."
+        )));
     }
     let skipped = members.len() - recipients.len();
 
@@ -292,6 +295,7 @@ pub async fn pull_for_project(
 }
 
 /// Result of a proactive vault rotation.
+#[derive(Debug)]
 pub struct RotateOutcome {
     pub new_version: u64,
     /// Members whose key share was re-wrapped with the new symmetric key.
@@ -636,5 +640,322 @@ mod tests {
         // These must not panic regardless of whether audit is enabled.
         crate::audit::log_vault_key_rotated(team_id, project_id, version);
         crate::audit::log_team_vault_rotation_members(team_id, &remaining, version);
+    }
+
+    // ── Push / pull behavior against a scripted Phantom Cloud ──────────
+
+    use crate::cloud_http::test_http::{length_reply, serve_script, unused_local_listener};
+
+    const PLAIN: &str = "fixture-team-secret-0123456789";
+
+    fn ok(body: &str) -> Vec<u8> {
+        length_reply("200 OK", body.as_bytes())
+    }
+
+    fn body_of(request: &str) -> serde_json::Value {
+        let (_, body) = request.split_once("\r\n\r\n").expect("request body");
+        serde_json::from_str(body).expect("JSON request body")
+    }
+
+    fn members_reply(keys: &[(&str, Option<&MemberKeypair>)]) -> Vec<u8> {
+        let members: Vec<_> = keys
+            .iter()
+            .map(|(id, kp)| {
+                serde_json::json!({ "user_id": id, "public_key": kp.map(|k| k.public_b64()) })
+            })
+            .collect();
+        ok(&serde_json::json!({ "members": members }).to_string())
+    }
+
+    #[tokio::test]
+    async fn push_sends_ciphertext_only_and_the_recipient_can_pull_it_back() {
+        let alice = MemberKeypair::generate();
+        let (base, served) = serve_script(vec![
+            ok("{}"),
+            members_reply(&[("alice", Some(&alice)), ("bob", None)]),
+            length_reply("404 Not Found", b"{}"),
+            ok(r#"{"version":1}"#),
+        ]);
+        let outcome = push_for_project(
+            &base,
+            "tok",
+            "team-1",
+            "proj-1",
+            make_secrets("API_KEY", PLAIN),
+            &alice,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                outcome.new_version,
+                outcome.recipients,
+                outcome.skipped,
+                outcome.secret_count
+            ),
+            (1, 1, 1, 1)
+        );
+
+        let requests = served.join().unwrap();
+        assert!(
+            requests.iter().all(|r| !r.contains(PLAIN)),
+            "the server must only ever see ciphertext"
+        );
+        let push = body_of(&requests[3]);
+        assert_eq!(push["expected_version"], 0, "first push is create-only");
+        let shares = push["key_shares"].as_object().unwrap();
+        assert_eq!(shares.len(), 1, "only the keyed member gets a share");
+        let pulled = serde_json::json!({
+            "encrypted_blob": push["encrypted_blob"],
+            "version": 1,
+            "my_share": shares["alice"],
+        });
+
+        let (base, _served) = serve_script(vec![ok(&pulled.to_string())]);
+        let (secrets, version) = pull_for_project(&base, "tok", "team-1", "proj-1", &alice)
+            .await
+            .unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(secrets["API_KEY"].as_str(), PLAIN);
+    }
+
+    #[tokio::test]
+    async fn push_of_an_empty_vault_is_refused_before_any_request() {
+        let (listener, base) = unused_local_listener();
+        listener.set_nonblocking(true).unwrap();
+        let error = push_for_project(
+            &base,
+            "tok",
+            "team-1",
+            "proj-1",
+            BTreeMap::new(),
+            &MemberKeypair::generate(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("local vault is empty"),
+            "{error}"
+        );
+        assert!(listener.accept().is_err(), "no connection was made");
+    }
+
+    #[tokio::test]
+    async fn push_with_no_keyed_member_reports_the_published_key_and_never_uploads() {
+        let alice = MemberKeypair::generate();
+        let (base, served) = serve_script(vec![ok("{}"), members_reply(&[("alice", None)])]);
+        let error = push_for_project(
+            &base,
+            "tok",
+            "team-1",
+            "proj-1",
+            make_secrets("API_KEY", PLAIN),
+            &alice,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("partially succeeded"), "{error}");
+        assert!(error.contains("succeeded_no_recipients"), "{error}");
+        assert!(error.contains("team key-publish team-1"), "{error}");
+        assert!(!error.contains(PLAIN), "{error}");
+        assert_eq!(served.join().unwrap().len(), 2, "no vault upload attempted");
+    }
+
+    #[tokio::test]
+    async fn push_conflict_is_reported_as_an_unconfirmed_upload_with_the_conflict_class() {
+        let alice = MemberKeypair::generate();
+        let pulled = serde_json::json!({
+            "encrypted_blob": "AAAA",
+            "version": 5,
+            "my_share": { "ephemeral_pk": "", "nonce": "", "ciphertext": "" },
+        });
+        let (base, served) = serve_script(vec![
+            ok("{}"),
+            members_reply(&[("alice", Some(&alice))]),
+            ok(&pulled.to_string()),
+            length_reply("409 Conflict", br#"{"server_version":6}"#),
+        ]);
+        let error = push_for_project(
+            &base,
+            "tok",
+            "team-1",
+            "proj-1",
+            make_secrets("API_KEY", PLAIN),
+            &alice,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(r#""remote_ciphertext_push":"outcome_unknown""#));
+        assert!(error.contains(r#""failure_code":"version_conflict""#));
+        let requests = served.join().unwrap();
+        assert_eq!(body_of(&requests[3])["expected_version"], 5);
+    }
+
+    #[tokio::test]
+    async fn pull_without_a_team_vault_says_to_push_first() {
+        let (base, _served) = serve_script(vec![length_reply("404 Not Found", b"{}")]);
+        let error = pull_for_project(&base, "tok", "team-1", "proj-1", &MemberKeypair::generate())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("No team vault for project proj-1"),
+            "{error}"
+        );
+        assert!(error.contains("Push from a member first"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn pull_rejects_a_bad_token_and_a_truncated_blob_without_echoing_either() {
+        let (base, _served) = serve_script(vec![length_reply("401 Unauthorized", b"{}")]);
+        let error = pull_for_project(&base, "tok", "team-1", "proj-1", &MemberKeypair::generate())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, PhantomError::AuthRequired), "{error}");
+
+        let alice = MemberKeypair::generate();
+        let share =
+            team_crypto::seal_sym_key(&team_crypto::generate_sym_key(), &alice.public_b64())
+                .unwrap();
+        let short = B64.encode([7u8; MIN_FRAMED_LEN - 1]);
+        let pulled =
+            serde_json::json!({ "encrypted_blob": short, "version": 2, "my_share": share });
+        let (base, _served) = serve_script(vec![ok(&pulled.to_string())]);
+        let error = pull_for_project(&base, "tok", "team-1", "proj-1", &alice)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("too short"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_member_without_the_matching_key_cannot_open_the_pulled_vault() {
+        let alice = MemberKeypair::generate();
+        let mallory = MemberKeypair::generate();
+        let (blob, sym_key) = encrypt_secrets_to_blob(&make_secrets("API_KEY", PLAIN)).unwrap();
+        let share = team_crypto::seal_sym_key(&sym_key, &alice.public_b64()).unwrap();
+        let pulled = serde_json::json!({ "encrypted_blob": blob, "version": 3, "my_share": share });
+        let (base, _served) = serve_script(vec![ok(&pulled.to_string())]);
+        let error = pull_for_project(&base, "tok", "team-1", "proj-1", &mallory)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!error.contains(PLAIN), "{error}");
+    }
+
+    /// A pull reply holding `secrets` sealed to `alice` at `version`.
+    fn pulled_reply(alice: &MemberKeypair, version: u64) -> (Vec<u8>, String) {
+        let (blob, sym_key) = encrypt_secrets_to_blob(&make_secrets("API_KEY", PLAIN)).unwrap();
+        let share = team_crypto::seal_sym_key(&sym_key, &alice.public_b64()).unwrap();
+        let reply =
+            serde_json::json!({ "encrypted_blob": blob, "version": version, "my_share": share });
+        (ok(&reply.to_string()), blob)
+    }
+
+    #[tokio::test]
+    async fn rotate_rekeys_the_vault_for_every_keyed_member_at_the_pulled_version() {
+        let alice = MemberKeypair::generate();
+        let bob = MemberKeypair::generate();
+        let (pull, old_blob) = pulled_reply(&alice, 4);
+        let (base, served) = serve_script(vec![
+            pull,
+            ok("{}"),
+            members_reply(&[
+                ("alice", Some(&alice)),
+                ("bob", Some(&bob)),
+                ("carol", None),
+            ]),
+            ok(r#"{"version":5}"#),
+        ]);
+        let outcome = rotate_vault(&base, "tok", "team-1", "proj-1", &alice)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                outcome.new_version,
+                outcome.recipients,
+                outcome.skipped,
+                outcome.secret_count
+            ),
+            (5, 2, 1, 1)
+        );
+
+        let requests = served.join().unwrap();
+        assert_eq!(requests.len(), 4, "one pull, so no TOCTOU re-read");
+        assert!(requests.iter().all(|r| !r.contains(PLAIN)));
+        let push = body_of(&requests[3]);
+        assert_eq!(
+            push["expected_version"], 4,
+            "optimistic lock on the pulled version"
+        );
+        assert_ne!(
+            push["encrypted_blob"],
+            old_blob.as_str(),
+            "fresh symmetric key"
+        );
+        let shares = push["key_shares"].as_object().unwrap();
+        assert_eq!(shares.len(), 2, "keyless members get no share");
+
+        // Every recipient can open the new vault with their own key.
+        for (id, kp) in [("alice", &alice), ("bob", &bob)] {
+            let share: KeyShare = serde_json::from_value(shares[id].clone()).unwrap();
+            let key = team_crypto::open_sym_key(&share, kp).unwrap();
+            let secrets =
+                decrypt_blob_with_key(push["encrypted_blob"].as_str().unwrap(), &key).unwrap();
+            assert_eq!(secrets["API_KEY"].as_str(), PLAIN, "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rotate_with_no_keyed_member_uploads_nothing() {
+        let alice = MemberKeypair::generate();
+        let (pull, _) = pulled_reply(&alice, 4);
+        let (base, served) = serve_script(vec![pull, ok("{}"), members_reply(&[("alice", None)])]);
+        let error = rotate_vault(&base, "tok", "team-1", "proj-1", &alice)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("No team members have registered public keys"),
+            "{error}"
+        );
+        assert_eq!(served.join().unwrap().len(), 3, "no vault upload attempted");
+    }
+
+    #[tokio::test]
+    async fn rotate_loses_to_a_concurrent_push_instead_of_clobbering_it() {
+        let alice = MemberKeypair::generate();
+        let (pull, _) = pulled_reply(&alice, 4);
+        let (base, _served) = serve_script(vec![
+            pull,
+            ok("{}"),
+            members_reply(&[("alice", Some(&alice))]),
+            length_reply("409 Conflict", br#"{"server_version":6}"#),
+        ]);
+        let error = rotate_vault(&base, "tok", "team-1", "proj-1", &alice)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PhantomError::VersionConflict {
+                    local: 4,
+                    remote: 6
+                }
+            ),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rotate_without_a_team_vault_says_to_push_first() {
+        let (base, _served) = serve_script(vec![length_reply("404 Not Found", b"{}")]);
+        let error = rotate_vault(&base, "tok", "team-1", "proj-1", &MemberKeypair::generate())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Push from a member first"), "{error}");
     }
 }
