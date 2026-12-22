@@ -239,9 +239,8 @@ pub fn log_result(op: &str, name: Option<&str>) -> std::io::Result<()> {
 
 /// Anomaly classification emitted alongside each proxy rate-limit audit event.
 ///
-/// The same enum lives in `phantom_proxy::rate_limiter` — this copy in
-/// `phantom_core` lets the CLI and MCP server reference it without depending
-/// on the proxy crate.
+/// Defined here so the CLI and MCP server can name it without depending on
+/// the proxy crate; `phantom_proxy::rate_limiter` re-exports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnomalyClass {

@@ -346,24 +346,15 @@ pub(super) fn write_alerts(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
-    use phantom_core::leak_correlation::{AlertingConfig, HttpAlertDispatch, LeakIncidentAlerter};
+    use phantom_core::leak_correlation::{HttpAlertDispatch, LeakIncidentAlerter};
 
-    // Resolve home dir for the alerts file.
-    let home = phantom_core::home::home_dir().map_err(|_| home_dir_error(None))?;
-    let alerts_path = home.join(".phantom").join("leak-alerts.jsonl");
+    let alerts_path =
+        phantom_core::leak_correlation::default_alerts_path().map_err(|_| home_dir_error(None))?;
 
     if backfill {
         let (config_path, config_before, alerting_config) =
             load_alerting_config_from_project_exact()?;
-        let backend_kinds = alerting_config
-            .backends
-            .iter()
-            .map(|backend| match backend {
-                phantom_core::leak_correlation::AlertBackendConfig::Webhook { .. } => "webhook",
-                phantom_core::leak_correlation::AlertBackendConfig::Slack { .. } => "slack",
-                phantom_core::leak_correlation::AlertBackendConfig::PagerDuty { .. } => "pagerduty",
-            })
-            .collect::<Vec<_>>();
+        let backend_kinds = alerting_config.backend_kinds();
         let backend_origins =
             phantom_core::leak_correlation::alert_backend_review_origins(&alerting_config)
                 .context(
@@ -421,24 +412,14 @@ pub(super) fn write_alerts(
         }
     }
 
-    // Load alerts from disk via a dummy alerter (no backends needed for read).
-    let dummy_config = AlertingConfig {
-        enabled: false,
-        min_confidence: 0.0,
-        backends: vec![],
-    };
-    let alerter = LeakIncidentAlerter::with_path(
-        dummy_config,
-        alerts_path,
-        Box::new(crate::commands::audit::NullDispatch),
-    );
-
-    let recent = alerter.scan_recent_alerts(last).map_err(|e| {
-        anyhow::anyhow!(
-            "Failed to read the recorded alerts: {e}. Check that ~/.phantom/leak-alerts.jsonl \
+    let recent = LeakIncidentAlerter::read_only(alerts_path)
+        .scan_recent_alerts(last)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "Failed to read the recorded alerts: {e}. Check that ~/.phantom/leak-alerts.jsonl \
              is a regular file readable by this user, then run the command again."
-        )
-    })?;
+            )
+        })?;
     write_alert_list(out, recent, json)
 }
 

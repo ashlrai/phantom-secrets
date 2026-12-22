@@ -4699,9 +4699,8 @@ impl PhantomMcpServer {
             AlertingConfig, HttpAlertDispatch, LeakCorrelationEngine, LeakIncidentAlerter,
         };
 
-        let home = phantom_core::home::home_dir()
+        let alerts_path = phantom_core::leak_correlation::default_alerts_path()
             .map_err(|_| internal_err("Cannot resolve home directory"))?;
-        let alerts_path = home.join(".phantom").join("leak-alerts.jsonl");
 
         if params.backfill {
             require_confirm("phantom_audit_alerts", params.confirm)?;
@@ -4718,17 +4717,7 @@ impl PhantomMcpServer {
                 }
                 None => AlertingConfig::default(),
             };
-            let backend_kinds = alerting_config
-                .backends
-                .iter()
-                .map(|backend| match backend {
-                    phantom_core::leak_correlation::AlertBackendConfig::Webhook { .. } => "webhook",
-                    phantom_core::leak_correlation::AlertBackendConfig::Slack { .. } => "slack",
-                    phantom_core::leak_correlation::AlertBackendConfig::PagerDuty { .. } => {
-                        "pagerduty"
-                    }
-                })
-                .collect::<Vec<_>>();
+            let backend_kinds = alerting_config.backend_kinds();
             let destination_origins = sanitized_alert_origins(&alerting_config)?;
             let params_json = serde_json::to_string(&serde_json::json!({
                 "last": params.last,
@@ -4777,27 +4766,7 @@ impl PhantomMcpServer {
             }
         }
 
-        // Load alerts for display using a no-op dispatcher.
-        struct NullDispatch;
-        impl phantom_core::leak_correlation::AlertDispatch for NullDispatch {
-            fn send_webhook(&self, _: &str, _: &serde_json::Value) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn send_slack(&self, _: &str, _: &serde_json::Value) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn send_pagerduty(&self, _: &str, _: &serde_json::Value) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let dummy_config = AlertingConfig {
-            enabled: false,
-            min_confidence: 0.0,
-            backends: vec![],
-        };
-        let alerter =
-            LeakIncidentAlerter::with_path(dummy_config, alerts_path, Box::new(NullDispatch));
+        let alerter = LeakIncidentAlerter::read_only(alerts_path);
 
         // Bounded like phantom_audit_analytics: the scan holds at most
         // max_records alerts, and the newest that fit 1 MiB are returned.

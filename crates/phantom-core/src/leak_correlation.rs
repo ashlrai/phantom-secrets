@@ -588,6 +588,18 @@ pub enum AlertBackendConfig {
     },
 }
 
+impl AlertBackendConfig {
+    /// The backend's `type` as written in `.phantom.toml`: the one label
+    /// review plans, alert records and dispatch warnings all use.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Webhook { .. } => "webhook",
+            Self::Slack { .. } => "slack",
+            Self::PagerDuty { .. } => "pagerduty",
+        }
+    }
+}
+
 /// `[alerting]` section of `.phantom.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -600,6 +612,13 @@ pub struct AlertingConfig {
     /// Alert backends to notify.
     #[serde(default)]
     pub backends: Vec<AlertBackendConfig>,
+}
+
+impl AlertingConfig {
+    /// The [`AlertBackendConfig::kind`] of each configured backend, in order.
+    pub fn backend_kinds(&self) -> Vec<&'static str> {
+        self.backends.iter().map(AlertBackendConfig::kind).collect()
+    }
 }
 
 fn default_min_alert_confidence() -> f64 {
@@ -627,8 +646,9 @@ pub fn alert_backend_review_origins(config: &AlertingConfig) -> std::io::Result<
         .backends
         .iter()
         .map(|backend| match backend {
-            AlertBackendConfig::Webhook { url } => reviewed_alert_origin("webhook", url),
-            AlertBackendConfig::Slack { url } => reviewed_alert_origin("slack", url),
+            AlertBackendConfig::Webhook { url } | AlertBackendConfig::Slack { url } => {
+                reviewed_alert_origin(backend.kind(), url)
+            }
             AlertBackendConfig::PagerDuty { .. } => {
                 Ok("pagerduty:https://events.pagerduty.com".to_string())
             }
@@ -664,6 +684,30 @@ pub trait AlertDispatch: Send + Sync {
         integration_key: &str,
         payload: &serde_json::Value,
     ) -> std::io::Result<()>;
+}
+
+/// Dispatcher that sends nothing, for an alerter that only reads the file.
+struct NullDispatch;
+
+impl AlertDispatch for NullDispatch {
+    fn send_webhook(&self, _url: &str, _payload: &serde_json::Value) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn send_slack(&self, _url: &str, _payload: &serde_json::Value) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn send_pagerduty(
+        &self,
+        _integration_key: &str,
+        _payload: &serde_json::Value,
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `~/.phantom/leak-alerts.jsonl`, where alert records are persisted.
+pub fn default_alerts_path() -> std::io::Result<PathBuf> {
+    Ok(home_dir()?.join(".phantom").join("leak-alerts.jsonl"))
 }
 
 /// Default dispatcher that performs real HTTP POSTs using `reqwest` blocking.
@@ -845,12 +889,19 @@ pub struct LeakIncidentAlerter {
 impl LeakIncidentAlerter {
     /// Create an alerter using the default `~/.phantom/leak-alerts.jsonl` path.
     pub fn new(config: AlertingConfig, dispatch: Box<dyn AlertDispatch>) -> std::io::Result<Self> {
-        let home = home_dir()?;
-        Ok(Self {
-            config,
-            alerts_path: home.join(".phantom").join("leak-alerts.jsonl"),
-            dispatch,
-        })
+        Ok(Self::with_path(config, default_alerts_path()?, dispatch))
+    }
+
+    /// An alerter that only reads the records at `alerts_path`
+    /// ([`Self::scan_recent_alerts`]): alerting is disabled, it has no
+    /// backends, and its dispatcher sends nothing.
+    pub fn read_only(alerts_path: PathBuf) -> Self {
+        let config = AlertingConfig {
+            enabled: false,
+            min_confidence: 0.0,
+            backends: Vec::new(),
+        };
+        Self::with_path(config, alerts_path, Box::new(NullDispatch))
     }
 
     /// Create an alerter with a custom alerts path (used in tests).
@@ -901,38 +952,28 @@ impl LeakIncidentAlerter {
             let mut backends_notified = Vec::new();
 
             for backend in &self.config.backends {
-                let (backend_kind, result) = match backend {
+                let backend_kind = backend.kind();
+                let result = match backend {
                     AlertBackendConfig::Webhook { url } => {
-                        let payload = webhook_payload(incident);
-                        let r = self.dispatch.send_webhook(url, &payload);
-                        if r.is_ok() {
-                            backends_notified.push("webhook".to_string());
-                        }
-                        ("webhook", r)
+                        self.dispatch.send_webhook(url, &webhook_payload(incident))
                     }
                     AlertBackendConfig::Slack { url } => {
-                        let payload = slack_payload(incident);
-                        let r = self.dispatch.send_slack(url, &payload);
-                        if r.is_ok() {
-                            backends_notified.push("slack".to_string());
-                        }
-                        ("slack", r)
+                        self.dispatch.send_slack(url, &slack_payload(incident))
                     }
                     AlertBackendConfig::PagerDuty { integration_key } => {
-                        let payload = pagerduty_payload(incident, integration_key);
-                        let r = self.dispatch.send_pagerduty(integration_key, &payload);
-                        if r.is_ok() {
-                            backends_notified.push("pagerduty".to_string());
-                        }
-                        ("pagerduty", r)
+                        self.dispatch.send_pagerduty(
+                            integration_key,
+                            &pagerduty_payload(incident, integration_key),
+                        )
                     }
                 };
                 // Log backend errors to stderr but don't abort — other backends
                 // should still be notified.
-                if let Err(ref e) = result {
-                    eprintln!(
+                match result {
+                    Ok(()) => backends_notified.push(backend_kind.to_string()),
+                    Err(e) => eprintln!(
                         "phantom WARNING: alert dispatch failed for {backend_kind} backend: {e}"
-                    );
+                    ),
                 }
             }
 
@@ -1954,6 +1995,61 @@ mod tests {
             Box::new(SpyDispatch::default()),
         );
         assert!(alerter.scan_recent_alerts(10).is_err());
+    }
+
+    /// The read-only alerter lists what is on disk and can never notify or
+    /// record: the CLI and MCP alert listings both read through it.
+    #[test]
+    fn read_only_alerter_lists_records_and_emits_nothing() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("leak-alerts.jsonl");
+        let before = format!("{}\n", serde_json::to_string(&plain_alert(7, 100)).unwrap());
+        std::fs::write(&path, &before).unwrap();
+        let alerter = LeakIncidentAlerter::read_only(path.clone());
+
+        let recent = alerter.scan_recent_alerts(10).unwrap();
+        assert_eq!(recent.total, 1);
+        assert_eq!(recent.alerts[0].incident_id, "inc_7");
+
+        let emitted = alerter
+            .process_incidents(&[make_incident("API_KEY", 1.0, 9)])
+            .unwrap();
+        assert!(emitted.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    /// `kind` is the `type` tag `.phantom.toml` uses, so review plans and
+    /// alert records name a backend the way the config does.
+    #[test]
+    fn backend_kinds_are_the_config_type_tags() {
+        let config = AlertingConfig {
+            backends: vec![
+                AlertBackendConfig::Webhook {
+                    url: "https://example.com/hook".to_string(),
+                },
+                AlertBackendConfig::Slack {
+                    url: "https://hooks.slack.com/services/X".to_string(),
+                },
+                AlertBackendConfig::PagerDuty {
+                    integration_key: "routing".to_string(),
+                },
+            ],
+            ..AlertingConfig::default()
+        };
+
+        assert_eq!(config.backend_kinds(), ["webhook", "slack", "pagerduty"]);
+        for backend in &config.backends {
+            let tag = serde_json::to_value(backend).unwrap()["type"].clone();
+            assert_eq!(tag, backend.kind());
+        }
+        assert_eq!(
+            alert_backend_review_origins(&config).unwrap(),
+            [
+                "webhook:https://example.com",
+                "slack:https://hooks.slack.com",
+                "pagerduty:https://events.pagerduty.com"
+            ]
+        );
     }
 
     // Test 10: multiple backends called for same incident

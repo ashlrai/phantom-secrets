@@ -391,25 +391,6 @@ fn confirm_audit_effect(
     Ok(())
 }
 
-/// A no-op alert dispatcher for read-only operations.
-pub(crate) struct NullDispatch;
-
-impl phantom_core::leak_correlation::AlertDispatch for NullDispatch {
-    fn send_webhook(&self, _url: &str, _payload: &serde_json::Value) -> std::io::Result<()> {
-        Ok(())
-    }
-    fn send_slack(&self, _url: &str, _payload: &serde_json::Value) -> std::io::Result<()> {
-        Ok(())
-    }
-    fn send_pagerduty(
-        &self,
-        _integration_key: &str,
-        _payload: &serde_json::Value,
-    ) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ──────────────────────────────────────────────────────────────────────────────
