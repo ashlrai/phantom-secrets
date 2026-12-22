@@ -4,7 +4,7 @@ This describes the Bash installers in [`scripts/install.sh`](../scripts/install.
 and [`apps/web/public/install.sh`](../apps/web/public/install.sh). The two
 copies differ only in the release tag they pin, so everything below holds for
 both. It does not cover the PowerShell installers. The
-[source map](installer-copy-source-map.md) gives each step's lines in both
+[source map](installer-copies.md#source-map) gives each step's lines in both
 copies, and the [PATH update steps](installer-path-update-steps.md) cover the
 shell startup file.
 
