@@ -1231,3 +1231,13 @@ fn realtime_anomalies_open_failure_names_its_own_retry() {
         "{error}"
     );
 }
+
+#[test]
+fn filtered_and_unfiltered_reads_count_malformed_lines_alike() {
+    let tmp = tempdir().unwrap();
+    let path = write_fixture(tmp.path(), &[LINE_STORE, "{not json", LINE_RETRIEVE]);
+    let all = read_matching_lines(&path, None, None).unwrap();
+    assert_eq!((all.lines.len(), all.unparsable), (2, 1));
+    let some = read_matching_lines(&path, Some("vault.store"), None).unwrap();
+    assert_eq!((some.lines.len(), some.unparsable), (1, 1));
+}
