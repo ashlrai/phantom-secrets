@@ -161,7 +161,7 @@ jobs:
           save-if: ${{ runner.os != 'Linux' || github.ref == 'refs/heads/main' }}
           cache-on-failure: ${{ runner.os == 'Linux' }}
           cache-bin: ${{ runner.os != 'Linux' }}
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest
       # Coverage tools install only on Linux schedule and workflow_dispatch
@@ -177,7 +177,7 @@ jobs:
           components: llvm-tools-preview
       - name: Install cargo-llvm-cov
         if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-llvm-cov@0.9.1
       - name: Build
@@ -321,7 +321,7 @@ jobs:
           shared-key: workspace-tests
           save-if: "false"
           cache-bin: "false"
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest
       - name: Affected tests, first failure only
