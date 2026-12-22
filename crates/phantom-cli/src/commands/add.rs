@@ -420,7 +420,7 @@ pub(super) fn snapshot_secret(
         Ok(value) => Ok(Some(value)),
         Err(PhantomError::SecretNotFound(_)) => Ok(None),
         Err(error) => Err(anyhow::anyhow!(
-            "Failed to snapshot destination secret '{name}': {error}"
+            "Failed to read the existing secret '{name}' before overwriting it: {error}. Nothing was changed; run `phantom doctor` to check the vault, then retry"
         )),
     }
 }

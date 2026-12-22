@@ -469,7 +469,7 @@ fn snapshot_secret(vault: &dyn VaultBackend, name: &str) -> Result<Option<Zeroiz
         Ok(value) => Ok(Some(value)),
         Err(PhantomError::SecretNotFound(_)) => Ok(None),
         Err(error) => Err(anyhow::anyhow!(
-            "Failed to inspect destination secret '{name}' before platform pull: {error}"
+            "Failed to inspect destination secret '{name}' before platform pull: {error}. Nothing was changed; run `phantom doctor` to check the vault, then retry"
         )),
     }
 }

@@ -459,7 +459,7 @@ fn apply_cloud_pull_transaction(
             config_after,
         )],
     )
-    .context("Cloud pull transaction failed")?;
+    .context("Cloud pull could not be applied locally and was rolled back where verifiable; nothing was merged. Check that .phantom.toml and the dotenv are writable regular files (`phantom doctor`), then run `phantom cloud pull` again")?;
     Ok((added, skipped))
 }
 

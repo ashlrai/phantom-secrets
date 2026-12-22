@@ -48,7 +48,12 @@ pub(crate) fn manifest_path(home: &Path) -> PathBuf {
 pub(crate) fn load(home: &Path) -> Result<Manifest> {
     let path = manifest_path(home);
     match phantom_core::fs::read_regular_file(&path)
-        .with_context(|| format!("Failed to safely read {}", path.display()))?
+        .with_context(|| {
+            format!(
+                "Failed to safely read {}; check it is a regular file you can read, or move it aside to start a fresh setup history, then retry",
+                path.display()
+            )
+        })?
     {
         None => Ok(Manifest {
             version: 1,
@@ -112,7 +117,12 @@ pub(crate) fn write_backup(config: &Path, bytes: &[u8]) -> Result<PathBuf> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
             Err(error) => {
                 return Err(error)
-                    .with_context(|| format!("Failed to write backup {}", candidate.display()))
+                    .with_context(|| {
+                        format!(
+                            "Failed to write backup {}; check the directory is writable and the disk is not full, then rerun `phantom setup`",
+                            candidate.display()
+                        )
+                    })
             }
         }
     }

@@ -203,7 +203,7 @@ fn build_claude_settings_plan(
         .as_object_mut()
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "permissions is not an object in {}",
+                "\"permissions\" in {} is not a JSON object, so Phantom left the file unchanged. Edit it so \"permissions\" is an object (for example {{\"deny\": []}}), then rerun `phantom setup`",
                 settings_path.display()
             )
         })?;

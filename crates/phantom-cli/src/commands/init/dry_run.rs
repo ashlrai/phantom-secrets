@@ -50,7 +50,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         .with_context(|| crate::util::inspect_file_fix(&config_path))?;
     if let Some(before) = &config_before {
         phantom_core::config::PhantomConfig::load_from_bytes(&config_path, before)
-            .context("Failed to load existing .phantom.toml")?;
+            .context("Failed to load existing .phantom.toml; fix the TOML at the position named (or move the file aside), run `phantom doctor`, then retry")?;
     }
     let config_exists = config_before.is_some();
     let existing_protected_setup =
@@ -208,7 +208,7 @@ fn planned_claude_files(project_dir: &Path) -> Result<ClaudePlan> {
                 may_update: Vec::new(),
             });
         }
-        Err(error) => return Err(error).context("Failed to inspect .claude"),
+        Err(error) => return Err(error).context("Failed to inspect .claude; check you can read the directory (`ls -ld .claude`), then retry"),
     }
     let mut create = Vec::new();
     let mut may_update = Vec::new();

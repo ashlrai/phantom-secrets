@@ -295,6 +295,9 @@ pub fn inspect_file_fix(path: &std::path::Path) -> String {
 pub const LIST_VAULT_FIX: &str =
     "Failed to list secrets; check the vault backend with `phantom doctor`, then retry";
 
+/// Context for a vault that could not be opened. The cause follows it.
+pub const VAULT_OPEN_FIX: &str = "Failed to open the vault; nothing was changed. Run `phantom doctor` to see which vault this project uses and whether it is locked (an encrypted-file vault needs PHANTOM_VAULT_PASSPHRASE), then retry";
+
 /// Open the vault for `project_id`. Tests install a stub backend with
 /// [`test_seam::TestProject`].
 pub fn open_vault(project_id: &str) -> anyhow::Result<Box<dyn VaultBackend>> {
@@ -829,6 +832,13 @@ pub(crate) mod test_seam {
 mod tests {
     use super::test_seam::{empty_keychain, keychain_with_one, LockedProject};
     use super::*;
+
+    #[test]
+    fn vault_open_context_names_the_diagnosis_and_the_unlock_variable() {
+        assert!(VAULT_OPEN_FIX.contains("`phantom doctor`"));
+        assert!(VAULT_OPEN_FIX.contains("PHANTOM_VAULT_PASSPHRASE"));
+        assert!(VAULT_OPEN_FIX.contains("nothing was changed"));
+    }
 
     #[test]
     fn leak_incidents_error_names_the_files_and_the_check() {

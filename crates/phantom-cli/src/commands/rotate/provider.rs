@@ -81,7 +81,9 @@ fn verify_cli_provider_value(
 pub(super) fn read_expiry_metadata(vault: &dyn VaultBackend, name: &str) -> Result<Option<u64>> {
     Ok(vault
         .get_metadata(name)
-        .with_context(|| format!("Failed to read rotation metadata for '{name}'"))?
+        .with_context(|| {
+            format!("Failed to read rotation metadata for '{name}'; check the vault with `phantom doctor`, then retry")
+        })?
         .and_then(|metadata| metadata.expires_at))
 }
 
@@ -170,8 +172,8 @@ pub fn run_with_provider(
         })?;
     // Vault construction may take PROCESS_ENV_LOCK, so it must complete before
     // the project transaction lock is acquired.
-    let vault = crate::util::open_vault(&reviewed_local_project_id)
-        .context("Failed to initialize vault")?;
+    let vault =
+        crate::util::open_vault(&reviewed_local_project_id).context(crate::util::VAULT_OPEN_FIX)?;
     let transaction_lock = acquire_reviewed_project_lock(
         &reviewed_project_root,
         &reviewed_project,
@@ -219,10 +221,11 @@ pub fn run_with_provider(
     let is_github_grant = provider_config
         .map(|cfg| cfg.provider.eq_ignore_ascii_case("github"))
         .unwrap_or(false);
-    if !vault
-        .exists(name)
-        .with_context(|| format!("Failed to check if '{name}' exists in vault"))?
-    {
+    if !vault.exists(name).with_context(|| {
+        format!(
+            "Failed to check whether '{name}' is in the vault; run `phantom doctor`, then retry"
+        )
+    })? {
         // Beside a locked encrypted-file vault the name is most likely in
         // that file: name the unlock step instead of "not found", and do not
         // let a GitHub grant mint a successor into the OS keychain beside it.
@@ -327,7 +330,9 @@ pub fn run_with_provider(
             if pem.as_str().trim_start().starts_with("-----BEGIN") {
                 let client_id = vault
                     .retrieve(phantom_core::issuance::github_app::GITHUB_APP_CLIENT_ID_NAME)
-                    .context("Failed to retrieve GitHub App client ID")?;
+                    .context(
+                        "Failed to read the GitHub App client ID from the vault; run `phantom list` to confirm it is stored, or `phantom add` it, then retry",
+                    )?;
                 bootstrap = Some(
                     phantom_core::issuance::mint_app_jwt(pem, &client_id)
                         .context("Failed to mint GitHub App bootstrap JWT")?,
@@ -586,7 +591,7 @@ pub fn run_batch(
     let project_dir = crate::util::project_dir()?;
     let config = crate::util::load_project_config(&project_dir)?;
     let vault =
-        crate::util::open_vault(config.local_project_id()).context("Failed to initialize vault")?;
+        crate::util::open_vault(config.local_project_id()).context(crate::util::VAULT_OPEN_FIX)?;
 
     // Gather all secrets with their expiry metadata and provider config.
     let names = vault.list().context(crate::util::LIST_VAULT_FIX)?;

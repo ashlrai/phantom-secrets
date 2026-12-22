@@ -132,7 +132,7 @@ impl SystemClipboard {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .context("Failed to start pbcopy")?;
+            .context("Failed to start /usr/bin/pbcopy; the clipboard is unavailable here. Run `phantom reveal` in a normal logged-in macOS terminal session")?;
         let written = child
             .stdin
             .take()
@@ -140,7 +140,10 @@ impl SystemClipboard {
             .write_all(text.as_bytes());
         let status = child.wait().context("Failed to wait for pbcopy")?;
         written.context("Failed to write to pbcopy")?;
-        anyhow::ensure!(status.success(), "pbcopy failed");
+        anyhow::ensure!(
+            status.success(),
+            "pbcopy failed; the clipboard was not updated. Run `phantom reveal` in a normal logged-in macOS terminal session"
+        );
         Ok(())
     }
 }
@@ -176,7 +179,7 @@ struct SystemClipboard(arboard::Clipboard);
 impl SystemClipboard {
     fn new() -> Result<Self> {
         Ok(Self(
-            arboard::Clipboard::new().context("Failed to access clipboard")?,
+            arboard::Clipboard::new().context("Failed to access the clipboard; no display or clipboard service was found. Run `phantom reveal` in a desktop terminal session")?,
         ))
     }
 

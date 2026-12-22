@@ -156,7 +156,7 @@ impl LocalTokenRemapPlan {
         // Vault construction may take PROCESS_ENV_LOCK, so it must complete
         // before the project transaction lock is acquired.
         let vault = phantom_vault::try_create_vault(&current_local_project_id)
-            .context("Failed to re-open vault before token remap")?;
+            .context(crate::util::VAULT_OPEN_FIX)?;
         let transaction_lock = acquire_reviewed_project_lock(
             &current_project,
             &reviewed_project,
@@ -294,7 +294,7 @@ fn prepare_local_token_remap(project_dir: &Path) -> Result<Option<LocalTokenRema
     let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     crate::commands::add::validate_managed_dotenv_preflight(&project_dir, &config)?;
     let local_project_id = config.local_project_id().to_string();
-    let vault = crate::util::open_vault(&local_project_id).context("Failed to initialize vault")?;
+    let vault = crate::util::open_vault(&local_project_id).context(crate::util::VAULT_OPEN_FIX)?;
     let names = sorted_names(vault.as_ref())?;
     // The remap claims to invalidate every persistent phm_ mapping for the
     // project. Beside an encrypted-file vault this process cannot open, an

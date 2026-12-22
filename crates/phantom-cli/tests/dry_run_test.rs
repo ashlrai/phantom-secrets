@@ -571,6 +571,7 @@ fn init_dry_run_rejects_malformed_existing_config_without_disclosing_it() {
     let (stdout, stderr) = common::streams(&output);
     assert!(!output.status.success());
     assert!(stderr.contains("Failed to load existing .phantom.toml"));
+    assert!(stderr.contains("run `phantom doctor`"), "{stderr}");
     assert_values_absent(&stdout, &stderr);
     assert_unchanged(&before, &common::snapshot_tree(dir.path()));
 }
