@@ -200,10 +200,11 @@ fn token_at_every_possible_read_split_is_redacted() {
     }
 }
 
-/// Identical buffered line pipeline to `redact::stream` without the credential
-/// scan. Measured on the same machine and build, it gives the per-line cost a
-/// machine-relative bound: an absolute wall-clock limit fails on slower or
-/// coverage-instrumented CI runners even when processing is healthy.
+/// A buffered line copy with no credential scan, the cheapest pipeline that
+/// still handles whole lines. Measured on the same machine and build, it gives
+/// the per-line cost a machine-relative bound: an absolute wall-clock limit
+/// fails on slower or coverage-instrumented CI runners even when processing is
+/// healthy.
 fn unscrubbed_line_pipeline(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut line = Vec::new();
     loop {
