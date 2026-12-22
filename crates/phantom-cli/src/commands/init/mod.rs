@@ -136,29 +136,7 @@ pub fn run_empty() -> Result<()> {
 pub fn run(env_path_arg: &str) -> Result<()> {
     let cwd = std::env::current_dir()?;
 
-    // Auto-detect .env file if the default wasn't found
-    let env_path = if Path::new(env_path_arg).exists() {
-        std::path::PathBuf::from(env_path_arg)
-    } else {
-        env::find_env_file(&cwd, env_path_arg).ok_or_else(|| {
-            anyhow::anyhow!(
-                "No .env file found.\n\
-                 Checked: .env, .env.local, .env.development, .env.development.local\n\
-                 (also searched immediate subdirectories)\n\n\
-                 Create a .env file with your secrets, or specify one:\n\
-                 {}",
-                "phantom init --from .env.local".cyan().bold()
-            )
-        })?
-    };
-    // Transactions require stable, process-independent targets. Keep the
-    // original dotenv path absolute instead of staging a relative `.env`
-    // whose empty parent cannot be safely preflighted.
-    let env_path = if env_path.is_absolute() {
-        env_path
-    } else {
-        cwd.join(env_path)
-    };
+    let env_path = env::locate_env(&cwd, env_path_arg)?;
 
     // Config and project dir are based on where the .env file lives (not cwd)
     // Canonicalize for stable project IDs regardless of which directory user runs from
@@ -544,8 +522,12 @@ fn commented_entry_notes(dotenv: &DotenvFile, file_label: &str) -> Vec<String> {
 
 fn print_commented_entry_notes(lines: &[String]) {
     for line in lines {
-        println!("{} {}", "warn".yellow().bold(), line);
+        println!("{}", commented_entry_note_line(line));
     }
+}
+
+fn commented_entry_note_line(note: &str) -> String {
+    format!("{} {note}", "warn".yellow().bold())
 }
 
 /// init keeps an existing `.env.example`, so it must not keep it quietly when

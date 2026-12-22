@@ -10,11 +10,17 @@ use phantom_core::precommit_hook::{self, HookChange};
 use std::path::{Path, PathBuf};
 
 pub fn run(env_path_arg: &str) -> Result<()> {
-    let cwd = std::env::current_dir()?;
-    let env_path = locate_env(&cwd, env_path_arg)?;
+    print!("{}", plan_in(&std::env::current_dir()?, env_path_arg)?);
+    Ok(())
+}
+
+/// The `--dry-run` report for a project rooted at `cwd`: the plan, then any
+/// commented-out-secret notes. Names and relative paths only.
+fn plan_in(cwd: &Path, env_path_arg: &str) -> Result<String> {
+    let env_path = super::env::locate_env(cwd, env_path_arg)?;
     let project_dir = env_path
         .parent()
-        .unwrap_or(&cwd)
+        .unwrap_or(cwd)
         .to_path_buf()
         .canonicalize()
         .context("Failed to resolve the initialization project root")?;
@@ -69,7 +75,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
     if !keys.is_empty() {
         files.push(planned_vault_path(&project_dir)?);
     }
-    crate::commands::plan_print::print_plan(
+    let mut report = crate::commands::plan_print::render_plan(
         "add",
         &keys,
         &skipped_public,
@@ -80,28 +86,36 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         false,
         false,
     );
-    super::print_commented_entry_notes(&super::commented_entry_notes(&dotenv, env_name));
-    Ok(())
+    for note in super::commented_entry_notes(&dotenv, env_name) {
+        report.push_str(&super::commented_entry_note_line(&note));
+        report.push('\n');
+    }
+    Ok(report)
 }
 
 pub fn run_empty() -> Result<()> {
-    let cwd = std::env::current_dir()?.canonicalize()?;
+    print!("{}", plan_empty_in(&std::env::current_dir()?)?);
+    Ok(())
+}
+
+/// The `init --empty --dry-run` report for `cwd`.
+fn plan_empty_in(cwd: &Path) -> Result<String> {
+    let cwd = cwd.canonicalize()?;
     let config_path = cwd.join(".phantom.toml");
     match phantom_core::fs::read_regular_file(&config_path)
         .with_context(|| crate::util::inspect_file_fix(&config_path))?
     {
-        Some(_) => {
-            println!(".phantom.toml already exists. Nothing to do.");
-            println!("Dry run only. Nothing was written.");
-            Ok(())
-        }
+        Some(_) => Ok(
+            ".phantom.toml already exists. Nothing to do.\nDry run only. Nothing was written.\n"
+                .to_string(),
+        ),
         None => {
             let mut files = vec![config_path];
             if let Some(file) = super::env::prepare_gitignore(&cwd)? {
                 files.push(file.path().to_path_buf());
             }
             files.push(planned_vault_path(&cwd)?);
-            crate::commands::plan_print::print_plan(
+            Ok(crate::commands::plan_print::render_plan(
                 "add",
                 &[],
                 &[],
@@ -111,31 +125,9 @@ pub fn run_empty() -> Result<()> {
                 &[],
                 false,
                 false,
-            );
-            Ok(())
+            ))
         }
     }
-}
-
-fn locate_env(cwd: &Path, env_path_arg: &str) -> Result<PathBuf> {
-    let env_path = if Path::new(env_path_arg).exists() {
-        PathBuf::from(env_path_arg)
-    } else {
-        super::env::find_env_file(cwd, env_path_arg).ok_or_else(|| {
-            anyhow::anyhow!(
-                "No .env file found.\n\
-                 Checked: .env, .env.local, .env.development, .env.development.local\n\
-                 (also searched immediate subdirectories)\n\n\
-                 Create a .env file with your secrets, or specify one:\n\
-                 phantom init --from .env.local"
-            )
-        })?
-    };
-    Ok(if env_path.is_absolute() {
-        env_path
-    } else {
-        cwd.join(env_path)
-    })
 }
 
 fn planned_files(
@@ -236,8 +228,161 @@ fn planned_hook(project_dir: &Path) -> Result<Option<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::env::locate_env;
     use super::*;
     use tempfile::tempdir;
+
+    /// Every path under `root` with its bytes (directories as `None`), so a
+    /// test can prove a dry run left the project exactly as it found it.
+    fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let rel = path.strip_prefix(root).unwrap().to_path_buf();
+                if path.is_dir() {
+                    out.push((rel, None));
+                    stack.push(path);
+                } else {
+                    out.push((rel, Some(std::fs::read(&path).unwrap())));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The contract users rely on: `init --dry-run` names the keys it would
+    /// protect and the files it would write, never a value, and writes nothing.
+    #[test]
+    fn dry_run_lists_keys_and_files_by_name_and_leaves_the_project_untouched() {
+        colored::control::set_override(false);
+        let project = tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".claude")).unwrap();
+        std::fs::write(
+            root.join(".env"),
+            "OPENAI_API_KEY=plain-value-canary-1\n\
+             NEXT_PUBLIC_SITE_KEY=public-value-canary-2\n\
+             NODE_ENV=production\n\
+             # STRIPE_SECRET_KEY=commented-value-canary-3\n",
+        )
+        .unwrap();
+        let before = snapshot(&root);
+
+        let plan = plan_in(&root, ".env").unwrap();
+
+        assert_eq!(snapshot(&root), before, "a dry run wrote to the project");
+        assert!(
+            !planned_vault_path(&root).unwrap().exists(),
+            "a dry run created the vault"
+        );
+        assert!(plan.starts_with("Dry run. No files"), "{plan}");
+        assert!(
+            plan.contains("would add 1 key(s):\n  + OPENAI_API_KEY\n"),
+            "{plan}"
+        );
+        assert!(plan.contains("  · NEXT_PUBLIC_SITE_KEY"), "{plan}");
+        assert!(
+            !plan.contains("NODE_ENV"),
+            "non-secret config is not listed"
+        );
+        for file in [
+            ".phantom.toml",
+            ".env",
+            ".env.example",
+            ".gitignore",
+            ".claude/settings.local.json",
+            ".mcp.json",
+        ] {
+            assert!(plan.contains(&format!("\n  {file}\n")), "{file}: {plan}");
+        }
+        assert!(
+            plan.contains("Dry run only. Nothing was written."),
+            "{plan}"
+        );
+        // The commented-out secret is named with its line, after the plan.
+        assert!(
+            plan.contains("warn .env line 4: commented-out STRIPE_SECRET_KEY is still plaintext"),
+            "{plan}"
+        );
+        assert!(!plan.contains("canary"), "a dotenv value reached the plan");
+    }
+
+    /// A dotenv with nothing to protect and no prior setup plans no writes:
+    /// a dry run must not promise a config the real init would not create.
+    #[test]
+    fn a_dotenv_with_no_secrets_plans_no_files() {
+        colored::control::set_override(false);
+        let project = tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        std::fs::write(root.join(".env"), "NODE_ENV=production\nPORT=3000\n").unwrap();
+
+        let plan = plan_in(&root, ".env").unwrap();
+
+        assert!(plan.contains("would add 0 key(s):"), "{plan}");
+        assert!(plan.contains("Would write 0 file(s):"), "{plan}");
+        assert!(!root.join(".phantom.toml").exists());
+    }
+
+    /// `--from` names a file relative to the project being planned, not to
+    /// the process directory, and the plan writes to that file.
+    #[test]
+    fn from_is_resolved_against_the_planned_project() {
+        colored::control::set_override(false);
+        let project = tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        std::fs::write(root.join(".env"), "NODE_ENV=production\n").unwrap();
+        std::fs::write(root.join(".env.staging"), "OPENAI_API_KEY=plain-value\n").unwrap();
+
+        let plan = plan_in(&root, ".env.staging").unwrap();
+
+        assert!(plan.contains("  + OPENAI_API_KEY"), "{plan}");
+        assert!(plan.contains("\n  .env.staging\n"), "{plan}");
+        assert!(!plan.contains("\n  .env\n"), "{plan}");
+    }
+
+    /// Dry run refuses what the real init refuses, before planning anything.
+    #[test]
+    fn dry_run_refuses_a_malformed_config_or_dotenv() {
+        let project = tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        std::fs::write(root.join(".env"), "OPENAI_API_KEY=plain-value\n").unwrap();
+        std::fs::write(root.join(".phantom.toml"), "[phantom\nversion = ").unwrap();
+        let error = format!("{:#}", plan_in(&root, ".env").unwrap_err());
+        assert!(
+            error.contains("Failed to load existing .phantom.toml"),
+            "{error}"
+        );
+
+        std::fs::remove_file(root.join(".phantom.toml")).unwrap();
+        std::fs::write(root.join(".env"), "OK=1\nnot-a-pair canary-text\n").unwrap();
+        let error = format!("{:#}", plan_in(&root, ".env").unwrap_err());
+        assert!(error.contains("initialization made no changes"), "{error}");
+        assert!(error.contains("line 2"), "{error}");
+        assert!(!error.contains("canary-text"), "{error}");
+    }
+
+    #[test]
+    fn empty_dry_run_plans_config_and_vault_or_reports_nothing_to_do() {
+        colored::control::set_override(false);
+        let project = tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+
+        let plan = plan_empty_in(&root).unwrap();
+        assert!(plan.contains("would add 0 key(s):"), "{plan}");
+        assert!(plan.contains("\n  .phantom.toml\n"), "{plan}");
+        assert!(plan.contains("\n  .gitignore\n"), "{plan}");
+        assert!(plan.contains("Would create an empty vault."), "{plan}");
+        assert!(snapshot(&root).is_empty(), "empty dry run wrote a file");
+
+        std::fs::write(root.join(".phantom.toml"), "").unwrap();
+        assert_eq!(
+            plan_empty_in(&root).unwrap(),
+            ".phantom.toml already exists. Nothing to do.\nDry run only. Nothing was written.\n"
+        );
+    }
 
     #[test]
     fn an_explicit_dotenv_path_wins_and_a_relative_one_is_anchored_to_the_project() {

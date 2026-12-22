@@ -3,11 +3,15 @@ use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::dotenv::{classify_with_reason, is_public_key, DotenvFile, SecretClassification};
 use phantom_core::why::Surface;
+use std::io::Write;
 
 /// Human output for how `phantom exec` treats a protected key. It prints only
 /// fixed labels and sentences: the service and host are already shown on the
 /// `Service:` line, and `phantom why --json` carries the names.
-fn print_exec_verdict(verdict: &phantom_core::why::ExecVerdict<'_>) {
+fn write_exec_verdict(
+    verdict: &phantom_core::why::ExecVerdict<'_>,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
     use phantom_core::config::{ExecBlocker, ExecDelivery};
     let delivery: &'static str = match verdict.delivery {
         ExecDelivery::Proxied { .. } => "proxied (the real value is injected for its provider)",
@@ -33,18 +37,18 @@ fn print_exec_verdict(verdict: &phantom_core::why::ExecVerdict<'_>) {
     });
     let ok = blocked.is_none() && matches!(verdict.delivery, ExecDelivery::Proxied { .. });
     if ok {
-        println!("   Exec:   {}", delivery.green());
-        return;
+        return writeln!(out, "   Exec:   {}", delivery.green());
     }
-    println!("   Exec:   {}", delivery.yellow());
+    writeln!(out, "   Exec:   {}", delivery.yellow())?;
     if let Some(blocked) = blocked {
-        println!("   {} {}", "!".yellow().bold(), blocked);
+        writeln!(out, "   {} {}", "!".yellow().bold(), blocked)?;
     }
-    println!(
+    writeln!(
+        out,
         "   {} Run {} for the service and next step.",
         "->".blue().bold(),
         "phantom why <KEY> --json".cyan()
-    );
+    )
 }
 
 /// The `Vault:` line for a protected key. Beside an encrypted-file vault this
@@ -107,16 +111,17 @@ fn load_config(project_dir: &std::path::Path) -> Result<Option<PhantomConfig>> {
     })
 }
 
-fn print_why_json(report: &serde_json::Value) -> Result<()> {
+fn write_why_json(report: &serde_json::Value, out: &mut dyn Write) -> Result<bool> {
     let pretty = serde_json::to_string_pretty(report)?;
-    println!(
+    writeln!(
+        out,
         "{}",
         crate::commands::report_json::with_schema_pretty(
             pretty,
             crate::commands::report_json::WHY_SCHEMA
         )?
-    );
-    Ok(())
+    )?;
+    Ok(report["protected"].as_bool() == Some(true))
 }
 
 /// Explain why a specific key is or isn't protected by Phantom.
@@ -124,25 +129,34 @@ fn print_why_json(report: &serde_json::Value) -> Result<()> {
 /// With `json`, prints the value-free report shared with the MCP `phantom_why`
 /// tool instead of the human explanation.
 pub fn run(key: &str, json: bool, strict: bool) -> Result<()> {
-    run_in(&std::env::current_dir()?, key, json, strict)
-}
-
-fn exit_unless_protected(strict: bool, protected: bool) {
+    let protected = run_in(
+        &std::env::current_dir()?,
+        key,
+        json,
+        &mut std::io::stdout().lock(),
+    )?;
     if strict && !protected {
         std::process::exit(crate::commands::report_json::STRICT_ISSUES_FOUND);
     }
+    Ok(())
 }
 
-fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) -> Result<()> {
+/// Write the explanation for `key` to `out` and return whether the key is
+/// protected, the verdict `--strict` exits on. The human and `--json` answers
+/// agree on it; a key missing from the dotenv is an error, not a verdict.
+fn run_in(
+    project_dir: &std::path::Path,
+    key: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<bool> {
     validate_key_argument(key)?;
     let config = load_config(project_dir)?;
     let dotenv = read_dotenv(project_dir, config.as_ref())?;
 
     if json && dotenv.is_none() {
         let report = phantom_core::why::why_report_for(Surface::Cli, key, None, config.as_ref());
-        print_why_json(&report)?;
-        exit_unless_protected(strict, report["protected"].as_bool() == Some(true));
-        return Ok(());
+        return write_why_json(&report, out);
     }
 
     let Some(dotenv) = dotenv else {
@@ -155,9 +169,7 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
     if json {
         let report =
             phantom_core::why::why_report_for(Surface::Cli, key, Some(&dotenv), config.as_ref());
-        print_why_json(&report)?;
-        exit_unless_protected(strict, report["protected"].as_bool() == Some(true));
-        return Ok(());
+        return write_why_json(&report, out);
     }
     // Find the entry
     let entry = dotenv.entries().into_iter().find(|e| e.key == key);
@@ -166,33 +178,39 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
         Some(entry) => {
             if entry.is_phantom {
                 // Already protected
-                println!(
+                writeln!(
+                    out,
                     "{} {} is {}",
                     "->".blue().bold(),
                     key.bold(),
                     "PROTECTED".green().bold()
-                );
-                println!(
+                )?;
+                writeln!(
+                    out,
                     "   Token:  {}",
                     entry.value.get(..12).unwrap_or(&entry.value).dimmed()
-                );
+                )?;
 
                 // Show service mapping if available
                 if let Some(ref cfg) = config {
                     for (svc_name, svc) in &cfg.services {
                         if svc.secret_key == key {
-                            println!(
+                            writeln!(
+                                out,
                                 "   Service: {} ({})",
                                 svc_name.cyan(),
                                 svc.pattern.as_deref().unwrap_or("env var")
-                            );
+                            )?;
                             break;
                         }
                     }
-                    print_exec_verdict(&phantom_core::why::ExecVerdict::new(key, &dotenv, cfg));
+                    write_exec_verdict(
+                        &phantom_core::why::ExecVerdict::new(key, &dotenv, cfg),
+                        out,
+                    )?;
                     let vault = crate::util::open_vault(cfg.local_project_id())?;
                     for line in vault_lines(vault.as_ref(), cfg.local_project_id()) {
-                        println!("{line}");
+                        writeln!(out, "{line}")?;
                     }
                 }
             } else {
@@ -200,37 +218,48 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
                 let (classification, reason) = classify_with_reason(entry);
                 match classification {
                     SecretClassification::PublicKey => {
-                        println!(
+                        writeln!(
+                            out,
                             "{} {} is {} (public key)",
                             "->".blue().bold(),
                             key.bold(),
                             "NOT PROTECTED".yellow().bold()
-                        );
-                        println!("   Reason: {}", reason.explanation());
-                        println!("   Override: {}", format!("phantom add {key}").dimmed());
+                        )?;
+                        writeln!(out, "   Reason: {}", reason.explanation())?;
+                        writeln!(
+                            out,
+                            "   Override: {}",
+                            format!("phantom add {key}").dimmed()
+                        )?;
                     }
                     SecretClassification::Secret => {
-                        println!(
+                        writeln!(
+                            out,
                             "{} {} is {} (detected as secret but not yet phantomized)",
                             "!".yellow().bold(),
                             key.bold(),
                             "UNPROTECTED".red().bold()
-                        );
-                        println!("   Reason: {}", reason.explanation());
-                        println!("   Fix: {}", "phantom init".cyan().bold());
+                        )?;
+                        writeln!(out, "   Reason: {}", reason.explanation())?;
+                        writeln!(out, "   Fix: {}", "phantom init".cyan().bold())?;
                     }
                     SecretClassification::NotSecret => {
-                        println!(
+                        writeln!(
+                            out,
                             "{} {} is {} (non-secret config)",
                             "->".blue().bold(),
                             key.bold(),
                             "NOT PROTECTED".dimmed()
-                        );
-                        println!("   Reason: {}", reason.explanation());
-                        println!("   Override: {}", format!("phantom add {key}").dimmed());
+                        )?;
+                        writeln!(out, "   Reason: {}", reason.explanation())?;
+                        writeln!(
+                            out,
+                            "   Override: {}",
+                            format!("phantom add {key}").dimmed()
+                        )?;
                     }
                 }
-                exit_unless_protected(strict, false);
+                return Ok(false);
             }
         }
         None => {
@@ -248,12 +277,167 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn why(project: &std::path::Path, key: &str, json: bool) -> (bool, String) {
+        colored::control::set_override(false);
+        let mut out = Vec::new();
+        let protected = run_in(project, key, json, &mut out).unwrap();
+        (protected, String::from_utf8(out).unwrap())
+    }
+
+    /// An initialized project with one protected key and one of each other
+    /// classification. Values are plain canaries no output may echo.
+    fn initialized_project() -> (tempfile::TempDir, phantom_core::token::PhantomToken) {
+        let project = tempfile::tempdir().unwrap();
+        let token = phantom_core::token::PhantomToken::generate();
+        PhantomConfig::new_with_defaults("why-human".to_string())
+            .save(&project.path().join(".phantom.toml"))
+            .unwrap();
+        std::fs::write(
+            project.path().join(".env"),
+            format!(
+                "OPENAI_API_KEY={}\n\
+                 STRIPE_SECRET_KEY=plain-value-canary\n\
+                 NEXT_PUBLIC_SITE_KEY=public-value-canary\n\
+                 NODE_ENV=production\n",
+                token.as_str()
+            ),
+        )
+        .unwrap();
+        (project, token)
+    }
+
+    /// `--strict` exits on the returned verdict, so the human answer and the
+    /// `--json` answer must agree on it for every classification.
+    #[test]
+    fn human_and_json_answers_agree_on_protection() {
+        let (project, _token) = initialized_project();
+        let _seam = crate::util::test_seam::TestProject::install(
+            project.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        for (key, expected) in [
+            ("OPENAI_API_KEY", true),
+            ("STRIPE_SECRET_KEY", false),
+            ("NEXT_PUBLIC_SITE_KEY", false),
+            ("NODE_ENV", false),
+        ] {
+            let (human, _) = why(project.path(), key, false);
+            let (json, text) = why(project.path(), key, true);
+            assert_eq!(human, expected, "human verdict for {key}");
+            assert_eq!(json, expected, "json verdict for {key}");
+            let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(report["protected"], expected, "{key}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_protected_key_names_its_service_exec_route_and_vault_but_not_its_token() {
+        let (project, token) = initialized_project();
+        let _seam = crate::util::test_seam::TestProject::install(
+            project.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        let (_, text) = why(project.path(), "OPENAI_API_KEY", false);
+
+        assert!(
+            text.starts_with("-> OPENAI_API_KEY is PROTECTED\n"),
+            "{text}"
+        );
+        assert!(text.contains("   Token:  phm_"), "{text}");
+        assert!(!text.contains(token.as_str()), "the full token was printed");
+        assert!(text.contains("   Service: openai ("), "{text}");
+        assert!(
+            text.contains("   Exec:   proxied (the real value is injected for its provider)\n"),
+            "{text}"
+        );
+        assert!(text.contains("   Vault:  keychain"), "{text}");
+    }
+
+    /// Each unprotected classification says why, and names the one command
+    /// that changes it; no value from the dotenv is echoed.
+    #[test]
+    fn unprotected_keys_name_the_reason_and_the_next_command() {
+        let (project, _token) = initialized_project();
+        let (_, secret) = why(project.path(), "STRIPE_SECRET_KEY", false);
+        assert!(
+            secret.starts_with("! STRIPE_SECRET_KEY is UNPROTECTED (detected as secret"),
+            "{secret}"
+        );
+        assert!(secret.contains("   Reason: "), "{secret}");
+        assert!(secret.contains("   Fix: phantom init\n"), "{secret}");
+
+        let (_, public) = why(project.path(), "NEXT_PUBLIC_SITE_KEY", false);
+        assert!(
+            public.starts_with("-> NEXT_PUBLIC_SITE_KEY is NOT PROTECTED (public key)"),
+            "{public}"
+        );
+        assert!(
+            public.contains("   Override: phantom add NEXT_PUBLIC_SITE_KEY\n"),
+            "{public}"
+        );
+
+        let (_, config) = why(project.path(), "NODE_ENV", false);
+        assert!(
+            config.starts_with("-> NODE_ENV is NOT PROTECTED (non-secret config)"),
+            "{config}"
+        );
+        assert!(
+            config.contains("   Override: phantom add NODE_ENV\n"),
+            "{config}"
+        );
+
+        for text in [secret, public, config] {
+            assert!(
+                !text.contains("canary"),
+                "a dotenv value was echoed: {text}"
+            );
+        }
+    }
+
+    /// A key the dotenv does not hold is an error in human mode (so a typo is
+    /// not read as an answer) and a `found: false` report in `--json` mode.
+    #[test]
+    fn a_missing_key_fails_in_human_mode_and_reports_not_found_in_json() {
+        colored::control::set_override(false);
+        let (project, _token) = initialized_project();
+        let mut out = Vec::new();
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), "OPENAI_API_KEYS", false, &mut out).unwrap_err()
+        );
+        assert!(out.is_empty(), "a refusal also printed an answer");
+        assert!(
+            error.starts_with("OPENAI_API_KEYS not found in the dotenv."),
+            "{error}"
+        );
+        assert!(error.contains("case-sensitive"), "{error}");
+        assert!(error.contains("phantom list"), "{error}");
+
+        let error = format!(
+            "{:#}",
+            run_in(project.path(), "NEXT_PUBLIC_OTHER", false, &mut out).unwrap_err()
+        );
+        assert!(error.contains("browser-safe public key"), "{error}");
+
+        let (protected, text) = why(project.path(), "OPENAI_API_KEYS", true);
+        assert!(!protected);
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["found"], false);
+        assert!(
+            report["next_step"]
+                .as_str()
+                .unwrap()
+                .contains("`phantom list`"),
+            "{text}"
+        );
+    }
 
     #[cfg(unix)]
     #[test]
@@ -300,7 +484,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = run_in(project.path(), "OK", true, false).unwrap_err();
+        let error = run_in(project.path(), "OK", true, &mut std::io::sink()).unwrap_err();
         let text = format!("{error:#}");
 
         assert!(
@@ -329,7 +513,13 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let error = format!(
             "{:#}",
-            run_in(project.path(), "OPENAI_API_KEY", false, false).unwrap_err()
+            run_in(
+                project.path(),
+                "OPENAI_API_KEY",
+                false,
+                &mut std::io::sink()
+            )
+            .unwrap_err()
         );
         assert!(error.contains("No .env file found"), "{error}");
         assert!(error.contains("`phantom init --empty`"), "{error}");
@@ -355,7 +545,8 @@ mod tests {
         std::fs::write(project.path().join(".phantom.toml"), "[phantom\nversion = ").unwrap();
 
         for json in [true, false] {
-            let error = run_in(project.path(), "OPENAI_API_KEY", json, false).unwrap_err();
+            let error =
+                run_in(project.path(), "OPENAI_API_KEY", json, &mut std::io::sink()).unwrap_err();
             assert!(
                 format!("{error:#}").contains("Failed to load .phantom.toml"),
                 "malformed config must not read as not initialized (json={json})"
@@ -366,7 +557,7 @@ mod tests {
         // Only a missing config means "not initialized".
         std::fs::remove_file(project.path().join(".phantom.toml")).unwrap();
         assert!(load_config(project.path()).unwrap().is_none());
-        assert!(run_in(project.path(), "OPENAI_API_KEY", true, false).is_ok());
+        assert!(run_in(project.path(), "OPENAI_API_KEY", true, &mut std::io::sink()).is_ok());
     }
 
     /// A dangling `.phantom.toml` symlink is not "not initialized", and a
