@@ -40,14 +40,8 @@ pub fn run_push() -> Result<()> {
     // before asking for consent. All are judged again after consent, before
     // any value read.
     {
-        let vault = crate::util::open_vault(config.local_project_id())?;
-        let names = vault.list()?;
-        crate::util::require_complete_inventory(
-            vault.as_ref(),
-            config.local_project_id(),
-            names.len(),
-            "push to the cloud vault",
-        )?;
+        let (vault, names) =
+            crate::util::open_complete_vault(config.local_project_id(), "push to the cloud vault")?;
         gate_cloud_push(&config, vault.as_ref(), &names)?;
     }
     require_trusted_terminal_cloud(&cloud_consent_plan("push", &project_dir, &config, false)?)?;
@@ -77,17 +71,11 @@ fn push_after_consent(
     api_base: &str,
     token: &str,
 ) -> Result<()> {
-    let vault = crate::util::open_vault(config.local_project_id())?;
-    let mut secret_names = vault.list()?;
-    secret_names.sort();
     // The push replaces the cloud copy: never from a keychain-only view of a
     // project whose encrypted-file vault this process cannot open.
-    crate::util::require_complete_inventory(
-        vault.as_ref(),
-        config.local_project_id(),
-        secret_names.len(),
-        "push to the cloud vault",
-    )?;
+    let (vault, mut secret_names) =
+        crate::util::open_complete_vault(config.local_project_id(), "push to the cloud vault")?;
+    secret_names.sort();
 
     if secret_names.is_empty() {
         println!("{}  No secrets to push", "warn".yellow().bold());
@@ -275,14 +263,8 @@ pub fn run_pull(force: bool) -> Result<()> {
 /// vaults) and judge skip/overwrite/unchanged without the file vault's copies,
 /// so an empty or keychain-only inventory is refused.
 fn cloud_pull_destination(config: &PhantomConfig) -> Result<Box<dyn phantom_vault::VaultBackend>> {
-    let vault = crate::util::open_vault(config.local_project_id())?;
-    let listed = vault.list()?.len();
-    crate::util::require_complete_inventory(
-        vault.as_ref(),
-        config.local_project_id(),
-        listed,
-        "reconcile a cloud pull",
-    )?;
+    let (vault, _) =
+        crate::util::open_complete_vault(config.local_project_id(), "reconcile a cloud pull")?;
     Ok(vault)
 }
 

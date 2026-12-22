@@ -441,6 +441,19 @@ pub fn require_complete_inventory(
     Ok(())
 }
 
+/// Open the vault for `project_id`, list its names, and refuse a partial
+/// inventory ([`require_complete_inventory`]). Returns the vault and the
+/// names exactly as the backend listed them.
+pub fn open_complete_vault(
+    project_id: &str,
+    what: &str,
+) -> anyhow::Result<(Box<dyn VaultBackend>, Vec<String>)> {
+    let vault = open_vault(project_id)?;
+    let names = vault.list()?;
+    require_complete_inventory(vault.as_ref(), project_id, names.len(), what)?;
+    Ok((vault, names))
+}
+
 /// Print an [`inventory_guard`] note as a warning on stderr.
 pub fn warn_inventory_note(note: Option<&str>) {
     if let Some(note) = note {
