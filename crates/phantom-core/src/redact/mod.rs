@@ -394,10 +394,14 @@ pub fn staged_code_credential_matches(input: &[u8]) -> Vec<CredentialMatch> {
         let prefix = pattern.prefix.as_bytes();
         let mut run_end = 0;
         let mut last_key_byte = None;
-        for start in 0..input.len() {
-            if (start > 0 && input[start - 1].is_ascii_alphanumeric())
-                || !input[start..].starts_with(prefix)
-            {
+        // Overlapping prefix hits are all candidates, so resume one byte past
+        // each hit instead of past its end.
+        let finder = memchr::memmem::Finder::new(prefix);
+        let mut from = 0;
+        while let Some(hit) = finder.find(&input[from..]) {
+            let start = from + hit;
+            from = start + 1;
+            if start > 0 && input[start - 1].is_ascii_alphanumeric() {
                 continue;
             }
             let tail_start = start + prefix.len();
@@ -444,5 +448,56 @@ mod pair_tests {
         }
         assert!(!may_start(pairs, b"zz plain log text", 0));
         assert!(!may_start(pairs, b"s", 0));
+    }
+
+    /// Naive per-byte reference for `staged_code_credential_matches`.
+    fn staged_reference(input: &[u8]) -> Vec<(&'static str, Range<usize>)> {
+        let mut found = Vec::new();
+        for pattern in staged_code_patterns() {
+            let prefix = pattern.prefix.as_bytes();
+            for start in 0..input.len() {
+                if (start > 0 && input[start - 1].is_ascii_alphanumeric())
+                    || !input[start..].starts_with(prefix)
+                {
+                    continue;
+                }
+                let tail_start = start + prefix.len();
+                let mut end = tail_start;
+                while end < input.len() && tail_byte(pattern, input[end]) {
+                    end += 1;
+                }
+                let tail = &input[tail_start..end];
+                if tail.len() >= pattern.min_tail
+                    && tail
+                        .iter()
+                        .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+                {
+                    found.push((pattern.prefix, start..end));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn staged_scan_matches_the_per_byte_reference() {
+        let mut input = Vec::new();
+        for pattern in staged_code_patterns() {
+            for lead in ["", " ", "x", "-", "=\""] {
+                // Doubled and nested prefixes share one tail and overlap.
+                input.extend_from_slice(lead.as_bytes());
+                input.extend_from_slice(pattern.prefix.as_bytes());
+                input.extend_from_slice(pattern.prefix.as_bytes());
+                input.extend_from_slice(b"Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0Ab0\n");
+            }
+        }
+        input.extend_from_slice(b"plain text with no credential at all");
+        let fast: Vec<_> = staged_code_credential_matches(&input)
+            .into_iter()
+            .map(|m| (m.pattern.prefix, m.span))
+            .collect();
+        let expected = staged_reference(&input);
+        assert!(!expected.is_empty());
+        assert_eq!(fast, expected);
     }
 }
