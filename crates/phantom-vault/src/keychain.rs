@@ -281,7 +281,7 @@ fn open_backend_config_anchor() -> Result<TrustedAnchor> {
     let _environment = phantom_core::PROCESS_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let target = directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
+    let target = crate::project_dirs()
         .map(|dirs| dirs.config_dir().join("linux-backends"))
         .unwrap_or_else(|| {
             dirs::home_dir()

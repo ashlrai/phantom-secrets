@@ -234,10 +234,16 @@ pub fn encrypted_file_vault_path(project_id: &str) -> Result<std::path::PathBuf>
         .join(format!("{project_id}.vault")))
 }
 
+/// The one OS app-directory identity every machine-local Phantom path derives
+/// from (vault data, Linux backend config, proxy lifecycle locks).
+pub fn project_dirs() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
+}
+
 /// Directory holding encrypted file vaults: the OS app-data directory for Phantom, or `~/.phantom` (temp dir when no
 /// home resolves). Callers that race HOME overrides hold `PROCESS_ENV_LOCK`.
 pub(crate) fn app_data_dir() -> std::path::PathBuf {
-    directories::ProjectDirs::from("ai", "phantom", "phantom-secrets")
+    project_dirs()
         .map(|dirs| dirs.data_dir().to_path_buf())
         .unwrap_or_else(|| {
             dirs::home_dir()
