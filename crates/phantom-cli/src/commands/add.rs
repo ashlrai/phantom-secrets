@@ -350,10 +350,10 @@ fn prepare_add_plan(
     let config_after = if config.phantom.dotenv_path.is_none() && vault_names.is_empty() {
         config.phantom.dotenv_path = Some(
             phantom_core::managed_dotenv::dotenv_basename(project_dir, &env_path)
-                .context("Failed to persist the managed dotenv mapping")?,
+                .context(crate::util::DOTENV_RESOLVE_FIX)?,
         );
         toml::to_string_pretty(&config)
-            .context("Failed to serialize managed dotenv configuration")?
+            .context(crate::util::CONFIG_RENDER_FIX)?
             .into_bytes()
     } else {
         config_before.clone()

@@ -31,7 +31,7 @@ pub fn run(
 
     let source_dir = std::env::current_dir()?
         .canonicalize()
-        .context("Failed to resolve source project directory")?;
+        .context(crate::util::PROJECT_DIR_FIX)?;
     let target_dir = resolve_target(&source_dir, target_dir)?;
     if source_dir == target_dir {
         anyhow::bail!(
@@ -345,10 +345,10 @@ fn prepare_target_plan(
     let config_after = if config.phantom.dotenv_path.is_none() && target_vault_names.is_empty() {
         config.phantom.dotenv_path = Some(
             phantom_core::managed_dotenv::dotenv_basename(target_dir, &env_path)
-                .context("Failed to persist target managed dotenv mapping")?,
+                .context(crate::util::DOTENV_RESOLVE_FIX)?,
         );
         toml::to_string_pretty(&config)
-            .context("Failed to serialize target managed dotenv configuration")?
+            .context(crate::util::CONFIG_RENDER_FIX)?
             .into_bytes()
     } else {
         config_before.clone()
@@ -370,8 +370,7 @@ fn dotenv_has_key(before: Option<&[u8]>, name: &str) -> Result<bool> {
     let Some(bytes) = before else {
         return Ok(false);
     };
-    let content = std::str::from_utf8(bytes)
-        .context("Target managed dotenv is not valid UTF-8; refusing to inspect or rewrite it")?;
+    let content = std::str::from_utf8(bytes).context(crate::util::DOTENV_UTF8_REFUSAL_FIX)?;
     let dotenv = DotenvFile::parse_str(content);
     dotenv.validate_for_mutation().with_context(|| {
         format!(

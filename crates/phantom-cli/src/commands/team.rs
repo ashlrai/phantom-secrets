@@ -152,7 +152,7 @@ pub fn run_key_publish(team_id: &str) -> Result<()> {
     let fingerprint = &pk[pk.len() - fp_len..];
     let rt = crate::util::oneshot_runtime()?;
     rt.block_on(teams::register_team_key(&api_base, &token, team_id, &pk))
-        .context("Team key registration did not return a success receipt; a local device keypair may already exist and the remote outcome is unknown. Inspect registered keys before any retry")?;
+        .context("Team key registration did not return a success receipt; a local device keypair may already exist and the remote outcome is unknown. Run `phantom team list` and check the team in the dashboard for this device key before running `phantom team key-publish` again")?;
     println!(
         "{}  Public key registered for team id {} — fingerprint …{}",
         "ok".green().bold(),

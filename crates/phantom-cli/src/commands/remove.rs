@@ -71,7 +71,7 @@ fn dry_run_remove(
     // and nothing is written. Vault membership still cannot be checked here.
     file.remove_phantom_mapping(name, true)
         .map_err(anyhow::Error::from)
-        .context("Removal preflight failed; no secret value was read and no state changed")?;
+        .context("Removal preflight failed; no secret value was read and no state changed. Run `phantom doctor` to find the problem in the dotenv, then retry")?;
     crate::commands::plan_print::print_plan(
         "remove",
         &[name.to_string()],

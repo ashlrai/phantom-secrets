@@ -525,7 +525,7 @@ pub(super) fn prepare_analytics_export_in(
     project_dir: &std::path::Path,
     filename: &str,
 ) -> Result<AnalyticsExportPlan> {
-    phantom_core::fs::validate_project_filename(filename).context("Invalid --export filename")?;
+    phantom_core::fs::validate_project_filename(filename).context("Invalid --export filename; use a plain file name in this project (no directories or ..), for example `--export analytics.json`")?;
     let path = project_dir.join(filename);
     if phantom_core::fs::read_regular_file(&path)
         .with_context(|| format!("Refusing unsafe analytics export target {}", path.display()))?
@@ -558,5 +558,13 @@ mod errmsg_tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("`--format json`"), "{error}");
+    }
+
+    #[test]
+    fn a_bad_export_filename_shows_a_working_example() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = prepare_analytics_export_in(dir.path(), "../escape.json").unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("`--export analytics.json`"), "{message}");
     }
 }
