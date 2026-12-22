@@ -2450,7 +2450,6 @@ dependencies = [
  "clap",
  "clap_complete",
  "colored",
- "directories",
  "dirs",
  "ed25519-dalek",
  "fs2",

@@ -34,7 +34,6 @@ zeroize = { workspace = true }
 open = "5"
 which = "6"
 dirs = "5"
-directories = "5"
 indicatif = "0.18"
 base64 = { workspace = true }
 notify = "8.2"

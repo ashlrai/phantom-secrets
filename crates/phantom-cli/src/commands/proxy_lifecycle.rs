@@ -16,7 +16,7 @@ pub(crate) enum ProxyLockState {
 }
 
 fn lock_root() -> Result<PathBuf> {
-    if let Some(project_dirs) = directories::ProjectDirs::from("ai", "phantom", "phantom-secrets") {
+    if let Some(project_dirs) = phantom_vault::project_dirs() {
         return Ok(project_dirs.data_dir().join("proxy-locks"));
     }
     dirs::home_dir()
