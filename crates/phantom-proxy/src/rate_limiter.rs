@@ -24,36 +24,9 @@ use std::time::{Duration, Instant};
 // Public types
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Anomaly classification for a proxy request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AnomalyClass {
-    /// Request is within normal access patterns.
-    Normal,
-    /// Request is elevated; may warrant monitoring.
-    Caution,
-    /// Burst threshold exceeded; request is rate-limited.
-    Alert,
-}
-
-impl AnomalyClass {
-    /// Numeric score (0 / 1 / 2) for CLI filtering via `--min-anomaly-score`.
-    pub fn score(self) -> u8 {
-        match self {
-            AnomalyClass::Normal => 0,
-            AnomalyClass::Caution => 1,
-            AnomalyClass::Alert => 2,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AnomalyClass::Normal => "normal",
-            AnomalyClass::Caution => "caution",
-            AnomalyClass::Alert => "alert",
-        }
-    }
-}
+/// Anomaly classification for a proxy request: the one enum the CLI and the
+/// audit log read too.
+pub use phantom_core::audit::AnomalyClass;
 
 /// Result of a single rate-limit check.
 #[derive(Debug, Clone)]
