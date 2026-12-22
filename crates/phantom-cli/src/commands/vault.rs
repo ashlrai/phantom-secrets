@@ -36,7 +36,7 @@ pub fn run_migrate_linux(json: bool) -> Result<()> {
 
         let project_dir = std::env::current_dir()?
             .canonicalize()
-            .context("Failed to resolve project directory")?;
+            .context(crate::util::PROJECT_DIR_FIX)?;
         let config_path = project_dir.join(".phantom.toml");
         let config_before = phantom_core::fs::read_regular_file(&config_path)?
             .context("Project is not initialized. Run `phantom init --empty` first.")?;

@@ -6,7 +6,7 @@ pub fn run(name: &str, dry_run: bool) -> Result<()> {
     super::add::validate_secret_name(name)?;
     let project_dir = crate::util::project_dir()?
         .canonicalize()
-        .context("Failed to resolve project directory")?;
+        .context(crate::util::PROJECT_DIR_FIX)?;
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)?
         .context("Project is not initialized. Run `phantom init --empty` first.")?;

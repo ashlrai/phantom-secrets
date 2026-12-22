@@ -51,7 +51,7 @@ pub fn run(
 
     let project_dir = crate::util::project_dir()?
         .canonicalize()
-        .context("Failed to resolve the current project directory")?;
+        .context(crate::util::PROJECT_DIR_FIX)?;
     let config_path = project_dir.join(".phantom.toml");
     let (config, config_before) = load_config_exact(&config_path).map_err(|error| {
         if error.downcast_ref::<NotInitialized>().is_some() {
