@@ -491,13 +491,25 @@ fn read_matching_lines_within(
         unparsable: recent.unreadable_lines,
         window_truncated: recent.window_truncated,
     };
+    let filtered = op.is_some() || name.is_some();
     for line in recent.lines {
-        // Validate JSON; a malformed line is counted, never echoed.
-        if serde_json::from_str::<Value>(&line).is_err() {
+        // One parse per line, never echoed when malformed. Without a filter
+        // the value is only validated, which skips building a tree.
+        let keep = if filtered {
+            match serde_json::from_str::<Value>(&line) {
+                Ok(v) => value_matches(&v, op, name),
+                Err(_) => {
+                    matched.unparsable += 1;
+                    continue;
+                }
+            }
+        } else if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_ok() {
+            true
+        } else {
             matched.unparsable += 1;
             continue;
-        }
-        if matches_filters(&line, op, name) {
+        };
+        if keep {
             matched.lines.push(line);
         }
     }
@@ -509,21 +521,12 @@ fn matches_filters(line: &str, op: Option<&str>, name: Option<&str>) -> bool {
     if op.is_none() && name.is_none() {
         return true;
     }
-    let v: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(_) => return false,
-    };
-    if let Some(filter_op) = op {
-        if v["op"].as_str() != Some(filter_op) {
-            return false;
-        }
-    }
-    if let Some(filter_name) = name {
-        if v["name"].as_str() != Some(filter_name) {
-            return false;
-        }
-    }
-    true
+    serde_json::from_str::<Value>(line).is_ok_and(|v| value_matches(&v, op, name))
+}
+
+fn value_matches(v: &Value, op: Option<&str>, name: Option<&str>) -> bool {
+    op.is_none_or(|op| v["op"].as_str() == Some(op))
+        && name.is_none_or(|name| v["name"].as_str() == Some(name))
 }
 
 /// One human-readable event line into `out`:
