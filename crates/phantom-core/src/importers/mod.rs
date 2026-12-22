@@ -11,17 +11,10 @@ pub mod infisical;
 pub mod onepassword;
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use zeroize::Zeroizing;
-
-use crate::fs;
-
-/// Competitor exports are parsed in memory, so cap the authoritative file
-/// handle before allocating. This matches the encrypted-backup safety bound.
-pub const MAX_COMPETITOR_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A parsed set of secrets — key → zeroizing value.
 pub type SecretMap = BTreeMap<String, Zeroizing<String>>;
@@ -39,21 +32,13 @@ pub trait Importer {
     fn parse(input: &[u8]) -> Result<SecretMap>;
 }
 
-/// Top-level entry point: read `file`, detect the format by `source` name,
-/// parse it with the appropriate importer, and return the secret map.
-///
-/// `source` must be one of: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
-pub fn import_from(source: &str, file: &Path) -> Result<SecretMap> {
-    let parser = parser_for(source)?;
-    let bytes = read_competitor_export(file)?;
-    parser(bytes.as_slice())
-}
-
 /// A parser for one import source format.
 pub type SourceParser = fn(&[u8]) -> Result<SecretMap>;
 
 /// The parser for `source`, or an error naming the supported sources. Call it
 /// before reading the file so a typo in `--from` fails first.
+///
+/// `source` must be one of: `doppler`, `infisical`, `dotenvx`, `1password`, `env`.
 pub fn parser_for(source: &str) -> Result<SourceParser> {
     Ok(match source {
         "doppler" => doppler::DopplerImporter::parse,
@@ -75,78 +60,6 @@ pub fn too_large_error(label: &str, path: &Path, limit_bytes: u64) -> anyhow::Er
         path.display(),
         limit_bytes / (1024 * 1024)
     )
-}
-
-/// Read an import from one authoritative regular-file handle without following
-/// a final-component symlink or Windows reparse point. The path is reopened
-/// after the bounded read and must still identify the same file.
-fn read_competitor_export(file: &Path) -> Result<Zeroizing<Vec<u8>>> {
-    read_competitor_export_with_hook(file, || Ok(()))
-}
-
-fn read_competitor_export_with_hook(
-    path: &Path,
-    after_open: impl FnOnce() -> Result<()>,
-) -> Result<Zeroizing<Vec<u8>>> {
-    let mut opened = match fs::open_nofollow(path) {
-        Ok(file) => file,
-        #[cfg(unix)]
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            anyhow::bail!(
-                "Import source must not be a symlink: {}. Nothing was imported; point --file at the real file (for example `phantom import --from env --file \"$(realpath <link>)\"`).",
-                path.display()
-            )
-        }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Cannot open import file {}", path.display()))
-        }
-    };
-    if !fs::handle_is_plain_file(&opened)? {
-        let refusal = if cfg!(unix) {
-            "must be a regular non-symlink file"
-        } else if cfg!(windows) {
-            "is a reparse point or is not a regular file"
-        } else {
-            "is not a regular file"
-        };
-        anyhow::bail!(
-            "Import source {refusal}: {}. Nothing was imported; export the secrets to an ordinary file and pass it with --file.",
-            path.display()
-        );
-    }
-    let metadata = opened.metadata()?;
-    if metadata.len() > MAX_COMPETITOR_IMPORT_BYTES {
-        return Err(too_large_error(
-            "import source",
-            path,
-            MAX_COMPETITOR_IMPORT_BYTES,
-        ));
-    }
-    after_open()?;
-
-    let mut bytes = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
-    opened
-        .by_ref()
-        .take(MAX_COMPETITOR_IMPORT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("Cannot read import file {}", path.display()))?;
-    if bytes.len() as u64 > MAX_COMPETITOR_IMPORT_BYTES {
-        return Err(too_large_error(
-            "import source",
-            path,
-            MAX_COMPETITOR_IMPORT_BYTES,
-        ));
-    }
-    let reopened = fs::open_nofollow(path)
-        .with_context(|| format!("Cannot re-open import file {}", path.display()))?;
-    if !fs::reopened_is_same_file(&opened, &reopened)? {
-        anyhow::bail!(
-            "Import source changed while it was being read: {}. Nothing was imported; wait for whatever is writing it to finish, then re-run `phantom import`.",
-            path.display()
-        );
-    }
-    Ok(bytes)
 }
 
 /// Convert one JSON export value into an importable string.
@@ -401,16 +314,6 @@ pub(crate) fn env_importer(input: &[u8]) -> Result<SecretMap> {
 #[cfg(test)]
 mod secure_read_tests {
     use super::*;
-    use tempfile::TempDir;
-
-    #[test]
-    fn bounded_reader_returns_zeroizing_bytes() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("export.env");
-        std::fs::write(&path, b"TOKEN=secret").unwrap();
-        let bytes: Zeroizing<Vec<u8>> = read_competitor_export(&path).unwrap();
-        assert_eq!(bytes.as_slice(), b"TOKEN=secret");
-    }
 
     #[test]
     fn malformed_dotenv_import_is_rejected_without_returning_partial_plaintext() {
@@ -488,12 +391,9 @@ mod secure_read_tests {
     }
 
     #[test]
-    fn oversized_import_is_rejected_before_allocation() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("huge.json");
-        let file = std::fs::File::create(&path).unwrap();
-        file.set_len(MAX_COMPETITOR_IMPORT_BYTES + 1).unwrap();
-        let error = read_competitor_export(&path).unwrap_err().to_string();
+    fn oversized_import_refusal_names_the_limit_and_the_fix() {
+        let error =
+            too_large_error("import source", Path::new("huge.json"), 64 * 1024 * 1024).to_string();
         assert!(
             error.contains("larger than the 64 MiB import limit"),
             "{error}"
@@ -503,9 +403,8 @@ mod secure_read_tests {
     }
 
     #[test]
-    fn unknown_source_names_the_command_before_reading_the_file() {
-        let missing = Path::new("definitely-missing-import-file.json");
-        let error = import_from("dopler", missing).unwrap_err().to_string();
+    fn unknown_source_names_the_command_and_the_supported_sources() {
+        let error = parser_for("dopler").unwrap_err().to_string();
         assert!(error.contains("Unknown import source 'dopler'"), "{error}");
         assert!(error.contains("nothing was read"), "{error}");
         assert!(
@@ -519,61 +418,11 @@ mod secure_read_tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn symlink_import_is_rejected() {
-        use std::os::unix::fs::symlink;
-
-        let dir = TempDir::new().unwrap();
-        let real = dir.path().join("real.env");
-        let link = dir.path().join("link.env");
-        std::fs::write(&real, b"TOKEN=secret").unwrap();
-        symlink(&real, &link).unwrap();
-        let error = read_competitor_export(&link).unwrap_err();
-        let text = error.to_string();
-        assert!(text.contains("must not be a symlink"));
-        assert!(text.contains("Nothing was imported"), "{text}");
-    }
-
     #[test]
     fn invalid_utf8_env_import_says_how_to_fix_it() {
         let error = env_importer(b"KEY=\xFF\xFE\x80").unwrap_err().to_string();
         assert!(error.contains("nothing was imported"), "{error}");
         assert!(error.contains("re-run `phantom import`"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn path_swap_after_open_is_rejected() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("export.env");
-        let replacement = dir.path().join("replacement.env");
-        std::fs::write(&path, b"TOKEN=original").unwrap();
-        std::fs::write(&replacement, b"TOKEN=replacement").unwrap();
-
-        let error = read_competitor_export_with_hook(&path, || {
-            std::fs::rename(&replacement, &path)?;
-            Ok(())
-        })
-        .unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("changed while it was being read"));
-    }
-
-    /// The Windows handle-bound open, reparse refusal and identity re-check
-    /// live in `fs.rs`, which pins that contract; this reader must go through
-    /// those helpers rather than open the path itself.
-    #[test]
-    fn reader_opens_and_rechecks_through_the_shared_nofollow_helpers() {
-        let source = include_str!("mod.rs");
-        let reader = &source[source.find("fn read_competitor_export_with_hook(").unwrap()..];
-        let reader = &reader[..reader.find("/// Convert one JSON export value").unwrap()];
-        assert_eq!(reader.matches("fs::open_nofollow(path)").count(), 2);
-        assert!(reader.contains("fs::handle_is_plain_file(&opened)"));
-        assert!(reader.contains("fs::reopened_is_same_file(&opened, &reopened)"));
-        assert!(!reader.contains("File::open"));
-        assert!(!reader.contains("OpenOptions"));
     }
 
     #[test]
