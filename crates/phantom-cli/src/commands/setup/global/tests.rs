@@ -381,7 +381,11 @@ fn invalid_existing_json_is_preserved_byte_for_byte() {
         .unwrap_err()
         .to_string();
 
-    assert!(error.contains("Failed to parse"));
+    assert!(
+        error.contains("is not valid JSON (JSON Syntax error at line 1"),
+        "{error}"
+    );
+    assert!(error.contains("nothing was changed"), "{error}");
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 

@@ -111,7 +111,7 @@ fn setup_codex_at(
         let before = capability
             .target
             .read_regular()
-            .with_context(|| format!("Failed to safely read {}", path.display()))?;
+            .with_context(|| super::unreadable_config_message(&path))?;
         let mut doc: toml::Table = if let Some(content) = before.as_ref() {
             let content = std::str::from_utf8(content.bytes()).with_context(|| {
                 format!("~/.codex/config.toml is not valid UTF-8. {CODEX_CONFIG_FIX}")
@@ -229,10 +229,10 @@ fn upsert_global_mcp_servers_json(
         let before = capability
             .target
             .read_regular()
-            .with_context(|| format!("Failed to safely read {}", path.display()))?;
+            .with_context(|| super::unreadable_config_message(&path))?;
         let mut value: serde_json::Value = if let Some(content) = before.as_ref() {
             serde_json::from_slice(content.bytes())
-                .with_context(|| format!("Failed to parse {}", path.display()))?
+                .map_err(|error| super::invalid_json_error(&path, &error))?
         } else {
             serde_json::json!({})
         };

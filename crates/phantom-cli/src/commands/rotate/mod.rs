@@ -509,7 +509,7 @@ fn remap_phantom_tokens_locked_with(
 
 fn validate_protected_placeholders(env_path: &Path, names: &[String], before: &[u8]) -> Result<()> {
     let content = std::str::from_utf8(before)
-        .with_context(|| format!("Failed to parse {} as UTF-8", env_path.display()))?;
+        .with_context(|| crate::commands::doctor::non_utf8_dotenv_message(env_path))?;
     let dotenv = DotenvFile::parse_str(content);
     dotenv
         .validate_for_mutation()
@@ -551,7 +551,7 @@ fn resolve_managed_dotenv_path(
         })?;
         let dotenv = DotenvFile::parse_str(
             std::str::from_utf8(current.bytes())
-                .with_context(|| format!("Failed to parse {} as UTF-8", path.display()))?,
+                .with_context(|| crate::commands::doctor::non_utf8_dotenv_message(&path))?,
         );
         if protected_state && !dotenv.entries().iter().any(|entry| entry.is_phantom) {
             anyhow::bail!(
@@ -575,7 +575,7 @@ fn resolve_managed_dotenv_path(
         };
         let dotenv = DotenvFile::parse_str(
             std::str::from_utf8(current.bytes())
-                .with_context(|| format!("Failed to parse {} as UTF-8", path.display()))?,
+                .with_context(|| crate::commands::doctor::non_utf8_dotenv_message(&path))?,
         );
         if dotenv.entries().iter().any(|entry| entry.is_phantom) {
             token_bearing.push(path.clone());
@@ -616,7 +616,7 @@ fn validate_managed_dotenv_for_mutation(
         )
     })?;
     let content = std::str::from_utf8(before.bytes())
-        .with_context(|| format!("Failed to parse {} as UTF-8", env_path.display()))?;
+        .with_context(|| crate::commands::doctor::non_utf8_dotenv_message(env_path))?;
     DotenvFile::parse_str(content)
         .validate_for_mutation()
         .context("Managed dotenv cannot be mutated safely")
@@ -631,7 +631,7 @@ fn remap_phantom_tokens_from_snapshot(
 ) -> Result<()> {
     validate_protected_placeholders(env_path, names, before.bytes())?;
     let content = std::str::from_utf8(before.bytes())
-        .with_context(|| format!("Failed to parse {} as UTF-8", env_path.display()))?;
+        .with_context(|| crate::commands::doctor::non_utf8_dotenv_message(env_path))?;
     let dotenv = DotenvFile::parse_str(content);
 
     let mut token_map = TokenMap::new();

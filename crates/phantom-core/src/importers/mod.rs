@@ -381,7 +381,11 @@ pub(crate) fn env_importer(input: &[u8]) -> Result<SecretMap> {
     let dotenv = crate::dotenv::DotenvFile::parse_str(content);
     dotenv
         .validate_for_mutation()
-        .map_err(|error| anyhow::anyhow!("Malformed dotenv import refused: {error}"))?;
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "Malformed dotenv import refused: {error}; nothing was imported. Fix that line (one KEY=value per line, each name once), then re-run `phantom import`"
+            )
+        })?;
     refuse_dotenvx_ciphertext(&dotenv)?;
     let mut map = SecretMap::new();
     for entry in dotenv.entries() {
@@ -414,6 +418,8 @@ mod secure_read_tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("Malformed dotenv import refused"));
+        assert!(error.contains("nothing was imported"), "{error}");
+        assert!(error.contains("`phantom import`"), "{error}");
         assert!(!error.contains("plaintext-must-not-escape"));
     }
 

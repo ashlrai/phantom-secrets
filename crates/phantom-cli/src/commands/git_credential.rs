@@ -7,6 +7,22 @@ use zeroize::Zeroizing;
 
 const MAX_INPUT: usize = 64 * 1024;
 
+/// The one-time wiring that makes Git, not a person, invoke this helper.
+const WIRING: &str =
+    "git config --local credential.https://github.com.helper '!phantom git-credential'";
+
+/// A request this helper will not parse. Git itself always sends complete,
+/// expanded `key=value` lines, so a malformed one means a script or another
+/// helper is calling `phantom git-credential` directly.
+fn malformed_request(reason: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Git credential request refused: {reason}. No vault was opened and no credential was sent. \
+         This helper only answers Git's own expanded requests (`protocol=https` and `host=github.com` \
+         lines); let Git call it by wiring it once with `{WIRING}`, and check \
+         `git config --show-origin --get-regexp '^credential'` for a helper or script that rewrites the request"
+    )
+}
+
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum Operation {
     Get,
@@ -20,7 +36,7 @@ pub fn run(operation: Operation, secret: &str) -> Result<()> {
         return Ok(());
     }
     if std::io::stdout().is_terminal() || !stdout_is_pipe()? {
-        bail!("git-credential requires stdout to be a pipe to Git. `phantom n` is a credential helper Git invokes, not a standalone command; wire it once with `git config --local credential.https://github.com.helper '!phantom n'`, then fetch/push against github.com (see docs/git-credential.md)");
+        bail!("git-credential requires stdout to be a pipe to Git. `phantom git-credential` is a credential helper Git invokes, not a standalone command; wire it once with `{WIRING}`, then fetch/push against github.com (see docs/git-credential.md)");
     }
     if !github_request(std::io::stdin().lock())? {
         return Ok(());
@@ -35,7 +51,12 @@ pub fn run(operation: Operation, secret: &str) -> Result<()> {
         phantom_core::clock::now_unix(),
     )?;
     phantom_core::audit::log_result("vault.git_credential", Some(secret))
-        .context("Failed to audit Git credential access")?;
+        .with_context(|| {
+            format!(
+                "Git credential refused: its audit event could not be written, so no credential was sent. {}",
+                phantom_core::audit::REQUIRED_WRITE_FIX
+            )
+        })?;
     let value =
         crate::util::retrieve_secret(vault.as_ref(), config.local_project_id(), secret, || {
             "Git credential unavailable in project vault".to_owned()
@@ -66,7 +87,7 @@ fn stdout_is_pipe() -> Result<bool> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstat initializes stat on success; stdout's borrowed fd stays live.
     if unsafe { libc::fstat(std::io::stdout().as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        bail!("Cannot verify Git credential output pipe; `phantom n` must run under Git as a credential helper (see docs/git-credential.md)");
+        bail!("Cannot verify Git credential output pipe; `phantom git-credential` must run under Git as a credential helper (see docs/git-credential.md)");
     }
     // SAFETY: successful fstat initialized the structure.
     Ok(unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFIFO)
@@ -102,10 +123,10 @@ fn github_request(mut input: impl BufRead) -> Result<bool> {
             .by_ref()
             .take((MAX_INPUT + 1 - total) as u64)
             .read_until(b'\n', &mut line)
-            .context("Cannot read Git credential request")?;
+            .map_err(|_| malformed_request("its input could not be read"))?;
         total += count;
         if total > MAX_INPUT {
-            bail!("Git credential request exceeds input limit");
+            return Err(malformed_request("it is larger than 64 KiB"));
         }
         // Git terminates helper input with EOF; standalone callers may use
         // a blank line. Require complete lines in either case.
@@ -113,7 +134,7 @@ fn github_request(mut input: impl BufRead) -> Result<bool> {
             break;
         }
         if line.last() != Some(&b'\n') {
-            bail!("Incomplete Git credential request field");
+            return Err(malformed_request("its last line has no newline"));
         }
         line.pop();
         if line.last() == Some(&b'\r') {
@@ -122,27 +143,36 @@ fn github_request(mut input: impl BufRead) -> Result<bool> {
         if line.is_empty() {
             break;
         }
-        let text = std::str::from_utf8(&line).context("Invalid Git credential request encoding")?;
+        let text =
+            std::str::from_utf8(&line).map_err(|_| malformed_request("a line is not UTF-8"))?;
         if text.chars().any(char::is_control) {
-            bail!("Invalid Git credential request field");
+            return Err(malformed_request("a line contains a control character"));
         }
         let (key, value) = text
             .split_once('=')
-            .context("Invalid Git credential request field")?;
+            .ok_or_else(|| malformed_request("a line is not `key=value`"))?;
         let target = match key {
             "protocol" => &mut protocol,
             "host" => &mut host,
             // A URL is not part of the helper protocol's expanded destination.
-            "url" => bail!("Unexpanded Git credential URL is unsupported"),
+            "url" => {
+                return Err(malformed_request(
+                    "it sends `url=` instead of `protocol=` and `host=`",
+                ))
+            }
             _ => continue,
         };
         if target.is_some() {
-            bail!("Duplicate Git credential destination field");
+            return Err(malformed_request("it names `protocol` or `host` twice"));
         }
         *target = Some(value.to_owned());
     }
     Ok(protocol.as_deref() == Some("https") && host.as_deref() == Some("github.com"))
 }
+
+/// Value-free: the I/O error is dropped because nothing about it helps and a
+/// future writer could echo what it was given.
+const WRITE_FAILED: &str = "Failed to write Git credential response: the reader closed the pipe before the credential was sent. Nothing was written to disk; rerun the Git command (`git fetch` or `git push`)";
 
 fn write_credential(mut output: impl Write, value: &str) -> Result<()> {
     if value.is_empty() || value.chars().any(char::is_control) {
@@ -153,22 +183,58 @@ fn write_credential(mut output: impl Write, value: &str) -> Result<()> {
         .and_then(|()| output.write_all(value.as_bytes()))
         .and_then(|()| output.write_all(b"\n\n"))
         .and_then(|()| output.flush())
-        .map_err(|_| anyhow::anyhow!("Failed to write Git credential response"))
+        .map_err(|_| anyhow::anyhow!("{WRITE_FAILED}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A user who runs `phantom n` by hand gets the wiring command and the
-    /// doc, not a bare "pipe required" refusal.
+    /// A user who runs `phantom git-credential` by hand gets the wiring
+    /// command and the doc, not a bare "pipe required" refusal. The wiring
+    /// must name the real subcommand: Git runs it verbatim.
     #[test]
     fn helper_misuse_names_the_git_wiring() {
-        let source = include_str!("git_credential.rs");
-        assert!(
-            source.contains("git config --local credential.https://github.com.helper '!phantom n'")
+        assert_eq!(
+            WIRING,
+            "git config --local credential.https://github.com.helper '!phantom git-credential'"
         );
+        let doc = include_str!("../../../../docs/git-credential.md");
+        assert!(doc.contains(WIRING), "wiring drifted from the doc");
+        let source = include_str!("git_credential.rs");
+        assert!(source.contains("wire it once with `{WIRING}`"));
         assert!(source.contains("docs/git-credential.md"));
+        assert!(!source.contains(concat!("phantom", " n`")));
+    }
+
+    /// Each malformed request says why it was refused, that nothing left the
+    /// vault, and how to let Git make the request instead.
+    #[test]
+    fn malformed_requests_name_the_cause_and_the_wiring() {
+        for (request, reason) in [
+            (
+                &b"protocol=https\nhost=github.com\nhost=evil\n\n"[..],
+                "twice",
+            ),
+            (b"url=https://github.com\n\n", "`url=`"),
+            (b"host\n\n", "not `key=value`"),
+            (b"host=github.com\0\n\n", "control character"),
+            (b"protocol=https\nhost=github.com", "no newline"),
+            (b"host=\xff\n\n", "not UTF-8"),
+        ] {
+            let error = github_request(request).unwrap_err().to_string();
+            assert!(
+                error.starts_with("Git credential request refused: "),
+                "{error}"
+            );
+            assert!(error.contains(reason), "{error}");
+            assert!(error.contains("no credential was sent"), "{error}");
+            assert!(error.contains(WIRING), "{error}");
+        }
+        let error = github_request(vec![b'x'; MAX_INPUT + 1].as_slice())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("larger than 64 KiB"), "{error}");
     }
 
     /// A stored value that cannot ride the credential protocol names how to
@@ -272,6 +338,8 @@ mod tests {
         let error = write_credential(Broken, "synthetic-fixture")
             .unwrap_err()
             .to_string();
-        assert_eq!(error, "Failed to write Git credential response");
+        assert_eq!(error, WRITE_FAILED);
+        assert!(!error.contains("synthetic"), "{error}");
+        assert!(error.contains("`git fetch`"), "{error}");
     }
 }
