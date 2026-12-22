@@ -616,6 +616,7 @@ test("MCP setup guidance stays proposal-first and Linux storage matches the buil
     "docs/llms.txt",
     "docs/platform-support.md",
     "docs/troubleshooting.md",
+    "THREAT_MODEL.md",
     "apps/web/public/llms.txt",
     "apps/web/public/llms-full.txt",
   ];
@@ -635,6 +636,23 @@ test("MCP setup guidance stays proposal-first and Linux storage matches the buil
   assert.match(loginGuide, /Linux[\s\S]{0,120}kernel keyring/i);
   assert.match(loginGuide, /(?:does not|do not) survive a reboot/i);
   assert.doesNotMatch(loginGuide, /Secret Service/i);
+
+  // Secret Service is opt-in (`phantom vault migrate-linux`); a platform list
+  // that names it as the Linux store describes the wrong default.
+  for (const file of ["CLAUDE.md", "THREAT_MODEL.md"]) {
+    assert.doesNotMatch(readRepo(file), /Keychain, Linux Secret Service/i, file);
+  }
+});
+
+test("the launch post has one body and names real exec variables", () => {
+  const devto = readRepo("docs/blog-devto.md");
+  const body = devto.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<!--[\s\S]*?-->/g, "");
+  assert.equal(body.trim(), "", "docs/blog-devto.md is front matter only; the body is docs/blog-launch.md");
+  assert.doesNotMatch(devto, /canonical_url/, "phm.dev has no blog route to be canonical");
+
+  const launch = readRepo("docs/blog-launch.md");
+  assert.match(launch, /STRIPE_BASE_URL=/);
+  assert.doesNotMatch(launch, /STRIPE_API_BASE|token replacement/);
 });
 
 test("Railway guidance separates deployment sync from encrypted cloud backup", () => {
@@ -1104,7 +1122,9 @@ test("public leak statistics use the primary GitGuardian 2026 report accurately"
         source,
       ),
   );
-  assert.ok(statisticalClaims.length >= 4, "expected public leak-statistic references");
+  // One fewer than before: the dev.to copy of the launch post was folded into
+  // docs/blog-launch.md, which is still checked below.
+  assert.ok(statisticalClaims.length >= 3, "expected public leak-statistic references");
 
   for (const [file, source] of statisticalClaims) {
     assert.doesNotMatch(source, /39\.6\s*(?:M|million)\b/i, file);

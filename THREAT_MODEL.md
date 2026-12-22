@@ -27,7 +27,7 @@ The actual API keys, tokens, passwords, and database URLs that Phantom is asked 
 
 **Storage locations:**
 
-- **OS keychain** (primary): macOS Keychain, Linux Secret Service, or Windows Credential Manager, depending on platform. Access control is supplied by the native credential store and the user's operating-system session. Phantom uses password/secret entries and does not claim Secure Enclave hardware binding.
+- **OS keychain** (primary): macOS Keychain, Linux kernel keyutils by default (or desktop Secret Service after an explicit `phantom vault migrate-linux`), or Windows Credential Manager, depending on platform. Linux keyutils entries do not survive a reboot. Access control is supplied by the native credential store and the user's operating-system session. Phantom uses password/secret entries and does not claim Secure Enclave hardware binding.
 - **Encrypted file vault** (fallback when no OS keychain is available): `~/.phantom/vaults/<project_id>.vault`. The file is encrypted with ChaCha20-Poly1305 keyed via Argon2id. Permissions are set to `0600` on Unix. See [§4](#4-cryptography-summary).
 - **Phantom Cloud** (optional): Server stores only ciphertext. Encryption key is derived from a key in the OS keychain and never leaves the device.
 
@@ -281,7 +281,7 @@ Secret names stored in the OS keychain use a SHA-256 derived identifier (first 8
 
 | Component | Why trusted |
 |-----------|-------------|
-| OS keychain | Access control is supplied by macOS Keychain, Linux Secret Service, or Windows Credential Manager and depends on platform and session policy. Phantom does not configure or claim hardware-bound storage. |
+| OS keychain | Access control is supplied by macOS Keychain, Linux kernel keyutils (or Secret Service after an explicit migration), or Windows Credential Manager and depends on platform and session policy. Linux keyutils entries are volatile and are lost on reboot. Phantom does not configure or claim hardware-bound storage. |
 | OS process model | The platform's user and process isolation restricts cross-user access to files, process memory, handles, and descriptors. Same-user processes remain in the threat model, and root/administrator compromise is out of scope. |
 | The user's terminal for confirmation prompts | `phantom_add_secret_interactive` initiates a terminal prompt outside any AI agent context. The terminal is trusted; the MCP channel is not. |
 | The user's terminal for future provider consent | No provider consent flow is active in 0.7.9. Any future activation must preserve trusted-terminal human consent, but that still would not create execution authority. |
