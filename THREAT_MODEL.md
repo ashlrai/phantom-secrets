@@ -190,16 +190,16 @@ The table below is the primary reference. A mitigation is marked **covered** onl
 | Provider issuance roots | Agent or operator attempts live issuance/renewal | Every production provider path is hard-denied before provider credential access and network I/O in 0.7.9; exact `cfg(test)` mocks are local transaction evidence only | Covered for the 0.7.9 denial boundary | `crates/phantom-core/src/rotation_provider.rs`, CLI/MCP provider-denial tests |
 | Provider consent | User assumes protocol source or enrollment metadata commissions a provider | Grant/issuance source remains design scaffolding; production enrollment exchange, issuance, refresh, renewal, and revocation execution is disabled | Covered as a denial, not provider functionality | `crates/phantom-core/src/issuance`, CLI grant dispatch |
 | Provider-grant lifecycle | User assumes local deletion remotely revokes a provider credential | `phantom grant revoke` fails closed before local mutation because remote revocation is not wired | Partial — credential must be revoked at the provider | `crates/phantom-cli/src/commands/grant/revoke.rs` |
-| Proxy session token | Sniffed on localhost | Token is only ever transmitted over the loopback interface (127.0.0.1), which is not network-accessible | Covered | `crates/phantom-proxy/src/server.rs:66` — bind to `[127, 0, 0, 1]` only |
+| Proxy session token | Sniffed on localhost | Token is only ever transmitted over the loopback interface (127.0.0.1), which is not network-accessible | Covered | `crates/phantom-proxy/src/server.rs` — the listener binds `SocketAddr::from(([127, 0, 0, 1], port))` only |
 | Proxy session token | Leaked via process environment to child | The proxy token is set in the environment of the `phantom exec` child process as `PHANTOM_PROXY_TOKEN`; any subprocess spawned by that child can read it. This is intentional — the child needs it — but a compromised child process can use it | Partial — by design; mitigated by proxy's localhost-only binding and ephemeral token lifetime |
 | File-vault passphrase and protected ambient values | Delegated child inherits the parent's decryption key or plaintext protected value | `phantom exec` opens the vault in the parent, removes `PHANTOM_VAULT_PASSPHRASE` and every protected dotenv key from both child paths, then selectively sets fresh session tokens for protected keys | Covered for `phantom exec`; commands launched manually outside it inherit their parent environment | `crates/phantom-cli/src/commands/exec.rs`, child-environment integration tests |
 | Proxy session token | Phantom persists a live bearer or process identifier in the workspace | Each `phantom exec` or foreground `phantom start` generates a fresh token. The foreground lifetime lock contains no PID, port, or bearer; daemon, remote-shutdown, and external-stop paths fail closed | Covered for Phantom-managed persistence; an operator can still copy terminal exports into another process | `crates/phantom-cli/src/commands/start.rs`, `crates/phantom-cli/src/commands/stop.rs`, process-control integration tests |
 | Team X25519 private key | Exfiltration from OS keychain | Private key is stored in the native credential store, whose protection depends on platform and session/application policy | Partial — same native-policy limit as real secret values in the credential store |
-| Team X25519 private key | Insider reads another member's private key | Each member's private key never leaves their machine; the team vault push protocol encrypts to public keys only | Covered | `crates/phantom-core/src/team_crypto.rs:109–138` — `seal_sym_key` uses recipient public key only |
+| Team X25519 private key | Insider reads another member's private key | Each member's private key never leaves their machine; the team vault push protocol encrypts to public keys only | Covered | `crates/phantom-core/src/team_crypto.rs` — `seal_sym_key` uses the recipient public key only |
 | Team X25519 private key | Key revocation after member leaves team | No automated key-revocation or re-encryption flow exists. Removing a member from the team prevents future pushes encrypting to their key, but does not invalidate past pushes that included them | Not covered — see [§7](#7-known-gaps-and-non-mitigations) |
 | `.phantom.toml` integrity | LLM or PR tampers with vault selector or service mappings | The local namespace is a domain-separated SHA-256 digest of the canonical directory, independently of the committed portable project ID, and agentic execution accepts only exact built-in route definitions. The former collision-selectable namespace is not reopened automatically. The file is still unsigned, so other tampering can fail the session or alter non-route settings | Covered for practical cross-vault selection and credential redirection; partial overall | `crates/phantom-core/src/config.rs`, CLI config-boundary tests |
 | Audit log | Log tampered or deleted to cover tracks | Signed entries use an HMAC-SHA256 chain, monotonic sequence numbers, and a signed `audit-head.json` checkpoint. `phantom audit verify` fails on malformed lines, modified entries, inserted entries, sequence gaps, missing head checkpoints, and log tail/head mismatches. Deleting both log and checkpoint still requires external evidence | Partial — see [§7](#7-known-gaps-and-non-mitigations) |
-| Audit log | Sensitive values written to log | The log schema has no `value` field; callers are typed to pass `name: Option<&str>` only; a compile-time assertion test verifies the serialized schema contains no `value` key | Covered | `crates/phantom-core/src/audit.rs:36`, test at line 237 |
+| Audit log | Sensitive values written to log | The log schema has no `value` field; callers are typed to pass `name: Option<&str>` only; a compile-time assertion test verifies the serialized schema contains no `value` key | Covered | `crates/phantom-core/src/audit.rs`, test `schema_has_no_value_field` |
 | Cloud auth token | GitHub OAuth token stolen | Token stored in OS keychain; attacker with the token can call cloud API but cannot decrypt vault data (separate encryption key) | Partial — OS keychain protection; no second-factor for cloud API calls |
 | Cloud auth token | Phishing for GitHub OAuth token | Out of scope — see [§6](#6-out-of-scope) |
 
@@ -235,9 +235,9 @@ Each team vault push uses a two-layer scheme:
 
 **Layer 2 — Key encapsulation per recipient:** For each team member with a registered public key, an ephemeral X25519 keypair is generated. The X25519 DH output (ephemeral secret × recipient public) is used as the key for a `ChaChaBox` (XChaCha20-Poly1305 with 24-byte nonce) that encrypts the 32-byte symmetric key. The ephemeral public key, nonce, and ciphertext are stored as the member's `KeyShare`.
 
-**Forward secrecy property:** Ephemeral sender keys are never reused between pushes. Tests verify that two seals of the same payload produce different ephemeral pubkeys and nonces (`crates/phantom-core/src/team_crypto.rs:212–223`).
+**Forward secrecy property:** Ephemeral sender keys are never reused between pushes. Tests verify that two seals of the same payload produce different ephemeral pubkeys and nonces (`ephemeral_keys_differ_per_push` in `crates/phantom-core/src/team_crypto.rs`).
 
-**Isolation property:** A `KeyShare` encrypted to member B cannot be decrypted by member A — verified in tests at `crates/phantom-core/src/team_crypto.rs:200–209`.
+**Isolation property:** A `KeyShare` encrypted to member B cannot be decrypted by member A — verified in the `share_for_one_member_unreadable_by_another` test in `crates/phantom-core/src/team_crypto.rs`.
 
 **Code:** `crates/phantom-core/src/team_crypto.rs`
 
@@ -252,7 +252,7 @@ Each team vault push uses a two-layer scheme:
 - Tokens are opaque references — they carry no HMAC or signature. This is intentional: they are not authenticators, they are placeholders. The proxy's session token (`PHANTOM_PROXY_TOKEN`) is the authenticator.
 - Tokens can be rotated (`phantom rotate`) to invalidate any that have leaked into logs or LLM context.
 
-**Code:** `crates/phantom-core/src/token.rs:5–22`
+**Code:** `PhantomToken::generate` in `crates/phantom-core/src/token.rs`
 
 ### 4.4 Proxy session token
 
@@ -269,9 +269,9 @@ colocated local process.
 
 ### 4.5 Keychain secret name obfuscation
 
-Secret names stored in the OS keychain use a SHA-256 derived identifier (first 8 bytes = 16 hex chars) as both the service key and account field. This prevents processes that enumerate keychain entries from learning which secret names are stored for a project.
+Secret names stored in the OS keychain use a SHA-256 derived identifier (first 8 bytes = 16 hex chars of the digest of `{project_id}:{name}`, so the same name in two projects differs) as both the service key and account field. This prevents processes that enumerate keychain entries from learning which secret names are stored for a project.
 
-**Code:** `crates/phantom-vault/src/keychain.rs:12–18`
+**Code:** `hash_secret_name` in `crates/phantom-vault/src/keychain.rs`
 
 ---
 
@@ -291,11 +291,11 @@ Secret names stored in the OS keychain use a SHA-256 derived identifier (first 8
 
 | Check | Mechanism |
 |-------|-----------|
-| MCP tool arguments never carry plaintext secrets | `phantom_add_secret` unconditionally rejects calls with a value parameter — `crates/phantom-mcp/src/server.rs:227–240` |
+| MCP tool arguments never carry plaintext secrets | `phantom_add_secret` has no value parameter: it only generates a local random secret (`generate=true`, with confirmation) and otherwise refuses plaintext entry — see `crates/phantom-mcp/src/server.rs` |
 | Destructive MCP operations have user consent | `require_confirm()` gate on all mutating tools — `crates/phantom-mcp/src/server.rs` |
 | Proxy requests are authenticated | Session token checked via constant-time compare before any request is processed; CLI-generated URLs use `/_phantom/<token>/` for SDK compatibility, while `PHANTOM_PROXY_HEADER_AUTH_ONLY=1` requires `x-phantom-proxy-token` — `crates/phantom-proxy/src/server.rs` |
 | Vault ciphertext integrity | ChaCha20-Poly1305 AEAD — decryption fails with an error if ciphertext has been tampered with |
-| Team vault key registration before send | `seal_sym_key` requires the recipient's public key to be present before encrypting their share — `crates/phantom-core/src/team_crypto.rs:111` |
+| Team vault key registration before send | `seal_sym_key` requires the recipient's public key to be present before encrypting their share — see `crates/phantom-core/src/team_crypto.rs` |
 | Provider denial boundary | Production issuance/rotation dispatch returns before provider credential lookup and network access; endpoint maps are inactive design source in 0.7.9 — `crates/phantom-core/src/rotation_provider.rs`, `crates/phantom-core/src/issuance/` |
 | Governed local filesystem target | Project writers retain the acquisition-time project directory and resolve relative targets without following symlink/reparse-point components. File effects compare stable identity and bytes, require a regular single-link file where applicable, and expose durable versus committed-but-uncertain outcomes — `crates/phantom-core/src/fs/anchored.rs`, `crates/phantom-vault/src/transaction_lock.rs` |
 
