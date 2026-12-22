@@ -1,0 +1,3 @@
+### Changed (`phantom init` and other multi-write commands are several times faster on the encrypted-file vault)
+
+- The encrypted-file vault ran a full Argon2id key derivation (64 MiB) for every write, so `phantom init` on a dotenv with ten secrets spent about 1.8 s deriving keys. A process now derives one key for its first vault write and seals its later writes under that key with a fresh random nonce each; the same ten secrets commit in about 0.4 s. Argon2id parameters, the on-disk format and the passphrase needed to open the vault are unchanged, and each process that writes still gives the vault a new salt.

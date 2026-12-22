@@ -25,6 +25,9 @@ struct CachedKey {
     prefix: Vec<u8>,
     aad_len: usize,
     key: Zeroizing<[u8; KEY_LEN]>,
+    /// This cache derived `key` for one of its own writes, from a fresh salt
+    /// and the hardened parameters. Only such a key seals a later write.
+    written: bool,
 }
 
 impl DecryptionCache {
@@ -56,29 +59,56 @@ impl DecryptionCache {
     /// instead of a second 64 MiB Argon2id derivation. Same trust boundary as
     /// a decrypt hit: the key is the caller-passphrase's, held zeroizing in
     /// this instance only.
+    ///
+    /// The first write through a cache draws a fresh salt and derives its key.
+    /// Later writes through the same cache seal under that salt and key with
+    /// a fresh random nonce each, so a run of writes (`phantom init` storing
+    /// every secret) pays one derivation instead of one per write. A key that
+    /// came from unlocking an existing file is never reused for a write: each
+    /// process that writes still re-salts the vault, and a legacy-KDF key
+    /// never seals new data.
     pub(crate) fn encrypt(
         &mut self,
         plaintext: &[u8],
         passphrase: &str,
         format: WriteFormat,
     ) -> Result<Vec<u8>> {
-        let (output, key) = encrypt_keeping_key(plaintext, passphrase, format)?;
+        let (salt, key) = match self.entry.take_if(|entry| entry.written) {
+            Some(entry) => {
+                let mut salt = [0u8; SALT_LEN];
+                salt.copy_from_slice(&entry.prefix[entry.aad_len..entry.aad_len + SALT_LEN]);
+                (salt, entry.key)
+            }
+            None => {
+                let salt: [u8; SALT_LEN] = rand::random();
+                let key = derive_key(passphrase, &salt)?;
+                (salt, key)
+            }
+        };
+        let output = seal(plaintext, &salt, &key, format)?;
         let header_len = match format {
             WriteFormat::Tagged => blob_format::HEADER_LEN,
             WriteFormat::Legacy => 0,
         };
         let (aad, body) = output.split_at(header_len);
-        self.remember(body, (header_len != 0).then_some(aad), key);
+        self.remember(body, (header_len != 0).then_some(aad), key, true);
         Ok(output)
     }
 
-    fn remember(&mut self, body: &[u8], aad: Option<&[u8]>, key: Zeroizing<[u8; KEY_LEN]>) {
+    fn remember(
+        &mut self,
+        body: &[u8],
+        aad: Option<&[u8]>,
+        key: Zeroizing<[u8; KEY_LEN]>,
+        written: bool,
+    ) {
         let mut prefix = aad.unwrap_or_default().to_vec();
         prefix.extend_from_slice(&body[..SALT_LEN + NONCE_LEN]);
         self.entry = Some(CachedKey {
             prefix,
             aad_len: aad.map_or(0, <[u8]>::len),
             key,
+            written,
         });
     }
 }
@@ -122,6 +152,8 @@ fn argon2_derive(
     salt: &[u8],
     what: &str,
 ) -> Result<DerivedKey> {
+    #[cfg(test)]
+    DERIVATIONS.with(|count| count.set(count.get() + 1));
     let mut key: DerivedKey = Zeroizing::new([0u8; KEY_LEN]);
     let mut blocks = ScrubbedBlocks(vec![Block::default(); argon2.params().block_count()]);
     argon2
@@ -133,6 +165,18 @@ fn argon2_derive(
         )
         .map_err(|e| PhantomError::VaultError(format!("{what} failed: {e}")))?;
     Ok(key)
+}
+
+#[cfg(test)]
+thread_local! {
+    static DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Argon2 derivations this thread has run, so a test can assert how many an
+/// operation costs instead of timing it.
+#[cfg(test)]
+pub(crate) fn derivations() -> usize {
+    DERIVATIONS.with(std::cell::Cell::get)
 }
 
 /// Argon2 working memory, scrubbed on drop.
@@ -192,25 +236,24 @@ pub fn encrypt_with_format(
     passphrase: &str,
     format: WriteFormat,
 ) -> Result<Vec<u8>> {
-    encrypt_keeping_key(plaintext, passphrase, format).map(|(output, _key)| output)
+    let salt: [u8; SALT_LEN] = rand::random();
+    let key = derive_key(passphrase, &salt)?;
+    seal(plaintext, &salt, &key, format)
 }
 
-/// Encrypt and hand back the derived key with the blob. [`DecryptionCache`]
-/// uses it to avoid re-deriving the key it just made when the next operation
-/// re-opens the file it just wrote (the Argon2id derivation dominates a
-/// vault read or write).
-fn encrypt_keeping_key(
+/// Seal `plaintext` under `key`, which the caller derived from `salt` with
+/// the hardened parameters, using a fresh random nonce.
+fn seal(
     plaintext: &[u8],
-    passphrase: &str,
+    salt: &[u8; SALT_LEN],
+    key: &[u8; KEY_LEN],
     format: WriteFormat,
-) -> Result<(Vec<u8>, DerivedKey)> {
-    let salt: [u8; SALT_LEN] = rand::random();
+) -> Result<Vec<u8>> {
     let nonce_bytes: [u8; NONCE_LEN] = rand::random();
 
-    let key = derive_key(passphrase, &salt)?;
     // The cipher is `ZeroizeOnDrop`; it drops (and is scrubbed) with this
     // function's locals.
-    let cipher = ChaCha20Poly1305::new_from_slice(key.as_slice())
+    let cipher = ChaCha20Poly1305::new_from_slice(key)
         .map_err(|e| PhantomError::VaultError(format!("Cipher init failed: {e}")))?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
@@ -232,11 +275,11 @@ fn encrypt_keeping_key(
     if format == WriteFormat::Tagged {
         output.extend_from_slice(&header);
     }
-    output.extend_from_slice(&salt);
+    output.extend_from_slice(salt);
     output.extend_from_slice(&nonce_bytes);
     output.extend_from_slice(&ciphertext);
 
-    Ok((output, key))
+    Ok(output)
 }
 
 /// Decrypt data produced by [`encrypt`], tagged or untagged.
@@ -345,7 +388,7 @@ fn decrypt_body_v3(
     let key = argon2_derive(&argon2, passphrase, &body[..SALT_LEN], "Key derivation")?;
     let plaintext = decrypt_with_key(body, &key, Some(header))?;
     if plaintext.is_some() {
-        cache.remember(body, Some(header), key);
+        cache.remember(body, Some(header), key, false);
     }
     Ok(plaintext)
 }
@@ -360,7 +403,7 @@ fn try_decrypt_with(
     let key = derive(passphrase, &body[..SALT_LEN])?;
     let plaintext = decrypt_with_key(body, &key, aad)?;
     if plaintext.is_some() {
-        cache.remember(body, aad, key);
+        cache.remember(body, aad, key, false);
     }
     Ok(plaintext)
 }
@@ -948,6 +991,74 @@ mod tests {
                 b"rewritten"
             );
             assert!(cache.decrypt(&blob, "not-the-passphrase").is_err());
+        }
+    }
+
+    #[test]
+    fn cache_writes_share_one_derivation_with_distinct_nonces() {
+        let passphrase = "synthetic-cache-rewrite-passphrase";
+        for format in [WriteFormat::Legacy, WriteFormat::Tagged] {
+            let header_len = match format {
+                WriteFormat::Tagged => blob_format::HEADER_LEN,
+                WriteFormat::Legacy => 0,
+            };
+            let salt = |blob: &[u8]| blob[header_len..header_len + SALT_LEN].to_vec();
+            let nonce = |blob: &[u8]| {
+                blob[header_len + SALT_LEN..header_len + SALT_LEN + NONCE_LEN].to_vec()
+            };
+            let mut cache = DecryptionCache::default();
+            let before = derivations();
+            let blobs: Vec<Vec<u8>> = (0..8)
+                .map(|_| {
+                    cache
+                        .encrypt(b"same-plaintext", passphrase, format)
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(derivations() - before, 1);
+            for (index, blob) in blobs.iter().enumerate() {
+                assert_eq!(salt(blob), salt(&blobs[0]));
+                // Every blob is the ordinary format for a passphrase reader.
+                assert_eq!(
+                    decrypt(blob, passphrase).unwrap().as_slice(),
+                    b"same-plaintext"
+                );
+                assert!(decrypt(blob, "not-the-passphrase").is_err());
+                for other in &blobs[index + 1..] {
+                    assert_ne!(nonce(blob), nonce(other), "nonce reused under one key");
+                    assert_ne!(blob, other);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cache_write_after_an_unlock_draws_a_fresh_salt_and_hardened_key() {
+        let passphrase = "synthetic-cache-resalt-passphrase";
+        // An existing vault, including one sealed under the legacy KDF, is
+        // unlocked with its own salt; the first write never inherits it.
+        let existing = [
+            encrypt_with_format(b"edge", passphrase, WriteFormat::Legacy).unwrap(),
+            colliding_blob(
+                derive_key_legacy,
+                passphrase,
+                blob_format::VERSION_2,
+                blob_format::ALG_CHACHA20_POLY1305,
+            ),
+        ];
+        for blob in existing {
+            let mut cache = DecryptionCache::default();
+            cache.decrypt(&blob, passphrase).unwrap();
+            let before = derivations();
+            let written = cache
+                .encrypt(b"edge", passphrase, WriteFormat::Legacy)
+                .unwrap();
+            assert_eq!(derivations() - before, 1);
+            assert_ne!(written[..SALT_LEN], blob[..SALT_LEN]);
+            // The hardened KDF opens it: one derivation, no legacy fallback.
+            let before = derivations();
+            assert_eq!(decrypt(&written, passphrase).unwrap().as_slice(), b"edge");
+            assert_eq!(derivations() - before, 1);
         }
     }
 

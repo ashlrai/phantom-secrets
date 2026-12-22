@@ -221,7 +221,7 @@ The implementations below use Rust crates including `chacha20poly1305`, `argon2`
 
 **Wire format:** `salt (32 bytes) || nonce (12 bytes) || ciphertext`
 
-Both salt and nonce are generated fresh per encryption via `rand::thread_rng().fill_bytes()`. The AEAD tag is appended to the ciphertext by the `chacha20poly1305` crate. Decryption failure is detected by the AEAD tag verification and returns an error — no partial plaintext is ever returned.
+The nonce is generated fresh for every encryption. The salt is generated fresh by the first vault write a process makes; later writes by the same process reuse that salt and its derived key with a new random nonce each, so storing many secrets in one command runs one key derivation. A key derived to unlock an existing vault file is never reused for a write, so every process that writes re-salts the vault. Standalone blobs (`phantom_vault::crypto::encrypt`) draw a fresh salt and nonce per call. The AEAD tag is appended to the ciphertext by the `chacha20poly1305` crate. Decryption failure is detected by the AEAD tag verification and returns an error — no partial plaintext is ever returned.
 
 A legacy fallback path exists for vaults encrypted under earlier Phantom releases (which used `Argon2::default()` parameters: m≈19 MiB, t=2). When the hardened-parameter decryption fails, the legacy parameters are tried automatically. New encryptions always use the hardened parameters.
 

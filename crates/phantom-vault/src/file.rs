@@ -1446,6 +1446,38 @@ mod tests {
         }
     }
 
+    /// A run of writes through one handle costs one Argon2id derivation, not
+    /// one per write (`phantom init` stores every secret through one handle).
+    /// Run with `--nocapture` for the timing.
+    #[test]
+    fn writes_through_one_handle_derive_one_key() {
+        let (vault, dir) = test_vault();
+        let before = crypto::derivations();
+        let started = std::time::Instant::now();
+        for i in 0..10 {
+            vault
+                .store(&format!("SECRET_{i}"), "synthetic-value")
+                .unwrap();
+        }
+        let elapsed = started.elapsed();
+        let derived = crypto::derivations() - before;
+        eprintln!("10 stores through one handle: {elapsed:?}, {derived} derivation(s)");
+        assert_eq!(derived, 1);
+
+        // Any other reader unlocks what was written with the passphrase alone.
+        let reader = FileVault::new(
+            &canonical_temp_root(&dir),
+            "test-project",
+            "test-passphrase".to_string(),
+        )
+        .unwrap();
+        assert_eq!(reader.list().unwrap().len(), 10);
+        assert_eq!(
+            reader.retrieve("SECRET_9").unwrap().as_str(),
+            "synthetic-value"
+        );
+    }
+
     /// Timing evidence for the batch read: run with `--nocapture` to see it.
     /// Asserts only a loose ratio, so a loaded runner cannot flake it.
     #[test]
