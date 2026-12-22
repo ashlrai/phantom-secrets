@@ -120,7 +120,7 @@ fn push_after_consent(
     for value in secrets.values_mut() {
         value.zeroize();
     }
-    let plaintext = Zeroizing::new(serialize_result.context("Failed to serialize secrets")?);
+    let plaintext = Zeroizing::new(serialize_result.context("Failed to encode the local secrets for upload; nothing was sent. Check the vault with `phantom doctor`, then retry the same `phantom cloud push`")?);
 
     // Encrypt with cloud passphrase (stored in keychain, never transmitted)
     let passphrase =
@@ -476,7 +476,7 @@ fn apply_cloud_pull_transaction(
 
     update_cloud_reconciliation(&mut config, remote_version, skipped);
     let config_after = toml::to_string_pretty(&config)
-        .context("Failed to serialize cloud reconciliation state")?
+        .context(crate::util::CONFIG_RENDER_FIX)?
         .into_bytes();
     let added = mutations.len();
     mutations.extend(unchanged_guards);

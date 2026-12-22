@@ -254,7 +254,7 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
     after.expires_at = Some(expires_at);
     if !vault
         .compare_and_swap_metadata(key, before.as_ref(), Some(after))
-        .context("Failed to atomically persist expiry policy")?
+        .context("Failed to save the expiry policy; nothing was changed. Check the vault backend with `phantom doctor`, then rerun `phantom expiry set`")?
     {
         anyhow::bail!(
             "Expiry metadata changed concurrently; no policy was written. Re-run `phantom expiry set {key} {days}` and type the fresh challenge"

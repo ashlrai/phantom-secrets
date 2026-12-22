@@ -67,7 +67,7 @@ async fn run_async(
 ) -> Result<()> {
     let project_dir = std::env::current_dir()?
         .canonicalize()
-        .context("Failed to resolve the local project directory")?;
+        .context(crate::util::PROJECT_DIR_FIX)?;
     let config_path = project_dir.join(".phantom.toml");
 
     let platform: Platform = from
@@ -85,7 +85,7 @@ async fn run_async(
         )
     })?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context("Failed to parse the exact .phantom.toml snapshot")?;
+        .context(crate::util::CONFIG_SNAPSHOT_FIX)?;
     let env_path = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
         .context(crate::util::DOTENV_RESOLVE_FIX)?
         .path;
@@ -416,7 +416,7 @@ fn apply_platform_pull_transaction(
     // any vault, config or dotenv write. Skipped and identical entries are
     // not written and keep their anchors.
     let config = PhantomConfig::load_from_bytes(config_path, &config_before)
-        .context("Failed to parse the exact .phantom.toml snapshot")?;
+        .context(crate::util::CONFIG_SNAPSHOT_FIX)?;
     super::rotation_gate::enforce_rotation_on_restore(
         &config,
         vault,
@@ -441,14 +441,13 @@ fn apply_platform_pull_transaction(
     }
 
     phantom_vault::commit_init(project_dir, vault, mutations, files)
-        .context("Platform pull transaction failed")?;
+        .context("Platform pull transaction failed and its local writes were rolled back; check the vault with `phantom doctor`, then rerun the same `phantom pull` command")?;
     Ok(counts)
 }
 
 fn parse_pull_dotenv(before: Option<&[u8]>) -> Result<DotenvFile> {
     let content = match before {
-        Some(bytes) => std::str::from_utf8(bytes)
-            .context("Existing managed dotenv is not valid UTF-8; refusing to mutate it")?,
+        Some(bytes) => std::str::from_utf8(bytes).context(crate::util::DOTENV_UTF8_REFUSAL_FIX)?,
         None => "",
     };
     let dotenv = DotenvFile::parse_str(content);

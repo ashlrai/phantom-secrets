@@ -113,7 +113,7 @@ fn findings_in_listed(project_dir: &Path, listed: Vec<PathBuf>) -> Result<Vec<Fi
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
-            .context("dotenv scan target has no file name")?;
+            .context("The dotenv path has no file name to scan; point `dotenv_path` in .phantom.toml at a file such as .env, then run `phantom doctor`")?;
         let Some(dotenv) = phantom_core::managed_dotenv::parse_regular_dotenv(project_dir, name)?
         else {
             continue;

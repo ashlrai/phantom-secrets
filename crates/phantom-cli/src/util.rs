@@ -187,8 +187,7 @@ pub fn load_config_if_present(
 /// symlink, directory or other non-regular object is refused.
 pub fn snapshot_regular_file(path: &std::path::Path) -> anyhow::Result<Option<Vec<u8>>> {
     use anyhow::Context;
-    phantom_core::fs::read_regular_file(path)
-        .with_context(|| format!("Failed to safely snapshot {}", path.display()))
+    phantom_core::fs::read_regular_file(path).with_context(|| inspect_file_fix(path))
 }
 
 /// The `.phantom.toml` in `project_dir` for a command that needs one.
@@ -239,6 +238,16 @@ pub const DOTENV_RESOLVE_FIX: &str = "Failed to resolve the managed dotenv; chec
 
 /// Context for a dotenv that is not valid UTF-8.
 pub const DOTENV_UTF8_FIX: &str = "Failed to read the dotenv file: it is not valid UTF-8. Re-save it as UTF-8 (or remove the stray bytes), then run `phantom doctor`";
+
+/// Context for an exact `.phantom.toml` snapshot that no longer parses.
+pub const CONFIG_SNAPSHOT_FIX: &str = "Failed to parse .phantom.toml; nothing was changed. Fix the TOML at the position named, run `phantom doctor` to re-check it, then retry";
+
+/// Context for a config or dotenv mapping that could not be rendered for
+/// writing. Nothing has been written when it fires.
+pub const CONFIG_RENDER_FIX: &str = "Failed to render the updated .phantom.toml; nothing was written. Run `phantom doctor` to check the config, then retry";
+
+/// Context for a dotenv the command must rewrite but cannot read as UTF-8.
+pub const DOTENV_UTF8_REFUSAL_FIX: &str = "Failed to update the managed dotenv: it is not valid UTF-8, so it was left untouched. Re-save it as UTF-8 (or remove the stray bytes), then run `phantom doctor` and retry";
 
 /// Context for a failed typed-confirmation read.
 pub const CONFIRM_READ_FIX: &str = "Failed to read the typed confirmation; run this command in an interactive terminal (stdin and stderr attached, not piped), then retry";
@@ -1425,6 +1434,9 @@ mod challenge_retry_tests {
             CONFIRM_READ_FIX,
             AUDIT_REQUIRED_FIX,
             METADATA_READ_FIX,
+            CONFIG_SNAPSHOT_FIX,
+            CONFIG_RENDER_FIX,
+            DOTENV_UTF8_REFUSAL_FIX,
         ] {
             assert!(fix.starts_with("Failed to"), "{fix}");
             assert!(
@@ -1440,6 +1452,9 @@ mod challenge_retry_tests {
         assert!(AUDIT_REQUIRED_FIX.contains("unset PHANTOM_AUDIT"));
         assert!(AUDIT_REQUIRED_FIX.contains("no secret value was read"));
         assert!(METADATA_READ_FIX.contains("`phantom doctor`"));
+        assert!(CONFIG_SNAPSHOT_FIX.contains("`phantom doctor`"));
+        assert!(CONFIG_RENDER_FIX.contains("nothing was written"));
+        assert!(DOTENV_UTF8_REFUSAL_FIX.contains("UTF-8"));
         let inspect = inspect_file_fix(std::path::Path::new(".env.example"));
         assert!(inspect.starts_with("Failed to safely inspect .env.example"));
         assert!(inspect.contains("not a symlink"));
@@ -1512,5 +1527,14 @@ mod human_age_tests {
         ] {
             assert_eq!(human_age(secs), want);
         }
+    }
+
+    #[test]
+    fn snapshot_of_a_non_regular_file_names_the_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = snapshot_regular_file(dir.path()).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("Failed to safely inspect"), "{message}");
+        assert!(message.contains("not a symlink"), "{message}");
     }
 }

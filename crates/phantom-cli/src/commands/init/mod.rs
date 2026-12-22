@@ -31,7 +31,7 @@ fn read_reviewed_project_file(
     }
     project
         .target(relative)
-        .with_context(|| format!("Failed to retain {}", display_path.display()))?
+        .with_context(|| crate::util::inspect_file_fix(display_path))?
         .read_regular()
         .with_context(|| crate::util::inspect_file_fix(display_path))
 }
