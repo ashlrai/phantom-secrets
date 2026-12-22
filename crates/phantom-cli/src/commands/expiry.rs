@@ -67,7 +67,7 @@ pub fn run(warn_days: u64, auto_rotate: bool, sync_after: bool, json: bool) -> R
     if json {
         println!("{}", serde_json::to_string_pretty(&expiring)?);
     } else {
-        print_human_table(&expiring, warn_days);
+        write_expiring_text(&mut std::io::stdout().lock(), &expiring, warn_days)?;
     }
 
     if auto_rotate && !expiring.is_empty() {
@@ -108,55 +108,60 @@ fn collect_expiring(
     expiring
 }
 
-/// Print the human-readable expiry table to stdout.
-fn print_human_table(expiring: &[ExpiryEntry], warn_days: u64) {
+/// Write the human-readable expiry table: an all-clear line when nothing is
+/// in the window, otherwise one row per secret, most urgent first.
+fn write_expiring_text(
+    out: &mut dyn Write,
+    expiring: &[ExpiryEntry],
+    warn_days: u64,
+) -> Result<()> {
     if expiring.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} No secrets expiring within {} day(s).",
             "ok".green().bold(),
             warn_days
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
-    println!(
+    writeln!(
+        out,
         "{} {} secret(s) expiring within {} day(s):\n",
         "!".yellow().bold(),
         expiring.len(),
         warn_days
-    );
-    println!("  {:<30} {:>15}  STATUS", "NAME", "DAYS LEFT");
-    println!("  {}", "-".repeat(60));
+    )?;
+    writeln!(out, "  {:<30} {:>15}  STATUS", "NAME", "DAYS LEFT")?;
+    writeln!(out, "  {}", "-".repeat(60))?;
 
     for entry in expiring {
-        let days_str = if entry.days_remaining < 0 {
-            format!("{}", entry.days_remaining).red().bold().to_string()
+        // Pad before colouring: escape codes inside a padded string count
+        // toward its width and pushed the column out of line with the header.
+        let days = format!("{:>15}", entry.days_remaining);
+        let days = if entry.days_remaining < 0 {
+            days.red().bold()
         } else if entry.days_remaining <= 3 {
-            format!("{}", entry.days_remaining).red().to_string()
+            days.red()
         } else {
-            format!("{}", entry.days_remaining).yellow().to_string()
+            days.yellow()
         };
-
-        let status_str = if entry.status == "EXPIRED" {
-            entry.status.red().bold().to_string()
+        let status = if entry.status == "EXPIRED" {
+            entry.status.red().bold()
         } else {
-            entry.status.yellow().to_string()
+            entry.status.yellow()
         };
-
-        println!(
-            "  {:<30} {:>15}  {}",
-            entry.name.bold(),
-            days_str,
-            status_str
-        );
+        writeln!(out, "  {:<30} {}  {}", entry.name.bold(), days, status)?;
     }
 
-    println!();
-    println!(
+    writeln!(out)?;
+    writeln!(
+        out,
         "  {} Run a configured provider rotation to replace an expiring credential. The legacy {} flag only remaps local phm_ placeholders.",
         "Tip:".dimmed(),
         "phantom secrets-expiring-soon --auto-rotate".cyan()
-    );
+    )?;
+    Ok(())
 }
 
 /// Remap local placeholders for expiring secrets without changing the
@@ -599,6 +604,97 @@ mod tests {
         };
         assert_eq!(names(0), ["JUST_EXPIRED"]);
         assert_eq!(names(1), ["JUST_EXPIRED", "LATER_TODAY"]);
+    }
+
+    fn render_expiring(expiring: &[ExpiryEntry], warn_days: u64) -> String {
+        colored::control::set_override(false);
+        let mut out = Vec::new();
+        write_expiring_text(&mut out, expiring, warn_days).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    /// `phantom secrets-expiring-soon` with nothing in the window is a single
+    /// all-clear line naming the window, with no table and no tip.
+    #[test]
+    fn expiring_soon_text_with_nothing_due_is_one_all_clear_line() {
+        assert_eq!(
+            render_expiring(&[], 14),
+            "ok No secrets expiring within 14 day(s).\n"
+        );
+    }
+
+    /// The table lists every due secret by name, most urgent first, with its
+    /// whole days left and status in columns aligned under the header.
+    #[test]
+    fn expiring_soon_text_lists_due_secrets_most_urgent_first_in_aligned_columns() {
+        let now = phantom_core::clock::now_unix();
+        let meta = |expires_at| {
+            Some(phantom_vault::SecretMetadata {
+                expires_at: Some(expires_at),
+                ..Default::default()
+            })
+        };
+        let entries = vec![
+            ("STRIPE_KEY".to_string(), meta(now + 5 * 86_400 + 600)),
+            ("OPENAI_API_KEY".to_string(), meta(now - 2 * 86_400 - 600)),
+            ("GITHUB_TOKEN".to_string(), meta(now + 86_400 + 600)),
+            ("UNTRACKED".to_string(), None),
+        ];
+        let text = render_expiring(&collect_expiring(&entries, 7), 7);
+        let lines: Vec<&str> = text.lines().collect();
+
+        assert_eq!(lines[0], "! 3 secret(s) expiring within 7 day(s):");
+        let header = lines[2];
+        assert!(header.starts_with("  NAME"), "{text}");
+        let rows: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|l| l.contains("_KEY") || l.contains("_TOKEN"))
+            .collect();
+        assert_eq!(rows.len(), 3, "{text}");
+        assert!(rows[0].starts_with("  OPENAI_API_KEY "), "{text}");
+        assert!(rows[0].ends_with("  EXPIRED"), "{text}");
+        assert!(rows[1].starts_with("  GITHUB_TOKEN "), "{text}");
+        assert!(rows[1].ends_with("  1 day remaining"), "{text}");
+        assert!(rows[2].starts_with("  STRIPE_KEY "), "{text}");
+        assert!(rows[2].ends_with("  5 days remaining"), "{text}");
+        assert!(!text.contains("UNTRACKED"), "{text}");
+
+        // Days are right-aligned to the end of the DAYS LEFT header column.
+        let days_end = header.find("DAYS LEFT").unwrap() + "DAYS LEFT".len();
+        for (row, days) in rows.iter().zip(["-3", "1", "5"]) {
+            assert_eq!(&row[days_end - days.len()..days_end], days, "{text}");
+            assert_eq!(&row[days_end..days_end + 2], "  ", "{text}");
+        }
+
+        // The tip is honest that the legacy flag changes no credential.
+        assert!(
+            text.contains("only remaps local phm_ placeholders"),
+            "{text}"
+        );
+    }
+
+    /// The JSON report carries names and lifecycle fields only.
+    #[test]
+    fn expiring_soon_json_has_the_documented_fields() {
+        let now = phantom_core::clock::now_unix();
+        let entries = vec![(
+            "OPENAI_API_KEY".to_string(),
+            Some(phantom_vault::SecretMetadata {
+                expires_at: Some(now + 2 * 86_400 + 600),
+                ..Default::default()
+            }),
+        )];
+        let json = serde_json::to_value(collect_expiring(&entries, 7)).unwrap();
+        let entry = json[0].as_object().unwrap();
+        let mut keys: Vec<&str> = entry.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["days_remaining", "expired", "expires_at", "name", "status"]
+        );
+        assert_eq!(entry["expires_at"], now + 2 * 86_400 + 600);
+        assert_eq!(entry["status"], "2 days remaining");
     }
 }
 

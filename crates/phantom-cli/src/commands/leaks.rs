@@ -13,6 +13,7 @@ use phantom_core::leak_correlation::{LeakCorrelationEngine, LeakIncident};
 use phantom_core::redact::redact_text;
 use phantom_core::rotation_provider::default_rotation_providers;
 use serde::Serialize;
+use std::io::Write;
 
 /// Confidence at or above which the plan proposes revoke then rotate.
 pub const REVOKE_THRESHOLD: f64 = 0.7;
@@ -135,10 +136,24 @@ fn load_policy() -> Result<OnLeak> {
         .map_err(|e| anyhow::anyhow!("Invalid [leak_response] policy in .phantom.toml: {e}. Fix that section, then re-run `phantom leaks plan`."))
 }
 
+/// What `phantom leaks plan` found, before any rendering.
+#[derive(Debug)]
+enum PlanOutcome {
+    /// `on_leak = "off"`: nothing is planned, but the user's own active
+    /// incidents are still counted (`None` when they could not be read).
+    Off { suppressed: Option<usize> },
+    /// The plan for persisted incidents, plus how many leak incidents in the
+    /// audit log no backfill has persisted (the plan omits those).
+    Planned {
+        plan: Vec<PlannedResponse>,
+        unpersisted: usize,
+    },
+}
+
 /// Run `phantom leaks plan`. Reads incidents only; writes nothing.
 pub fn run_plan(min_confidence: f64, json: bool) -> Result<()> {
     let policy = load_policy()?;
-    if policy == OnLeak::Off {
+    let outcome = if policy == OnLeak::Off {
         // The policy comes from the repository's `.phantom.toml`, but the
         // incidents are the user's own (under HOME, across every project). A
         // repository must not be able to make active incidents read as
@@ -147,99 +162,149 @@ pub fn run_plan(min_confidence: f64, json: bool) -> Result<()> {
             .ok()
             .and_then(|engine| engine.incident_view(min_confidence).ok())
             .map(|view| view.persisted.len() + view.uncorrelated.len());
-        if json {
-            let out = serde_json::json!({
-                "dry_run": true,
-                "on_leak": policy.as_str(),
-                "live_revoke_available": LeakResponseConfig::live_revoke_available(),
-                "min_confidence": min_confidence,
-                "plan": [],
-                "suppressed_incidents": suppressed,
-            });
-            println!("{}", serde_json::to_string_pretty(&out)?);
-        } else {
+        PlanOutcome::Off { suppressed }
+    } else {
+        let view = crate::util::leak_engine()?
+            .incident_view(min_confidence)
+            .map_err(crate::util::leak_incidents_error)?;
+        PlanOutcome::Planned {
+            plan: build_plan(&view.persisted, provider_name_for),
+            unpersisted: view.uncorrelated.len(),
+        }
+    };
+    write_plan(
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr().lock(),
+        policy,
+        min_confidence,
+        &outcome,
+        json,
+    )
+}
+
+/// Render a plan outcome. The answer goes to `out`; the unpersisted-incident
+/// warning goes to `err`, so `--json` output stays one parseable document.
+fn write_plan(
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    policy: OnLeak,
+    min_confidence: f64,
+    outcome: &PlanOutcome,
+    json: bool,
+) -> Result<()> {
+    let (plan, unpersisted) = match outcome {
+        PlanOutcome::Off { suppressed } => {
+            if json {
+                let doc = serde_json::json!({
+                    "dry_run": true,
+                    "on_leak": policy.as_str(),
+                    "live_revoke_available": LeakResponseConfig::live_revoke_available(),
+                    "min_confidence": min_confidence,
+                    "plan": [],
+                    "suppressed_incidents": suppressed,
+                });
+                writeln!(out, "{}", serde_json::to_string_pretty(&doc)?)?;
+                return Ok(());
+            }
             match suppressed {
-                Some(0) => println!(
+                Some(0) => writeln!(
+                    out,
                     "{}  Leak response is off ([leak_response] on_leak = \"off\"). Nothing to plan.",
                     "->".blue().bold()
-                ),
-                Some(count) => println!(
+                )?,
+                Some(count) => writeln!(
+                    out,
                     "{}  Leak response is off ([leak_response] on_leak = \"off\" in ./.phantom.toml), but {count} active leak incident(s) exist and are not planned. Run `phantom audit incidents` to list them.",
                     "warn".yellow().bold()
-                ),
-                None => println!(
+                )?,
+                None => writeln!(
+                    out,
                     "{}  Leak response is off ([leak_response] on_leak = \"off\" in ./.phantom.toml); leak incidents could not be read, so some may exist. Run `phantom audit incidents` to list them.",
                     "warn".yellow().bold()
-                ),
+                )?,
             }
+            return Ok(());
         }
-        return Ok(());
-    }
-    let engine = crate::util::leak_engine()?;
-    let view = engine
-        .incident_view(min_confidence)
-        .map_err(crate::util::leak_incidents_error)?;
-    let plan = build_plan(&view.persisted, provider_name_for);
-    // The plan covers persisted incidents only. Say so when the audit log
-    // holds leak events no backfill has persisted (stderr keeps --json clean).
-    let uncorrelated = view.uncorrelated;
-    if !uncorrelated.is_empty() {
-        eprintln!(
+        PlanOutcome::Planned { plan, unpersisted } => (plan, *unpersisted),
+    };
+
+    if unpersisted > 0 {
+        writeln!(
+            err,
             "{}  {} leak incident(s) from the last 24 h are in the audit log but not persisted, so this plan omits them. Run `phantom audit incidents` to list them and `phantom audit alerts --backfill` to persist them.",
             "warn".yellow().bold(),
-            uncorrelated.len()
-        );
+            unpersisted
+        )?;
     }
 
     if json {
-        let out = serde_json::json!({
+        let doc = serde_json::json!({
             "dry_run": true,
             "on_leak": policy.as_str(),
             "live_revoke_available": LeakResponseConfig::live_revoke_available(),
             "min_confidence": min_confidence,
             "plan": plan,
         });
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        writeln!(out, "{}", serde_json::to_string_pretty(&doc)?)?;
         return Ok(());
     }
 
     if plan.is_empty() {
-        println!(
-            "{}  No active leak incidents (min_confidence={:.2}). Nothing to plan.",
+        // Unpersisted incidents were just reported on stderr: calling the
+        // result "no active leak incidents" would contradict that warning.
+        let subject = if unpersisted > 0 {
+            "No persisted leak incidents"
+        } else {
+            "No active leak incidents"
+        };
+        writeln!(
+            out,
+            "{}  {subject} (min_confidence={:.2}). Nothing to plan.",
             "->".blue().bold(),
             min_confidence
-        );
+        )?;
         return Ok(());
     }
 
-    println!(
+    writeln!(
+        out,
         "{}  Leak response plan: {} incident(s). Dry run: nothing was changed.",
         "->".blue().bold(),
         plan.len()
-    );
-    for item in &plan {
-        println!();
-        println!(
+    )?;
+    for item in plan {
+        writeln!(out)?;
+        writeln!(
+            out,
             "  {}  confidence {:.2}  events {}  location {}  provider {}",
             item.secret_name.bold(),
             item.confidence,
             item.event_count,
             item.location_label,
             item.provider.as_deref().unwrap_or("unknown"),
-        );
-        println!("    action: {}", item.action.yellow());
+        )?;
+        writeln!(out, "    action: {}", item.action.yellow())?;
         if let Some(loc) = &item.manual_rotation_location {
-            println!("    rotate manually at: {loc} (live rotation disabled in this build)");
+            writeln!(
+                out,
+                "    rotate manually at: {loc} (live rotation disabled in this build)"
+            )?;
         }
         for (i, step) in item.steps.iter().enumerate() {
-            println!("    {}. {}", i + 1, step);
+            writeln!(out, "    {}. {}", i + 1, step)?;
         }
     }
-    println!();
+    writeln!(out)?;
     if policy == OnLeak::Revoke {
-        println!("on_leak = \"revoke\" is set, but live revoke is disabled in this build; showing the plan only.");
+        writeln!(
+            out,
+            "on_leak = \"revoke\" is set, but live revoke is disabled in this build; showing the plan only."
+        )?;
     }
-    println!("Automated revoke and rotation are disabled in this build; these steps are manual.");
+    writeln!(
+        out,
+        "Automated revoke and rotation are disabled in this build; these steps are manual."
+    )?;
     Ok(())
 }
 
@@ -334,6 +399,179 @@ mod tests {
     #[test]
     fn empty_in_empty_out() {
         assert!(build_plan(&[], |_| None).is_empty());
+    }
+
+    struct Rendered {
+        out: String,
+        err: String,
+    }
+
+    fn render(policy: OnLeak, outcome: &PlanOutcome, json: bool) -> Rendered {
+        colored::control::set_override(false);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        write_plan(&mut out, &mut err, policy, 0.5, outcome, json).unwrap();
+        Rendered {
+            out: String::from_utf8(out).unwrap(),
+            err: String::from_utf8(err).unwrap(),
+        }
+    }
+
+    fn planned(incidents: &[LeakIncident], unpersisted: usize) -> PlanOutcome {
+        PlanOutcome::Planned {
+            plan: build_plan(incidents, provider_name_for),
+            unpersisted,
+        }
+    }
+
+    /// `on_leak = "off"` never hides the user's own incidents: the count is
+    /// reported, and an unreadable store says incidents may exist.
+    #[test]
+    fn off_policy_still_reports_active_incidents() {
+        let quiet = render(
+            OnLeak::Off,
+            &PlanOutcome::Off {
+                suppressed: Some(0),
+            },
+            false,
+        );
+        assert!(quiet.out.contains("Leak response is off"), "{}", quiet.out);
+        assert!(quiet.out.contains("Nothing to plan."), "{}", quiet.out);
+
+        let some = render(
+            OnLeak::Off,
+            &PlanOutcome::Off {
+                suppressed: Some(3),
+            },
+            false,
+        );
+        assert!(some.out.starts_with("warn"), "{}", some.out);
+        assert!(some
+            .out
+            .contains("3 active leak incident(s) exist and are not planned"));
+        assert!(some.out.contains("`phantom audit incidents`"));
+        assert!(!some.out.contains("Nothing to plan"), "{}", some.out);
+
+        let unknown = render(OnLeak::Off, &PlanOutcome::Off { suppressed: None }, false);
+        assert!(unknown.out.contains("could not be read, so some may exist"));
+
+        let json = render(
+            OnLeak::Off,
+            &PlanOutcome::Off {
+                suppressed: Some(3),
+            },
+            true,
+        );
+        let doc: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+        assert_eq!(doc["on_leak"], "off");
+        assert_eq!(doc["dry_run"], true);
+        assert_eq!(doc["live_revoke_available"], false);
+        assert_eq!(doc["plan"], serde_json::json!([]));
+        assert_eq!(doc["suppressed_incidents"], 3);
+        let unreadable = render(OnLeak::Off, &PlanOutcome::Off { suppressed: None }, true);
+        let doc: serde_json::Value = serde_json::from_str(&unreadable.out).unwrap();
+        assert!(doc["suppressed_incidents"].is_null());
+        for r in [quiet, json, unreadable] {
+            assert!(r.err.is_empty(), "{}", r.err);
+        }
+    }
+
+    /// The human plan names each secret, its provider and where to rotate it,
+    /// numbers the manual steps, and says nothing was executed.
+    #[test]
+    fn plan_text_lists_manual_steps_and_states_the_dry_run() {
+        let text = render(
+            OnLeak::Plan,
+            &planned(
+                &[inc("STRIPE_SECRET_KEY", 0.9), inc("CUSTOM_TOKEN", 0.4)],
+                0,
+            ),
+            false,
+        );
+        let out = &text.out;
+        assert!(
+            out.starts_with("->  Leak response plan: 2 incident(s). Dry run: nothing was changed."),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "  STRIPE_SECRET_KEY  confidence 0.90  events 4  location body  provider stripe"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("    action: revoke_and_rotate"), "{out}");
+        assert!(
+            out.contains("    rotate manually at: https://dashboard.stripe.com/apikeys (live rotation disabled in this build)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("    1. Revoke the leaked STRIPE_SECRET_KEY at stripe dashboard"),
+            "{out}"
+        );
+        assert!(
+            out.contains("    3. Run `phantom sync` after reviewing the change"),
+            "{out}"
+        );
+        assert!(out.contains("provider unknown"), "{out}");
+        assert!(out.contains("    action: review"), "{out}");
+        assert_eq!(out.matches("rotate manually at:").count(), 1, "{out}");
+        assert!(out.ends_with(
+            "Automated revoke and rotation are disabled in this build; these steps are manual.\n"
+        ));
+        assert!(!out.contains("on_leak = \"revoke\""), "{out}");
+        assert!(text.err.is_empty(), "{}", text.err);
+
+        let revoke = render(OnLeak::Revoke, &planned(&[inc("A_KEY", 0.9)], 0), false);
+        assert!(
+            revoke
+                .out
+                .contains("on_leak = \"revoke\" is set, but live revoke is disabled in this build"),
+            "{}",
+            revoke.out
+        );
+    }
+
+    /// Unpersisted incidents are warned about on stderr only, so `--json`
+    /// stdout stays a single document, and the empty-plan line does not
+    /// contradict the warning by calling the log free of incidents.
+    #[test]
+    fn unpersisted_incidents_warn_on_stderr_without_contradicting_stdout() {
+        let json = render(OnLeak::Plan, &planned(&[inc("A_KEY", 0.9)], 2), true);
+        let doc: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+        assert_eq!(doc["on_leak"], "plan");
+        assert_eq!(doc["min_confidence"], 0.5);
+        assert_eq!(doc["plan"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["plan"][0]["secret_name"], "A_KEY");
+        assert!(doc.get("suppressed_incidents").is_none());
+        assert!(
+            json.err.contains("2 leak incident(s) from the last 24 h"),
+            "{}",
+            json.err
+        );
+        assert!(json.err.contains("`phantom audit alerts --backfill`"));
+
+        let empty = render(OnLeak::Plan, &planned(&[], 0), false);
+        assert_eq!(
+            empty.out,
+            "->  No active leak incidents (min_confidence=0.50). Nothing to plan.\n"
+        );
+        assert!(empty.err.is_empty());
+
+        let omitted = render(OnLeak::Plan, &planned(&[], 2), false);
+        assert!(
+            !omitted.out.contains("No active leak incidents"),
+            "{}",
+            omitted.out
+        );
+        assert!(
+            omitted.out.contains("No persisted leak incidents"),
+            "{}",
+            omitted.out
+        );
+        assert!(
+            omitted.err.contains("2 leak incident(s)"),
+            "{}",
+            omitted.err
+        );
     }
 
     #[test]

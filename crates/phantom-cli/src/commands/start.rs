@@ -15,20 +15,19 @@ pub(super) enum ShellSyntax {
 }
 
 pub(super) fn detect_shell_syntax() -> ShellSyntax {
+    detect_shell_syntax_with(|name| std::env::var(name).ok())
+}
+
+fn detect_shell_syntax_with(var: impl Fn(&str) -> Option<String>) -> ShellSyntax {
     // PHANTOM_SHELL is the explicit override for nested shells. SHELL usually
     // names the login shell and is only a fallback hint.
-    if let Ok(shell) = std::env::var("PHANTOM_SHELL") {
-        if let Some(syntax) = shell_syntax_from_name(&shell) {
-            return syntax;
-        }
-    }
-    if let Ok(shell) = std::env::var("SHELL") {
-        if let Some(syntax) = shell_syntax_from_name(&shell) {
+    for name in ["PHANTOM_SHELL", "SHELL"] {
+        if let Some(syntax) = var(name).as_deref().and_then(shell_syntax_from_name) {
             return syntax;
         }
     }
     // $PSModulePath is set by PowerShell on Windows and nowhere else.
-    if std::env::var("PSModulePath").is_ok() {
+    if var("PSModulePath").is_some() {
         return ShellSyntax::PowerShell;
     }
     #[cfg(windows)]
@@ -42,14 +41,18 @@ pub(super) fn detect_shell_syntax() -> ShellSyntax {
 }
 
 fn shell_syntax_from_name(shell: &str) -> Option<ShellSyntax> {
+    // Judge only the executable name: a directory such as `/Users/fisher/bin/zsh`
+    // or `C:\bash-tools\pwsh.exe` must not pick another shell's syntax.
     let lower = shell.to_lowercase();
-    if lower.contains("fish") {
+    let file = lower.rsplit(['/', '\\']).next().unwrap_or_default();
+    let stem = file.strip_suffix(".exe").unwrap_or(file);
+    if stem.contains("fish") {
         Some(ShellSyntax::Fish)
-    } else if lower.contains("powershell") || lower.contains("pwsh") {
+    } else if stem.contains("powershell") || stem.contains("pwsh") {
         Some(ShellSyntax::PowerShell)
-    } else if lower == "cmd" || lower.ends_with("cmd.exe") {
+    } else if stem == "cmd" {
         Some(ShellSyntax::Cmd)
-    } else if lower.contains("bash") || lower.contains("zsh") || lower.ends_with("/sh") {
+    } else if stem.contains("bash") || stem.contains("zsh") || stem == "sh" {
         Some(ShellSyntax::Bash)
     } else {
         None
@@ -449,6 +452,80 @@ mod shell_tests {
             shell_syntax_from_name("pwsh"),
             Some(ShellSyntax::PowerShell)
         );
+    }
+
+    /// Environment lookup over a fixed table, so precedence is tested without
+    /// mutating the shared process environment.
+    fn detect(vars: &[(&str, &str)]) -> ShellSyntax {
+        detect_shell_syntax_with(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn shell_is_judged_by_executable_name_not_its_directory() {
+        for (path, expected) in [
+            ("/Users/fisher/.local/bin/zsh", ShellSyntax::Bash),
+            ("/home/pwsh-fan/bin/bash", ShellSyntax::Bash),
+            ("/opt/bash-tools/bin/fish", ShellSyntax::Fish),
+            ("/bin/sh", ShellSyntax::Bash),
+            ("/usr/local/bin/zsh-5.9", ShellSyntax::Bash),
+            (
+                r"C:\bash-tools\PowerShell\7\pwsh.exe",
+                ShellSyntax::PowerShell,
+            ),
+            (
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                ShellSyntax::PowerShell,
+            ),
+            (r"C:\fish\Windows\System32\CMD.EXE", ShellSyntax::Cmd),
+            ("cmd", ShellSyntax::Cmd),
+        ] {
+            assert_eq!(shell_syntax_from_name(path), Some(expected), "{path}");
+        }
+        for unknown in ["", "/bin/", "/usr/bin/nu", "/home/fish/bin/xonsh", "cmdx"] {
+            assert_eq!(shell_syntax_from_name(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn phantom_shell_overrides_the_login_shell_hint() {
+        assert_eq!(
+            detect(&[("PHANTOM_SHELL", "fish"), ("SHELL", "/bin/zsh")]),
+            ShellSyntax::Fish
+        );
+        assert_eq!(
+            detect(&[("PHANTOM_SHELL", "pwsh"), ("SHELL", "/bin/bash")]),
+            ShellSyntax::PowerShell
+        );
+        // An unrecognised override falls back to the login-shell hint.
+        assert_eq!(
+            detect(&[("PHANTOM_SHELL", "nu"), ("SHELL", "/usr/bin/fish")]),
+            ShellSyntax::Fish
+        );
+        assert_eq!(detect(&[("SHELL", "/bin/zsh")]), ShellSyntax::Bash);
+    }
+
+    #[test]
+    fn powershell_module_path_is_the_last_hint_before_the_platform_default() {
+        assert_eq!(
+            detect(&[("PSModulePath", r"C:\Modules")]),
+            ShellSyntax::PowerShell
+        );
+        // A recognised shell name beats the PowerShell module hint.
+        assert_eq!(
+            detect(&[("SHELL", "/bin/bash"), ("PSModulePath", r"C:\Modules")]),
+            ShellSyntax::Bash
+        );
+        let default = if cfg!(windows) {
+            ShellSyntax::Cmd
+        } else {
+            ShellSyntax::Bash
+        };
+        assert_eq!(detect(&[]), default);
+        assert_eq!(detect(&[("SHELL", "/usr/bin/nu")]), default);
     }
 
     #[test]
