@@ -47,6 +47,10 @@ const INTERNAL_BACKUP_FIX: &str = "re-run `phantom export`; if it recurs, report
 /// always a full device or a directory that stopped being writable.
 const BACKUP_WRITE_FIX: &str = "check free disk space and that the --output directory is still \
      writable by you, then re-run `phantom export`";
+/// The passphrase file was replaced between the permission check and the
+/// open, so the bytes read might not be the file that was checked.
+#[cfg(not(windows))]
+const PASSPHRASE_FILE_SWAPPED_FIX: &str = "It was replaced between the permission check and the read, so it was not used and nothing was read from the vault. Stop whatever is rewriting it, confirm it is your private regular file (`ls -l <file>`, mode 0600), then re-run the command";
 #[cfg(any(windows, test))]
 const WINDOWS_PASSPHRASE_FILE_ERROR: &str = "--passphrase-file is disabled on Windows because Phantom cannot yet verify a no-reparse opened handle and its effective private ACL safely. Omit --passphrase-file and enter the passphrase at the hidden terminal prompt.";
 
@@ -268,7 +272,7 @@ fn validate_passphrase(passphrase: &str) -> Result<()> {
     }
     if passphrase.len() as u64 > MAX_PASSPHRASE_BYTES {
         anyhow::bail!(
-            "Backup passphrase exceeds the {}-byte limit",
+            "Backup passphrase exceeds the {}-byte limit; nothing was written. Re-run the command and enter a shorter passphrase (a few random words is plenty).",
             MAX_PASSPHRASE_BYTES
         );
     }
@@ -306,7 +310,7 @@ fn ensure_opened_same_file(
 
     if before.dev() != opened.dev() || before.ino() != opened.ino() || !opened.is_file() {
         anyhow::bail!(
-            "Passphrase file changed while it was being opened: {}",
+            "Passphrase file changed while it was being opened: {}. {PASSPHRASE_FILE_SWAPPED_FIX}",
             path.display()
         );
     }
@@ -321,7 +325,7 @@ fn ensure_opened_same_file(
 ) -> Result<()> {
     if !opened.is_file() {
         anyhow::bail!(
-            "Passphrase file changed while it was being opened: {}",
+            "Passphrase file changed while it was being opened: {}. {PASSPHRASE_FILE_SWAPPED_FIX}",
             path.display()
         );
     }
@@ -484,7 +488,7 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
         .with_context(|| format!("Failed to encrypt backup data; {INTERNAL_BACKUP_FIX}"))?;
     if encrypted.len() as u64 > MAX_ENCRYPTED_BACKUP_BYTES {
         anyhow::bail!(
-            "Encrypted backup exceeds the supported {}-byte recovery limit",
+            "Encrypted backup exceeds the supported {}-byte recovery limit, so `phantom import` could not restore it; nothing was written. Remove secrets you no longer need (`phantom list`, then `phantom remove NAME`) and re-run `phantom export`.",
             MAX_ENCRYPTED_BACKUP_BYTES
         );
     }
@@ -776,6 +780,38 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_passphrase_error_says_what_to_do() {
+        let long = "x".repeat(MAX_PASSPHRASE_BYTES as usize + 1);
+        let error = validate_passphrase(&long).unwrap_err().to_string();
+        assert!(error.contains("nothing was written"), "{error}");
+        assert!(error.contains("enter a shorter passphrase"), "{error}");
+        assert!(!error.contains("xxxx"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn swapped_passphrase_file_error_says_it_was_not_used_and_how_to_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checked, opened) = (dir.path().join("checked"), dir.path().join("opened"));
+        std::fs::write(&checked, b"x").unwrap();
+        std::fs::write(&opened, b"x").unwrap();
+        let error = ensure_opened_same_file(
+            &checked,
+            &std::fs::metadata(&checked).unwrap(),
+            &std::fs::metadata(&opened).unwrap(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("changed while it was being opened"),
+            "{error}"
+        );
+        assert!(error.contains("it was not used"), "{error}");
+        assert!(error.contains("`ls -l <file>`"), "{error}");
+        assert!(error.contains("re-run the command"), "{error}");
+    }
 
     #[test]
     fn short_passphrase_error_says_what_to_do() {

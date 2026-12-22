@@ -13,6 +13,14 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 const VAULT_PASSPHRASE_ENV: &str = "PHANTOM_VAULT_PASSPHRASE";
 
+/// Phantom could not take over SIGINT/SIGTERM, so it launched nothing rather
+/// than risk leaving a child running against a proxy that is gone.
+const SIGNAL_SETUP_FAILED: &str = "Could not install the signal handlers that stop the child with `phantom exec`, so the command was not started. The operating system refused them, usually because the process is out of file descriptors: raise the limit (`ulimit -n 4096`), then rerun `phantom exec -- <command>`";
+
+/// The scrubbed copy of the child's output could not be written on. The child
+/// has already exited; only Phantom's relay of its output is incomplete.
+const OUTPUT_RELAY_FAILED: &str = "Could not relay the command's scrubbed output, so some of it may be missing; the command itself has already finished. The terminal or pipe reading `phantom exec` was probably closed: rerun with the output going somewhere still open (for example `phantom exec -- <command> > out.log 2>&1`)";
+
 mod coverage;
 
 /// Print one of exec's own progress lines.
@@ -476,7 +484,7 @@ async fn run_async(
     // or SIGINT aimed at phantom can no longer kill it and orphan the child
     // (which would keep running against a proxy that is gone). The handlers
     // reset to default in the child on exec.
-    let forwarder = SignalForwarder::install().context("Failed to install signal handlers")?;
+    let forwarder = SignalForwarder::install().context(SIGNAL_SETUP_FAILED)?;
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -850,16 +858,16 @@ async fn wait_with_output(
     let Some(scrubber) = scrubber else {
         return Ok(forwarder.wait_for(child).await?);
     };
-    let stdout = child.stdout.take().context("Missing child stdout pipe")?;
-    let stderr = child.stderr.take().context("Missing child stderr pipe")?;
+    let stdout = child.stdout.take().context(OUTPUT_RELAY_FAILED)?;
+    let stderr = child.stderr.take().context(OUTPUT_RELAY_FAILED)?;
     let (status, stdout, stderr) = tokio::join!(
         forwarder.wait_for(child),
         scrub_output_stream(stdout, tokio::io::stdout(), scrubber),
         scrub_output_stream(stderr, tokio::io::stderr(), scrubber),
     );
     let status = status?;
-    stdout.context("Failed to relay scrubbed stdout")?;
-    stderr.context("Failed to relay scrubbed stderr")?;
+    stdout.context(OUTPUT_RELAY_FAILED)?;
+    stderr.context(OUTPUT_RELAY_FAILED)?;
     Ok(status)
 }
 
@@ -1096,6 +1104,20 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect()
+    }
+
+    #[test]
+    fn launch_plumbing_failures_say_what_ran_and_how_to_retry() {
+        let signals = super::SIGNAL_SETUP_FAILED;
+        assert!(signals.contains("the command was not started"), "{signals}");
+        assert!(signals.contains("`ulimit -n 4096`"), "{signals}");
+        assert!(signals.contains("`phantom exec -- <command>`"), "{signals}");
+        let relay = super::OUTPUT_RELAY_FAILED;
+        assert!(relay.contains("has already finished"), "{relay}");
+        assert!(
+            relay.contains("`phantom exec -- <command> > out.log 2>&1`"),
+            "{relay}"
+        );
     }
 
     #[test]

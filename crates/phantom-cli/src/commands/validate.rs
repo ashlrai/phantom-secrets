@@ -472,7 +472,7 @@ fn persist_validation_metadata(
             expected: expected_before
                 .get(&entry.name)
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("missing validation metadata before-image"))?,
+                .ok_or_else(|| anyhow::anyhow!("No stored validation state was captured for secret '{}' before the run, so nothing was recorded. Run `phantom validate` again", entry.name))?,
             replacement: Some(replacement),
         });
     }
@@ -483,7 +483,7 @@ fn persist_validation_metadata(
         Ok(())
     } else {
         anyhow::bail!(
-            "validation metadata changed concurrently; no validation metadata was committed"
+            "validation metadata changed concurrently; no validation metadata was committed. Another phantom command or an agent's MCP call updated these secrets at the same moment: let it finish, then run `phantom validate` again"
         )
     }
 }
@@ -726,7 +726,23 @@ mod tests {
                 },
             ],
         };
-        assert!(persist_validation_metadata(&vault, &report, &expected).is_err());
+        let lost = persist_validation_metadata(&vault, &report, &expected)
+            .unwrap_err()
+            .to_string();
+        assert!(lost.contains("changed concurrently"), "{lost}");
+        assert!(lost.contains("run `phantom validate` again"), "{lost}");
+        let unsnapshotted = persist_validation_metadata(&vault, &report, &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(unsnapshotted.contains("secret 'A'"), "{unsnapshotted}");
+        assert!(
+            unsnapshotted.contains("nothing was recorded"),
+            "{unsnapshotted}"
+        );
+        assert!(
+            unsnapshotted.contains("`phantom validate` again"),
+            "{unsnapshotted}"
+        );
         assert_eq!(vault.get_validation_metadata_exact("A").unwrap(), None);
         assert_eq!(
             vault.get_validation_metadata_exact("B").unwrap(),

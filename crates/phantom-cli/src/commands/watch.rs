@@ -11,6 +11,21 @@ use std::time::Duration;
 /// Shown when there is no dotenv file for `phantom watch` to follow.
 const NO_DOTENV_TO_WATCH: &str = "No managed or conventional dotenv files found to watch. Create a .env, or run `phantom init` to protect one, then re-run `phantom watch`.";
 
+/// Shown when the file watcher stops delivering events.
+const WATCHER_STOPPED: &str = "The file watcher stopped, so dotenv changes are no longer being checked. The operating system closed the watch (the project directory was removed or unmounted, or a watch limit was hit): run `phantom check` to scan once now, then re-run `phantom watch`";
+
+/// Printed under a BLOCKED change: the watcher keeps running, so say how to
+/// clear the state rather than only that detection is indeterminate.
+const BLOCKED_NEXT_STEP: &str = "Still watching: fix the file and save it again to re-check, or run `phantom doctor` to see what is wrong.";
+
+/// A dotenv that exists but that the operating system refused to watch.
+fn watch_refused_message(path: &Path) -> String {
+    format!(
+        "Could not watch {}, so nothing is being watched. The operating system refused the watch, usually because its watch limit is reached or the directory is not readable: close other watchers (editors, dev servers), then re-run `phantom watch`; `phantom check` scans once without one",
+        path.display()
+    )
+}
+
 /// Extended entry point used by the CLI `--auto-rotate` flag.
 pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
     if auto_rotate {
@@ -65,7 +80,7 @@ pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
     for path in &watched {
         watcher
             .watch(path, RecursiveMode::NonRecursive)
-            .with_context(|| format!("Failed to watch {}", path.display()))?;
+            .with_context(|| watch_refused_message(path))?;
     }
     let watched: HashSet<PathBuf> = watched.into_iter().collect();
 
@@ -87,14 +102,12 @@ pub fn run_with_rotate(auto: bool, auto_rotate: bool) -> Result<()> {
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(e) => {
-                eprintln!("{} Watch error: {}", "!".red().bold(), e);
-                break;
-            }
+            // The sender lives in the watcher callback, so a disconnect means
+            // the watcher itself is gone. Exit non-zero: a supervisor or agent
+            // must not read a dead watcher as "no new secrets".
+            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!(WATCHER_STOPPED),
         }
     }
-
-    Ok(())
 }
 
 /// Read one path from [`watched_dotenv_paths`]. That listing checks each path
@@ -113,8 +126,18 @@ fn read_watched(project_dir: &Path, path: &Path) -> Result<Option<DotenvFile>> {
 fn validate_watched_dotenvs(project_dir: &Path, watched: &[PathBuf]) -> Result<()> {
     for path in watched {
         read_watched(project_dir, path)
-            .with_context(|| format!("Failed to read {} before starting watcher", path.display()))?
-            .with_context(|| format!("{} was removed before the watcher started", path.display()))?
+            .with_context(|| {
+                format!(
+                    "Could not read {} before starting the watcher, so nothing is being watched. Fix what the cause below names, then re-run `phantom watch`",
+                    path.display()
+                )
+            })?
+            .with_context(|| {
+                format!(
+                    "{} was removed while `phantom watch` was starting, so nothing is being watched. Restore the file or let the tool that rewrites it finish, then re-run `phantom watch`",
+                    path.display()
+                )
+            })?
             .validate_for_mutation()
             .with_context(|| {
                 format!(
@@ -152,7 +175,12 @@ fn watched_dotenv_paths(project_dir: &Path, config: &PhantomConfig) -> Result<Ve
             Ok(_) => watched.push(path),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(error).with_context(|| format!("Failed to inspect {}", path.display()))
+                return Err(error).with_context(|| {
+                    format!(
+                        "Cannot inspect {0}, so nothing is being watched. Your user probably lacks permission on the file or its directory: check with `ls -l {0}`, fix it, then re-run `phantom watch`",
+                        path.display()
+                    )
+                })
             }
         }
     }
@@ -190,7 +218,7 @@ fn handle_env_change(project_dir: &Path, env_path: &Path) -> ChangeOutcome {
         Ok(None) => return ChangeOutcome::Gone,
         Err(error) => {
             eprintln!(
-                "{} {} was not read; secret detection is indeterminate: {:#}",
+                "{} {} was not read; secret detection is indeterminate: {:#}\n   {BLOCKED_NEXT_STEP}",
                 "BLOCKED".red().bold(),
                 env_path.display(),
                 error
@@ -200,7 +228,7 @@ fn handle_env_change(project_dir: &Path, env_path: &Path) -> ChangeOutcome {
     };
     if let Err(error) = dotenv.validate_for_mutation() {
         eprintln!(
-            "{} {} is malformed; secret detection is indeterminate: {}",
+            "{} {} is malformed; secret detection is indeterminate: {}\n   {BLOCKED_NEXT_STEP}",
             "BLOCKED".red().bold(),
             env_path.display(),
             error
@@ -250,6 +278,47 @@ mod tests {
     fn nothing_to_watch_names_the_setup_command_and_the_retry() {
         assert!(NO_DOTENV_TO_WATCH.contains("`phantom init`"));
         assert!(NO_DOTENV_TO_WATCH.contains("`phantom watch`"));
+    }
+
+    #[test]
+    fn watcher_failures_say_nothing_is_watched_and_how_to_resume() {
+        let refused = watch_refused_message(Path::new("/project/.env"));
+        assert!(
+            refused.contains("Could not watch /project/.env"),
+            "{refused}"
+        );
+        assert!(refused.contains("nothing is being watched"), "{refused}");
+        for text in [refused.as_str(), WATCHER_STOPPED] {
+            assert!(text.contains("`phantom check`"), "{text}");
+            assert!(text.contains("re-run `phantom watch`"), "{text}");
+        }
+        assert!(BLOCKED_NEXT_STEP.contains("Still watching"));
+        assert!(BLOCKED_NEXT_STEP.contains("`phantom doctor`"));
+    }
+
+    #[test]
+    fn dotenv_removed_during_startup_says_to_restore_it_and_rerun() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        let error = validate_watched_dotenvs(dir.path(), &[path]).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("was removed while"), "{text}");
+        assert!(text.contains("nothing is being watched"), "{text}");
+        assert!(text.contains("re-run `phantom watch`"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dotenv_swapped_for_a_symlink_during_startup_says_to_rerun() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("real"), "K=v\n").unwrap();
+        let path = dir.path().join(".env");
+        std::os::unix::fs::symlink(dir.path().join("real"), &path).unwrap();
+        let error = validate_watched_dotenvs(dir.path(), &[path]).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("Could not read"), "{text}");
+        assert!(text.contains("nothing is being watched"), "{text}");
+        assert!(text.contains("re-run `phantom watch`"), "{text}");
     }
 
     #[test]
