@@ -148,6 +148,7 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
     // so the per-file scans below read their own slices without further
     // `git diff` spawns.
     let (entries, added) = staged_index_and_additions(cwd)?;
+    let blobs = StagedBlobs::prefetch(cwd, &entries);
     for (StagedEntry { path: file, mode }, added_lines) in entries.into_iter().zip(added) {
         match mode {
             // A gitlink records a submodule commit: no blob to read or scan.
@@ -164,7 +165,7 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
         }
 
         if file.ends_with(".phantom.toml") {
-            let content = read_staged_file(cwd, &file)?;
+            let content = blobs.text(cwd, &file)?;
             warnings.extend(config_risks(&file, &content));
             // The config is committed like code: a key pasted into a comment
             // or a header value is still a committed credential.
@@ -175,7 +176,7 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
         if is_env_file(&file) {
             // Dotenv is a strict text format. Non-UTF-8 content makes its
             // protection status indeterminate and therefore fails closed.
-            let content = read_staged_file(cwd, &file)?;
+            let content = blobs.text(cwd, &file)?;
             let dotenv = DotenvFile::parse_str(&content);
             dotenv.validate_for_mutation()?;
             let mut real_secrets = dotenv.real_secret_entries();
@@ -221,7 +222,7 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
         }
 
         if is_direnv_file(&file) {
-            findings.extend(staged_direnv_findings(cwd, &file, &added_lines)?);
+            findings.extend(staged_direnv_findings(&blobs, cwd, &file, &added_lines)?);
             continue;
         }
 
@@ -247,8 +248,13 @@ fn staged_findings(cwd: &Path) -> Result<(Vec<Finding>, Vec<ConfigWarning>)> {
 /// physical line is also parsed on its own and the names are united: a shell
 /// typo never hides a later assignment. Multi-line quoted values are still
 /// read by the whole-file parse. Each name is reported once.
-fn staged_direnv_findings(cwd: &Path, file: &str, added: &str) -> Result<Vec<Finding>> {
-    let content = read_staged_bytes(cwd, file)?;
+fn staged_direnv_findings(
+    blobs: &StagedBlobs,
+    cwd: &Path,
+    file: &str,
+    added: &str,
+) -> Result<Vec<Finding>> {
+    let content = blobs.bytes(cwd, file)?;
     let text = String::from_utf8_lossy(&content);
     let parsed = DotenvFile::parse_str(&text);
     // A line whose credential sits in a comment is reported by name or
@@ -816,13 +822,93 @@ fn inside_git_work_tree(cwd: &Path) -> bool {
         .is_ok_and(|out| out.status.success() && out.stdout.starts_with(b"true"))
 }
 
-fn read_staged_file(cwd: &Path, file: &str) -> Result<String> {
-    String::from_utf8(read_staged_bytes(cwd, file)?).map_err(|_| {
-        anyhow::anyhow!(
-            "Staged file {} is not valid UTF-8, so Phantom cannot tell whether it holds a secret; clean status is indeterminate. Re-save it as UTF-8, `git add` it again, then run `phantom check --staged` again.",
-            phantom_core::report::printable_name(file)
-        )
-    })
+fn not_utf8(file: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Staged file {} is not valid UTF-8, so Phantom cannot tell whether it holds a secret; clean status is indeterminate. Re-save it as UTF-8, `git add` it again, then run `phantom check --staged` again.",
+        phantom_core::report::printable_name(file)
+    )
+}
+
+/// Staged dotenv, direnv and config blobs, read with one `git cat-file
+/// --batch` spawn instead of one `git show` each (about 14 ms apiece).
+/// Prefetch is best effort: any name or reply it cannot account for is left
+/// out, and [`StagedBlobs::bytes`] then reads that file on its own, so a
+/// refusal still names the file and the git repair.
+struct StagedBlobs(std::collections::BTreeMap<String, Vec<u8>>);
+
+impl StagedBlobs {
+    fn wanted(file: &str) -> bool {
+        file.ends_with(".phantom.toml") || is_env_file(file) || is_direnv_file(file)
+    }
+
+    fn prefetch(cwd: &Path, entries: &[StagedEntry]) -> Self {
+        // A line-oriented request cannot carry a newline in a path.
+        let files: Vec<&str> = entries
+            .iter()
+            .filter(|entry| matches!(entry.mode, StagedMode::Regular))
+            .map(|entry| entry.path.as_str())
+            .filter(|file| Self::wanted(file) && !file.contains(['\n', '\r']))
+            .collect();
+        // One file costs the same spawn either way.
+        if files.len() < 2 {
+            return Self(Default::default());
+        }
+        Self(Self::batch(cwd, &files).unwrap_or_default())
+    }
+
+    fn batch(cwd: &Path, files: &[&str]) -> Option<std::collections::BTreeMap<String, Vec<u8>>> {
+        use std::io::Write;
+        let mut child = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(["cat-file", "--batch"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut stdin = child.stdin.take()?;
+        let request: String = files.iter().map(|file| format!(":{file}\n")).collect();
+        // Written from a thread so a large reply cannot stall on a full pipe.
+        let writer = std::thread::spawn(move || stdin.write_all(request.as_bytes()));
+        let output = child.wait_with_output().ok()?;
+        writer.join().ok()?.ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let mut rest = output.stdout.as_slice();
+        let mut blobs = std::collections::BTreeMap::new();
+        for file in files {
+            let newline = rest.iter().position(|byte| *byte == b'\n')?;
+            let header = std::str::from_utf8(&rest[..newline]).ok()?;
+            let mut fields = header.split(' ');
+            let (_oid, kind, size) = (fields.next()?, fields.next()?, fields.next()?);
+            if kind != "blob" || fields.next().is_some() {
+                return None;
+            }
+            let size: usize = size.parse().ok()?;
+            let body = rest.get(newline + 1..newline + 1 + size)?;
+            blobs.insert((*file).to_string(), body.to_vec());
+            // Each object is followed by one newline.
+            rest = rest.get(newline + 1 + size + 1..)?;
+        }
+        rest.is_empty().then_some(blobs)
+    }
+
+    #[cfg(test)]
+    fn cached(&self) -> usize {
+        self.0.len()
+    }
+
+    fn bytes(&self, cwd: &Path, file: &str) -> Result<Vec<u8>> {
+        match self.0.get(file) {
+            Some(content) => Ok(content.clone()),
+            None => read_staged_bytes(cwd, file),
+        }
+    }
+
+    fn text(&self, cwd: &Path, file: &str) -> Result<String> {
+        String::from_utf8(self.bytes(cwd, file)?).map_err(|_| not_utf8(file))
+    }
 }
 
 fn read_staged_bytes(cwd: &Path, file: &str) -> Result<Vec<u8>> {
@@ -2178,6 +2264,45 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
         git_in(dir.path(), &["add", "--", path]);
         dir
+    }
+
+    /// Several staged dotenv/config files are read with one spawn, and the
+    /// findings match what per-file reads report.
+    #[test]
+    fn staged_config_files_are_read_in_one_batch_with_identical_findings() {
+        let dir = tempfile::tempdir().unwrap();
+        git_in(dir.path(), &["init", "-q"]);
+        let names = [
+            ".env.example",
+            ".env.test",
+            "a/.env.local",
+            ".envrc",
+            ".phantom.toml",
+            "weird name/.env.sample",
+        ];
+        for (i, name) in names.iter().enumerate() {
+            let file = dir.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let body = if name.ends_with(".toml") {
+                "[phantom]\nproject_id = \"x\"\n".to_string()
+            } else {
+                format!("PORT={i}\nNODE_ENV=development\n")
+            };
+            std::fs::write(&file, body).unwrap();
+            git_in(dir.path(), &["add", "--", name]);
+        }
+        let entries = get_staged_entries(dir.path()).unwrap();
+        let blobs = StagedBlobs::prefetch(dir.path(), &entries);
+        assert_eq!(blobs.cached(), names.len());
+        for name in names {
+            assert_eq!(
+                blobs.bytes(dir.path(), name).unwrap(),
+                read_staged_bytes(dir.path(), name).unwrap(),
+                "{name}"
+            );
+        }
+        // A name git cannot batch falls back to its own read.
+        assert!(blobs.bytes(dir.path(), "missing.env").is_err());
     }
 }
 
