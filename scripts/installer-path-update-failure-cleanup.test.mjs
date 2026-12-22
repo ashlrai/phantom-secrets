@@ -89,11 +89,16 @@ function makeShims(root) {
   const shims = join(root, 'shims');
   mkdirSync(shims);
   const scripts = {
+    curl: '#!/bin/sh\nexit 99\n',
     mktemp: `#!/bin/sh
+case "$1" in
+  *.phantom-path.*)
+    printf '%s\\n' "$1" >> "$PHANTOM_TEST_MKTEMP_CREATED.attempts"
+    ;;
+esac
 case "$1" in
   *.phantom-path.before.*)
     if [ "$PHANTOM_TEST_SEAM" = 'before-mktemp' ]; then
-      printf 'before\\n' > "$PHANTOM_TEST_MKTEMP_CREATED"
       exit 1
     fi
     ;;
@@ -457,6 +462,7 @@ function runInstaller(t, installer, { seam, rcState }) {
   const result = spawnSync('/bin/bash', [installer], {
     encoding: 'utf8',
     timeout: 30000,
+    cwd: root,
     env: {
       ...env,
       HOME: home,
@@ -489,6 +495,8 @@ function assertReportedInstallerFailure({ install, result, root, temps }, expect
     new RegExp(`could not update your shell PATH; add ${escapeRegExp(install)} manually`),
     'the failed PATH update must be reported');
   assert.match(result.stdout, /installed to /);
+  assert.match(result.stdout, /done\. phantom 1\.2\.3 and phantom-mcp 1\.2\.3/);
+  assert.doesNotMatch(result.stdout, /added .* to PATH/);
   for (const name of ['phantom', 'phantom-mcp']) {
     assert.ok(existsSync(join(install, name)), `${name} is still installed`);
   }
@@ -497,6 +505,7 @@ function assertReportedInstallerFailure({ install, result, root, temps }, expect
     assert.equal(existsSync(path), false,
       `temporary sibling must be removed after failure: ${basename(path)}`);
   }
+  assert.deepEqual(readdirSync(dirname(install)), ['bin'], 'no staging directory or lock remains');
   assert.deepEqual(
     readdirSync(root, { recursive: true })
       .filter((entry) => basename(entry).startsWith('.phantom-path.')),
@@ -508,13 +517,24 @@ for (const [file, installer] of Object.entries(copies)) {
   test(`${file} warns when the first PATH temporary file cannot be created`, (t) => {
     const run = runInstaller(t, installer, { seam: 'before-mktemp', rcState: 'file' });
     assertReportedInstallerFailure(run, 0);
-    assert.equal(readFileSync(join(run.root, 'mktemp-created'), 'utf8').trim().split('\n').at(-1), 'before',
-      'the first PATH temporary-file creation was attempted');
+    assert.equal(readFileSync(join(run.root, 'mktemp-created.attempts'), 'utf8'),
+      `${join(run.home, '.phantom-path.before.XXXXXX')}\n`,
+      'only snapshot creation was attempted');
     assert.equal(readFileSync(run.rc, 'utf8'), original, 'startup file bytes unchanged');
     const after = lstatSync(run.rc);
     assert.equal(after.ino, run.beforeStat.ino, 'startup file not replaced');
     assert.equal(after.mode, run.beforeStat.mode, 'startup file mode unchanged');
+    assert.equal(after.mtimeMs, run.beforeStat.mtimeMs, 'startup file not rewritten');
     assert.deepEqual(readdirSync(run.home), ['.bashrc'], 'HOME holds only the startup file');
+  });
+
+  test(`${file} warns when snapshot creation fails on a fresh HOME`, (t) => {
+    const run = runInstaller(t, installer, { seam: 'before-mktemp', rcState: 'absent' });
+    assertReportedInstallerFailure(run, 0);
+    assert.equal(readFileSync(join(run.root, 'mktemp-created.attempts'), 'utf8'),
+      `${join(run.home, '.phantom-path.before.XXXXXX')}\n`,
+      'only snapshot creation was attempted');
+    assert.deepEqual(readdirSync(run.home), [], 'no startup file or temporary siblings were created');
   });
 
   test(`${file} warns and preserves the startup file when its backup copy fails`, (t) => {
