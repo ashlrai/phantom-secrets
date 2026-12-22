@@ -283,7 +283,7 @@ fn cloud_consent_plan(
     let project = config.portable_project_id();
     if project.is_empty() || project.len() > 256 || project.chars().any(char::is_control) {
         anyhow::bail!(
-            "Cloud project identifiers must be non-empty, bounded, and contain no control characters"
+            "Cloud project identifier in .phantom.toml is empty, over 256 bytes, or has control characters. Set `project_id` under `[phantom]` to a short printable name, then retry"
         );
     }
     let reviewed_project =
@@ -291,7 +291,7 @@ fn cloud_consent_plan(
     let path = project_dir.to_string_lossy();
     if path.is_empty() || path.len() > 1024 || path.chars().any(char::is_control) {
         anyhow::bail!(
-            "Cloud project paths must be non-empty, bounded, and contain no control characters"
+            "This project path is empty, over 1024 bytes, or has control characters, so it cannot be named in the consent challenge. Move the project to a plain path, then retry"
         );
     }
     let reviewed_path =
@@ -328,7 +328,7 @@ fn confirm_cloud_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Cloud vault effects require stdin, stdout, and stderr attached to a trusted terminal before credential, vault-value, or network access. Nothing was read or sent: re-run this command from an interactive terminal, not a pipe, CI job, or agent shell"
+            "Cloud vault effects require stdin, stdout, and stderr attached to a trusted terminal before credential, vault-value, or network access. Nothing was read or sent. {}", crate::util::TRUSTED_TERMINAL_FIX
         );
     }
     let response = crate::challenge::read_typed_effect_response(
@@ -1159,6 +1159,9 @@ mod tests {
 
         let error = confirm_cloud_effect(&plan, false, &mut reader, &mut output).unwrap_err();
         assert!(error.to_string().contains("trusted terminal"));
+        assert!(error
+            .to_string()
+            .contains("not a pipe, CI job, or agent shell"));
         assert!(
             error.to_string().contains("interactive terminal"),
             "names where to rerun: {error}"

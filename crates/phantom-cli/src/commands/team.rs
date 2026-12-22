@@ -554,7 +554,7 @@ fn confirm_team_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "Team effects require stdin, stdout, and stderr attached to a trusted terminal before credential, keypair, vault-value, or network access. Run the command from an interactive terminal outside the requesting agent's authority"
+            "Team effects require stdin, stdout, and stderr attached to a trusted terminal before credential, keypair, vault-value, or network access. Nothing was read or sent. {}", crate::util::TRUSTED_TERMINAL_FIX
         );
     }
     let response = crate::challenge::read_typed_effect_response(
@@ -1151,6 +1151,9 @@ mod tests {
 
         let error = confirm_team_effect(&plan, false, &mut reader, &mut output).unwrap_err();
         assert!(error.to_string().contains("trusted terminal"));
+        assert!(error
+            .to_string()
+            .contains("not a pipe, CI job, or agent shell"));
         assert_eq!(reader.position(), 0);
         assert!(output.is_empty());
     }

@@ -9,6 +9,7 @@ use phantom_core::config::PhantomConfig;
 use phantom_core::fs;
 use zeroize::Zeroizing;
 
+use super::add::snapshot_secret;
 use super::export_cmd::{self, PassphrasePurpose, MAX_ENCRYPTED_BACKUP_BYTES};
 
 /// "Refusing to ..." wording for the rotation gate on backup restore.
@@ -649,19 +650,6 @@ fn verify_import_preflight(
     Ok(())
 }
 
-fn snapshot_destination_secret(
-    vault: &dyn phantom_vault::VaultBackend,
-    name: &str,
-) -> Result<Option<Zeroizing<String>>> {
-    match vault.retrieve(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(phantom_core::error::PhantomError::SecretNotFound(_)) => Ok(None),
-        Err(error) => Err(anyhow::anyhow!(
-            "Failed to inspect destination secret '{name}' before import: {error}"
-        )),
-    }
-}
-
 /// The before-image an import mutation is checked against at commit. A name
 /// reviewed as new keeps an absent before-image, so a value another writer
 /// created after the preflight makes the commit refuse instead of being
@@ -673,7 +661,7 @@ fn reviewed_before_image(
     overwrite_names: &[String],
 ) -> Result<Option<Zeroizing<String>>> {
     if overwrite_names.iter().any(|overwrite| overwrite == name) {
-        snapshot_destination_secret(vault, name)
+        snapshot_secret(vault, name)
     } else {
         Ok(None)
     }
@@ -922,7 +910,7 @@ mod fail_closed_tests {
 
     #[test]
     fn competitor_import_propagates_destination_inspection_errors() {
-        let error = snapshot_destination_secret(&ListFailingVault, "EXISTING")
+        let error = snapshot_secret(&ListFailingVault, "EXISTING")
             .expect_err("backend failure must not be interpreted as an absent secret");
         assert!(error
             .to_string()

@@ -420,7 +420,7 @@ pub(super) fn snapshot_secret(
         Ok(value) => Ok(Some(value)),
         Err(PhantomError::SecretNotFound(_)) => Ok(None),
         Err(error) => Err(anyhow::anyhow!(
-            "Failed to snapshot destination secret '{name}': {error}"
+            "Failed to inspect destination secret '{name}': {error}. Nothing was changed. Run `phantom doctor` to check the vault for the cause, then retry."
         )),
     }
 }

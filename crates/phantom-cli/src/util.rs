@@ -330,6 +330,10 @@ pub fn inventory_guard(
     )))
 }
 
+/// Next step for a refusal that needs a human at a terminal.
+pub const TRUSTED_TERMINAL_FIX: &str =
+    "Re-run it yourself from an interactive terminal, not a pipe, CI job, or agent shell";
+
 /// Lead of every refusal caused by a locked encrypted-file vault.
 pub const VAULT_LOCKED: &str =
     "Vault locked: this project's secrets are in an encrypted-file vault this process cannot open";

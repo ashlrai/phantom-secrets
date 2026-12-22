@@ -1,9 +1,9 @@
+use super::add::snapshot_secret;
 use anyhow::{Context, Result};
 use colored::Colorize;
 use phantom_core::config::PhantomConfig;
 use phantom_core::digest::sha256_hex;
 use phantom_core::dotenv::DotenvFile;
-use phantom_core::error::PhantomError;
 use phantom_core::sync::{self, Platform};
 use phantom_core::token::TokenMap;
 use phantom_vault::{InitFile, InitSecret, VaultBackend};
@@ -464,16 +464,6 @@ fn rewrite_pull_dotenv(dotenv: &DotenvFile, token_map: &TokenMap) -> Result<Vec<
     Ok(rewritten.into_bytes())
 }
 
-fn snapshot_secret(vault: &dyn VaultBackend, name: &str) -> Result<Option<Zeroizing<String>>> {
-    match vault.retrieve(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(PhantomError::SecretNotFound(_)) => Ok(None),
-        Err(error) => Err(anyhow::anyhow!(
-            "Failed to inspect destination secret '{name}' before platform pull: {error}"
-        )),
-    }
-}
-
 // VarError::NotUnicode owns the rejected environment bytes. Never retain it
 // as an anyhow source, even under a fixed context string.
 fn provider_token(
@@ -822,6 +812,8 @@ mod tests {
         assert!(error
             .to_string()
             .contains("injected platform-pull read failure"));
+        assert!(error.to_string().contains("`phantom doctor`"));
+        assert!(error.to_string().contains("Nothing was changed"));
     }
 
     #[cfg(unix)]
