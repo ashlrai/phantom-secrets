@@ -408,6 +408,30 @@ test('Unix installer cleans its staging directory after a successful fixture upg
   assert.deepEqual(readdirSync(parent).sort(), ['bin', 'unrelated']);
 });
 
+test('Unix installer preserves an unrelated sibling file byte-for-byte on first install', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'phantom-installer-sibling-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const parent = join(root, 'install-parent');
+  const install = join(parent, 'bin');
+  const sibling = join(parent, 'unrelated data.bin');
+  const original = Buffer.from([0x00, 0xff, 0x80, 0x09, 0x0d, 0x0a, 0x41]);
+  mkdirSync(parent);
+  writeFileSync(sibling, original);
+  assert.equal(existsSync(install), false, 'destination does not exist before install');
+
+  const { result, log } = runInstaller({ root, install });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2,
+    'stub curl serves the archive and checksum');
+  for (const name of ['phantom', 'phantom-mcp']) {
+    assert.equal(readFileSync(join(install, name), 'utf8'), executable(name));
+  }
+  assert.deepEqual(readFileSync(sibling), original, 'unrelated sibling retains every byte');
+  assert.deepEqual(readdirSync(parent).sort(), ['bin', 'unrelated data.bin'],
+    'no staging, backup, or lock remains beside the destination');
+});
+
 test('Unix installer cleans only its own staging after a successful fresh install', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'phantom-fresh-cleanup-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
