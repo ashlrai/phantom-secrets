@@ -31,7 +31,7 @@ The remaining content is preserved only as design history for reviewers.
 | `build_http_client(timeout_secs)` → `reqwest::blocking::Client` (rustls, json, blocking) | same | Issuance uses `reqwest::blocking` too — same runtime story, no async infection of core. |
 | Vault trait `VaultBackend` (`store`, `retrieve`, `set_rotation_policy`, `record_provider_rotation`, `get/set_metadata`) | `crates/phantom-vault/src/traits.rs` | **Core never calls the vault** (dependency direction is vault → core). Issuance follows rotation's split: core returns `Zeroizing` materials + a store-plan; the **CLI/MCP layer** performs `vault.store(...)`. |
 | CLI auto-sync wiring: reads bootstrap env-then-vault, calls `auto_sync_rotation_with_bootstrap`, then `vault.store(name, secret.as_str())`, then `record_provider_rotation`, then `post_store_cleanup` | `crates/phantom-cli/src/commands/rotate/provider.rs` | `phantom grant add` mirrors this exact ordering (issue → vault.store the root → write config → audit). |
-| MCP gate: `require_confirm` + `require_approval_token(tool, token, params_json, project_id)`, metadata-only returns | `crates/phantom-mcp/src/server.rs:551`, `tools/helpers.rs` | `phantom_grant_status` is metadata-only; issuance *itself* is **not** exposed as an agent-callable MCP tool (consent is a human act — see §4.4). |
+| MCP gate: `require_confirm` + `require_approval_token(tool, token, params_json, project_id)`, metadata-only returns | `crates/phantom-mcp/src/server.rs`, `tools/helpers.rs` | `phantom_grant_status` is metadata-only; issuance *itself* is **not** exposed as an agent-callable MCP tool (consent is a human act — see §4.4). |
 | Test idiom: `assert_cmd` CLI tests + `wiremock = "0.6"` (dev-dep, phantom-cli) + magic-prefix hermetic mocks; tests assert the known fake value is **never** in stdout/stderr | `crates/phantom-cli/tests/rotate_provider_test.rs` | Issuance tests reuse all three (§5). |
 | Phantom Cloud credential origin is fixed to `https://phm.dev/api/v1`; `PHANTOM_API_URL` is rejected | `crates/phantom-core/src/auth.rs` | Credential-bearing production endpoints must not be redirected by agent-controlled environment variables. |
 
@@ -404,7 +404,7 @@ phantom grant status [<provider>]  # chain health; --json; MCP-safe metadata
 phantom grant revoke <provider>    # best-effort vendor revoke, then vault delete, audit
 ```
 
-`grant add` flow (mirrors `rotate.rs:500-570` ordering):
+`grant add` flow (mirrors `rotate.rs` ordering):
 1. Select engine: `github-app` → `GithubAppManifestFlow`; else `--flow` →
    `LoopbackPkceEngine` | `DeviceFlowEngine`. `--no-browser` (or auto-detected
    headless) forces device flow for generic providers; for `github-app` it
@@ -413,7 +413,7 @@ phantom grant revoke <provider>    # best-effort vendor revoke, then vault delet
    already a CLI dep) and `StdLoopbackListener`.
 3. `engine.issue(&req, &deps)?` → `IssuanceOutcome`.
 4. **Vault the roots** (the ONE place values are written; same path as
-   `phantom add` / `rotate.rs:528`): for each `IssuedMaterial`,
+   `phantom add` / `rotate.rs`): for each `IssuedMaterial`,
    `vault.store(&m.phm_name, m.value.as_str())`.
 5. **Write the `[phantom.secrets.<name>.rotation_provider]` block** into
    `.phantom.toml` from `outcome.rotation_config` (grants configure rotation;
@@ -452,7 +452,7 @@ true`, no secret).
   JSON (`state ∈ active|expiring|broken|manual`, provider, next renewal, never
   values). Gated like other reads; no `require_approval_token` needed (read).
 - The renewal half already flows through `phantom_rotate_provider`
-  (`server.rs:551`), unchanged: once a grant is seeded, agents rotate under the
+  (`server.rs`), unchanged: once a grant is seeded, agents rotate under the
   existing `confirm:true` + `require_approval_token` gate, still metadata-only.
 
 ---

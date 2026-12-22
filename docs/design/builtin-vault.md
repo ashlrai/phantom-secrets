@@ -19,16 +19,16 @@ For Phantom that means:
 
 | Area | What exists | Evidence |
 |---|---|---|
-| Save | `phantom add NAME` reads the value with a hidden prompt; `--stdin` reads a pipe; a positional value is rejected because argv is observable | `crates/phantom-cli/src/commands/add.rs:217`, `crates/phantom-cli/src/main.rs:330-333` |
-| Agent save | MCP `phantom_add_secret` refuses plaintext; the interactive variant returns the terminal command for a human | `docs/design/model-blind-agent-secrets.md` section 2, `crates/phantom-mcp/src/server.rs:1302` |
-| List | `phantom list [--json] [--env E]` prints names and value-free metadata (service, expiry, anomaly) | `crates/phantom-cli/src/commands/list.rs:106-148`, MCP `phantom_list_secrets` at `crates/phantom-mcp/src/server.rs:997` |
-| Reveal | `phantom reveal` needs an attached terminal on stdin and stderr plus a typed confirmation, and writes an audit event first | `crates/phantom-cli/src/commands/reveal.rs:26,40,51` |
-| Storage | OS keychain first; encrypted-file vault (Argon2id + ChaCha20-Poly1305) when `PHANTOM_VAULT_PASSPHRASE` is set or the keychain is unavailable; `PHANTOM_REQUIRE_KEYCHAIN=1` hard-fails instead | `crates/phantom-vault/src/lib.rs:41-99`, `crates/phantom-vault/src/crypto.rs:1-3,68-70` |
-| Namespace | Vault namespace is derived from the project checkout; linked worktrees need `--bind-source` | `exec.rs:98-110`, phantom `src/core/run/phantom-custody.ts:44-50` |
-| Use | `phantom exec` resolves dotenv `phm_` tokens, mints a fresh session token per secret, starts a loopback proxy, exports base-URL overrides, and spawns the child with protected names removed and session tokens set | `exec.rs:210-275`, `exec.rs:647-660` (env removal), `exec.rs:432-460` (spawn) |
-| No raw env injection | Connection strings are refused: "direct environment injection is disabled" | `exec.rs:155-168` |
-| Output scrub | `phantom exec --scrub-output` streams child stdout and stderr through `ResponseScrubber` built from the resolved values plus known shapes | `exec.rs:286`, `crates/phantom-proxy/src/response_scrubber.rs:263`, `main.rs:254-256` |
-| Audit | Opt-in via `PHANTOM_AUDIT` (`1` best effort, `required` fail closed); events carry an op and a name only, in `~/.phantom/audit.log`; the file vault logs every store, retrieve and injection read | `crates/phantom-core/src/audit.rs:196-232,1709`, `crates/phantom-vault/src/file.rs:389-461` |
+| Save | `phantom add NAME` reads the value with a hidden prompt; `--stdin` reads a pipe; a positional value is rejected because argv is observable | `crates/phantom-cli/src/commands/add.rs`, `crates/phantom-cli/src/main.rs` |
+| Agent save | MCP `phantom_add_secret` refuses plaintext; the interactive variant returns the terminal command for a human | `docs/design/model-blind-agent-secrets.md` section 2, `crates/phantom-mcp/src/server.rs` |
+| List | `phantom list [--json] [--env E]` prints names and value-free metadata (service, expiry, anomaly) | `crates/phantom-cli/src/commands/list.rs`, MCP `phantom_list_secrets` at `crates/phantom-mcp/src/server.rs` |
+| Reveal | `phantom reveal` needs an attached terminal on stdin and stderr plus a typed confirmation, and writes an audit event first | `crates/phantom-cli/src/commands/reveal.rs` |
+| Storage | OS keychain first; encrypted-file vault (Argon2id + ChaCha20-Poly1305) when `PHANTOM_VAULT_PASSPHRASE` is set or the keychain is unavailable; `PHANTOM_REQUIRE_KEYCHAIN=1` hard-fails instead | `crates/phantom-vault/src/lib.rs`, `crates/phantom-vault/src/crypto.rs,68-70` |
+| Namespace | Vault namespace is derived from the project checkout; linked worktrees need `--bind-source` | `exec.rs`, phantom `src/core/run/phantom-custody.ts:44-50` |
+| Use | `phantom exec` resolves dotenv `phm_` tokens, mints a fresh session token per secret, starts a loopback proxy, exports base-URL overrides, and spawns the child with protected names removed and session tokens set | `exec.rs`, `exec.rs` (env removal), `exec.rs` (spawn) |
+| No raw env injection | Connection strings are refused: "direct environment injection is disabled" | `exec.rs` |
+| Output scrub | `phantom exec --scrub-output` streams child stdout and stderr through `ResponseScrubber` built from the resolved values plus known shapes | `exec.rs`, `crates/phantom-proxy/src/response_scrubber.rs`, `main.rs` |
+| Audit | Opt-in via `PHANTOM_AUDIT` (`1` best effort, `required` fail closed); events carry an op and a name only, in `~/.phantom/audit.log`; the file vault logs every store, retrieve and injection read | `crates/phantom-core/src/audit.rs`, `crates/phantom-vault/src/file.rs` |
 | Secret-shape gate | Required CI job `Secret-shape scan` runs a sha-pinned `scrub.pl --check --allow-fixtures` over the candidate diff | `.github/workflows/ci.yml:918-946` |
 | Release | Release workflow requests artifact and SBOM attestations with SHA-pinned `actions/attest`; release-build runs gitleaks | `.github/workflows/release.yml:52-100`, `.github/workflows/release-build.yml:75-78` |
 
@@ -63,7 +63,7 @@ For Phantom that means:
 
 ### 4.4 Resolution at exec (built in this PR)
 
-The trusted launcher sets `NAME=secret://NAME` in the environment it passes to `phantom exec`. Exec then (`exec.rs:123-126,223-273,540-590`):
+The trusted launcher sets `NAME=secret://NAME` in the environment it passes to `phantom exec`. Exec then (`exec.rs`):
 
 1. Collects every inherited variable whose value starts with `secret://`, before any vault access. Malformed values, a name that differs from the variable, and reserved `PHANTOM_*` variables stop the launch. Errors name the variable only.
 2. Treats each referenced name exactly like a dotenv `phm_` key: it joins the protected set, so the connection-string refusal, command coverage check and rotation gate all apply.
@@ -105,7 +105,7 @@ Each lane gets an allowlist of names, set by the launcher from a root-owned or l
 
 ### 4.8 Revocation and rotation
 
-Session tokens die when `phantom exec` exits (`exec.rs:481-483`). Removing a name from a scope stops new sessions at once. Rotation uses the existing `phantom rotate` and rotation gate; references do not change because they hold no value.
+Session tokens die when `phantom exec` exits (`exec.rs`). Removing a name from a scope stops new sessions at once. Rotation uses the existing `phantom rotate` and rotation gate; references do not change because they hold no value.
 
 ### 4.9 Failure modes (never leak)
 
@@ -143,7 +143,7 @@ Stable from this PR:
 5. Audit: set `PHANTOM_AUDIT=required`; one `exec.secret_ref` event per referenced name per launch.
 6. Listing: `phantom list --json` for names and metadata.
 
-v1 limits: the project must already have a token-bearing managed dotenv (the existing "no unprotected direct launch" guard in `crates/phantom-core/src/managed_dotenv.rs:228-231` is unchanged), and a name is useful only if a proxy route serves it (unrouted names get a warning, `exec.rs:416-423`).
+v1 limits: the project must already have a token-bearing managed dotenv (the existing "no unprotected direct launch" guard in `crates/phantom-core/src/managed_dotenv.rs` is unchanged), and a name is useful only if a proxy route serves it (unrouted names get a warning, `exec.rs`).
 
 Planned (not yet built): `phantom ref check --json`, `PHANTOM_REF_SCOPE`, references counted as protection by the dotenv guard, a fleet-level vault namespace.
 
