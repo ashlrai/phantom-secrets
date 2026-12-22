@@ -376,12 +376,11 @@ fn confirm_audit_effect(
         "phantom audit authorize {}",
         phantom_core::digest::sha256_hex(plan_json.as_bytes())
     );
-    writeln!(writer, "Audit effect plan:\n{plan_json}")?;
-    writeln!(writer, "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.")?;
-    let response = crate::challenge::read_challenge_response(
+    let response = crate::challenge::read_typed_effect_response(
         reader,
         writer,
-        &format!("Type `{challenge}` to continue: "),
+        &format!("Audit effect plan:\n{plan_json}"),
+        &challenge,
     )?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
