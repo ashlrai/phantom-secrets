@@ -241,7 +241,7 @@ fn retrieve_gated_copy_source(
     )?;
     let metadata = source_vault
         .get_metadata(name)
-        .context("Failed to read source secret metadata")?;
+        .context(crate::util::METADATA_READ_FIX)?;
     let value = retrieve_copy_source(source_vault, source_config.local_project_id(), name)?;
     Ok((metadata, value))
 }
@@ -287,7 +287,7 @@ fn require_trusted_terminal_copy(
         &mut std::io::stderr(),
         "> ",
     )
-    .context("Failed to read trusted-terminal copy confirmation")?;
+    .context(crate::util::CONFIRM_READ_FIX)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Copy confirmation did not match exactly. No source secret was read and no target state changed. {}",

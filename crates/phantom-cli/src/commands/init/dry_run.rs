@@ -47,7 +47,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         .collect();
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .with_context(|| format!("Failed to safely inspect {}", config_path.display()))?;
+        .with_context(|| crate::util::inspect_file_fix(&config_path))?;
     if let Some(before) = &config_before {
         phantom_core::config::PhantomConfig::load_from_bytes(&config_path, before)
             .context("Failed to load existing .phantom.toml")?;
@@ -88,7 +88,7 @@ pub fn run_empty() -> Result<()> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let config_path = cwd.join(".phantom.toml");
     match phantom_core::fs::read_regular_file(&config_path)
-        .with_context(|| format!("Failed to safely inspect {}", config_path.display()))?
+        .with_context(|| crate::util::inspect_file_fix(&config_path))?
     {
         Some(_) => {
             println!(".phantom.toml already exists. Nothing to do.");
@@ -149,7 +149,7 @@ fn planned_files(
         files.push(env_path.to_path_buf());
         let example_path = project_dir.join(".env.example");
         if phantom_core::fs::read_regular_file(&example_path)
-            .with_context(|| format!("Failed to safely inspect {}", example_path.display()))?
+            .with_context(|| crate::util::inspect_file_fix(&example_path))?
             .is_none()
         {
             files.push(example_path);
@@ -217,7 +217,7 @@ fn planned_claude_files(project_dir: &Path) -> Result<ClaudePlan> {
         project_dir.join(".mcp.json"),
     ] {
         match phantom_core::fs::read_regular_file(&path)
-            .with_context(|| format!("Failed to safely inspect {}", path.display()))?
+            .with_context(|| crate::util::inspect_file_fix(&path))?
         {
             Some(_) => may_update.push(path),
             None => create.push(path),

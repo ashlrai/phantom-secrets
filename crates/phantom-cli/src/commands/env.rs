@@ -49,7 +49,8 @@ fn run_in(
                 .target(&path)?
                 .read_regular()?
                 .ok_or_else(|| anyhow::anyhow!("{}", crate::util::missing_dotenv_message()))?;
-            let content = std::str::from_utf8(bytes.bytes()).context("Failed to read .env")?;
+            let content =
+                std::str::from_utf8(bytes.bytes()).context(crate::util::DOTENV_UTF8_FIX)?;
             (path, Some(DotenvFile::parse_str(content)))
         }
     };
@@ -189,8 +190,8 @@ pub(super) fn resolve_dotenv_anchored(
             let Some(bytes) = lock.target(path)?.read_regular()? else {
                 return Ok(None);
             };
-            let content = std::str::from_utf8(bytes.bytes())
-                .with_context(|| format!("Failed to read {}", path.display()))?;
+            let content =
+                std::str::from_utf8(bytes.bytes()).context(crate::util::DOTENV_UTF8_FIX)?;
             Ok(Some(DotenvFile::parse_str(content)))
         },
         |message| anyhow::anyhow!("{message}"),

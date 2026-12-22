@@ -50,7 +50,7 @@ pub fn run(name: &str, clipboard: bool, yes: bool) -> Result<()> {
     )?;
 
     phantom_core::audit::log_result("vault.reveal", Some(name))
-        .context("Failed to write audit event for secret reveal")?;
+        .context(crate::util::AUDIT_REQUIRED_FIX)?;
 
     let value = retrieve_revealed(vault.as_ref(), config.local_project_id(), name)?;
 

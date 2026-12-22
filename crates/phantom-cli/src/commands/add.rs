@@ -150,7 +150,7 @@ fn dry_run_add(
     name: &str,
 ) -> Result<()> {
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])
-        .context("Failed to resolve the managed dotenv")?;
+        .context(crate::util::DOTENV_RESOLVE_FIX)?;
     crate::commands::plan_print::print_plan(
         "add",
         &[name.to_string()],
@@ -170,7 +170,7 @@ pub(super) fn validate_managed_dotenv_preflight(
     config: &PhantomConfig,
 ) -> Result<()> {
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])
-        .context("Failed to resolve the managed dotenv before vault access or secret input")?;
+        .context(crate::util::DOTENV_RESOLVE_FIX)?;
     if let Some(dotenv) = resolved.file.as_ref() {
         dotenv.validate_for_mutation().with_context(|| {
             crate::util::malformed_dotenv_message("add stopped before vault access or secret input")
@@ -405,7 +405,7 @@ pub(super) fn load_config_exact(path: &Path) -> Result<(PhantomConfig, Vec<u8>)>
         .context(crate::util::LOAD_CONFIG_FIX)?
         .ok_or(NotInitialized)?;
     if !phantom_core::fs::file_unchanged(path, Some(before.as_slice()))
-        .context("Failed to recheck .phantom.toml")?
+        .context(crate::util::CONFIG_READ_FIX)?
     {
         anyhow::bail!(".phantom.toml changed while `phantom add` was preparing; no secret was read or stored. Make sure no other phantom command or editor is writing it, then rerun `phantom add <NAME>`");
     }

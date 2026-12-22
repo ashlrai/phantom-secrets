@@ -60,7 +60,7 @@ fn dry_run_remove(
         anyhow::bail!("Invalid secret name: it is longer than 128 characters. Use the environment-variable name shown by `phantom list`");
     }
     let resolved = phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])
-        .context("Failed to resolve the managed dotenv")?;
+        .context(crate::util::DOTENV_RESOLVE_FIX)?;
     let Some(file) = resolved.file.as_ref() else {
         anyhow::bail!(
             "Managed dotenv does not exist at {}; nothing to plan a removal from. Run `phantom doctor` to check this project's state",

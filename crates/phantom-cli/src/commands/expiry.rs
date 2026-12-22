@@ -179,7 +179,7 @@ fn run_token_remap(expiring: &[ExpiryEntry], config: &PhantomConfig, json: bool)
         .map(|name| {
             vault
                 .get_metadata(name)
-                .with_context(|| format!("Failed to read metadata for {name}"))
+                .context(crate::util::METADATA_READ_FIX)
         })
         .collect::<Result<Vec<_>>>()?;
 
@@ -190,11 +190,11 @@ fn run_token_remap(expiring: &[ExpiryEntry], config: &PhantomConfig, json: bool)
         .map(|name| {
             vault
                 .get_metadata(name)
-                .with_context(|| format!("Failed to re-read metadata for {name}"))
+                .context(crate::util::METADATA_READ_FIX)
         })
         .collect::<Result<Vec<_>>>()?;
     if metadata_before != metadata_after {
-        anyhow::bail!("Token remap invariant failed: credential lifecycle metadata changed.");
+        anyhow::bail!("Token remap changed credential lifecycle metadata, which it must never do. Nothing further was written; run `phantom doctor`, then retry `phantom expiry rotate <KEY>`");
     }
     for name in &names {
         phantom_core::audit::log("secret.token_remapped", Some(name));
@@ -236,7 +236,7 @@ pub fn run_set(key: &str, days: u64) -> Result<()> {
     })?;
     let before = vault
         .get_metadata(key)
-        .context("Failed to snapshot expiry metadata")?;
+        .context(crate::util::METADATA_READ_FIX)?;
     require_trusted_terminal_expiry_set(
         &project_dir,
         config.local_project_id(),
@@ -475,9 +475,9 @@ pub fn run_rotate(key: &str) -> Result<()> {
     crate::commands::rotate::remap_phantom_tokens(&env_path, &[key.to_string()])?;
     let metadata_after = vault
         .get_metadata(key)
-        .context("Failed to re-read vault metadata")?;
+        .context(crate::util::METADATA_READ_FIX)?;
     if metadata_before != metadata_after {
-        anyhow::bail!("Token remap invariant failed: credential lifecycle metadata changed.");
+        anyhow::bail!("Token remap changed credential lifecycle metadata, which it must never do. Nothing further was written; run `phantom doctor`, then retry `phantom expiry rotate <KEY>`");
     }
     phantom_core::audit::log("secret.token_remapped", Some(key));
 

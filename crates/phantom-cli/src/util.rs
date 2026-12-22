@@ -234,6 +234,29 @@ pub const VAULT_METADATA_FIX: &str =
 /// Context for a `.phantom.toml` that could not be read safely.
 pub const CONFIG_READ_FIX: &str = "Failed to safely read .phantom.toml; check it is a regular file you can read (`ls -l .phantom.toml`), not a symlink, then run `phantom doctor`";
 
+/// Context for a managed dotenv that could not be resolved or read safely.
+pub const DOTENV_RESOLVE_FIX: &str = "Failed to resolve the managed dotenv; check the file named in .phantom.toml is a regular file you can read (not a symlink), then run `phantom doctor`";
+
+/// Context for a dotenv that is not valid UTF-8.
+pub const DOTENV_UTF8_FIX: &str = "Failed to read the dotenv file: it is not valid UTF-8. Re-save it as UTF-8 (or remove the stray bytes), then run `phantom doctor`";
+
+/// Context for a failed typed-confirmation read.
+pub const CONFIRM_READ_FIX: &str = "Failed to read the typed confirmation; run this command in an interactive terminal (stdin and stderr attached, not piped), then retry";
+
+/// Context for an audit write that failed while `PHANTOM_AUDIT=required`.
+pub const AUDIT_REQUIRED_FIX: &str = "Failed to write the audit log that PHANTOM_AUDIT=required demands; no secret value was read or moved. Make ~/.phantom/audit.log writable, or unset PHANTOM_AUDIT, then retry";
+
+/// Context for lifecycle metadata that could not be read from the vault.
+pub const METADATA_READ_FIX: &str = "Failed to read secret lifecycle metadata; nothing was changed. Check the vault backend with `phantom doctor`, then retry";
+
+/// Context for a file the project path needs but cannot inspect safely.
+pub fn inspect_file_fix(path: &std::path::Path) -> String {
+    format!(
+        "Failed to safely inspect {}; check it is a regular file you can read (not a symlink), then retry",
+        path.display()
+    )
+}
+
 pub const LIST_VAULT_FIX: &str =
     "Failed to list secrets; check the vault backend with `phantom doctor`, then retry";
 
@@ -1396,6 +1419,30 @@ mod challenge_retry_tests {
         assert!(PROJECT_DIR_FIX.contains("`cd <your-project>`"));
         assert!(VAULT_METADATA_FIX.contains("`phantom doctor`"));
         assert!(CONFIG_READ_FIX.contains("`phantom doctor`"));
+        for fix in [
+            DOTENV_RESOLVE_FIX,
+            DOTENV_UTF8_FIX,
+            CONFIRM_READ_FIX,
+            AUDIT_REQUIRED_FIX,
+            METADATA_READ_FIX,
+        ] {
+            assert!(fix.starts_with("Failed to"), "{fix}");
+            assert!(
+                fix.contains('`')
+                    || fix.contains("PHANTOM_AUDIT")
+                    || fix.contains("interactive terminal"),
+                "{fix}"
+            );
+        }
+        assert!(DOTENV_RESOLVE_FIX.contains("`phantom doctor`"));
+        assert!(DOTENV_UTF8_FIX.contains("UTF-8"));
+        assert!(CONFIRM_READ_FIX.contains("interactive terminal"));
+        assert!(AUDIT_REQUIRED_FIX.contains("unset PHANTOM_AUDIT"));
+        assert!(AUDIT_REQUIRED_FIX.contains("no secret value was read"));
+        assert!(METADATA_READ_FIX.contains("`phantom doctor`"));
+        let inspect = inspect_file_fix(std::path::Path::new(".env.example"));
+        assert!(inspect.starts_with("Failed to safely inspect .env.example"));
+        assert!(inspect.contains("not a symlink"));
     }
 
     #[test]

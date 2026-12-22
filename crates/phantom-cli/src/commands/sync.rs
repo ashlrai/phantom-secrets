@@ -581,7 +581,7 @@ fn run_sync_confirmation(
         "Type this exact challenge to continue:\n{expected}"
     )?;
     let response = crate::challenge::read_challenge_response(input, diagnostic, "> ")
-        .context("Failed to read trusted-terminal sync confirmation")?;
+        .context(crate::util::CONFIRM_READ_FIX)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
             "Live sync confirmation did not match exactly. No vault plaintext was read and no provider request was sent. {}",

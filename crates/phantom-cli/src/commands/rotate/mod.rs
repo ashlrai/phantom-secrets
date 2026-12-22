@@ -388,7 +388,7 @@ fn require_trusted_terminal_rotate_with(
     (&mut *input)
         .take((challenge.len() + 2) as u64)
         .read_line(&mut response)
-        .context("Failed to read trusted-terminal token-remap confirmation")?;
+        .context(crate::util::CONFIRM_READ_FIX)?;
     if response.trim_end_matches(['\r', '\n']) != challenge {
         anyhow::bail!(
             "Token-remap confirmation did not match exactly. No vault value was read and no project file was changed. {}",
