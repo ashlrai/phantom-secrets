@@ -218,13 +218,6 @@ pub enum HookError {
         #[source]
         source: std::io::Error,
     },
-    #[cfg(unix)]
-    #[error("could not make pre-commit hook executable {path}: {source}")]
-    Permissions {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
 }
 
 /// Ask Git for its effective hook path. This honors linked worktrees and

@@ -570,12 +570,9 @@ fn readme_get_started_is_five_steps_or_fewer() {
 
 /// Import sources as the importer dispatcher names them.
 fn import_sources() -> BTreeSet<String> {
-    let unknown = phantom_core::importers::import_from(
-        "__doc_facts_unknown__",
-        std::path::Path::new("missing"),
-    )
-    .expect_err("unknown source is rejected")
-    .to_string();
+    let unknown = phantom_core::importers::parser_for("__doc_facts_unknown__")
+        .expect_err("unknown source is rejected")
+        .to_string();
     let supported = unknown
         .split_once("Supported: ")
         .expect("unknown-source error names the supported sources")
@@ -587,14 +584,8 @@ fn import_sources() -> BTreeSet<String> {
 fn import_source_lists_match_the_importer_dispatcher() {
     let truth = import_sources();
     for source in &truth {
-        let error = phantom_core::importers::import_from(
-            source,
-            &repo_root().join("__doc_facts_missing_file__"),
-        )
-        .expect_err("missing file is rejected")
-        .to_string();
         assert!(
-            !error.contains("Unknown import source"),
+            phantom_core::importers::parser_for(source).is_ok(),
             "importer error lists `{source}` but the dispatcher rejects it"
         );
     }

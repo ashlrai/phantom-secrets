@@ -375,7 +375,7 @@ Start here before searching. Each entry names the file a change of that kind usu
 - `crates/phantom-cli/tests/`: CLI integration tests
 - `crates/phantom-core/src/dotenv.rs`: .env parsing and secret detection (`looks_like_secret`)
 - `crates/phantom-core/src/managed_dotenv.rs`: `parse_regular_dotenv`, the symlink-safe reader that non-test code uses for dotenv files
-- `crates/phantom-core/src/importers/mod.rs`: `import_from`, the dispatcher for the doppler, infisical, dotenvx, 1password, and env importers
+- `crates/phantom-core/src/importers/mod.rs`: `parser_for`, the dispatcher for the doppler, infisical, dotenvx, 1password, and env importers
 - `crates/phantom-core/src/audit.rs`: opt-in HMAC-chained audit log; new hook points call `audit::log`
 - `crates/phantom-core/src/auth.rs`: Device auth flow, keychain token storage
 - `crates/phantom-core/src/cloud.rs`: Cloud push/pull HTTP client
