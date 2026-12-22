@@ -342,6 +342,33 @@ pub fn json_object_result(report: &impl serde::Serialize) -> Result<CallToolResu
     Ok(result)
 }
 
+/// A Phantom Cloud or team step failed: the cloud request itself, the
+/// sign-in token, the pinned API origin, or the OS keychain entry holding the
+/// cloud vault key or team keypair. Each of those is a state the user fixes
+/// (sign in, unlock the keychain, unset `PHANTOM_API_URL`, pull before push,
+/// upgrade, retry later), and the `PhantomError` text already names that fix
+/// without any response body or value, so it is a state error, not a server
+/// fault. Anything else stays an internal error.
+pub fn cloud_err(action: &str, error: phantom_core::error::PhantomError) -> McpError {
+    use phantom_core::error::PhantomError;
+    match error {
+        PhantomError::AuthRequired => state_err(format!(
+            "{action}: not signed in to Phantom Cloud, or the session expired. Next step: \
+             ask the user to run `phantom login` in a trusted terminal, then retry."
+        )),
+        error @ (PhantomError::AuthError(_)
+        | PhantomError::CloudError { .. }
+        | PhantomError::PlanRequired
+        | PhantomError::VersionConflict { .. }
+        | PhantomError::VaultError(_)
+        | PhantomError::Other(_)) => state_err(format!(
+            "{action}: {error} When that step is a `phantom` command, ask the user to run \
+             it in a trusted terminal."
+        )),
+        error => internal_err(format!("{action}: {error}")),
+    }
+}
+
 /// Vault construction failed. Tell the agent what to do next instead of
 /// surfacing a bare backend error.
 pub fn vault_init_err(error: impl std::fmt::Display) -> McpError {
@@ -359,6 +386,50 @@ mod tests {
     use super::{
         effect_execution_enabled, extract_nonce, extract_token, json_object_result, require_confirm,
     };
+
+    #[test]
+    fn user_fixable_cloud_failures_are_state_errors_with_a_next_step() {
+        use phantom_core::error::PhantomError;
+        use rmcp::model::ErrorCode;
+        let cases = [
+            (PhantomError::AuthRequired, "`phantom login`"),
+            (PhantomError::PlanRequired, "https://phm.dev/pricing"),
+            (
+                PhantomError::VersionConflict {
+                    local: 1,
+                    remote: 2,
+                },
+                "`phantom cloud pull`",
+            ),
+            (
+                PhantomError::CloudError {
+                    status: 503,
+                    message: "upstream".to_string(),
+                },
+                "retry in a minute",
+            ),
+            (
+                PhantomError::VaultError("cloud vault key locked".to_string()),
+                "trusted terminal",
+            ),
+        ];
+        for (error, step) in cases {
+            let mcp = super::cloud_err("Cloud push failed", error);
+            assert_eq!(mcp.code, ErrorCode::INVALID_REQUEST, "{}", mcp.message);
+            assert!(
+                mcp.message.starts_with("Cloud push failed: "),
+                "{}",
+                mcp.message
+            );
+            assert!(mcp.message.contains(step), "{}", mcp.message);
+        }
+        // A local fault the user cannot fix stays an internal error.
+        let io = PhantomError::Io(std::io::Error::other("disk"));
+        assert_eq!(
+            super::cloud_err("Cloud push failed", io).code,
+            ErrorCode::INTERNAL_ERROR
+        );
+    }
 
     #[test]
     fn json_object_result_attaches_objects_only() {

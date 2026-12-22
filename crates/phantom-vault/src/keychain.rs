@@ -654,13 +654,23 @@ where
     let Some(contents) = target.read_regular()? else {
         return Ok(BTreeMap::new());
     };
-    serde_json::from_slice(contents.bytes()).map_err(|error| {
-        let error = phantom_core::error::value_blind_json_error(&error);
-        PhantomError::VaultError(format!(
-            "Corrupt keychain {label} sidecar {}: {error}",
-            target.relative_path().display()
-        ))
-    })
+    serde_json::from_slice(contents.bytes())
+        .map_err(|error| corrupt_sidecar_error(target, label, &error))
+}
+
+/// A sidecar that is not valid JSON. It holds names and lifecycle metadata
+/// (expiry, rotation, read-only mode), never a value, but deleting it would
+/// silently drop those protections, so the fix is to restore it, not remove it.
+fn corrupt_sidecar_error(
+    target: &AnchoredTarget,
+    label: &str,
+    error: &serde_json::Error,
+) -> PhantomError {
+    let error = phantom_core::error::value_blind_json_error(error);
+    PhantomError::VaultError(format!(
+        "Corrupt keychain {label} sidecar {}: {error}. It holds secret names and lifecycle policy, never values; nothing was changed. Restore the file from a backup (or undo a manual edit), then retry. Do not delete it: that would drop expiry, rotation and read-only protections",
+        target.relative_path().display()
+    ))
 }
 
 type SidecarSnapshot<T> = (BTreeMap<String, T>, Option<AnchoredRead>);
@@ -671,13 +681,8 @@ where
 {
     let before = target.read_regular()?;
     let map = match before.as_ref() {
-        Some(contents) => serde_json::from_slice(contents.bytes()).map_err(|error| {
-            let error = phantom_core::error::value_blind_json_error(&error);
-            PhantomError::VaultError(format!(
-                "Corrupt keychain {label} sidecar {}: {error}",
-                target.relative_path().display()
-            ))
-        })?,
+        Some(contents) => serde_json::from_slice(contents.bytes())
+            .map_err(|error| corrupt_sidecar_error(target, label, &error))?,
         None => BTreeMap::new(),
     };
     Ok((map, before))
@@ -1086,8 +1091,11 @@ impl KeychainVault {
         match entry.get_password() {
             Ok(data) => serde_json::from_str(&data).map_err(|e| {
                 let e = phantom_core::error::value_blind_json_error(&e);
+                // `phantom init` does not rebuild this entry: it reads the
+                // same index and fails the same way.
                 PhantomError::VaultError(format!(
-                    "Corrupt keychain index (try `phantom init` to rebuild): {e}"
+                    "Corrupt keychain index for this project (the `{}` entry in the OS credential store is not a valid name list): {e}. Secret values are stored in separate entries and were not touched. Remove only that index entry with your OS keychain tool, then re-store each secret with `phantom add NAME --stdin` or restore them with `phantom cloud pull`",
+                    self.index_key
                 ))
             }),
             Err(keyring_core::Error::NoEntry) => Ok(Vec::new()),
@@ -2389,6 +2397,23 @@ mod tests {
             .to_string()
             .contains("Corrupt keychain metadata sidecar"));
         assert_eq!(std::fs::read(&path).unwrap(), b"not-json");
+
+        // The snapshot path shares the message, and both name the fix and
+        // warn that deleting the file would drop lifecycle protections.
+        let snapshot = load_sidecar_snapshot::<usize>(&target, "metadata")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        for message in [error.to_string(), snapshot] {
+            assert!(message.contains("corrupt.meta.json"), "{message}");
+            assert!(message.contains("never values"), "{message}");
+            assert!(
+                message.contains("Restore the file from a backup"),
+                "{message}"
+            );
+            assert!(message.contains("Do not delete it"), "{message}");
+            assert!(!message.contains("not-json"), "{message}");
+        }
     }
 
     #[test]
