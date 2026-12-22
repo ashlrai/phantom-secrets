@@ -114,41 +114,97 @@ test('repository installer updates an existing fish config in a symlink target w
   assert.deepEqual(readdirSync(root).sort(), ['bin', 'dot', 'dot files', 'files', 'fixture', 'home', 'payload', 'shims']);
 });
 
-test('repository installer replaces an existing install at a destination with spaces offline', (t) => {
-  const { root, fixture, shims } = createStagingFixture(t, 'phantom-spaced-destination-');
-  const home = join(root, 'home');
-  const parent = join(root, 'install parent');
-  const install = join(parent, 'phantom bin');
-  const curlLog = join(root, 'curl-called');
-  mkdirSync(home);
-  mkdirSync(install, { recursive: true });
-  writeFileSync(join(install, 'phantom'), '#!/bin/sh\necho "phantom 1.2.2"\n', { mode: 0o755 });
+for (const existing of [false, true]) {
+  test(`repository installer ${existing ? 'replaces an existing install' : 'installs fresh'} at a destination with spaces offline`, (t) => {
+    const { root, fixture, shims, archive } = createStagingFixture(t, 'phantom-spaced-destination-');
+    const home = join(root, 'home');
+    const parent = join(root, 'install parent');
+    const install = join(parent, 'phantom bin');
+    const curlLog = join(root, 'curl-called');
+    mkdirSync(home);
+    if (existing) {
+      mkdirSync(install, { recursive: true });
+      writeFileSync(join(install, 'phantom'), '#!/bin/sh\necho "phantom 1.2.2"\n', { mode: 0o755 });
+    }
 
-  // Satisfy the installer tool check and block any fallback to the network.
-  writeFileSync(join(shims, 'curl'), '#!/bin/sh\n: > "$TEST_CURL_LOG"\nexit 1\n', { mode: 0o755 });
-  const env = {
-    HOME: home,
-    SHELL: '/bin/bash',
-    PATH: `${shims}:/usr/bin:/bin`,
-    PHANTOM_INSTALL_DIR: install,
-    PHANTOM_TEST_ALLOW_INSTALLER_OVERRIDES: '1',
-    PHANTOM_TEST_LOCAL_RELEASE_DIR: fixture,
-    PHANTOM_TAG: 'v1.2.3',
-    TEST_CURL_LOG: curlLog,
-  };
-  const result = spawnSync('/bin/bash', [repositoryInstaller], {
-    cwd: root, encoding: 'utf8', timeout: 30000, env,
-  });
-  assert.ifError(result.error);
-  assert.equal(existsSync(curlLog), false, 'the installer never invoked curl');
-  assert.equal(result.status, 0, result.stderr);
+    // Satisfy the installer tool check and block any fallback to the network.
+    writeFileSync(join(shims, 'curl'), '#!/bin/sh\n: > "$TEST_CURL_LOG"\nexit 1\n', { mode: 0o755 });
 
-  for (const name of ['phantom', 'phantom-mcp']) {
-    const version = execFileSync(join(install, name), ['--version'], {
+    // Preserve argv boundaries before delegating to the real tools. Record the
+    // created stage separately so cleanup is checked against an observed path.
+    writeFileSync(join(shims, 'mktemp'), `#!/bin/sh
+set -eu
+if [ "$1" = -d ]; then
+  printf '%s\\0' "$@" >> "$TEST_LOGS/mktemp.args"
+  stage=$(/usr/bin/mktemp "$@")
+  printf '%s\\n' "$stage" >> "$TEST_LOGS/stage"
+  printf '%s\\n' "$stage"
+else
+  exec /usr/bin/mktemp "$@"
+fi
+`, { mode: 0o755 });
+    writeFileSync(join(shims, 'tar'), `#!/bin/sh
+set -eu
+if [ "$1" = --no-same-owner ]; then
+  printf '%s\\0' "$@" >> "$TEST_LOGS/tar.args"
+fi
+exec /usr/bin/tar "$@"
+`, { mode: 0o755 });
+    writeFileSync(join(shims, 'mv'), `#!/bin/sh
+set -eu
+# The shell startup file uses mv -f; record the installation moves.
+if [ "$1" != -f ]; then
+  printf '%s\\0' "$@" >> "$TEST_LOGS/mv.args"
+  printf '\\0' >> "$TEST_LOGS/mv.args"
+fi
+exec /bin/mv "$@"
+`, { mode: 0o755 });
+    const env = {
+      HOME: home,
+      SHELL: '/bin/bash',
+      PATH: `${shims}:/usr/bin:/bin`,
+      PHANTOM_INSTALL_DIR: install,
+      PHANTOM_TEST_ALLOW_INSTALLER_OVERRIDES: '1',
+      PHANTOM_TEST_LOCAL_RELEASE_DIR: fixture,
+      PHANTOM_TAG: 'v1.2.3',
+      TEST_CURL_LOG: curlLog,
+      TEST_LOGS: shims,
+    };
+    const result = spawnSync('/bin/bash', [repositoryInstaller], {
       cwd: root, encoding: 'utf8', timeout: 30000, env,
     });
-    assert.equal(version, `${name} 1.2.3\n`);
-  }
-  assert.deepEqual(readdirSync(parent), ['phantom bin']);
-  assert.deepEqual(readdirSync(root).sort(), ['fixture', 'home', 'install parent', 'payload', 'shims']);
-});
+    assert.ifError(result.error);
+    assert.equal(existsSync(curlLog), false, 'the installer never invoked curl');
+    assert.equal(result.status, 0, result.stderr);
+
+    const stage = readFileSync(join(shims, 'stage'), 'utf8').trimEnd();
+    assert.equal(dirname(stage), parent);
+    assert.match(basename(stage), /^\.phantom bin\.install\.[^/]+$/);
+    assert.deepEqual(readFileSync(join(shims, 'mktemp.args'), 'utf8').split('\0'), [
+      '-d', join(parent, '.phantom bin.install.XXXXXX'), '',
+    ], 'mktemp receives the spaced template as one argument');
+    assert.deepEqual(readFileSync(join(shims, 'tar.args'), 'utf8').split('\0'), [
+      '--no-same-owner', '-xzf', join(stage, 'download', archive), '-C', join(stage, 'candidate'), '',
+    ], 'tar receives the complete spaced archive and candidate paths');
+
+    const backup = join(parent, `.phantom bin.backup.${stage.split('.').at(-1)}`);
+    const promotion = [join(stage, 'candidate'), install];
+    const moves = readFileSync(join(shims, 'mv.args'), 'utf8').split('\0\0').slice(0, -1)
+      .map((call) => call.split('\0'));
+    assert.deepEqual(moves, existing ? [
+      [install, backup], promotion, [backup, join(stage, 'previous-live')],
+    ] : [promotion], 'each move receives the full installation path as one argument');
+    assert.equal(existsSync(stage), false, 'the observed staging directory is removed');
+
+    for (const name of ['phantom', 'phantom-mcp']) {
+      const version = execFileSync(join(install, name), ['--version'], {
+        cwd: root, encoding: 'utf8', timeout: 30000, env,
+      });
+      assert.equal(version, `${name} 1.2.3\n`);
+    }
+    assert.deepEqual(readdirSync(install).sort(), ['.phantom-install-source.json', 'phantom', 'phantom-mcp']);
+    assert.equal(readFileSync(join(home, '.bashrc'), 'utf8'), `\n# phantom-secrets PATH\nexport PATH="${install}:$PATH"\n`);
+    assert.deepEqual(readdirSync(parent), ['phantom bin']);
+    assert.deepEqual(readdirSync(root).sort(), ['fixture', 'home', 'install parent', 'payload', 'shims']);
+  });
+}
