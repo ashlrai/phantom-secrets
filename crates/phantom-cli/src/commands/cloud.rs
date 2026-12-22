@@ -349,15 +349,11 @@ fn confirm_cloud_effect(
             "Cloud vault effects require stdin, stdout, and stderr attached to a trusted terminal before credential, vault-value, or network access. Nothing was read or sent: re-run this command from an interactive terminal, not a pipe, CI job, or agent shell"
         );
     }
-    writeln!(writer, "Cloud effect: {}", plan.effect)?;
-    writeln!(
-        writer,
-        "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony."
-    )?;
-    let response = crate::challenge::read_challenge_response(
+    let response = crate::challenge::read_typed_effect_response(
         reader,
         writer,
-        &format!("Type `{}` to continue: ", plan.challenge),
+        &format!("Cloud effect: {}", plan.effect),
+        &plan.challenge,
     )?;
     if response.trim() != plan.challenge {
         anyhow::bail!("Cloud effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom cloud` command and type the challenge exactly as printed.");
@@ -365,21 +361,12 @@ fn confirm_cloud_effect(
     Ok(())
 }
 
+/// The refusal when `.phantom.toml` changes while cloud preflight reads it.
+const CLOUD_CONFIG_CHANGED: &str =
+    ".phantom.toml changed during cloud preflight; no cloud effect was attempted";
+
 fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, PhantomConfig)> {
-    let path = project_dir.join(".phantom.toml");
-    let before = phantom_core::fs::read_regular_file(&path)
-        .context(crate::util::CONFIG_READ_FIX)?
-        .ok_or_else(|| crate::util::missing_config_error(project_dir))?;
-    let config =
-        PhantomConfig::load_from_bytes(&path, &before).context(crate::util::LOAD_CONFIG_FIX)?;
-    if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))
-        .context(crate::util::CONFIG_READ_FIX)?
-    {
-        anyhow::bail!(
-            ".phantom.toml changed during cloud preflight; no cloud effect was attempted"
-        );
-    }
-    Ok((path, before, config))
+    crate::util::load_project_config_rechecked(project_dir, CLOUD_CONFIG_CHANGED)
 }
 
 struct SensitiveCloudSecrets(BTreeMap<String, Zeroizing<String>>);

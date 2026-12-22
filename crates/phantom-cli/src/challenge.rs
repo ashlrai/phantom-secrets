@@ -55,6 +55,26 @@ pub fn read_challenge_response(
     Ok(response)
 }
 
+/// The warning every typed-effect ceremony prints under its preamble.
+pub const AGENT_AUTHORITY_WARNING: &str = "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony.";
+
+/// The shared typed-effect ceremony: write `preamble` and
+/// [`AGENT_AUTHORITY_WARNING`] to `writer`, prompt with
+/// "Type `{challenge}` to continue: ", and return the raw typed line.
+///
+/// The terminal-attachment check, the comparison (exact line or trimmed) and
+/// the mismatch refusal stay with each caller, since each pins its own.
+pub fn read_typed_effect_response(
+    reader: &mut (impl BufRead + ?Sized),
+    writer: &mut (impl Write + ?Sized),
+    preamble: &str,
+    challenge: &str,
+) -> std::io::Result<String> {
+    writeln!(writer, "{preamble}")?;
+    writeln!(writer, "{AGENT_AUTHORITY_WARNING}")?;
+    read_challenge_response(reader, writer, &format!("Type `{challenge}` to continue: "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +130,20 @@ mod tests {
         assert_eq!(response, "second line\n");
         let response = read_challenge_response(&mut input, &mut prompt, "> ").unwrap();
         assert_eq!(response, "");
+    }
+
+    #[test]
+    fn read_typed_effect_response_prints_preamble_warning_and_prompt_in_order() {
+        let mut input = b" typed \n".as_slice();
+        let mut output = Vec::new();
+        let response =
+            read_typed_effect_response(&mut input, &mut output, "Cloud effect: push", "go")
+                .unwrap();
+        assert_eq!(response, " typed \n");
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!("Cloud effect: push\n{AGENT_AUTHORITY_WARNING}\nType `go` to continue: ")
+        );
     }
 
     #[test]

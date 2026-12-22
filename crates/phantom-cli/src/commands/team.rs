@@ -575,15 +575,11 @@ fn confirm_team_effect(
             "Team effects require stdin, stdout, and stderr attached to a trusted terminal before credential, keypair, vault-value, or network access. Run the command from an interactive terminal outside the requesting agent's authority"
         );
     }
-    writeln!(writer, "Team effect: {}", plan.effect)?;
-    writeln!(
-        writer,
-        "Approve only if this terminal is outside the requesting agent's authority; a same-user shell or agent-controlled PTY can automate this ceremony."
-    )?;
-    let response = crate::challenge::read_challenge_response(
+    let response = crate::challenge::read_typed_effect_response(
         reader,
         writer,
-        &format!("Type `{}` to continue: ", plan.challenge),
+        &format!("Team effect: {}", plan.effect),
+        &plan.challenge,
     )?;
     if response.trim() != plan.challenge {
         anyhow::bail!("Team effect cancelled: typed confirmation did not match, so nothing changed. Re-run the same `phantom team` command and type the challenge exactly as printed.");
@@ -593,17 +589,10 @@ fn confirm_team_effect(
 
 fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig)> {
     let project_dir = crate::util::project_dir()?.canonicalize()?;
-    let config_path = project_dir.join(".phantom.toml");
-    let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context(crate::util::CONFIG_READ_FIX)?
-        .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
-    let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
-        .context(crate::util::LOAD_CONFIG_FIX)?;
-    if !phantom_core::fs::file_unchanged(&config_path, Some(config_before.as_slice()))
-        .context(crate::util::CONFIG_READ_FIX)?
-    {
-        anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted. Wait for the other writer to finish, then rerun the same `phantom team` command");
-    }
+    let (config_path, config_before, config) = crate::util::load_project_config_rechecked(
+        &project_dir,
+        ".phantom.toml changed during team preflight; no team effect was attempted. Wait for the other writer to finish, then rerun the same `phantom team` command",
+    )?;
     Ok((project_dir, config_path, config_before, config))
 }
 

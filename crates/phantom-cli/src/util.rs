@@ -214,6 +214,32 @@ pub fn load_project_config_exact(
         .ok_or_else(|| missing_config_error(project_dir))
 }
 
+/// The `.phantom.toml` in `project_dir` for a preflight that later binds to its
+/// exact bytes: read as a regular, non-symlink file ([`CONFIG_READ_FIX`] on a
+/// read failure, [`missing_config_error`] when absent), parsed
+/// ([`LOAD_CONFIG_FIX`]), then rechecked once so a concurrent writer is
+/// refused with `changed_refusal` before any effect.
+pub fn load_project_config_rechecked(
+    project_dir: &std::path::Path,
+    changed_refusal: &str,
+) -> anyhow::Result<(
+    std::path::PathBuf,
+    Vec<u8>,
+    phantom_core::config::PhantomConfig,
+)> {
+    use anyhow::Context;
+    let path = project_dir.join(".phantom.toml");
+    let before = phantom_core::fs::read_regular_file(&path)
+        .context(CONFIG_READ_FIX)?
+        .ok_or_else(|| missing_config_error(project_dir))?;
+    let config = phantom_core::config::PhantomConfig::load_from_bytes(&path, &before)
+        .context(LOAD_CONFIG_FIX)?;
+    if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice())).context(CONFIG_READ_FIX)? {
+        anyhow::bail!("{changed_refusal}");
+    }
+    Ok((path, before, config))
+}
+
 /// The `load_project_config` failure headline. The cause under it says what
 /// was found (a non-regular file, a TOML parse error with its line/column);
 /// this adds the fix: make it a regular file again, or repair the syntax.
@@ -962,6 +988,48 @@ mod tests {
             config.local_project_id(),
             load_project_config(dir.path()).unwrap().local_project_id()
         );
+    }
+
+    #[test]
+    fn load_project_config_rechecked_names_each_refusal_and_returns_the_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let message = load_project_config_rechecked(dir.path(), "changed")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("No .phantom.toml found in"), "{message}");
+
+        let path = dir.path().join(".phantom.toml");
+        std::fs::write(&path, "[phantom\n").unwrap();
+        let message = format!(
+            "{:#}",
+            load_project_config_rechecked(dir.path(), "changed").unwrap_err()
+        );
+        assert!(message.starts_with(LOAD_CONFIG_FIX), "{message}");
+
+        phantom_core::config::PhantomConfig::new_with_defaults("rechecked".into())
+            .save(&path)
+            .unwrap();
+        let (found, bytes, config) = load_project_config_rechecked(dir.path(), "changed").unwrap();
+        assert_eq!(found, path);
+        assert_eq!(bytes, std::fs::read(&path).unwrap());
+        assert_eq!(
+            config.local_project_id(),
+            phantom_core::config::PhantomConfig::load(&path)
+                .unwrap()
+                .local_project_id()
+        );
+
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("elsewhere.toml");
+            std::fs::rename(&path, &target).unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            let message = format!(
+                "{:#}",
+                load_project_config_rechecked(dir.path(), "changed").unwrap_err()
+            );
+            assert!(message.starts_with(CONFIG_READ_FIX), "{message}");
+        }
     }
 
     #[test]
