@@ -190,7 +190,7 @@ returns only a value-free receipt (see
 ```
 
 ```text
-Error: Refusing to reveal a secret without an interactive terminal: reveal needs a typed confirmation on a real stdin and stderr. Run `phantom reveal <NAME>` in your own terminal, or use `phantom exec -- <command>` to give a program the secret without printing it
+Error: Refusing to reveal a secret without attached stdin and stderr terminals. Run `phantom reveal <NAME>` from an interactive terminal you control.
 ```
 
 There is no stdout path by which an agent turns a `phm_` back into a value.
