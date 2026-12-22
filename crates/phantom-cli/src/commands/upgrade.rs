@@ -10,6 +10,9 @@ const NPM_SOURCE_MARKERS: [&str; 2] = [
     ".phantom-install-source.npm-cli",
     ".phantom-install-source.npm-mcp",
 ];
+/// Next step when the installed binary cannot be trusted as a self-update target.
+const REINSTALL_STEP: &str = "Reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases";
+
 const MAX_INSTALL_BINARY_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Where each install method roots its binaries. Used to give an actionable
@@ -464,7 +467,7 @@ pub fn run(force: bool, check_only: bool) -> anyhow::Result<()> {
             self_update::VersionStatus::Updated(v) => {
                 let installed = inspect_install_identity(&install_path).map_err(|error| {
                     anyhow::anyhow!(
-                        "Updater reported v{v} installed, but the replacement target could not be verified: {error}"
+                        "Updater reported v{v} installed, but the replacement target could not be verified: {error}. {REINSTALL_STEP}"
                     )
                 })?;
                 println!(
@@ -553,7 +556,8 @@ fn current_install_path() -> anyhow::Result<PathBuf> {
 fn validate_install_target(path: &Path) -> anyhow::Result<PathBuf> {
     let metadata = std::fs::symlink_metadata(path).map_err(|error| {
         anyhow::anyhow!(
-            "Could not inspect installed Phantom binary {}: {error}",
+            "Could not inspect installed Phantom binary {}: {error}. Check that it exists and is readable (`ls -l {}`), or reinstall Phantom from a checksum-verified release: https://github.com/ashlrai/phantom-secrets/releases",
+            path.display(),
             path.display()
         )
     })?;
@@ -592,13 +596,13 @@ fn inspect_install_identity(path: &Path) -> anyhow::Result<InstallIdentity> {
     let metadata = file.metadata()?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         anyhow::bail!(
-            "Refusing non-regular installed Phantom binary {}",
+            "Refusing non-regular installed Phantom binary {}. {REINSTALL_STEP}",
             canonical.display()
         );
     }
     if metadata.len() > MAX_INSTALL_BINARY_BYTES {
         anyhow::bail!(
-            "Installed Phantom binary is {} bytes; refusing to hash more than {} bytes",
+            "Installed Phantom binary is {} bytes; refusing to hash more than {} bytes. This is not a normal Phantom binary. {REINSTALL_STEP}",
             metadata.len(),
             MAX_INSTALL_BINARY_BYTES
         );
@@ -1020,6 +1024,19 @@ fn replace_running_executable(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn missing_install_target_names_a_check_and_the_reinstall_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("phantom-gone");
+        let error = validate_install_target(&missing).unwrap_err().to_string();
+        assert!(
+            error.contains("Could not inspect installed Phantom binary"),
+            "{error}"
+        );
+        assert!(error.contains("ls -l "), "{error}");
+        assert!(error.contains("checksum-verified release"), "{error}");
+    }
+
     use super::*;
 
     #[test]

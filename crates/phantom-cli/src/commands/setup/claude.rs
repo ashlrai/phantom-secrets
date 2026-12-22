@@ -203,7 +203,7 @@ fn build_claude_settings_plan(
         .as_object_mut()
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "permissions is not an object in {}",
+                "`permissions` in {} is not a JSON object, so Phantom cannot update its deny rules without overwriting it; nothing was changed. Fix or remove that key (it should look like {{\"permissions\": {{\"deny\": []}}}}), then re-run `phantom setup`.",
                 settings_path.display()
             )
         })?;

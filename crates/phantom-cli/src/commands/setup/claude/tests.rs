@@ -176,3 +176,23 @@ fn print_shows_the_exact_project_entry_setup_writes() {
     assert!(header.contains(".mcp.json (project;"), "{header}");
     assert!(header.contains("approve this server"), "{header}");
 }
+
+#[test]
+fn claude_writer_names_the_fix_when_permissions_is_not_an_object() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join(".claude/settings.local.json");
+    std::fs::create_dir(tmp.path().join(".claude")).unwrap();
+    std::fs::write(&path, r#"{"permissions": []}"#).unwrap();
+
+    let error = prepare_claude_settings(&path, &fake_mcp())
+        .err()
+        .expect("a non-object permissions key must be refused")
+        .to_string();
+    assert!(error.contains("is not a JSON object"), "{error}");
+    assert!(error.contains("nothing was changed"), "{error}");
+    assert!(error.contains("`phantom setup`"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        r#"{"permissions": []}"#
+    );
+}

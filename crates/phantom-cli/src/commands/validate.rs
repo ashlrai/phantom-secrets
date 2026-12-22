@@ -347,7 +347,7 @@ fn run_watch_loop(
     loop {
         if phantom_core::fs::read_regular_file(config_path)?.as_deref() != Some(config_before) {
             anyhow::bail!(
-                "Validation watch authorization ended because .phantom.toml changed; restart and reauthorize"
+                "Validation watch authorization ended because .phantom.toml changed. Nothing was left running: re-run `phantom validate --watch` and type the new challenge to reauthorize"
             );
         }
         let vault = phantom_vault::try_create_vault(project_id)?;
@@ -364,7 +364,7 @@ fn run_watch_loop(
         names.sort();
         if names != authorized_names {
             anyhow::bail!(
-                "Validation watch authorization ended because the vault name set changed; restart and reauthorize"
+                "Validation watch authorization ended because the vault name set changed. Nothing was left running: re-run `phantom validate --watch` and type the new challenge to reauthorize"
             );
         }
 

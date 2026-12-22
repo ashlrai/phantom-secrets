@@ -77,7 +77,8 @@ fn report_for_items(scope: &Scope, items: Vec<ItemMeta>, include_unmapped: bool)
             // An inaccessible linked checkout can hide the identity of its owner.
             path.try_exists().with_context(|| {
                 format!(
-                    "Cannot verify checkout {}; check access to the path, then retry",
+                    "Cannot verify checkout {}; check access to the path (`ls -ld {}`), then retry",
+                    path.display(),
                     path.display()
                 )
             })?;
@@ -89,7 +90,8 @@ fn report_for_items(scope: &Scope, items: Vec<ItemMeta>, include_unmapped: bool)
     for project in &report.projects {
         if let Verdict::Unverified(path) = &project.verdict {
             bail!(
-                "Cannot verify checkout {}. Check access to the path and retry.",
+                "Cannot verify checkout {}. Check access to the path (`ls -ld {}`) or pass a narrower --root, then retry.",
+                path.display(),
                 path.display()
             );
         }
@@ -406,6 +408,7 @@ mod tests {
         let err = report_for_items(&scope, vec![item("phantom-secrets:unknown", "K")], false)
             .unwrap_err();
         assert!(err.to_string().contains("Cannot verify checkout"));
+        assert!(err.to_string().contains("ls -ld"));
         assert!(err.to_string().contains("check access to the path"));
     }
 

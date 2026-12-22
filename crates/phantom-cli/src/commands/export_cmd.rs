@@ -169,7 +169,7 @@ fn read_passphrase_file(_path: &Path) -> Result<Zeroizing<String>> {
 fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
     if path.as_os_str() == "-" {
         anyhow::bail!(
-            "--passphrase-file does not accept stdin; use a private regular file so secret input remains separate from command streams"
+            "--passphrase-file does not accept stdin; pass a path to a private regular file (mode 0600), for example `--passphrase-file ~/.phantom-passphrase`"
         );
     }
 
@@ -335,7 +335,7 @@ fn ensure_opened_same_file(
 /// Legacy plaintext mode is retained only to return a stable fail-closed error.
 fn run_json(_allow_plaintext: bool) -> Result<()> {
     anyhow::bail!(
-        "{} Plaintext JSON export is disabled. Use an encrypted backup instead.",
+        "{} Plaintext JSON export is disabled because it would write every secret value unprotected. Run `phantom export --output backup.phantom` from your own terminal for an encrypted backup.",
         "!".red().bold(),
     )
 }
@@ -522,7 +522,8 @@ fn run_encrypted(plan: &ExportPlan, passphrase: &str) -> Result<()> {
 pub(crate) fn require_attached_terminals(effect: &str) -> Result<()> {
     if !crate::util::terminals_attached() {
         anyhow::bail!(
-            "{effect} requires stdin, stdout, and stderr attached to a trusted terminal before reading secret-bearing input or vault values"
+            "{effect} requires stdin, stdout, and stderr attached to a trusted terminal before reading secret-bearing input or vault values. {}",
+            crate::util::TRUSTED_TERMINAL_FIX
         );
     }
     Ok(())
@@ -550,7 +551,8 @@ pub(crate) fn confirm_effect(
 ) -> Result<()> {
     if !attached {
         anyhow::bail!(
-            "This secret transfer requires stdin, stdout, and stderr attached to a trusted terminal before secret access"
+            "This secret transfer requires stdin, stdout, and stderr attached to a trusted terminal before secret access. Nothing was read or written. {}",
+            crate::util::TRUSTED_TERMINAL_FIX
         );
     }
     validate_consent_text(effect)?;
@@ -778,6 +780,21 @@ fn atomic_create_private(path: &Path, contents: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plaintext_export_refusal_names_the_encrypted_command() {
+        let error = run_json(true).unwrap_err().to_string();
+        assert!(error.contains("`phantom export --output"), "{error}");
+        assert!(error.contains("encrypted backup"), "{error}");
+    }
+
+    #[test]
+    fn passphrase_file_stdin_refusal_shows_a_working_flag_value() {
+        let error = read_passphrase_file(Path::new("-"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--passphrase-file ~/"), "{error}");
+    }
+
     use super::*;
 
     #[test]
@@ -916,6 +933,9 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("trusted terminal"));
+        assert!(error
+            .to_string()
+            .contains("not a pipe, CI job, or agent shell"));
         assert_eq!(reader.position(), 0, "headless denial must not read stdin");
         assert!(writer.is_empty());
     }

@@ -174,7 +174,7 @@ async fn run_async() -> Result<()> {
     let proxy_lock = super::proxy_lifecycle::try_acquire(config.local_project_id())?;
     let Some(_proxy_lock) = proxy_lock else {
         anyhow::bail!(
-            "Another foreground Phantom proxy session already owns {}. Stop it from its owning terminal with Ctrl-C; external process control is disabled.",
+            "Another foreground Phantom proxy session already owns {}. Press Ctrl-C in the terminal running it, or if you cannot find it, run `phantom status` to see the project's proxy state; external process control is disabled.",
             project_dir.display()
         );
     };
