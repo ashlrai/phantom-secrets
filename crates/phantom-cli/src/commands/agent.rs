@@ -34,78 +34,94 @@ pub fn report(json: bool) -> Result<()> {
 /// Reads `~/.phantom/mcp-approvals.jsonl` without locking or creating anything.
 /// Never prints nonces, argument hashes, parameter summaries, or key material.
 pub fn status(json: bool) -> Result<()> {
-    use phantom_core::mcp_approval;
-    let entries = mcp_approval::read_approval_status().context(
-        "Failed to read MCP approval state; fix or remove ~/.phantom/mcp-approvals.jsonl, then retry",
-    )?;
-    let key_present = mcp_approval::approval_key_present().context(
-        "Failed to check the MCP approval key; check ~/.phantom is readable, then retry",
-    )?;
-    let pending = entries.iter().filter(|e| !e.approved && !e.expired).count();
-    let approved_unused = entries.iter().filter(|e| e.approved && !e.expired).count();
-    let expired = entries.iter().filter(|e| e.expired).count();
-    let now = phantom_core::clock::now_unix();
-
     if json {
         println!("{}", serde_json::to_string_pretty(&status_json()?)?);
         return Ok(());
     }
-
-    println!("{}", "Phantom Agent Status".bold().underline());
-    println!();
-    println!(
-        "  {} {} pending, {} approved and unused, {} expired",
-        "mcp approvals:".dimmed(),
-        pending,
-        approved_unused,
-        expired
+    let snapshot = ApprovalSnapshot::read()?;
+    print!(
+        "{}",
+        render_status(&snapshot, phantom_core::clock::now_unix())
     );
-    println!(
-        "  {} {}",
+    Ok(())
+}
+
+/// Read-only view of `~/.phantom` approval state shared by the human and JSON
+/// forms of `phantom agent status`.
+struct ApprovalSnapshot {
+    entries: Vec<phantom_core::mcp_approval::ApprovalStatusEntry>,
+    key_present: bool,
+}
+
+impl ApprovalSnapshot {
+    fn read() -> Result<Self> {
+        use phantom_core::mcp_approval;
+        let entries = mcp_approval::read_approval_status().context(
+            "Failed to read MCP approval state; fix or remove ~/.phantom/mcp-approvals.jsonl, then retry",
+        )?;
+        let key_present = mcp_approval::approval_key_present().context(
+            "Failed to check the MCP approval key; check ~/.phantom is readable, then retry",
+        )?;
+        Ok(Self {
+            entries,
+            key_present,
+        })
+    }
+
+    fn count(&self, state: &str) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| approval_state(e) == state)
+            .count()
+    }
+}
+
+fn render_status(snapshot: &ApprovalSnapshot, now: u64) -> String {
+    let mut out = format!("{}\n\n", "Phantom Agent Status".bold().underline());
+    out.push_str(&format!(
+        "  {} {} pending, {} approved and unused, {} expired\n",
+        "mcp approvals:".dimmed(),
+        snapshot.count("pending"),
+        snapshot.count("approved_unused"),
+        snapshot.count("expired")
+    ));
+    out.push_str(&format!(
+        "  {} {}\n",
         "approval key:".dimmed(),
-        if key_present {
+        if snapshot.key_present {
             "present"
         } else {
             "not created yet"
         }
-    );
-    for e in &entries {
+    ));
+    for e in &snapshot.entries {
         let left = e
             .expires_at
             .map(|x| format!("{}s left", x.saturating_sub(now)))
             .unwrap_or_else(|| "no expiry".to_string());
-        println!(
-            "    {} {} ({}, {})",
+        out.push_str(&format!(
+            "    {} {} ({}, {})\n",
             "-".dimmed(),
             e.tool_name,
             approval_state(e),
             left
-        );
+        ));
     }
-    println!(
-        "  {} not available (the lease broker is not wired into the CLI)",
+    out.push_str(&format!(
+        "  {} not available (the lease broker is not wired into the CLI)\n\n",
         "leases:".dimmed()
-    );
-    println!();
-    println!("Approve a pending request yourself with: phantom mcp-approve <NONCE>");
-    Ok(())
+    ));
+    out.push_str("Approve a pending request yourself with: phantom mcp-approve <NONCE>\n");
+    out
 }
 
 /// The `phantom agent status --json` document, for the combined doctor.
 /// Read-only and value-free, like `status`.
 pub fn status_json() -> Result<serde_json::Value> {
-    use phantom_core::mcp_approval;
-    let entries = mcp_approval::read_approval_status().context(
-        "Failed to read MCP approval state; fix or remove ~/.phantom/mcp-approvals.jsonl, then retry",
-    )?;
-    let key_present = mcp_approval::approval_key_present().context(
-        "Failed to check the MCP approval key; check ~/.phantom is readable, then retry",
-    )?;
-    let pending = entries.iter().filter(|e| !e.approved && !e.expired).count();
-    let approved_unused = entries.iter().filter(|e| e.approved && !e.expired).count();
-    let expired = entries.iter().filter(|e| e.expired).count();
+    let snapshot = ApprovalSnapshot::read()?;
     let now = phantom_core::clock::now_unix();
-    let approvals: Vec<_> = entries
+    let approvals: Vec<_> = snapshot
+        .entries
         .iter()
         .map(|e| {
             serde_json::json!({
@@ -121,10 +137,10 @@ pub fn status_json() -> Result<serde_json::Value> {
         .collect();
     Ok(serde_json::json!({
         "approvals": {
-            "pending": pending,
-            "approved_unused": approved_unused,
-            "expired": expired,
-            "key_present": key_present,
+            "pending": snapshot.count("pending"),
+            "approved_unused": snapshot.count("approved_unused"),
+            "expired": snapshot.count("expired"),
+            "key_present": snapshot.key_present,
             "records": approvals,
         },
         "leases": {
@@ -1007,4 +1023,215 @@ fn doctor_preflight(vault: bool, strict: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod status_and_preflight_tests {
+    use super::*;
+    use phantom_core::agent::{FindingSeverity as S, ReadinessFinding, ReadinessStatus, RiskLevel};
+
+    fn finding(id: &str, severity: S, requires_approval: bool) -> ReadinessFinding {
+        ReadinessFinding {
+            id: id.to_string(),
+            severity,
+            message: "message with /private/path and SECRET_NAME".to_string(),
+            file: Some("/private/path/.env".to_string()),
+            command: Some("phantom fix SECRET_NAME".to_string()),
+            requires_approval,
+        }
+    }
+
+    fn report(findings: Vec<ReadinessFinding>) -> AgentReadinessReport {
+        AgentReadinessReport {
+            status: ReadinessStatus::Protected,
+            risk_level: RiskLevel::Low,
+            findings,
+            fixes: Vec::new(),
+            commands: Vec::new(),
+            files: Vec::new(),
+            requires_approval: false,
+            exit_code: 0,
+        }
+    }
+
+    #[test]
+    fn preflight_is_ready_without_findings_and_exec_ready() {
+        let preflight = build_preflight(&report(Vec::new()), false);
+        assert_eq!(preflight.verdict, "ready");
+        assert!(preflight.wrap.exec_ready);
+        assert!(preflight.wrap.blocked_by.is_empty());
+        assert!(!preflight.vault_probed);
+    }
+
+    #[test]
+    fn preflight_verdict_follows_the_worst_finding() {
+        let degraded = build_preflight(&report(vec![finding("a", S::Warning, false)]), true);
+        assert_eq!(degraded.verdict, "degraded");
+        assert!(degraded.wrap.exec_ready, "a warning does not block exec");
+        assert!(degraded.vault_probed);
+
+        let info = build_preflight(&report(vec![finding("a", S::Info, false)]), false);
+        assert_eq!(info.verdict, "ready");
+
+        let blocked = build_preflight(
+            &report(vec![
+                finding("w", S::Warning, false),
+                finding("c", S::Critical, true),
+            ]),
+            false,
+        );
+        assert_eq!(blocked.verdict, "blocked");
+        assert!(!blocked.wrap.exec_ready);
+        assert_eq!(blocked.wrap.blocked_by, vec!["c".to_string()]);
+    }
+
+    #[test]
+    fn preflight_orders_checks_by_severity_and_drops_duplicates() {
+        let preflight = build_preflight(
+            &report(vec![
+                finding("z-info", S::Info, false),
+                finding("b-warn", S::Warning, false),
+                finding("a-crit", S::Critical, false),
+                finding("a-crit", S::Critical, false),
+            ]),
+            false,
+        );
+        let ids: Vec<&str> = preflight.checks.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["a-crit", "b-warn", "z-info"]);
+        assert_eq!(preflight.wrap.blocked_by, ["a-crit"]);
+    }
+
+    /// The preflight contract is value-free: a service key embedded in a
+    /// finding id collapses to its fixed prefix, and no message, path or
+    /// command reaches the serialized document.
+    #[test]
+    fn preflight_json_is_value_free() {
+        let preflight = build_preflight(
+            &report(vec![
+                finding("service-route-risk-my_private_service", S::Critical, true),
+                finding("service-route-risk-other_service", S::Critical, true),
+            ]),
+            false,
+        );
+        assert_eq!(preflight.checks.len(), 1, "collapsed ids are deduplicated");
+        assert_eq!(preflight.checks[0].id, "service-route-risk");
+        let json = serde_json::to_string(&preflight).unwrap();
+        for leaked in [
+            "my_private_service",
+            "/private/path",
+            "SECRET_NAME",
+            "phantom fix",
+        ] {
+            assert!(!json.contains(leaked), "preflight leaked {leaked}: {json}");
+        }
+        assert!(json.contains("\"kind\":\"phantom.agent.preflight\""));
+    }
+
+    #[test]
+    fn strict_mode_exits_nonzero_for_anything_but_ready() {
+        assert_eq!(strict_exit_code("ready"), 0);
+        for verdict in ["degraded", "blocked", "unknown"] {
+            assert_eq!(
+                strict_exit_code(verdict),
+                crate::commands::report_json::STRICT_ISSUES_FOUND
+            );
+        }
+    }
+
+    #[test]
+    fn doctor_flags_without_json_are_refused_with_the_fix() {
+        for (vault, strict) in [(true, false), (false, true)] {
+            let error = doctor(false, vault, strict).unwrap_err().to_string();
+            assert!(error.contains("--json"), "{error}");
+            assert!(error.contains("Nothing was done"), "{error}");
+        }
+    }
+
+    #[test]
+    fn setup_without_a_mode_changes_nothing_and_names_both_modes() {
+        let error = setup(false, false).unwrap_err().to_string();
+        assert!(
+            error.contains("--dry-run") && error.contains("--apply"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn status_on_a_fresh_machine_reports_nothing_and_creates_nothing() {
+        crate::test_support::with_temp_home(|home| {
+            let json = status_json().unwrap();
+            assert_eq!(json["approvals"]["pending"], 0);
+            assert_eq!(json["approvals"]["approved_unused"], 0);
+            assert_eq!(json["approvals"]["expired"], 0);
+            assert_eq!(json["approvals"]["key_present"], false);
+            assert_eq!(json["approvals"]["records"].as_array().unwrap().len(), 0);
+            assert_eq!(json["leases"]["available"], false);
+            assert!(
+                !home.path().join(".phantom").exists(),
+                "a read-only status must not create ~/.phantom"
+            );
+        });
+    }
+
+    #[test]
+    fn status_counts_pending_and_approved_requests_without_leaking_nonces() {
+        crate::test_support::with_temp_home(|_home| {
+            let pending = phantom_core::mcp_approval::generate_pending_approval(
+                "phantom_doctor",
+                "{}",
+                "proj",
+            )
+            .unwrap();
+            let approved =
+                phantom_core::mcp_approval::generate_pending_approval("phantom_wrap", "{}", "proj")
+                    .unwrap();
+            phantom_core::mcp_approval::approve_nonce(&approved).unwrap();
+
+            let json = status_json().unwrap();
+            assert_eq!(json["approvals"]["pending"], 1);
+            assert_eq!(json["approvals"]["approved_unused"], 1);
+            assert_eq!(json["approvals"]["expired"], 0);
+            assert_eq!(json["approvals"]["key_present"], true);
+            let states: Vec<&str> = json["approvals"]["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["state"].as_str().unwrap())
+                .collect();
+            assert_eq!(states.len(), 2);
+            assert!(states.contains(&"pending") && states.contains(&"approved_unused"));
+
+            let snapshot = ApprovalSnapshot::read().unwrap();
+            let text = render_status(&snapshot, phantom_core::clock::now_unix());
+            assert!(
+                text.contains("1 pending, 1 approved and unused, 0 expired"),
+                "{text}"
+            );
+            assert!(text.contains("phantom_doctor") && text.contains("phantom_wrap"));
+            assert!(text.contains("phantom mcp-approve <NONCE>"));
+
+            // Value-free: neither form prints a nonce, an argument hash or a
+            // project identifier.
+            let rendered = format!("{text}{json}");
+            for nonce in [&pending, &approved] {
+                assert!(!rendered.contains(nonce.as_str()), "status leaked a nonce");
+            }
+        });
+    }
+
+    #[test]
+    fn status_reports_a_symlinked_state_directory_with_the_fix() {
+        #[cfg(unix)]
+        crate::test_support::with_temp_home(|home| {
+            let target = home.path().join("elsewhere");
+            std::fs::create_dir(&target).unwrap();
+            std::os::unix::fs::symlink(&target, home.path().join(".phantom")).unwrap();
+            let error = format!("{:#}", status_json().unwrap_err());
+            assert!(
+                error.contains("Failed to read MCP approval state"),
+                "{error}"
+            );
+            assert!(error.contains("then retry"), "{error}");
+        });
+    }
 }
