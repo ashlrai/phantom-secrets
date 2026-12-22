@@ -105,6 +105,10 @@ pub fn run(root: PathBuf, dry_run: bool, jobs: usize) -> Result<()> {
 
     // ── live run: parallel with a bounded thread pool ─────────────────────
     let total = candidates.len();
+    // At least one worker, and never more than there are repos. `--jobs 0`
+    // used to start no workers at all: every repo was silently skipped and
+    // the run reported success with "protected: 0 · errors: 0".
+    let jobs = jobs.clamp(1, total);
 
     let protected = Arc::new(AtomicUsize::new(0));
     let skipped = Arc::new(AtomicUsize::new(0));
@@ -359,8 +363,6 @@ fn parse_secret_count(stdout: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
-    use std::sync::Arc;
 
     #[test]
     fn failed_repos_error_counts_failures_and_names_the_next_step() {
@@ -462,83 +464,115 @@ mod tests {
         assert_eq!(parse_secret_count("hello world"), 0);
     }
 
-    /// Verify the jobs_from_env parsing logic (zero and non-numeric are rejected).
+    /// `PHANTOM_INIT_JOBS` supplies the default only when it is a positive
+    /// integer; anything else falls back to the built-in default.
     #[test]
-    fn jobs_env_parse_logic() {
-        let parse = |s: &str| -> Option<usize> { s.parse::<usize>().ok().filter(|&n| n > 0) };
-        assert_eq!(parse("8"), Some(8));
-        assert_eq!(parse("1"), Some(1));
-        assert_eq!(parse("0"), None);
-        assert_eq!(parse("abc"), None);
+    fn jobs_from_env_accepts_only_a_positive_count() {
+        let _guard = crate::test_support::env_lock();
+        let previous = std::env::var_os("PHANTOM_INIT_JOBS");
+        let mut seen = Vec::new();
+        for value in [
+            Some("8"),
+            Some("1"),
+            Some("0"),
+            Some("-3"),
+            Some("abc"),
+            None,
+        ] {
+            match value {
+                Some(v) => std::env::set_var("PHANTOM_INIT_JOBS", v),
+                None => std::env::remove_var("PHANTOM_INIT_JOBS"),
+            }
+            seen.push(jobs_from_env());
+        }
+        match previous {
+            Some(v) => std::env::set_var("PHANTOM_INIT_JOBS", v),
+            None => std::env::remove_var("PHANTOM_INIT_JOBS"),
+        }
+        assert_eq!(seen, [Some(8), Some(1), None, None, None, None]);
     }
 
-    /// --jobs 1 must visit every candidate exactly once (deterministic,
-    /// single-worker drain of the sorted channel).
-    ///
-    /// Uses pre-protected repos (.phantom.toml present) so no subprocess is
-    /// spawned — the parallel machinery is exercised end-to-end without
-    /// side-effects.
+    /// The live `init --all` run visits every candidate whatever the worker
+    /// count, and fails when any repo failed. Already-protected repos are
+    /// skipped and a refused (non-regular) `.phantom.toml` counts as a
+    /// failure, so no child `phantom init` is spawned. `--jobs 0` used to
+    /// start no workers: nothing was visited and the run reported success.
+    #[cfg(unix)]
     #[test]
-    fn jobs_1_visits_all_candidates() {
+    fn live_run_visits_every_repo_for_any_job_count() {
         let tmp = tempdir().unwrap();
         let root = tmp.path();
-
-        for name in ["alpha", "beta", "gamma"] {
+        for name in ["alpha", "beta"] {
             touch(&root.join(format!("{name}/.git/HEAD")));
             touch(&root.join(format!("{name}/.env")));
             touch(&root.join(format!("{name}/.phantom.toml")));
         }
+        touch(&root.join("refused/.git/HEAD"));
+        touch(&root.join("refused/.env"));
+        std::fs::create_dir_all(root.join("refused/.phantom.toml")).unwrap();
 
-        let candidates = find_candidates(root, 5);
-        assert_eq!(candidates.len(), 3);
-
-        // Drive the channel/thread logic with jobs=1.
-        let total = candidates.len();
-        let skipped_count = Arc::new(AtomicUsize::new(0));
-        let protected_count = Arc::new(AtomicUsize::new(0));
-        let errored_count = Arc::new(AtomicUsize::new(0));
-
-        let (tx, rx) = std::sync::mpsc::sync_channel::<PathBuf>(total);
-        let rx = Arc::new(std::sync::Mutex::new(rx));
-        for repo in &candidates {
-            tx.send(repo.clone()).unwrap();
-        }
-        drop(tx);
-
-        let mut handles = Vec::new();
-        {
-            let rx = Arc::clone(&rx);
-            let s = Arc::clone(&skipped_count);
-            let p = Arc::clone(&protected_count);
-            let e = Arc::clone(&errored_count);
-            handles.push(std::thread::spawn(move || loop {
-                let repo = { rx.lock().unwrap().recv().ok() };
-                match repo {
-                    None => break,
-                    Some(r) => {
-                        if repo_state(&r) == RepoState::AlreadyProtected {
-                            s.fetch_add(1, Ordering::Relaxed);
-                        } else {
-                            match run_init_for(&r) {
-                                Ok(_) => {
-                                    p.fetch_add(1, Ordering::Relaxed);
-                                }
-                                Err(_) => {
-                                    e.fetch_add(1, Ordering::Relaxed);
-                                }
-                            }
-                        }
-                    }
-                }
-            }));
-        }
-        for h in handles {
-            h.join().unwrap();
+        for jobs in [0, 1, 2, 64] {
+            let error = super::run(root.to_path_buf(), false, jobs)
+                .expect_err("the refused repo must fail the run")
+                .to_string();
+            assert_eq!(error, failed_repos_error(1).to_string(), "jobs={jobs}");
         }
 
-        assert_eq!(skipped_count.load(Ordering::Relaxed), 3);
-        assert_eq!(protected_count.load(Ordering::Relaxed), 0);
-        assert_eq!(errored_count.load(Ordering::Relaxed), 0);
+        // With every repo protected, any job count succeeds.
+        std::fs::remove_dir(root.join("refused/.phantom.toml")).unwrap();
+        touch(&root.join("refused/.phantom.toml"));
+        for jobs in [0, 1, 64] {
+            super::run(root.to_path_buf(), false, jobs).unwrap();
+        }
+    }
+
+    /// `--dry-run` reports a refused repo but neither fails nor writes.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_without_failing_or_writing() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        touch(&root.join("fresh/.git/HEAD"));
+        touch(&root.join("fresh/.env"));
+        touch(&root.join("refused/.git/HEAD"));
+        touch(&root.join("refused/.env"));
+        std::fs::create_dir_all(root.join("refused/.phantom.toml")).unwrap();
+
+        super::run(root.to_path_buf(), true, 0).unwrap();
+
+        assert!(!root.join("fresh/.phantom.toml").exists());
+        assert!(root.join("refused/.phantom.toml").is_dir());
+    }
+
+    /// The walk reaches repos four levels below the root but not five, and
+    /// does not descend into hidden or symlinked directories. The scan root
+    /// itself counts when it is a repo, shown as "(this repo)".
+    #[cfg(unix)]
+    #[test]
+    fn find_candidates_scope() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        touch(&root.join("a/b/c/near/.git/HEAD"));
+        touch(&root.join("a/b/c/near/.env.production"));
+        touch(&root.join("a/b/c/d/far/.git/HEAD"));
+        touch(&root.join("a/b/c/d/far/.env"));
+        touch(&root.join(".hidden/repo/.git/HEAD"));
+        touch(&root.join(".hidden/repo/.env"));
+        let outside = tempdir().unwrap();
+        touch(&outside.path().join("linked/.git/HEAD"));
+        touch(&outside.path().join("linked/.env"));
+        std::os::unix::fs::symlink(outside.path().join("linked"), root.join("linked")).unwrap();
+
+        assert_eq!(
+            find_candidates(root, DEFAULT_DEPTH),
+            [root.join("a/b/c/near")]
+        );
+        assert_eq!(repo_display(&root.join("a/b/c/near"), root), "a/b/c/near");
+
+        touch(&root.join(".git/HEAD"));
+        touch(&root.join(".env"));
+        assert_eq!(find_candidates(root, DEFAULT_DEPTH), [root.to_path_buf()]);
+        assert_eq!(repo_display(root, root), "(this repo)");
     }
 
     /// A directory or symlink named `.phantom.toml` is not "already

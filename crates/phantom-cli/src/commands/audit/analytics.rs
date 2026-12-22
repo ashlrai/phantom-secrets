@@ -335,14 +335,8 @@ pub(super) fn write_export(
 }
 
 /// `phantom audit analytics` - full analytics export for external dashboards.
-///
-/// Steps:
-/// 1. Read audit log for the requested window.
-/// 2. Bucket events by calendar day per secret.
-/// 3. Compute analytics (anomaly scores, daily stats) per secret.
-/// 4. Serialize as JSON or CSV.
-/// 5. Write to stdout or `--export PATH`.
-/// 6. If `--auto-alert-on-anomaly` is set, exit 1 if any secret exceeds threshold.
+/// With `--auto-alert-on-anomaly`, exits 1 after the report is written when
+/// any secret meets the threshold.
 pub fn run_analytics(
     window: u32,
     min_anomaly_score: Option<f64>,
@@ -350,6 +344,48 @@ pub fn run_analytics(
     export: Option<&str>,
     auto_alert_on_anomaly: bool,
 ) -> Result<()> {
+    let project_dir = match export {
+        Some(_) => Some(std::env::current_dir().context(crate::util::PROJECT_DIR_FIX)?),
+        None => None,
+    };
+    let clean = write_analytics(
+        window,
+        min_anomaly_score,
+        format,
+        project_dir.as_deref().zip(export),
+        auto_alert_on_anomaly,
+        phantom_core::clock::now_unix(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )?;
+    if !clean {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `phantom audit analytics` into `out` and `err`, evaluated at `now`.
+///
+/// 1. Read the audit log for the last `window` days (0 = all history).
+/// 2. Compute per-secret analytics and daily access buckets.
+/// 3. Write JSON or CSV to `out`, or to a new project file when `export` is
+///    `Some((project_dir, filename))`.
+///
+/// Returns whether the CI gate passed: `false` only when
+/// `auto_alert_on_anomaly` is set and some secret's anomaly score meets the
+/// threshold (`min_anomaly_score`, default 0.5). The caller turns that into
+/// exit status 1 after the report is written.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_analytics(
+    window: u32,
+    min_anomaly_score: Option<f64>,
+    format: &str,
+    export: Option<(&std::path::Path, &str)>,
+    auto_alert_on_anomaly: bool,
+    now: u64,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<bool> {
     use phantom_core::analytics::{export_analytics, records_to_csv, Period};
 
     if !matches!(format, "json" | "csv") {
@@ -362,13 +398,14 @@ pub fn run_analytics(
     // Bind an absent, project-local destination before reading the audit log.
     // A path that appears while analytics are computed is then rejected by the
     // exact-before publication below instead of being overwritten.
-    let export_plan = export.map(prepare_analytics_export).transpose()?;
+    let export_plan = export
+        .map(|(project_dir, filename)| prepare_analytics_export_in(project_dir, filename))
+        .transpose()?;
 
     let period = Period::from_window_days(window);
 
     // One read of the log against one clock reading, so the summary and the
     // records describe the same events.
-    let now = phantom_core::clock::now_unix();
     let phantom_core::analytics::AnalyticsExport { report, records } =
         export_analytics(period, min_anomaly_score, now)
             .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}. The audit log may be unreadable or corrupt; run `phantom audit verify` to check it"))?;
@@ -380,7 +417,7 @@ pub fn run_analytics(
         .collect();
 
     // Build the output string.
-    let output = if format == "csv" {
+    let mut output = if format == "csv" {
         records_to_csv(&records)
     } else {
         // Build daily bucket time-series for BI tools.
@@ -417,6 +454,10 @@ pub fn run_analytics(
         });
         serde_json::to_string_pretty(&out)?
     };
+    // Stdout and an exported file get the same bytes, ending in a newline.
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
 
     const MAX_ANALYTICS_EXPORT_BYTES: usize = 64 * 1024 * 1024;
     if output.len() > MAX_ANALYTICS_EXPORT_BYTES {
@@ -430,20 +471,17 @@ pub fn run_analytics(
     // Write output.
     if let Some(plan) = export_plan {
         plan.commit(output.as_bytes())?;
-        eprintln!(
+        writeln!(
+            err,
             "{}  Analytics exported to {}",
             "->".blue().bold(),
             plan.path.display().to_string().cyan()
-        );
+        )?;
     } else {
-        print!("{}", output);
-        // Ensure trailing newline for JSON (CSV already has one).
-        if format == "json" && !output.ends_with('\n') {
-            println!();
-        }
+        write!(out, "{output}")?;
     }
 
-    // CI gate: exit non-zero if any secret exceeds anomaly threshold.
+    // CI gate: report every secret at or above the anomaly threshold.
     if auto_alert_on_anomaly {
         let threshold = min_anomaly_score.unwrap_or(0.5);
         let flagged: Vec<&str> = analytics
@@ -452,18 +490,19 @@ pub fn run_analytics(
             .map(|s| s.name.as_str())
             .collect();
         if !flagged.is_empty() {
-            eprintln!(
+            writeln!(
+                err,
                 "{}  {} secret(s) exceed anomaly threshold {:.2}: {}",
                 "ALERT".red().bold(),
                 flagged.len(),
                 threshold,
                 flagged.join(", ").red()
-            );
-            std::process::exit(1);
+            )?;
+            return Ok(false);
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Debug)]
@@ -482,11 +521,6 @@ impl AnalyticsExportPlan {
     }
 }
 
-fn prepare_analytics_export(filename: &str) -> Result<AnalyticsExportPlan> {
-    let project_dir = std::env::current_dir().context(crate::util::PROJECT_DIR_FIX)?;
-    prepare_analytics_export_in(&project_dir, filename)
-}
-
 pub(super) fn prepare_analytics_export_in(
     project_dir: &std::path::Path,
     filename: &str,
@@ -498,7 +532,7 @@ pub(super) fn prepare_analytics_export_in(
         .is_some()
     {
         anyhow::bail!(
-            "Analytics export destination already exists; refusing to overwrite {}. Choose a new --output path, or move the old file away first.",
+            "Analytics export destination already exists; refusing to overwrite {}. Choose a new --export filename, or move the old file away first.",
             path.display()
         );
     }
@@ -520,7 +554,7 @@ mod errmsg_tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("`--format json`"), "{error}");
-        let error = run_analytics(30, None, "xml", None, false)
+        let error = write_analytics(30, None, "xml", None, false, 0, &mut out, &mut err)
             .unwrap_err()
             .to_string();
         assert!(error.contains("`--format json`"), "{error}");
