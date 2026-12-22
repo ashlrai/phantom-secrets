@@ -234,11 +234,47 @@ fn patterns_by_first_byte() -> &'static [Vec<&'static CredentialPattern>; 256] {
     })
 }
 
+/// Bitset over the first two bytes of every credential and response-format
+/// prefix (all are at least three bytes). A position whose byte pair is absent
+/// cannot begin any match, so the scanners skip it with one load and one bit
+/// test instead of a bucket walk.
+fn pair_starts() -> &'static [u64; 1024] {
+    static PAIRS: std::sync::OnceLock<Box<[u64; 1024]>> = std::sync::OnceLock::new();
+    PAIRS.get_or_init(|| {
+        let mut bits = Box::new([0u64; 1024]);
+        let prefixes = CREDENTIAL_PATTERNS
+            .iter()
+            .map(|pattern| pattern.prefix.as_bytes())
+            .chain(response::FORMAT_SPECS.iter().map(|spec| spec.prefix));
+        for prefix in prefixes {
+            let pair = (usize::from(prefix[0]) << 8) | usize::from(prefix[1]);
+            bits[pair >> 6] |= 1 << (pair & 63);
+        }
+        bits
+    })
+}
+
+#[inline]
+fn pair_listed(pairs: &[u64; 1024], a: u8, b: u8) -> bool {
+    let pair = (usize::from(a) << 8) | usize::from(b);
+    (pairs[pair >> 6] >> (pair & 63)) & 1 == 1
+}
+
+#[inline]
+fn may_start(pairs: &[u64; 1024], input: &[u8], at: usize) -> bool {
+    matches!(input.get(at..at + 2), Some(&[a, b]) if pair_listed(pairs, a, b))
+}
+
 fn matches(input: &[u8], code: bool) -> Vec<CredentialMatch> {
     let patterns = patterns_by_first_byte();
+    let pairs = pair_starts();
     let mut found = Vec::new();
     let mut start = 0;
     while start < input.len() {
+        if !may_start(pairs, input, start) {
+            start += 1;
+            continue;
+        }
         if start > 0 && input[start - 1].is_ascii_alphanumeric() {
             start += 1;
             continue;
@@ -295,8 +331,12 @@ pub fn credential_spans(input: &[u8]) -> Vec<Range<usize>> {
     // Every byte is still tested; the index only skips shapes whose first byte
     // cannot start a match at that position.
     let specs = response::specs_by_first_byte();
-    for (cursor, byte) in input.iter().enumerate() {
-        for spec in &specs[*byte as usize] {
+    let pairs = pair_starts();
+    for (cursor, pair) in input.windows(2).enumerate() {
+        if !pair_listed(pairs, pair[0], pair[1]) {
+            continue;
+        }
+        for spec in &specs[input[cursor] as usize] {
             if let Some(len) = spec.complete_prefix_len(&input[cursor..]) {
                 spans.push(cursor..cursor + len);
             }
@@ -383,4 +423,26 @@ pub fn staged_code_credential_matches(input: &[u8]) -> Vec<CredentialMatch> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::*;
+
+    /// The scanners skip every position whose first two bytes are not listed,
+    /// so each catalog prefix must be listed or its credentials go undetected.
+    #[test]
+    fn every_catalog_prefix_is_a_listed_start_pair() {
+        let pairs = pair_starts();
+        let prefixes = CREDENTIAL_PATTERNS
+            .iter()
+            .map(|pattern| pattern.prefix.as_bytes())
+            .chain(response::FORMAT_SPECS.iter().map(|spec| spec.prefix));
+        for prefix in prefixes {
+            assert!(prefix.len() >= 2, "{prefix:?}");
+            assert!(may_start(pairs, prefix, 0), "{prefix:?}");
+        }
+        assert!(!may_start(pairs, b"zz plain log text", 0));
+        assert!(!may_start(pairs, b"s", 0));
+    }
 }

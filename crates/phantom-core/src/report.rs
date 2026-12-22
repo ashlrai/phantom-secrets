@@ -400,7 +400,7 @@ pub fn scan_agent_log_bytes(bytes: &[u8]) -> io::Result<Vec<AgentLogHit>> {
     let mut line_no: u32 = 1;
     while offset < bytes.len() {
         let rest = &bytes[offset..];
-        let newline = rest.iter().position(|byte| *byte == b'\n');
+        let newline = memchr::memchr(b'\n', rest);
         let (mut line, next) = match newline {
             Some(index) => (&rest[..index], offset + index + 1),
             None => (rest, bytes.len()),
