@@ -116,106 +116,232 @@ fn identity(metadata: &std::fs::Metadata) -> String {
 /// source of a valid cursor and the way to start without one.
 const INVALID_CURSOR: &str = "invalid audit cursor: pass a cursor printed by `phantom audit feed --follow` for this same file, or omit --cursor to follow without a resume point";
 
+fn parse_cursor(raw: &str) -> anyhow::Result<Cursor> {
+    anyhow::ensure!(raw.len() <= 1024, INVALID_CURSOR);
+    hex::decode(raw)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Cursor>(&bytes).ok())
+        .filter(|c| c.version == 1 && c.digest.len() == 64 && c.identity.len() <= 128)
+        .ok_or_else(|| anyhow::anyhow!(INVALID_CURSOR))
+}
+
 fn follow_file(path: &std::path::Path, resume: Option<&str>) -> anyhow::Result<()> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let mut cursor: Option<Cursor> = match resume {
-        Some(raw) => {
-            anyhow::ensure!(raw.len() <= 1024, INVALID_CURSOR);
-            let parsed = hex::decode(raw)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Cursor>(&bytes).ok())
-                .filter(|c| c.version == 1 && c.digest.len() == 64 && c.identity.len() <= 128)
-                .ok_or_else(|| anyhow::anyhow!(INVALID_CURSOR))?;
-            Some(parsed)
-        }
-        None => None,
-    };
+    let mut cursor = resume.map(parse_cursor).transpose()?;
     let mut output = io::stdout().lock();
     loop {
-        let file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                continue;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let metadata = file.metadata()?;
-        anyhow::ensure!(metadata.is_file(), "audit feed requires a regular file");
-        let id = identity(&metadata);
-        let mut input = io::BufReader::new(file);
-        let mut hash = Sha256::new();
-        let mut offset = 0;
-        if let Some(previous) = &cursor {
-            if previous.identity == id && previous.offset <= metadata.len() {
-                let mut remaining = previous.offset;
-                let mut buffer = [0; 8192];
-                while remaining > 0 {
-                    let limit = remaining.min(buffer.len() as u64) as usize;
-                    let count = input.read(&mut buffer[..limit])?;
-                    if count == 0 {
-                        break;
-                    }
-                    hash.update(&buffer[..count]);
-                    remaining -= count as u64;
-                }
-                if remaining == 0 && hex::encode(hash.clone().finalize()) == previous.digest {
-                    offset = previous.offset;
-                }
-            }
-        }
-        if offset == 0 {
-            use std::io::Seek;
-            input.rewind()?;
-            hash = Sha256::new();
-        }
-        let mut record = Vec::new();
-        let mut oversized = false;
-        loop {
-            let chunk = input.fill_buf()?;
-            if chunk.is_empty() {
-                break;
-            }
-            let newline = chunk.iter().position(|byte| *byte == b'\n');
-            let count = newline.map_or(chunk.len(), |index| index + 1);
-            hash.update(&chunk[..count]);
-            offset += count as u64;
-            if !oversized {
-                if record.len() + count > MAX_RECORD {
-                    record.clear();
-                    oversized = true;
-                } else {
-                    record.extend_from_slice(&chunk[..count]);
-                }
-            }
-            input.consume(count);
-            if newline.is_some() {
-                let next = Cursor {
-                    version: 1,
-                    identity: id.clone(),
-                    offset,
-                    digest: hex::encode(hash.clone().finalize()),
-                };
-                if !oversized {
-                    project(
-                        &record,
-                        &mut output,
-                        Some(hex::encode(serde_json::to_vec(&next)?)),
-                    )?;
-                }
-                cursor = Some(next);
-                record.clear();
-                oversized = false;
-            }
-        }
+        poll(path, &mut cursor, &mut output)?;
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+/// One `--follow` pass: emit every complete record after `cursor`, advancing
+/// it past each. A missing file is not an error (it may not exist yet).
+fn poll(
+    path: &std::path::Path,
+    cursor: &mut Option<Cursor>,
+    output: &mut impl Write,
+) -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = file.metadata()?;
+    anyhow::ensure!(metadata.is_file(), "audit feed requires a regular file");
+    let id = identity(&metadata);
+    let mut input = io::BufReader::new(file);
+    let mut hash = Sha256::new();
+    let mut offset = 0;
+    if let Some(previous) = cursor.as_ref() {
+        if previous.identity == id && previous.offset <= metadata.len() {
+            let mut remaining = previous.offset;
+            let mut buffer = [0; 8192];
+            while remaining > 0 {
+                let limit = remaining.min(buffer.len() as u64) as usize;
+                let count = input.read(&mut buffer[..limit])?;
+                if count == 0 {
+                    break;
+                }
+                hash.update(&buffer[..count]);
+                remaining -= count as u64;
+            }
+            if remaining == 0 && hex::encode(hash.clone().finalize()) == previous.digest {
+                offset = previous.offset;
+            }
+        }
+    }
+    if offset == 0 {
+        use std::io::Seek;
+        input.rewind()?;
+        hash = Sha256::new();
+    }
+    let mut record = Vec::new();
+    let mut oversized = false;
+    loop {
+        let chunk = input.fill_buf()?;
+        if chunk.is_empty() {
+            break;
+        }
+        let newline = chunk.iter().position(|byte| *byte == b'\n');
+        let count = newline.map_or(chunk.len(), |index| index + 1);
+        hash.update(&chunk[..count]);
+        offset += count as u64;
+        if !oversized {
+            if record.len() + count > MAX_RECORD {
+                record.clear();
+                oversized = true;
+            } else {
+                record.extend_from_slice(&chunk[..count]);
+            }
+        }
+        input.consume(count);
+        if newline.is_some() {
+            let next = Cursor {
+                version: 1,
+                identity: id.clone(),
+                offset,
+                digest: hex::encode(hash.clone().finalize()),
+            };
+            if !oversized {
+                project(
+                    &record,
+                    output,
+                    Some(hex::encode(serde_json::to_vec(&next)?)),
+                )?;
+            }
+            *cursor = Some(next);
+            record.clear();
+            oversized = false;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One `--follow` pass over `path`, parsed into its JSON events.
+    fn follow_once(path: &std::path::Path, cursor: &mut Option<Cursor>) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        poll(path, cursor, &mut out).unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn seqs(events: &[serde_json::Value]) -> Vec<u64> {
+        events.iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+    }
+
+    fn record(seq: u64) -> String {
+        format!("{{\"seq\":{seq},\"ts\":{seq},\"op\":\"vault.store\",\"name\":\"KEY_{seq}\"}}\n")
+    }
+
+    fn append(path: &std::path::Path, text: &str) {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+
+    /// Each pass emits only records completed since the last one; a record
+    /// still being written is held back until its newline arrives.
+    #[test]
+    fn follow_emits_each_complete_record_once_across_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.log");
+        let mut cursor = None;
+
+        // Not created yet: no output, no error, nothing resumed.
+        assert!(follow_once(&path, &mut cursor).is_empty());
+        assert!(cursor.is_none());
+
+        let third = record(3);
+        append(
+            &path,
+            &format!("{}{}{}", record(1), record(2), &third[..10]),
+        );
+        assert_eq!(seqs(&follow_once(&path, &mut cursor)), [1, 2]);
+
+        append(&path, &third[10..]);
+        assert_eq!(seqs(&follow_once(&path, &mut cursor)), [3]);
+        assert!(follow_once(&path, &mut cursor).is_empty(), "replayed");
+    }
+
+    /// The cursor printed with an event resumes after that event in a new
+    /// process, and carries no audit field or path.
+    #[test]
+    fn a_printed_cursor_resumes_after_its_event_and_is_value_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.log");
+        append(&path, &format!("{}{}", record(1), record(2)));
+        let first = follow_once(&path, &mut None);
+        let printed = first[0]["cursor"].as_str().unwrap().to_string();
+
+        append(&path, &record(3));
+        let mut resumed = Some(parse_cursor(&printed).unwrap());
+        assert_eq!(seqs(&follow_once(&path, &mut resumed)), [2, 3]);
+
+        let decoded: serde_json::Value =
+            serde_json::from_slice(&hex::decode(&printed).unwrap()).unwrap();
+        let mut keys: Vec<&str> = decoded
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["digest", "identity", "offset", "version"]);
+        for leaked in ["KEY_1", "vault.store", "audit.log"] {
+            assert!(!decoded.to_string().contains(leaked), "{leaked} in cursor");
+        }
+    }
+
+    /// A cursor whose prefix no longer matches (the log was rewritten in
+    /// place) or that belongs to another file restarts at byte zero rather
+    /// than skipping events.
+    #[test]
+    fn a_rewritten_or_different_file_restarts_from_the_beginning() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.log");
+        append(&path, &format!("{}{}", record(1), record(2)));
+        let mut cursor = None;
+        follow_once(&path, &mut cursor);
+        let stale = serde_json::to_vec(cursor.as_ref().unwrap()).unwrap();
+
+        // Same file, different bytes before the cursor (truncate and regrow).
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        append(&path, &format!("{}{}{}", record(7), record(8), record(9)));
+        assert_eq!(seqs(&follow_once(&path, &mut cursor)), [7, 8, 9]);
+
+        let other = dir.path().join("other.log");
+        append(&other, &format!("{}{}", record(1), record(2)));
+        let mut foreign = Some(serde_json::from_slice::<Cursor>(&stale).unwrap());
+        assert_eq!(seqs(&follow_once(&other, &mut foreign)), [1, 2]);
+    }
+
+    #[test]
+    fn follow_refuses_a_path_that_is_not_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = poll(dir.path(), &mut None, &mut Vec::new()).unwrap_err();
+        assert!(
+            error.to_string().contains("requires a regular file"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn malformed_cursor_is_refused_with_next_step() {

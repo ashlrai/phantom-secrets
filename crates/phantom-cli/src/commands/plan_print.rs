@@ -31,7 +31,7 @@ pub(crate) fn print_plan(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_plan(
+pub(crate) fn render_plan(
     action: &str,
     keys: &[String],
     skipped_public: &[String],

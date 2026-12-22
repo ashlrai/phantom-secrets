@@ -14,6 +14,31 @@ const GITIGNORE_PATTERNS: &[&str] = &[
     ".phantom.start.lock",
 ];
 
+/// The dotenv `phantom init` (and its dry run) works on, as an absolute path.
+/// An explicit `--from` path, anchored to `cwd`, wins; otherwise the
+/// [`find_env_file`] search order. Existence is checked against `cwd`, not the
+/// process directory, so the answer depends only on the project being set up.
+pub fn locate_env(cwd: &Path, env_path_arg: &str) -> Result<PathBuf> {
+    let explicit = cwd.join(env_path_arg);
+    let env_path = if explicit.exists() {
+        explicit
+    } else {
+        find_env_file(cwd, env_path_arg).ok_or_else(|| {
+            anyhow::anyhow!(
+                "No .env file found.\n\
+                 Checked: .env, .env.local, .env.development, .env.development.local\n\
+                 (also searched immediate subdirectories)\n\n\
+                 Create a .env file with your secrets, or specify one:\n\
+                 {}",
+                "phantom init --from .env.local".cyan().bold()
+            )
+        })?
+    };
+    // Transactions require stable, process-independent targets: a relative
+    // `.env` has an empty parent that cannot be safely preflighted.
+    Ok(cwd.join(env_path))
+}
+
 /// Auto-detect .env files — checks current dir first, then immediate subdirectories.
 pub fn find_env_file(project_dir: &Path, user_specified: &str) -> Option<PathBuf> {
     let project_dir = project_dir.canonicalize().ok()?;
