@@ -1221,50 +1221,6 @@ pub(crate) fn build_http_client(
         })
 }
 
-/// Encode a secret value into a challenge_id using base64 (URL-safe, no padding).
-///
-/// The challenge_id prefix distinguishes encoded payloads from plain IDs.
-#[cfg(test)]
-pub(crate) fn encode_challenge_payload(value: &str) -> String {
-    use base64::Engine;
-    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.as_bytes());
-    format!("payload_{encoded}")
-}
-
-/// Decode a secret value from a challenge_id produced by [`encode_challenge_payload`].
-///
-/// Returned inside `Zeroizing` — the decoded payload IS the freshly minted
-/// secret, and intermediate copies must be scrubbed from memory.
-#[cfg(test)]
-pub(crate) fn decode_challenge_payload(
-    challenge_id: &str,
-) -> Result<zeroize::Zeroizing<String>, RotationProviderError> {
-    use base64::Engine;
-    let encoded = challenge_id.strip_prefix("payload_").ok_or_else(|| {
-        RotationProviderError::ChallengeExpired {
-            // Only ever store the redacted form: the id may be (or embed) a
-            // secret payload and this error's Debug/Display would leak it.
-            challenge_id: redact_challenge_id(challenge_id),
-        }
-    })?;
-    let mut bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(encoded)
-        .map_err(|e| RotationProviderError::UnexpectedResponse {
-            reason: format!("base64 decode error: {e}"),
-        })?;
-    match String::from_utf8(std::mem::take(&mut bytes)) {
-        Ok(s) => Ok(zeroize::Zeroizing::new(s)),
-        Err(e) => {
-            // Scrub the invalid bytes before dropping them.
-            let mut bytes = e.into_bytes();
-            zeroize::Zeroize::zeroize(&mut bytes);
-            Err(RotationProviderError::UnexpectedResponse {
-                reason: "UTF-8 decode error in challenge payload".to_string(),
-            })
-        }
-    }
-}
-
 /// Redact a challenge_id for inclusion in errors/logs.
 ///
 /// `payload_`-prefixed ids encode the minted secret in trivially decodable
@@ -1638,38 +1594,6 @@ typo_field = "oops"
         assert!(p.matches("AWS_SESSION_TOKEN"));
         assert!(!p.matches("STRIPE_SECRET_KEY"));
         assert!(!p.matches("GITHUB_TOKEN"));
-    }
-
-    // ── Encode/decode challenge payload ───────────────────────────────────────
-
-    #[test]
-    fn challenge_payload_roundtrip() {
-        let original = "sk_live_abc123XYZ";
-        let encoded = encode_challenge_payload(original);
-        assert!(
-            encoded.starts_with("payload_"),
-            "must be prefixed with 'payload_'"
-        );
-        let decoded = decode_challenge_payload(&encoded).unwrap();
-        assert_eq!(decoded.as_str(), original);
-    }
-
-    #[test]
-    fn decode_challenge_payload_fails_on_missing_prefix() {
-        let err = decode_challenge_payload("no_prefix_here").unwrap_err();
-        assert!(
-            matches!(err, RotationProviderError::ChallengeExpired { .. }),
-            "expected ChallengeExpired, got: {err}"
-        );
-    }
-
-    #[test]
-    fn decode_challenge_payload_fails_on_bad_base64() {
-        let err = decode_challenge_payload("payload_!!!not_base64!!!").unwrap_err();
-        assert!(
-            matches!(err, RotationProviderError::UnexpectedResponse { .. }),
-            "expected UnexpectedResponse, got: {err}"
-        );
     }
 
     // ── Stripe mock rotation ──────────────────────────────────────────────────
@@ -2307,25 +2231,16 @@ typo_field = "oops"
 
     #[test]
     fn payload_challenge_id_is_redacted_in_errors_and_debug() {
-        let encoded = encode_challenge_payload("sk_live_super_secret_value");
-        let err = RotationProviderError::ChallengeExpired {
-            challenge_id: encoded.clone(),
-        };
-        let display = err.to_string();
-        let debug = format!("{err:?}");
-        let b64_part = encoded.strip_prefix("payload_").unwrap();
+        // `payload_` ids may embed a minted secret, so neither the redaction
+        // helper nor `Display` may echo anything after the prefix.
+        let b64_part = "c2tfbGl2ZV9zdXBlcl9zZWNyZXRfdmFsdWU";
+        let id = format!("payload_{b64_part}");
+        assert_eq!(redact_challenge_id(&id), "payload_[redacted]");
+        let err = RotationProviderError::ChallengeExpired { challenge_id: id };
         assert!(
-            !display.contains(b64_part),
+            !err.to_string().contains(b64_part),
             "Display must not include the base64-encoded secret"
         );
-        // Debug of the stored id would leak when constructed directly; the
-        // decode path stores only the redacted form.
-        let decode_err = decode_challenge_payload("no_prefix_here").unwrap_err();
-        assert!(matches!(
-            decode_err,
-            RotationProviderError::ChallengeExpired { .. }
-        ));
-        let _ = debug;
     }
 
     #[test]
