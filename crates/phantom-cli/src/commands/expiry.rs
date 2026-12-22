@@ -56,7 +56,7 @@ pub fn run(warn_days: u64, auto_rotate: bool, sync_after: bool, json: bool) -> R
 
     let entries = vault
         .list_with_metadata()
-        .context("Failed to read vault metadata")?;
+        .context(crate::util::VAULT_METADATA_FIX)?;
     // A locked file vault would otherwise read as "nothing expiring".
     let note =
         crate::util::inventory_guard(vault.as_ref(), config.local_project_id(), entries.len())?;
@@ -427,7 +427,7 @@ fn enforce_report(fail_closed: bool) -> Result<phantom_vault::metadata::ExpiryEn
 
     let entries = vault
         .list_with_metadata()
-        .context("Failed to read vault lifecycle metadata")?;
+        .context(crate::util::VAULT_METADATA_FIX)?;
     // A gate: it must not pass over secrets in a vault it cannot open.
     crate::util::require_complete_inventory(
         vault.as_ref(),
@@ -468,7 +468,7 @@ pub fn run_rotate(key: &str) -> Result<()> {
 
     let metadata_before = vault
         .get_metadata(key)
-        .context("Failed to read vault metadata")?;
+        .context(crate::util::VAULT_METADATA_FIX)?;
     let vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     let env_path =
         phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &vault_names)?.path;

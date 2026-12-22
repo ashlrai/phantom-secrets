@@ -595,7 +595,7 @@ fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig
     let project_dir = crate::util::project_dir()?.canonicalize()?;
     let config_path = project_dir.join(".phantom.toml");
     let config_before = phantom_core::fs::read_regular_file(&config_path)
-        .context("Failed to safely read .phantom.toml")?
+        .context(crate::util::CONFIG_READ_FIX)?
         .ok_or_else(|| crate::util::missing_config_error(&project_dir))?;
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
         .context(crate::util::LOAD_CONFIG_FIX)?;

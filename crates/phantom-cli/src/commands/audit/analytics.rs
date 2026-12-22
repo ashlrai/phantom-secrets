@@ -31,7 +31,7 @@ pub(super) fn write_stats(
     if analytics || min_anomaly_score.is_some() {
         let report =
             phantom_core::analytics::compute_analytics(phantom_core::analytics::Period::All)
-                .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}. The audit log may be unreadable or corrupt; run `phantom audit verify` to check it"))?;
         return render_stats_analytics(&report, json, top, min_anomaly_score, out, err);
     }
 
@@ -314,7 +314,7 @@ pub(super) fn write_export(
     }
 
     let records = phantom_core::analytics::export_records(period, min_anomaly_score)
-        .map_err(|e| anyhow::anyhow!("Failed to export records: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Failed to export records: {e}. The audit log may be unreadable or corrupt; run `phantom audit verify` to check it"))?;
 
     if records.is_empty() {
         writeln!(
@@ -371,7 +371,7 @@ pub fn run_analytics(
     let now = phantom_core::clock::now_unix();
     let phantom_core::analytics::AnalyticsExport { report, records } =
         export_analytics(period, min_anomaly_score, now)
-            .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Failed to compute analytics: {e}. The audit log may be unreadable or corrupt; run `phantom audit verify` to check it"))?;
 
     let analytics: Vec<&phantom_core::analytics::SecretAnalytics> = report
         .secrets
@@ -483,7 +483,7 @@ impl AnalyticsExportPlan {
 }
 
 fn prepare_analytics_export(filename: &str) -> Result<AnalyticsExportPlan> {
-    let project_dir = std::env::current_dir().context("Failed to resolve the current project")?;
+    let project_dir = std::env::current_dir().context(crate::util::PROJECT_DIR_FIX)?;
     prepare_analytics_export_in(&project_dir, filename)
 }
 

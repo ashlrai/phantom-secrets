@@ -286,7 +286,7 @@ fn require_attached_rotate_terminals() -> Result<()> {
 fn prepare_local_token_remap(project_dir: &Path) -> Result<Option<LocalTokenRemapPlan>> {
     let project_dir = project_dir
         .canonicalize()
-        .context("Failed to resolve project directory")?;
+        .context(crate::util::PROJECT_DIR_FIX)?;
     let project_anchor = TrustedAnchor::open(&project_dir)
         .context("Failed to retain project directory for token-remap review")?;
     let project_identity = project_anchor.identity();

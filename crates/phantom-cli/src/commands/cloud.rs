@@ -370,7 +370,7 @@ fn confirm_cloud_effect(
 fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, PhantomConfig)> {
     let path = project_dir.join(".phantom.toml");
     let before = phantom_core::fs::read_regular_file(&path)
-        .context("Failed to safely read .phantom.toml")?
+        .context(crate::util::CONFIG_READ_FIX)?
         .ok_or_else(|| crate::util::missing_config_error(project_dir))?;
     let config =
         PhantomConfig::load_from_bytes(&path, &before).context(crate::util::LOAD_CONFIG_FIX)?;
@@ -441,7 +441,7 @@ fn apply_cloud_pull_transaction(
             Ok(value) => Some(value),
             Err(phantom_core::error::PhantomError::SecretNotFound(_)) => None,
             Err(error) => {
-                anyhow::bail!("Failed to inspect local cloud-pull destination '{name}': {error}")
+                anyhow::bail!("Failed to inspect local destination '{name}' before cloud pull: {error}. Nothing was written; run `phantom doctor` to check the vault, then retry `phantom cloud pull`")
             }
         };
         if let Some(local) = before.as_ref() {

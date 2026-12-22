@@ -210,9 +210,7 @@ fn list_copy_target_names(
     target_vault: &dyn phantom_vault::VaultBackend,
     target_project_id: &str,
 ) -> Result<Vec<String>> {
-    let names = target_vault
-        .list()
-        .context("Failed to list target vault entries")?;
+    let names = target_vault.list().context(crate::util::LIST_VAULT_FIX)?;
     crate::util::require_complete_inventory(
         target_vault,
         target_project_id,

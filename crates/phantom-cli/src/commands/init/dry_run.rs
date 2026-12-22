@@ -26,7 +26,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         .with_context(|| format!("Refusing dotenv name {env_name}"))?;
 
     let dotenv = phantom_core::managed_dotenv::parse_regular_dotenv(&project_dir, env_name)?
-        .ok_or_else(|| anyhow::anyhow!("Dotenv disappeared during preflight"))?;
+        .ok_or_else(|| anyhow::anyhow!("Dotenv disappeared during preflight: it was moved or deleted while init ran. Restore it, then rerun `phantom init --dry-run`"))?;
     dotenv
         .validate_for_mutation()
         .with_context(|| crate::util::malformed_dotenv_message("initialization made no changes"))?;

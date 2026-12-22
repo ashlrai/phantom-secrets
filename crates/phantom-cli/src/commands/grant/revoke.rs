@@ -46,7 +46,7 @@ pub fn run_revoke(provider: &str, json_output: bool) -> Result<()> {
             "value_printed": false,
         });
         println!("{}", serde_json::to_string_pretty(&obj)?);
-        bail!("remote revocation is required before local cleanup for provider '{provider}'");
+        bail!("Remote revocation for provider '{provider}' is not implemented, so nothing was changed locally. {guidance} Keep the local grant until the provider confirms the credential is inactive.");
     }
 
     bail!(
@@ -87,6 +87,23 @@ mod tests {
         assert!(remote_revoke_guidance("github").contains("github.com/settings/apps"));
         assert!(remote_revoke_guidance("stripe").contains("Stripe Dashboard"));
         assert!(remote_revoke_guidance("unknown").contains("provider's control plane"));
+    }
+
+    #[test]
+    fn json_revoke_refusal_names_the_next_step() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".phantom.toml"),
+            "[phantom]\nversion = \"1\"\nproject_id = \"a\"\n\n[phantom.secrets.GITHUB_TOKEN.rotation_provider]\nprovider = \"github\"\n",
+        )
+        .unwrap();
+        let _project = crate::util::test_seam::TestProject::install(
+            dir.path().to_path_buf(),
+            crate::util::test_seam::empty_keychain,
+        );
+        let error = super::run_revoke("github", true).unwrap_err().to_string();
+        assert!(error.contains("nothing was changed locally"), "{error}");
+        assert!(error.contains("github.com/settings/apps"), "{error}");
     }
 
     #[test]

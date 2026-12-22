@@ -136,7 +136,7 @@ pub fn run() -> Result<()> {
                 "pending" => continue,
                 _ => {
                     spinner.finish_and_clear();
-                    anyhow::bail!("Login provider returned an unexpected value-free status");
+                    return Err(provider_refusal("an unexpected status"));
                 }
             },
             Err(_) => {
@@ -205,17 +205,25 @@ fn validate_api_base(api_base: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refusal for a device-flow reply that fails Phantom's safety checks. Names the
+/// problem and the next step; nothing was stored and the reply is not echoed.
+fn provider_refusal(what: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Login refused: the login service returned {what}, so Phantom stopped before storing anything. Run `phantom login` again; if it repeats, update with `phantom upgrade` or check your network and proxy settings."
+    )
+}
+
 fn validate_device_flow(flow: &auth::DeviceFlowResponse) -> Result<PollSchedule> {
     if flow.verification_uri != "https://phm.dev/device" {
-        anyhow::bail!(
-            "Login provider returned a verification destination outside the exact https://phm.dev/device policy"
-        );
+        return Err(provider_refusal(
+            "a verification address other than https://phm.dev/device",
+        ));
     }
     if flow.interval == 0 || flow.interval > 30 {
-        anyhow::bail!("Login provider returned an unsafe polling interval");
+        return Err(provider_refusal("an unsafe polling interval"));
     }
     if !(60..=900).contains(&flow.expires_in) {
-        anyhow::bail!("Login provider returned an unsafe device-flow expiry");
+        return Err(provider_refusal("an unsafe expiry"));
     }
     if flow.device_code.is_empty()
         || flow.device_code.len() > 128
@@ -224,7 +232,7 @@ fn validate_device_flow(flow: &auth::DeviceFlowResponse) -> Result<PollSchedule>
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        anyhow::bail!("Login provider returned an invalid opaque device identifier");
+        return Err(provider_refusal("an invalid device identifier"));
     }
     let user_code = flow.user_code.as_bytes();
     if user_code.len() != 9
@@ -234,12 +242,12 @@ fn validate_device_flow(flow: &auth::DeviceFlowResponse) -> Result<PollSchedule>
             .enumerate()
             .all(|(index, byte)| index == 4 || byte.is_ascii_uppercase() || byte.is_ascii_digit())
     {
-        anyhow::bail!("Login provider returned an invalid one-time user code");
+        return Err(provider_refusal("an invalid one-time code"));
     }
     let interval = flow.interval.max(5);
     let max_attempts = (flow.expires_in / interval) as usize;
     if max_attempts == 0 || max_attempts > 180 {
-        anyhow::bail!("Login provider returned an unsafe polling schedule");
+        return Err(provider_refusal("an unsafe polling schedule"));
     }
     Ok(PollSchedule {
         poll_interval: Duration::from_secs(interval),
@@ -299,6 +307,34 @@ mod tests {
             polling_failed_error().to_string(),
             "Login polling failed and no authorization was stored. Run `phantom login` again to start a new sign-in."
         );
+    }
+
+    #[test]
+    fn device_flow_refusals_name_the_problem_and_the_retry() {
+        let mut candidates = Vec::new();
+        candidates.push(flow("https://evil.example/device"));
+        for edit in 0..5 {
+            let mut candidate = flow("https://phm.dev/device");
+            match edit {
+                0 => candidate.interval = 0,
+                1 => candidate.expires_in = 5,
+                2 => candidate.device_code = "bad code!".to_string(),
+                3 => candidate.user_code = "abcd-12".to_string(),
+                _ => {
+                    candidate.interval = 5;
+                    candidate.expires_in = 900;
+                    candidate.device_code = String::new();
+                }
+            }
+            candidates.push(candidate);
+        }
+        for candidate in candidates {
+            let message = validate_device_flow(&candidate).unwrap_err().to_string();
+            assert!(message.starts_with("Login refused:"), "{message}");
+            assert!(message.contains("`phantom login`"), "{message}");
+            assert!(message.contains("`phantom upgrade`"), "{message}");
+            assert!(!message.contains("evil.example"), "{message}");
+        }
     }
 
     fn flow(uri: &str) -> auth::DeviceFlowResponse {

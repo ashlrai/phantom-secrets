@@ -224,6 +224,16 @@ pub const LOAD_CONFIG_FIX: &str = "Failed to load .phantom.toml; check it is a r
 /// The "could not list vault names" headline shared by every command that
 /// starts from the vault inventory. The cause under it says what failed; this
 /// adds the value-free diagnosis command.
+/// Context for a project directory that cannot be resolved (deleted or unreadable cwd).
+pub const PROJECT_DIR_FIX: &str = "Failed to resolve the current project directory; it may have been deleted or be unreadable. Run `cd <your-project>` (the folder with .phantom.toml), then retry";
+
+/// Context for a vault metadata read that failed.
+pub const VAULT_METADATA_FIX: &str =
+    "Failed to read vault metadata; check the vault backend with `phantom doctor`, then retry";
+
+/// Context for a `.phantom.toml` that could not be read safely.
+pub const CONFIG_READ_FIX: &str = "Failed to safely read .phantom.toml; check it is a regular file you can read (`ls -l .phantom.toml`), not a symlink, then run `phantom doctor`";
+
 pub const LIST_VAULT_FIX: &str =
     "Failed to list secrets; check the vault backend with `phantom doctor`, then retry";
 
@@ -1379,6 +1389,13 @@ mod challenge_retry_tests {
         assert!(LIST_VAULT_FIX.starts_with("Failed to list secrets"));
         assert!(LIST_VAULT_FIX.contains("`phantom doctor`"));
         assert!(LOAD_CONFIG_FIX.contains("never a symlink"));
+        for fix in [PROJECT_DIR_FIX, VAULT_METADATA_FIX, CONFIG_READ_FIX] {
+            assert!(fix.starts_with("Failed to"), "{fix}");
+            assert!(fix.contains('`'), "{fix}");
+        }
+        assert!(PROJECT_DIR_FIX.contains("`cd <your-project>`"));
+        assert!(VAULT_METADATA_FIX.contains("`phantom doctor`"));
+        assert!(CONFIG_READ_FIX.contains("`phantom doctor`"));
     }
 
     #[test]
