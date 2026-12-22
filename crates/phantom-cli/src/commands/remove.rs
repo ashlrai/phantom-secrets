@@ -270,4 +270,101 @@ mod tests {
         assert!(!project.join(".local").exists());
         drop(_seam);
     }
+
+    /// A project directory with a config and an optional managed dotenv, the
+    /// process pointed at it, and a keychain that must never be touched.
+    fn project_with(
+        dotenv: Option<&str>,
+    ) -> (std::path::PathBuf, EnvRestore, TestProject, impl Drop) {
+        let guard = crate::test_support::env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let restore = EnvRestore::apply(&root);
+        phantom_core::config::PhantomConfig::new_with_defaults(
+            phantom_core::config::PhantomConfig::project_id_from_path(&root),
+        )
+        .save(&root.join(".phantom.toml"))
+        .unwrap();
+        if let Some(text) = dotenv {
+            std::fs::write(root.join(".env"), text).unwrap();
+        }
+        let seam = TestProject::install(root.clone(), crate::util::test_seam::untouched_keychain);
+        struct Keep(
+            #[allow(dead_code)] tempfile::TempDir,
+            #[allow(dead_code)] phantom_core::ProcessEnvGuard,
+        );
+        impl Drop for Keep {
+            fn drop(&mut self) {}
+        }
+        (root, restore, seam, Keep(dir, guard))
+    }
+
+    #[test]
+    fn remove_in_an_uninitialized_project_says_to_initialize() {
+        let _guard = crate::test_support::env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let _restore = EnvRestore::apply(&root);
+        let _seam = TestProject::install(root.clone(), crate::util::test_seam::untouched_keychain);
+        for dry_run in [true, false] {
+            let error = format!("{:#}", run("OPENAI_API_KEY", dry_run).unwrap_err());
+            assert!(error.contains("phantom init --empty"), "{error}");
+        }
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn remove_rejects_an_invalid_name_before_reading_the_project() {
+        let _guard = crate::test_support::env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let _restore = EnvRestore::apply(&root);
+        let _seam = TestProject::install(root.clone(), crate::util::test_seam::untouched_keychain);
+        for bad in ["", "has space", "lower-case-dash", "A=B"] {
+            assert!(run(bad, true).is_err(), "{bad:?} should be rejected");
+        }
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    /// Without attached terminals the real removal stops before the vault is
+    /// opened (the keychain seam would panic) and changes nothing.
+    #[test]
+    fn headless_remove_changes_nothing_and_never_opens_the_vault() {
+        if crate::util::terminals_attached() {
+            return;
+        }
+        let dotenv = format!("OPENAI_API_KEY=phm_{}\n", "a".repeat(64));
+        let (root, _restore, _seam, _keep) = project_with(Some(&dotenv));
+        let before = tree_snapshot(&root);
+        let error = run("OPENAI_API_KEY", false).unwrap_err().to_string();
+        assert!(error.contains("cannot run headlessly"), "{error}");
+        assert!(error.contains("No secret value was read and no state changed"));
+        assert_eq!(before, tree_snapshot(&root));
+    }
+
+    #[test]
+    fn dry_run_without_a_managed_dotenv_names_the_doctor_check() {
+        let (root, _restore, _seam, _keep) = project_with(None);
+        let before = tree_snapshot(&root);
+        let error = format!("{:#}", run("OPENAI_API_KEY", true).unwrap_err());
+        assert!(error.contains("Managed dotenv does not exist"), "{error}");
+        assert!(error.contains("phantom doctor"), "{error}");
+        assert_eq!(before, tree_snapshot(&root));
+    }
+
+    /// A name the (unlocked) vault does not list is refused as not found,
+    /// with the command that shows the exact names, and nothing is planned.
+    #[test]
+    fn removing_an_unlisted_secret_names_the_list_command() {
+        let (root, _restore, _seam, _keep) = project_with(None);
+        let config_before = std::fs::read(root.join(".phantom.toml")).unwrap();
+        let vault = crate::util::test_seam::EmptyKeychain;
+        let error = prepare_remove(&root, config_before, "id", &vault, "OPENAI_API_KEY")
+            .err()
+            .map(|e| format!("{e:#}"))
+            .unwrap_or_default();
+        assert!(error.starts_with("Removal preflight failed"), "{error}");
+        assert!(error.contains("not found in vault"), "{error}");
+        assert!(error.contains("phantom list"), "{error}");
+    }
 }
