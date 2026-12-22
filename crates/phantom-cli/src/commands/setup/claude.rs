@@ -58,7 +58,7 @@ fn setup_claude_code_in(
             .target("settings.local.json")?;
         let reviewed = settings_target
             .read_regular()
-            .with_context(|| format!("Failed to safely read {}", settings_path.display()))?;
+            .with_context(|| super::unreadable_config_message(&settings_path))?;
         let mcp_path = project_dir.join(".mcp.json");
         let mcp_target = lock.target(&mcp_path)?;
         let mcp_reviewed = mcp_target.read_regular()?;
@@ -133,7 +133,7 @@ pub(crate) fn prepare_claude_settings(
     let before = lock
         .target(settings_path)?
         .read_regular()
-        .with_context(|| format!("Failed to safely read {}", settings_path.display()))?;
+        .with_context(|| super::unreadable_config_message(settings_path))?;
     let mcp_before = lock
         .target(project_root.join(".mcp.json"))?
         .read_regular()?;
@@ -149,7 +149,7 @@ fn build_claude_settings_plan(
     let existed = before.is_some();
     let mut settings: serde_json::Value = if let Some(content) = before.as_ref() {
         serde_json::from_slice(content.bytes())
-            .with_context(|| format!("Failed to parse {}", settings_path.display()))?
+            .map_err(|error| super::invalid_json_error(settings_path, &error))?
     } else {
         serde_json::json!({})
     };
@@ -171,7 +171,7 @@ fn build_claude_settings_plan(
     let mcp_path = claude_project_root(settings_path)?.join(".mcp.json");
     let mut mcp_config: serde_json::Value = match mcp_before.as_ref() {
         Some(before) => serde_json::from_slice(before.bytes())
-            .with_context(|| format!("Failed to parse {}", mcp_path.display()))?,
+            .map_err(|error| super::invalid_json_error(&mcp_path, &error))?,
         None => serde_json::json!({}),
     };
     let servers = mcp_config

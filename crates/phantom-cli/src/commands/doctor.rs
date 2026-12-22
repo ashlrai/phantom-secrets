@@ -25,6 +25,12 @@ pub(crate) const UNSAFE_ENV_EXAMPLE_FIX: &str = "Phantom writes .env.example onl
 /// The fix for a managed dotenv that is not valid UTF-8.
 pub(crate) const NON_UTF8_DOTENV_FIX: &str = "Managed dotenv is not valid UTF-8; re-save it as UTF-8 or move it aside, then rerun the command";
 
+/// [`NON_UTF8_DOTENV_FIX`] for one named dotenv, so the user knows which of
+/// several candidate files to re-save. Never includes file content.
+pub(crate) fn non_utf8_dotenv_message(path: &std::path::Path) -> String {
+    format!("{}: {NON_UTF8_DOTENV_FIX}", path.display())
+}
+
 fn commit_precommit_repair(project_dir: &std::path::Path) -> Result<Option<HookChange>> {
     let Some(plan) = precommit_hook::prepare_install_plan(project_dir)? else {
         return Ok(None);
@@ -1159,6 +1165,8 @@ mod tests {
         assert!(super::UNSAFE_ENV_EXAMPLE_FIX
             .contains("`cp -L .env.example .env.example.tmp && mv .env.example.tmp .env.example`"));
         assert!(super::NON_UTF8_DOTENV_FIX.contains("re-save it as UTF-8"));
+        let named = super::non_utf8_dotenv_message(std::path::Path::new("/p/.env.local"));
+        assert!(named.starts_with("/p/.env.local: "), "{named}");
         let malformed = crate::util::malformed_dotenv_message("doctor made no repairs");
         assert!(malformed.contains("`phantom doctor`"), "{malformed}");
         assert!(malformed.contains("made no repairs"), "{malformed}");

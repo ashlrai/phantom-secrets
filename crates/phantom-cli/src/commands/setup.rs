@@ -164,6 +164,26 @@ pub fn run(
     }
 }
 
+/// A client config file that is not valid JSON. Value-blind: the serde error
+/// is reduced to its class and position and never attached as a source, since
+/// client configs can carry `env` blocks with credentials.
+pub(crate) fn invalid_json_error(path: &Path, error: &serde_json::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} is not valid JSON ({}), so Phantom cannot add its MCP server entry; nothing was changed. Fix the file at that position (an empty config is `{{}}`), or move it aside, then re-run the command.",
+        path.display(),
+        phantom_core::error::value_blind_json_error(error)
+    )
+}
+
+/// The context for a client config Phantom could not read safely; the cause
+/// under it names the refusal (a symlink, a non-regular file, permissions).
+pub(crate) fn unreadable_config_message(path: &Path) -> String {
+    let shown = path.display();
+    format!(
+        "Cannot safely read {shown}; nothing was changed. Phantom reads client config only as a regular file, never through a link: replace a symlink with a regular copy (`cp -L {shown} {shown}.tmp && mv {shown}.tmp {shown}`) or fix its permissions, then re-run the command"
+    )
+}
+
 /// A client config file that parsed as JSON but is not an object (`[]`,
 /// `null`, a string): Phantom cannot merge its entry without discarding it.
 pub(crate) fn not_json_object_error(path: &Path) -> anyhow::Error {
@@ -270,6 +290,33 @@ fn audit_mode_profile_command(syntax: ShellSyntax) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Invalid client JSON names the position and the fix, and never echoes
+    /// file content (client configs can hold credentials in `env`).
+    #[test]
+    fn invalid_client_json_is_value_blind_and_actionable() {
+        let parse = serde_json::from_slice::<serde_json::Value>(
+            br#"{"env": {"API_KEY": "synthetic-fixture-value" "#,
+        )
+        .unwrap_err();
+        let error = invalid_json_error(Path::new("/p/.mcp.json"), &parse).to_string();
+        assert!(
+            error.starts_with("/p/.mcp.json is not valid JSON (JSON "),
+            "{error}"
+        );
+        assert!(error.contains("line 1, column"), "{error}");
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(error.contains("re-run the command"), "{error}");
+        assert!(!error.contains("synthetic-fixture-value"), "{error}");
+
+        let unreadable = unreadable_config_message(Path::new("/p/.mcp.json"));
+        assert!(
+            unreadable.contains(
+                "`cp -L /p/.mcp.json /p/.mcp.json.tmp && mv /p/.mcp.json.tmp /p/.mcp.json`"
+            ),
+            "{unreadable}"
+        );
+    }
 
     /// Refused before any client file or MCP runtime is touched.
     #[test]

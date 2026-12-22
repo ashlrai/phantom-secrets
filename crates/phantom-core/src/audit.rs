@@ -213,6 +213,11 @@ pub fn log(op: &str, name: Option<&str>) {
     let _ = log_result(op, name);
 }
 
+/// The next step when [`log_result`] fails: only `PHANTOM_AUDIT=required`
+/// turns a write failure into a refusal. Shared by every command that stops
+/// on one; the I/O cause under it names what failed.
+pub const REQUIRED_WRITE_FIX: &str = "PHANTOM_AUDIT=required stops an action whose audit event cannot be written. Make ~/.phantom/audit.log writable (`ls -ld ~/.phantom ~/.phantom/audit.log`) and check the chain with `phantom audit verify`, then retry";
+
 /// Log an audit event and propagate failures when `PHANTOM_AUDIT=required`.
 ///
 /// Most legacy call sites should continue using [`log`]. Security-sensitive
@@ -2257,6 +2262,17 @@ pub(crate) fn acknowledge_hotspot_alert_at(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn required_write_fix_names_the_file_and_the_check() {
+        let fix = super::REQUIRED_WRITE_FIX;
+        assert!(fix.contains("PHANTOM_AUDIT=required"), "{fix}");
+        assert!(
+            fix.contains("`ls -ld ~/.phantom ~/.phantom/audit.log`"),
+            "{fix}"
+        );
+        assert!(fix.contains("`phantom audit verify`"), "{fix}");
+    }
+
     /// Unsequenced signed lines rely on the prev_hmac link alone: dropping
     /// or reordering one keeps every line's own HMAC valid, so only the link
     /// check can catch it.

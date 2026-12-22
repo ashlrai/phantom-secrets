@@ -56,9 +56,9 @@ pub(crate) fn load(home: &Path) -> Result<Manifest> {
         }),
         Some(bytes) => {
             let manifest: Manifest = serde_json::from_slice(&bytes).with_context(|| {
+                let shown = path.display();
                 format!(
-                    "{} is not a valid setup manifest; move it aside to continue",
-                    path.display()
+                    "{shown} is not a valid setup manifest, so setup will not overwrite the undo history it holds. Move it aside (`mv {shown} {shown}.bad`), then rerun the command; `phantom setup --undo` cannot restore entries recorded only in the moved file"
                 )
             })?;
             if manifest.version != 1 {
@@ -86,7 +86,12 @@ pub(crate) fn save(home: &Path, manifest: &Manifest) -> Result<()> {
     phantom_core::fs::ensure_real_parent(&path)?;
     let bytes = serde_json::to_vec_pretty(manifest).context("Failed to serialize manifest")?;
     phantom_core::fs::atomic_write(&path, &bytes)
-        .with_context(|| format!("Failed to write {}", path.display()))
+        .with_context(|| {
+            format!(
+                "Failed to write the setup manifest {}; check that ~/.phantom is a writable directory you own (`ls -ld ~/.phantom`), then rerun the command",
+                path.display()
+            )
+        })
 }
 
 /// Write `<config>.phantom-bak-<ms>` next to the config and return its path.
@@ -125,7 +130,12 @@ mod tests {
         assert!(load(home.path()).unwrap().entries.is_empty());
         std::fs::create_dir_all(home.path().join(".phantom")).unwrap();
         std::fs::write(manifest_path(home.path()), b"not json").unwrap();
-        assert!(load(home.path()).is_err());
+        let error = load(home.path()).unwrap_err().to_string();
+        let shown = manifest_path(home.path()).display().to_string();
+        assert!(
+            error.contains(&format!("`mv {shown} {shown}.bad`")),
+            "{error}"
+        );
         // Never overwritten: record refuses too.
         let entry = ManifestEntry {
             path: "/x".into(),

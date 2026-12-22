@@ -1,0 +1,5 @@
+### Fixed (actionable errors for git-credential, setup, copy, analytics)
+
+- `phantom git-credential` misuse now names the real wiring, `git config --local credential.https://github.com.helper '!phantom git-credential'`; it named a `phantom n` subcommand that does not exist. A malformed credential request now says what was wrong, that no credential was sent, and how to let Git make the request. With `PHANTOM_AUDIT=required`, an audit write failure names the file to check and `phantom audit verify`.
+- `phantom setup` names the position and the fix when a client config is not valid JSON, without echoing its content, and gives the `cp -L` repair when one cannot be read safely. An invalid setup manifest names the exact `mv` command.
+- A dotenv that is not UTF-8 now names the file and the re-save fix in `phantom env`, `phantom copy` and `phantom rotate`. `phantom copy` failures say nothing was copied and what to run next. `phantom audit analytics`, `stats --analytics` and `export` point at `phantom audit verify` when the audit log cannot be read, and a bad `--export` name shows a valid one. `phantom import` of a malformed dotenv says nothing was imported.
