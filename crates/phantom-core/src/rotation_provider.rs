@@ -283,8 +283,8 @@ pub(crate) fn guard_mock_rotation(secret_name: &str) -> Result<(), RotationProvi
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RotationProviderConfig {
-    /// Which vendor provider to use: `"stripe"`, `"github"`, `"aws"`, or a
-    /// custom name for [`GenericRotationProvider`].
+    /// Which vendor provider to use, by [`RotationProvider::name`]: for
+    /// example `"stripe"`, `"github"`, or `"aws"`.
     pub provider: String,
 
     /// Reserved name of an environment variable (or vault secret) holding a
@@ -1149,56 +1149,6 @@ impl RotationProvider for SupabaseRotationProvider {
     }
 }
 
-// ── Generic provider ──────────────────────────────────────────────────────────
-
-/// Deprecated generic-provider schema retained for configuration compatibility.
-/// It never performs network I/O because it has no provider-specific durable
-/// recovery handle or verified abort path.
-pub struct GenericRotationProvider {
-    /// Human-readable provider name.
-    pub provider_name: String,
-    /// Key name patterns this provider handles (substring match, uppercase).
-    pub key_patterns: Vec<String>,
-    /// URL to POST to in order to initiate rotation.
-    pub rotate_url: String,
-    /// JSON field name in the response body containing the new secret value.
-    pub value_field: String,
-}
-
-impl RotationProvider for GenericRotationProvider {
-    fn name(&self) -> &str {
-        &self.provider_name
-    }
-
-    fn matches(&self, secret_name: &str) -> bool {
-        let upper = secret_name.to_uppercase();
-        self.key_patterns
-            .iter()
-            .any(|p| upper.contains(&p.to_uppercase()))
-    }
-
-    fn initiate_rotation(
-        &self,
-        _secret_name: &str,
-        _config: &RotationProviderConfig,
-    ) -> Result<String, RotationProviderError> {
-        Err(RotationProviderError::NotSupported {
-            reason: "Live custom-provider issuance is disabled before credential access or network I/O: the generic challenge contract has no durable provider recovery handle or verified abort path for local persistence failure. Implement a provider-specific compensated transaction first."
-                .to_string(),
-        })
-    }
-
-    fn finalize_rotation(
-        &self,
-        _challenge_id: &str,
-        _config: &RotationProviderConfig,
-    ) -> Result<zeroize::Zeroizing<String>, RotationProviderError> {
-        Err(RotationProviderError::NotSupported {
-            reason: "Generic provider challenges cannot be finalized".to_string(),
-        })
-    }
-}
-
 // ── Default providers ─────────────────────────────────────────────────────────
 
 /// Build the compatibility provider set. Shipped builds hard-deny automated
@@ -1688,19 +1638,6 @@ typo_field = "oops"
         assert!(p.matches("AWS_SESSION_TOKEN"));
         assert!(!p.matches("STRIPE_SECRET_KEY"));
         assert!(!p.matches("GITHUB_TOKEN"));
-    }
-
-    #[test]
-    fn generic_provider_matches_custom_patterns() {
-        let p = GenericRotationProvider {
-            provider_name: "acme".to_string(),
-            key_patterns: vec!["ACME_API".to_string()],
-            rotate_url: "https://acme.example.com/rotate".to_string(),
-            value_field: "api_key".to_string(),
-        };
-        assert!(p.matches("ACME_API_KEY"));
-        assert!(p.matches("MY_ACME_API_SECRET"));
-        assert!(!p.matches("STRIPE_SECRET_KEY"));
     }
 
     // ── Encode/decode challenge payload ───────────────────────────────────────
