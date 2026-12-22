@@ -85,12 +85,19 @@ pub fn resolve_env(project_dir: &Path, flag: Option<&str>) -> crate::error::Resu
     }
 }
 
+/// The next step after a refused environment name.
+const ENV_NAME_EXAMPLE: &str =
+    "Pick a short name such as `dev`, `staging` or `prod`, then rerun the command.";
+
 /// Validate an environment name: lowercase alphanumeric plus `-` and `_`,
 /// 1–64 characters, no `/` or whitespace.
 pub fn validate_env_name(name: &str) -> crate::error::Result<()> {
     if name.is_empty() || name.len() > 64 {
         return Err(crate::error::PhantomError::Other(
-            "Environment name must be 1–64 characters.".to_string(),
+            format!(
+                "Environment name must be 1–64 characters, and this one has {}; nothing was changed. {ENV_NAME_EXAMPLE}",
+                name.len()
+            ),
         ));
     }
     if !name
@@ -98,7 +105,7 @@ pub fn validate_env_name(name: &str) -> crate::error::Result<()> {
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err(crate::error::PhantomError::Other(format!(
-            "Invalid environment name '{name}': use only letters, digits, '-', '_'."
+            "Invalid environment name '{name}': use only letters, digits, '-', '_'; nothing was changed. {ENV_NAME_EXAMPLE}"
         )));
     }
     Ok(())
@@ -111,6 +118,21 @@ mod tests {
     fn write_selector(dir: &Path, name: &str) {
         std::fs::create_dir_all(dir.join(".phantom")).unwrap();
         std::fs::write(dir.join(".phantom/env"), format!("{name}\n")).unwrap();
+    }
+
+    #[test]
+    fn refused_environment_names_say_the_rule_and_show_an_example() {
+        for (name, rule) in [
+            ("", "has 0"),
+            (&"a".repeat(65), "has 65"),
+            ("../prod", "only letters, digits"),
+        ] {
+            let message = validate_env_name(name).unwrap_err().to_string();
+            assert!(message.contains(rule), "{message}");
+            assert!(message.contains("nothing was changed"), "{message}");
+            assert!(message.contains("`staging`"), "{message}");
+            assert!(message.contains("rerun the command"), "{message}");
+        }
     }
 
     #[test]

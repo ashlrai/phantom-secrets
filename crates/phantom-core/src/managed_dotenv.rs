@@ -36,12 +36,12 @@ impl ResolvedDotenv {
 pub fn dotenv_basename(project_dir: &Path, env_path: &Path) -> Result<String> {
     let parent = env_path
         .parent()
-        .context("dotenv target has no parent directory")?
+        .context(DOTENV_DIR_UNRESOLVED)?
         .canonicalize()
-        .context("Failed to resolve dotenv parent directory")?;
-    let project = project_dir
-        .canonicalize()
-        .context("Failed to resolve Phantom project directory")?;
+        .context(DOTENV_DIR_UNRESOLVED)?;
+    let project = project_dir.canonicalize().context(
+        "Cannot resolve the project directory, so nothing was changed. It was moved or deleted, or a parent directory is not readable: `cd` to the project again, then rerun the command",
+    )?;
     if parent != project {
         anyhow::bail!(
             "dotenv must be stored beside .phantom.toml: Phantom manages one dotenv in the project root so repository config cannot point it elsewhere. Run `phantom init` from the directory that holds the file, or move the file next to .phantom.toml"
@@ -51,7 +51,7 @@ pub fn dotenv_basename(project_dir: &Path, env_path: &Path) -> Result<String> {
         env_path
             .file_name()
             .and_then(|name| name.to_str())
-            .context("dotenv filename must be valid UTF-8")?,
+            .context("The dotenv filename is not valid UTF-8, so nothing was changed. Rename the file to a plain name such as `.env` or `.env.local`, then rerun the command")?,
     )
 }
 
@@ -95,6 +95,18 @@ pub fn parse_regular_dotenv(project_dir: &Path, name: &str) -> Result<Option<Dot
         return Ok(None);
     };
     read_dotenv_handle(file, name).map(Some)
+}
+
+/// The dotenv's directory could not be resolved: a mistyped `--from` path.
+const DOTENV_DIR_UNRESOLVED: &str = "Cannot resolve the directory that holds the dotenv file, so nothing was changed. The path is probably mistyped or the directory does not exist: check it with `ls -la`, then rerun the command with the file next to .phantom.toml";
+
+/// A dotenv the operating system would not let Phantom `action` (open,
+/// inspect, read). The OS error that follows names the cause; this says what
+/// it means and the commands that show and fix it. Never includes content.
+fn unreadable_dotenv_message(action: &str, shown: &str) -> String {
+    format!(
+        "Cannot {action} {shown}, so it was not parsed and nothing was changed. Your user probably lacks permission on the file or its directory: check with `ls -l {shown}`, fix it (`chmod u+rw {shown}`), then rerun the command"
+    )
 }
 
 fn refuse_non_regular(shown: &str) -> anyhow::Error {
@@ -155,10 +167,10 @@ fn open_regular_file(path: &Path, shown: &str) -> Result<Option<std::fs::File>> 
             refuse_non_regular(shown).context(format!("{detail}: {shown}"))
         }
         RegularOpenError::Open(error) => {
-            anyhow::Error::new(error).context(format!("Failed to open {shown}"))
+            anyhow::Error::new(error).context(unreadable_dotenv_message("open", shown))
         }
         RegularOpenError::Inspect(error) => {
-            anyhow::Error::new(error).context(format!("Failed to inspect {shown}"))
+            anyhow::Error::new(error).context(unreadable_dotenv_message("inspect", shown))
         }
     })
 }
@@ -173,7 +185,14 @@ fn read_dotenv_handle(mut file: std::fs::File, shown: &str) -> Result<DotenvFile
     let read = file.read_to_string(&mut content);
     let parsed = read
         .map(|_| DotenvFile::parse_str(&content))
-        .with_context(|| format!("Failed to read {shown}"));
+        .map_err(|error| {
+            let message = if error.kind() == std::io::ErrorKind::InvalidData {
+                format!("{shown} is not valid UTF-8 text, so it was not parsed and nothing was changed. Re-save it as UTF-8 (`file {shown}` shows the current encoding), then rerun the command")
+            } else {
+                unreadable_dotenv_message("read", shown)
+            };
+            anyhow::Error::new(error).context(message)
+        });
     content.zeroize();
     parsed
 }
@@ -227,7 +246,9 @@ pub fn scanned_dotenv_paths(project_dir: &Path, configured: Option<&str>) -> Res
             }
             Ok(_) => paths.push(path),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).with_context(|| format!("Failed to inspect {name}")),
+            Err(error) => {
+                return Err(error).with_context(|| unreadable_dotenv_message("inspect", &name))
+            }
         }
     }
     Ok(paths)
@@ -348,6 +369,56 @@ mod tests {
     thread_local! {
         /// Dotenv handles read on this thread; tests count reads with it.
         pub(super) static DOTENV_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn non_utf8_dotenv_names_the_encoding_fix_without_echoing_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), b"KEY=sk-FAKE-canary\xff\xfe\n").unwrap();
+        let error = parse_regular_dotenv(dir.path(), ".env").unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains(".env is not valid UTF-8 text"), "{text}");
+        assert!(text.contains("nothing was changed"), "{text}");
+        assert!(text.contains("`file .env`"), "{text}");
+        assert!(text.contains("rerun the command"), "{text}");
+        assert!(!text.contains("sk-FAKE-canary"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_dotenv_names_the_permission_check_and_fix() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "KEY=value\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads through mode 000; the wording is still checked below.
+        if let Err(error) = parse_regular_dotenv(dir.path(), ".env") {
+            let text = format!("{error:#}");
+            assert!(text.contains("Cannot open .env"), "{text}");
+            assert!(text.contains("`ls -l .env`"), "{text}");
+            assert!(text.contains("`chmod u+rw .env`"), "{text}");
+        }
+        for action in ["open", "inspect", "read"] {
+            let text = unreadable_dotenv_message(action, ".env.local");
+            assert!(
+                text.contains(&format!("Cannot {action} .env.local")),
+                "{text}"
+            );
+            assert!(text.contains("nothing was changed"), "{text}");
+            assert!(text.contains("`chmod u+rw .env.local`"), "{text}");
+        }
+    }
+
+    #[test]
+    fn dotenv_in_a_missing_directory_says_the_path_is_wrong() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = dotenv_basename(dir.path(), &dir.path().join("missing/.env")).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("Cannot resolve the directory"), "{text}");
+        assert!(text.contains("nothing was changed"), "{text}");
+        assert!(text.contains("`ls -la`"), "{text}");
+        assert!(text.contains("next to .phantom.toml"), "{text}");
     }
 
     #[test]

@@ -289,6 +289,10 @@ impl PassphraseStore for KeyringPassphraseStore {
 /// How to open an encrypted-file vault whose stored passphrase is unusable.
 const SUPPLY_PASSPHRASE_STEP: &str = "If you chose the passphrase, set PHANTOM_VAULT_PASSPHRASE to it and retry; if Phantom generated it and the entry is gone, the file cannot be decrypted: restore the secrets from an encrypted backup (`phantom import FILE`) or the cloud copy (`phantom cloud pull`)";
 
+/// The next step when the OS keychain would not keep the passphrase Phantom
+/// generated for a new encrypted-file vault. No vault was created.
+const FALLBACK_STORE_STEP: &str = "No vault was created, because a key that is not saved could never reopen it. Unlock the OS keychain and retry, or choose the passphrase yourself: set PHANTOM_VAULT_PASSPHRASE and rerun the command";
+
 /// Resolve the encrypted-file passphrase. A generated value is returned only
 /// after a read-after-write proves that secure storage persisted the exact
 /// bytes. Any ambiguous backend failure aborts vault creation.
@@ -320,19 +324,18 @@ fn resolve_persisted_passphrase(
     let passphrase = generate();
     store.set(&passphrase).map_err(|error| {
         PhantomError::VaultError(format!(
-            "could not persist the generated fallback passphrase: {error}"
+            "could not persist the generated fallback passphrase: {error}. {FALLBACK_STORE_STEP}"
         ))
     })?;
     let verified = store.get().map_err(|error| {
         PhantomError::VaultError(format!(
-            "could not verify the persisted fallback passphrase: {error}"
+            "could not verify the persisted fallback passphrase: {error}. {FALLBACK_STORE_STEP}"
         ))
     })?;
     if verified.as_ref().map(|value| value.as_str()) != Some(passphrase.as_str()) {
-        return Err(PhantomError::VaultError(
-            "secure storage did not return the generated fallback passphrase after writing it"
-                .to_string(),
-        ));
+        return Err(PhantomError::VaultError(format!(
+            "secure storage did not return the generated fallback passphrase after writing it. {FALLBACK_STORE_STEP}"
+        )));
     }
     Ok(passphrase)
 }
@@ -670,6 +673,32 @@ mod tests {
             .to_string()
             .contains("could not verify")
         );
+
+        // Each refused generation says no vault exists and how to proceed.
+        let unsaved =
+            ScriptedPassphraseStore::new([Ok(None)], Err("keychain is locked".to_string()));
+        let mismatch = ScriptedPassphraseStore::new(
+            [Ok(None), Ok(Some("different-value".to_string()))],
+            Ok(()),
+        );
+        let unverified = ScriptedPassphraseStore::new(
+            [Ok(None), Err("verification read failed".to_string())],
+            Ok(()),
+        );
+        for (store, cause) in [
+            (unsaved, "could not persist"),
+            (mismatch, "did not return"),
+            (unverified, "could not verify"),
+        ] {
+            let message =
+                resolve_persisted_passphrase(&store, true, || Zeroizing::new("candidate".into()))
+                    .unwrap_err()
+                    .to_string();
+            assert!(message.contains(cause), "{message}");
+            assert!(message.contains("No vault was created"), "{message}");
+            assert!(message.contains("PHANTOM_VAULT_PASSPHRASE"), "{message}");
+            assert!(!message.contains("candidate"), "{message}");
+        }
 
         let mismatched = ScriptedPassphraseStore::new(
             [Ok(None), Ok(Some("different-value".to_string()))],

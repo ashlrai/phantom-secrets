@@ -1,0 +1,6 @@
+### Changed (actionable errors for unreadable dotenv files, watch, and exec)
+
+- A dotenv file that Phantom cannot open, inspect, or read now says nothing was changed and names the check and fix (`ls -l <file>`, `chmod u+rw <file>`); a file that is not UTF-8 text says to re-save it as UTF-8. A `phantom init --from` path in a missing directory says the path is wrong instead of "Failed to resolve dotenv parent directory".
+- `phantom watch` says that nothing is being watched and how to resume when the operating system refuses a watch or a dotenv disappears during startup. A watcher that stops now exits non-zero with `phantom check` as the next step instead of printing "Watch error" and exiting 0, and each BLOCKED line says the watcher is still running and how to clear it.
+- `phantom exec` explains a failed signal-handler setup (nothing was launched) and a failed output relay (the command already finished) with the command to rerun; `phantom why` says no verdict was given when `./.env` was not read.
+- A refused environment name shows the rule and an example. A lost metadata race in rotation policy or `phantom validate`, an oversized backup or backup passphrase, a passphrase file swapped during the read, and an OS keychain that would not keep a generated vault passphrase each say that nothing was written and what to run next.

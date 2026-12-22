@@ -74,6 +74,9 @@ fn validate_key_argument(key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Shown when `./.env` exists but was not read, so no verdict is given.
+const UNREADABLE_DOTENV: &str = "./.env was not read, so `phantom why` cannot say whether the key is protected. Fix what the cause below names, then rerun `phantom why <KEY>`; `phantom doctor` checks the whole project";
+
 /// The dotenv `why` classifies: the managed dotenv when the project has a
 /// config, else `./.env`, matching MCP `phantom_why`. Either way a symlinked
 /// or non-regular file is refused before it is read; `None` when it is absent.
@@ -86,7 +89,7 @@ fn read_dotenv(
             Ok(phantom_core::managed_dotenv::resolve_dotenv(project_dir, config, &[])?.file)
         }
         None => phantom_core::managed_dotenv::parse_regular_dotenv(project_dir, ".env")
-            .context("Refusing to classify ./.env; protection status is indeterminate"),
+            .context(UNREADABLE_DOTENV),
     }
 }
 
@@ -251,6 +254,21 @@ fn run_in(project_dir: &std::path::Path, key: &str, json: bool, strict: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn unread_dotenv_says_no_verdict_was_given_and_how_to_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("real"), "K=v\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join(".env")).unwrap();
+        let error = read_dotenv(dir.path(), None).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("./.env was not read"), "{text}");
+        assert!(text.contains("`phantom why <KEY>`"), "{text}");
+        assert!(text.contains("`phantom doctor`"), "{text}");
+        // The cause carries the concrete fix for the symlink.
+        assert!(text.contains("not a regular, non-symlink file"), "{text}");
+    }
 
     /// Beside an encrypted-file vault this process cannot open, `why` named
     /// the OS keychain as the vault with no word that the project's secrets

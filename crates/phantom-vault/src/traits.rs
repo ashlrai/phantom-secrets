@@ -4,6 +4,9 @@ use phantom_core::validator::ValidationMetadata;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
+/// The next step when a metadata compare-and-swap lost to another writer.
+const CONCURRENT_METADATA_STEP: &str = "Another phantom command (or an agent's MCP call) updated this secret at the same moment and nothing was overwritten; let it finish, then run the command again";
+
 #[derive(Clone)]
 pub struct MetadataCas {
     pub name: String,
@@ -153,7 +156,7 @@ pub trait VaultBackend: Send + Sync {
             Ok(())
         } else {
             Err(phantom_core::error::PhantomError::VaultError(
-                "secret metadata changed concurrently; rotation policy was not applied".to_string(),
+                format!("secret metadata changed concurrently; rotation policy was not applied. {CONCURRENT_METADATA_STEP}"),
             ))
         }
     }
@@ -193,8 +196,7 @@ pub trait VaultBackend: Send + Sync {
             Ok(expires_at)
         } else {
             Err(phantom_core::error::PhantomError::VaultError(
-                "secret metadata changed concurrently; provider rotation metadata was not applied"
-                    .to_string(),
+                format!("secret metadata changed concurrently; provider rotation metadata was not applied. {CONCURRENT_METADATA_STEP}"),
             ))
         }
     }
@@ -453,8 +455,14 @@ mod tests {
             ..Default::default()
         };
         v.store("A", "1").unwrap();
-        assert!(err_text(v.set_rotation_policy("A", 7)).contains("concurrently"));
-        assert!(err_text(v.record_provider_rotation("A", None)).contains("concurrently"));
+        for message in [
+            err_text(v.set_rotation_policy("A", 7)),
+            err_text(v.record_provider_rotation("A", None)),
+        ] {
+            assert!(message.contains("concurrently"), "{message}");
+            assert!(message.contains("nothing was overwritten"), "{message}");
+            assert!(message.contains("run the command again"), "{message}");
+        }
     }
 
     #[test]
