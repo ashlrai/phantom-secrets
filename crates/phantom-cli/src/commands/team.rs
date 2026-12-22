@@ -171,14 +171,8 @@ pub fn run_vault_push(team_id: &str) -> Result<()> {
     // before asking for consent, so the user never confirms a push that
     // cannot run. All are judged again after consent, before any value read.
     {
-        let vault = crate::util::open_vault(config.local_project_id())?;
-        let names = vault.list()?;
-        crate::util::require_complete_inventory(
-            vault.as_ref(),
-            config.local_project_id(),
-            names.len(),
-            "push to the team vault",
-        )?;
+        let (vault, names) =
+            crate::util::open_complete_vault(config.local_project_id(), "push to the team vault")?;
         gate_team_push(
             &config,
             vault.as_ref(),
@@ -257,16 +251,10 @@ fn vault_push_after_consent(
 
     // Read the local vault into a Zeroizing-valued map so the secret
     // bytes are scrubbed when the helper drops them.
-    let vault = crate::util::open_vault(config.local_project_id())?;
-    let secret_names = vault.list()?;
     // The push overwrites the remote shared vault: never from a keychain-only
     // view of a project whose encrypted-file vault this process cannot open.
-    crate::util::require_complete_inventory(
-        vault.as_ref(),
-        config.local_project_id(),
-        secret_names.len(),
-        "push to the team vault",
-    )?;
+    let (vault, secret_names) =
+        crate::util::open_complete_vault(config.local_project_id(), "push to the team vault")?;
     if secret_names.is_empty() {
         println!("{}  No secrets to push", "warn".yellow().bold());
         return Ok(());
@@ -363,14 +351,8 @@ pub fn run_vault_pull(team_id: &str) -> Result<()> {
 fn team_vault_pull_destination(
     config: &PhantomConfig,
 ) -> Result<Box<dyn phantom_vault::VaultBackend>> {
-    let vault = crate::util::open_vault(config.local_project_id())?;
-    let listed = vault.list()?.len();
-    crate::util::require_complete_inventory(
-        vault.as_ref(),
-        config.local_project_id(),
-        listed,
-        "reconcile a team vault pull",
-    )?;
+    let (vault, _) =
+        crate::util::open_complete_vault(config.local_project_id(), "reconcile a team vault pull")?;
     Ok(vault)
 }
 
