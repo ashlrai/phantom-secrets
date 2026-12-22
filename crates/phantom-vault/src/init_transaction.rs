@@ -1489,6 +1489,32 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"concurrent owner");
     }
 
+    /// `phantom init` commits every secret through one vault handle, so the
+    /// whole transaction costs one Argon2id derivation however many secrets
+    /// the dotenv holds. Run with `--nocapture` for the timing.
+    #[test]
+    fn init_commit_derives_one_vault_key_for_all_secrets() {
+        let dir = TempDir::new().unwrap();
+        let vault = vault(&dir);
+        let secrets = (0..10)
+            .map(|index| {
+                InitSecret::replace_if_unchanged(
+                    format!("SECRET_{index}"),
+                    None::<String>,
+                    "synthetic-test-value",
+                )
+            })
+            .collect();
+        let before = crate::crypto::derivations();
+        let started = std::time::Instant::now();
+        commit_init(dir.path(), &vault, secrets, Vec::new()).unwrap();
+        let elapsed = started.elapsed();
+        let derived = crate::crypto::derivations() - before;
+        eprintln!("init commit of 10 secrets: {elapsed:?}, {derived} derivation(s)");
+        assert_eq!(derived, 1);
+        assert_eq!(vault.list().unwrap().len(), 10);
+    }
+
     #[test]
     fn concurrent_exact_init_writers_commit_one_complete_winner() {
         let dir = TempDir::new().unwrap();
