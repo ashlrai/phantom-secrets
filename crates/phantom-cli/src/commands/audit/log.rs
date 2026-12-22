@@ -155,7 +155,7 @@ pub(super) fn run_show_at(
 
 pub fn run_tail(op: Option<&str>, name: Option<&str>) -> Result<()> {
     let path = resolve_path()?;
-    let mut reader = open_log_for_follow(&path)?;
+    let mut reader = open_log_for_follow(&path, "phantom audit tail")?;
 
     println!(
         "{}  Tailing {} - press Ctrl-C to stop",
@@ -180,10 +180,6 @@ pub fn run_tail(op: Option<&str>, name: Option<&str>) -> Result<()> {
 /// Write each complete matching event from `reader` to `out` as it arrives.
 /// `wait` runs whenever the reader has no complete line; returning false
 /// ends the follow.
-///
-/// A line counts only once its newline has arrived: a poll that lands in the
-/// middle of an append holds the first part until the rest follows, instead
-/// of reporting two malformed lines (or, under a filter, dropping the event).
 pub(super) fn follow_events(
     reader: &mut dyn BufRead,
     op: Option<&str>,
@@ -192,6 +188,26 @@ pub(super) fn follow_events(
     err: &mut dyn Write,
     wait: &mut dyn FnMut() -> bool,
 ) -> std::io::Result<()> {
+    follow_lines(reader, wait, |event| {
+        if matches_filters(event, op, name) {
+            write_event(event, out, err)?;
+        }
+        Ok(())
+    })
+}
+
+/// Call `on_line` with each complete line from `reader`, without its line
+/// ending. `wait` runs whenever the reader has no complete line; returning
+/// false ends the follow.
+///
+/// A line counts only once its newline has arrived: a poll that lands in the
+/// middle of an append holds the first part until the rest follows, instead
+/// of reporting two malformed lines (or, under a filter, dropping the event).
+pub(super) fn follow_lines<E: From<std::io::Error>>(
+    reader: &mut dyn BufRead,
+    wait: &mut dyn FnMut() -> bool,
+    mut on_line: impl FnMut(&str) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
     let mut line = String::new();
     loop {
         reader.read_line(&mut line)?;
@@ -201,10 +217,7 @@ pub(super) fn follow_events(
             }
             continue;
         }
-        let event = line.trim_end_matches('\n').trim_end_matches('\r');
-        if matches_filters(event, op, name) {
-            write_event(event, out, err)?;
-        }
+        on_line(line.trim_end_matches('\n').trim_end_matches('\r'))?;
         line.clear();
     }
 }

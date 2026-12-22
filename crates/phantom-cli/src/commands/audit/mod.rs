@@ -419,14 +419,11 @@ impl phantom_core::leak_correlation::AlertDispatch for NullDispatch {
 /// --realtime`), positioned at its end so only new lines are shown. The log
 /// (and a 0700 `~/.phantom`) is created 0600 when absent so a follower can
 /// wait for the first event; a symlinked or non-regular log, or a symlinked
-/// `~/.phantom`, is refused rather than followed.
-fn open_log_for_follow(path: &std::path::Path) -> Result<BufReader<std::fs::File>> {
+/// `~/.phantom`, is refused rather than followed. `retry` is the command the
+/// error tells the user to run again once the log is fixed.
+fn open_log_for_follow(path: &std::path::Path, retry: &str) -> Result<BufReader<std::fs::File>> {
     let file = phantom_core::audit::open_log_for_follow(path).map_err(|error| {
-        audit_log_error(
-            &format!("open audit log {}", path.display()),
-            error,
-            "phantom audit tail",
-        )
+        audit_log_error(&format!("open audit log {}", path.display()), error, retry)
     })?;
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::End(0))?;
@@ -583,7 +580,9 @@ fn format_unix_ts(secs: u64) -> String {
 }
 
 #[cfg(test)]
-use analytics::{prepare_analytics_export_in, render_stats_analytics};
+use alerts::follow_anomalies;
+#[cfg(test)]
+use analytics::{prepare_analytics_export_in, render_stats_analytics, write_analytics};
 #[cfg(test)]
 use log::{follow_events, run_show_at};
 #[cfg(test)]

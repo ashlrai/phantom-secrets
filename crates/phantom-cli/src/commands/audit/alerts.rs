@@ -16,7 +16,7 @@ pub fn run_anomalies(
     max_quiet_days: Option<u64>,
     json_output: bool,
 ) -> Result<()> {
-    use phantom_core::analytics::{compute_windowed_anomalies, AuditThresholdConfig};
+    use phantom_core::analytics::AuditThresholdConfig;
 
     let threshold = threshold.clamp(0.0, 1.0);
 
@@ -44,7 +44,7 @@ pub fn run_anomalies(
     // Real-time tail mode.
     let log_path = phantom_core::audit::log_path().map_err(|e| home_dir_error(Some(&e)))?;
 
-    let mut reader = open_log_for_follow(&log_path)?;
+    let mut reader = open_log_for_follow(&log_path, "phantom audit anomalies --realtime")?;
 
     if !json_output {
         println!(
@@ -55,45 +55,55 @@ pub fn run_anomalies(
         );
     }
 
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+    follow_anomalies(
+        &mut reader,
+        name_filter,
+        thresholds.as_ref(),
+        threshold,
+        json_output,
+        &mut std::io::stdout(),
+        &mut || {
             std::thread::sleep(std::time::Duration::from_millis(200));
-            continue;
-        }
+            true
+        },
+    )
+}
 
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        // Parse the new event to extract the secret name - skip non-matching.
-        let v: serde_json::Value = match serde_json::from_str(trimmed) {
-            Ok(v) => v,
-            Err(_) => continue,
+/// `phantom audit anomalies --realtime` over `reader`: after each complete
+/// event that names a secret (the named one, under `name_filter`),
+/// re-score that secret over the whole log and write it to `out` when its
+/// score meets `threshold`. Events without a secret name cannot change any
+/// score and are skipped; malformed lines are skipped. `wait` runs whenever
+/// no complete line is available; returning false ends the follow.
+pub(super) fn follow_anomalies(
+    reader: &mut dyn BufRead,
+    name_filter: Option<&str>,
+    thresholds: Option<&phantom_core::analytics::AuditThresholdConfig>,
+    threshold: f64,
+    json_output: bool,
+    out: &mut dyn Write,
+    wait: &mut dyn FnMut() -> bool,
+) -> Result<()> {
+    super::log::follow_lines(reader, wait, |line| {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            return Ok(());
         };
-        let event_name = v
-            .get("name")
-            .and_then(|n| n.as_str())
-            .map(|s| s.to_string());
-
-        // If we're filtering by name and this event doesn't match, skip.
-        if let Some(filter) = name_filter {
-            if event_name.as_deref() != Some(filter) {
-                continue;
-            }
+        let Some(name) = event.get("name").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        if name_filter.is_some_and(|filter| filter != name) {
+            return Ok(());
         }
-
-        // Re-evaluate windowed anomalies for the affected secret (or all if unfiltered).
-        let check_name = name_filter.or(event_name.as_deref());
-        let results = compute_windowed_anomalies(check_name, thresholds.as_ref(), threshold)
-            .unwrap_or_default();
-
+        // A transient read failure skips this re-score; the next event
+        // for the secret scores the whole log again.
+        let results =
+            phantom_core::analytics::compute_windowed_anomalies(Some(name), thresholds, threshold)
+                .unwrap_or_default();
         for r in results.iter().filter(|r| r.anomaly_score >= threshold) {
-            write_anomaly(&mut std::io::stdout(), r, json_output)?;
+            write_anomaly(out, r, json_output)?;
         }
-    }
+        Ok(())
+    })
 }
 
 /// The JSON form of one anomaly result, shared by one-shot and realtime output.

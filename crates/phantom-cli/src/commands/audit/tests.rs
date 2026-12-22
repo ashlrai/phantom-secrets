@@ -246,7 +246,7 @@ fn follow_refuses_symlinked_audit_log_and_leaves_target_untouched() {
     let log = dir.join("audit.log");
     std::os::unix::fs::symlink(&target, &log).unwrap();
 
-    assert!(open_log_for_follow(&log).is_err());
+    assert!(open_log_for_follow(&log, "phantom audit tail").is_err());
     assert_eq!(std::fs::read(&target).unwrap(), b"original\n");
     assert!(std::fs::symlink_metadata(&log)
         .unwrap()
@@ -265,7 +265,7 @@ fn follow_refuses_dangling_symlinked_audit_log() {
     let target = tmp.path().join("planted.log");
     std::os::unix::fs::symlink(&target, dir.join("audit.log")).unwrap();
 
-    assert!(open_log_for_follow(&dir.join("audit.log")).is_err());
+    assert!(open_log_for_follow(&dir.join("audit.log"), "phantom audit tail").is_err());
     assert!(std::fs::symlink_metadata(&target).is_err());
 }
 
@@ -280,7 +280,7 @@ fn follow_refuses_symlinked_phantom_dir() {
     let dir = tmp.path().join(".phantom");
     std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
 
-    assert!(open_log_for_follow(&dir.join("audit.log")).is_err());
+    assert!(open_log_for_follow(&dir.join("audit.log"), "phantom audit tail").is_err());
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
 
@@ -293,7 +293,7 @@ fn follow_creates_private_dir_and_log() {
     let dir = tmp.path().join(".phantom");
     let log = dir.join("audit.log");
 
-    open_log_for_follow(&log).unwrap();
+    open_log_for_follow(&log, "phantom audit tail").unwrap();
     assert_eq!(mode_of(&dir), 0o700);
     assert_eq!(mode_of(&log), 0o600);
 }
@@ -663,6 +663,194 @@ fn analytics_min_anomaly_score_filters_records() {
     });
 }
 
+// ── audit analytics: report, export, CI gate ──────────────────────────────
+
+const ANALYTICS_DAY: u64 = 1_700_000_000 / 86400 * 86400; // 2023-11-14
+const ANALYTICS_NOW: u64 = ANALYTICS_DAY + 10 * 86400;
+
+/// `phantom audit analytics` with every output going to `out`/`err`, at a
+/// fixed clock. Returns the gate result and both streams.
+fn analytics_output(
+    min_anomaly_score: Option<f64>,
+    format: &str,
+    export: Option<(&std::path::Path, &str)>,
+    auto_alert: bool,
+) -> (Result<bool>, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let result = write_analytics(
+        0,
+        min_anomaly_score,
+        format,
+        export,
+        auto_alert,
+        ANALYTICS_NOW,
+        &mut out,
+        &mut err,
+    );
+    (
+        result,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+/// SPIKE_KEY: 50 reads on one day, one a day on four more (score 0.6).
+/// STEADY_KEY: one read a day for three days (score 0.0).
+fn write_spike_and_steady_log(home: &std::path::Path) {
+    let mut entries: Vec<(u64, &str, Option<&str>)> = Vec::new();
+    for j in 0..50 {
+        entries.push((ANALYTICS_DAY + 10 + j, "vault.retrieve", Some("SPIKE_KEY")));
+    }
+    for i in 1..=4 {
+        entries.push((
+            ANALYTICS_DAY + i * 86400,
+            "vault.retrieve",
+            Some("SPIKE_KEY"),
+        ));
+    }
+    for i in 1..=3 {
+        entries.push((
+            ANALYTICS_DAY + i * 86400 + 5,
+            "vault.retrieve",
+            Some("STEADY_KEY"),
+        ));
+    }
+    entries.sort_by_key(|e| e.0);
+    write_analytics_log(&home.join(".phantom/audit.log"), &entries);
+}
+
+/// The JSON report is one envelope ending in a newline: per-secret
+/// analytics, the raw records, and a per-secret daily time series that BI
+/// tools chart directly.
+#[test]
+fn analytics_json_report_buckets_each_secret_by_day() {
+    with_audit_home(|home| {
+        write_analytics_log(
+            &home.join(".phantom/audit.log"),
+            &[
+                (ANALYTICS_DAY + 60, "vault.retrieve", Some("KEY_A")),
+                (ANALYTICS_DAY + 120, "vault.retrieve", Some("KEY_A")),
+                (ANALYTICS_DAY + 86400 + 60, "vault.store", Some("KEY_A")),
+                (ANALYTICS_DAY + 86400 + 90, "vault.retrieve", Some("KEY_B")),
+            ],
+        );
+
+        let (result, out, err) = analytics_output(None, "json", None, false);
+
+        assert!(result.unwrap(), "no gate requested: always passes");
+        assert_eq!(err, "");
+        assert!(out.ends_with("}\n"), "{out:?}");
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["window_days"], 0);
+        assert_eq!(report["records"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            report["time_series"],
+            serde_json::json!([
+                {"name": "KEY_A", "daily_buckets": [
+                    {"date": "2023-11-14", "count": 2},
+                    {"date": "2023-11-15", "count": 1},
+                ]},
+                {"name": "KEY_B", "daily_buckets": [
+                    {"date": "2023-11-15", "count": 1},
+                ]},
+            ])
+        );
+        let mut names: Vec<&str> = report["analytics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["KEY_A", "KEY_B"]);
+    });
+}
+
+/// With nothing logged, CSV is just the header and JSON is the same
+/// envelope with empty lists, so a dashboard import never chokes.
+#[test]
+fn analytics_with_no_events_still_emits_a_parseable_report() {
+    with_audit_home(|_| {
+        let (result, csv, err) = analytics_output(None, "csv", None, true);
+        assert!(result.unwrap());
+        assert_eq!(csv, "ts,datetime,op,name,process\n");
+        assert_eq!(err, "");
+
+        let (result, json, _) = analytics_output(None, "json", None, true);
+        assert!(result.unwrap());
+        let report: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(report["records"], serde_json::json!([]));
+        assert_eq!(report["analytics"], serde_json::json!([]));
+        assert_eq!(report["time_series"], serde_json::json!([]));
+    });
+}
+
+/// `--auto-alert-on-anomaly` is a CI gate: it fails (exit 1 in the caller)
+/// only when a secret meets the threshold, names exactly the flagged
+/// secrets on stderr, and still writes the full report first.
+#[test]
+fn analytics_auto_alert_gates_on_the_threshold_after_writing_the_report() {
+    with_audit_home(|home| {
+        write_spike_and_steady_log(home);
+
+        // Without the flag a spike is reported, never gated.
+        let (result, _, err) = analytics_output(None, "json", None, false);
+        assert!(result.unwrap());
+        assert_eq!(err, "");
+
+        // Default threshold 0.5: the 0.6 spike fails the gate.
+        let (result, out, err) = analytics_output(None, "json", None, true);
+        assert!(!result.unwrap(), "spike must fail the gate");
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["records"].as_array().unwrap().len(), 57);
+        assert!(
+            err.contains("1 secret(s) exceed anomaly threshold 0.50"),
+            "{err}"
+        );
+        assert!(err.contains("SPIKE_KEY"), "{err}");
+        assert!(!err.contains("STEADY_KEY"), "{err}");
+
+        // A threshold above the spike's score passes, and also filters the
+        // report down to secrets at or above it.
+        let (result, out, err) = analytics_output(Some(0.7), "json", None, true);
+        assert!(result.unwrap());
+        assert_eq!(err, "");
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["records"], serde_json::json!([]));
+    });
+}
+
+/// `--export FILE` writes exactly the bytes stdout would carry to one new
+/// project file, keeps stdout empty, and refuses to overwrite an existing
+/// file, naming the flag to change.
+#[test]
+fn analytics_export_creates_one_new_file_and_never_overwrites() {
+    with_audit_home(|home| {
+        write_spike_and_steady_log(home);
+        let project = tempdir().unwrap();
+        let (_, stdout_report, _) = analytics_output(None, "csv", None, false);
+
+        let (result, out, err) =
+            analytics_output(None, "csv", Some((project.path(), "audit.csv")), true);
+
+        assert!(!result.unwrap(), "the gate still applies to an export");
+        assert_eq!(out, "");
+        assert!(err.contains("Analytics exported to"), "{err}");
+        let path = project.path().join("audit.csv");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), stdout_report);
+
+        std::fs::write(&path, "owner").unwrap();
+        let (result, out, _) =
+            analytics_output(None, "json", Some((project.path(), "audit.csv")), false);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("already exists"), "{error}");
+        assert!(error.contains("--export"), "{error}");
+        assert!(!error.contains("--output"), "{error}");
+        assert_eq!(out, "");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "owner");
+    });
+}
+
 #[test]
 fn show_text_writes_events_into_out() {
     let tmp = tempdir().unwrap();
@@ -750,7 +938,7 @@ fn tail_output(
     appends: &[&str],
 ) -> (String, String) {
     colored::control::set_override(false);
-    let mut reader = open_log_for_follow(path).unwrap();
+    let mut reader = open_log_for_follow(path, "phantom audit tail").unwrap();
     let mut pending = appends.iter();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     follow_events(&mut reader, op, name, &mut out, &mut err, &mut || {
@@ -898,9 +1086,148 @@ fn tail_refuses_a_symlinked_log_and_names_the_repair() {
     let link = home.path().join("linked.log");
     std::os::unix::fs::symlink(&real, &link).unwrap();
 
-    let error = open_log_for_follow(&link).err().unwrap().to_string();
+    let error = open_log_for_follow(&link, "phantom audit tail")
+        .err()
+        .unwrap()
+        .to_string();
 
     assert!(error.contains("Failed to open audit log"), "{error}");
     assert!(error.contains("`phantom audit tail`"), "{error}");
     assert!(!error.contains("OPENAI_API_KEY"), "{error}");
+}
+
+// ── audit anomalies --realtime ──────────────────────────────────────────────
+
+fn retrieve_line(ts: u64, name: &str) -> String {
+    format!(
+        "{{\"ts\":{ts},\"op\":\"vault.retrieve\",\"name\":\"{name}\",\"process\":\"phantom\",\"pid\":1}}\n"
+    )
+}
+
+/// Run `audit anomalies --realtime` against `home`'s audit log, which starts
+/// as `initial`; each `wait` appends the next chunk, then the follow ends.
+fn realtime_anomalies(
+    home: &std::path::Path,
+    initial: &[String],
+    name_filter: Option<&str>,
+    json: bool,
+    appends: &[String],
+) -> String {
+    let path = home.join(".phantom/audit.log");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, initial.concat()).unwrap();
+    let mut reader = open_log_for_follow(&path, "phantom audit anomalies --realtime").unwrap();
+    let mut pending = appends.iter();
+    let mut out = Vec::new();
+    follow_anomalies(
+        &mut reader,
+        name_filter,
+        None,
+        0.5,
+        json,
+        &mut out,
+        &mut || {
+            let Some(chunk) = pending.next() else {
+                return false;
+            };
+            let mut log = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            log.write_all(chunk.as_bytes()).unwrap();
+            true
+        },
+    )
+    .unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn alerted_names(json_lines: &str) -> Vec<String> {
+    json_lines
+        .lines()
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            assert!(v["anomaly_score"].as_f64().unwrap() >= 0.5, "{v}");
+            v["name"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
+/// A secret re-read after a 10-day quiet gap alerts once its event lands,
+/// even when the append arrives in two pieces. Each poll used to start a
+/// fresh line, so a split append parsed as two malformed lines and the
+/// alert was lost.
+#[test]
+fn realtime_anomalies_alert_on_an_event_split_across_polls() {
+    with_audit_home(|home| {
+        let event = retrieve_line(ANALYTICS_DAY + 10 * 86400, "QUIET_KEY");
+        let (head, tail) = event.split_at(25);
+
+        let out = realtime_anomalies(
+            home,
+            &[retrieve_line(ANALYTICS_DAY, "QUIET_KEY")],
+            None,
+            true,
+            &[head.to_string(), tail.to_string()],
+        );
+
+        assert_eq!(alerted_names(&out), ["QUIET_KEY"]);
+        let alert: Value = serde_json::from_str(out.trim_end()).unwrap();
+        assert_eq!(alert["max_quiet_gap_days"], 10);
+        assert_eq!(alert["alert"], true);
+    });
+}
+
+/// Each new event re-scores only its own secret, under `--name` only the
+/// named one, and events that name no secret, malformed lines, and scores
+/// below the threshold write nothing. An unnamed event used to re-print
+/// every flagged secret.
+#[test]
+fn realtime_anomalies_score_only_the_secret_each_event_names() {
+    with_audit_home(|home| {
+        let initial = [
+            retrieve_line(ANALYTICS_DAY, "QUIET_KEY"),
+            retrieve_line(ANALYTICS_DAY, "OTHER_KEY"),
+        ];
+        let later = ANALYTICS_DAY + 10 * 86400;
+        let appends = [
+            retrieve_line(later, "FRESH_KEY"),
+            retrieve_line(later, "OTHER_KEY"),
+            retrieve_line(later + 1, "QUIET_KEY"),
+            line(LINE_PUSH),
+            line(LINE_MALFORMED),
+        ];
+
+        let all = realtime_anomalies(home, &initial, None, true, &appends);
+        assert_eq!(alerted_names(&all), ["OTHER_KEY", "QUIET_KEY"]);
+
+        let named = realtime_anomalies(home, &initial, Some("QUIET_KEY"), true, &appends);
+        assert_eq!(alerted_names(&named), ["QUIET_KEY"]);
+
+        let human = realtime_anomalies(home, &initial, Some("QUIET_KEY"), false, &appends);
+        assert_eq!(human.lines().count(), 1, "{human}");
+        assert!(human.contains("QUIET_KEY"), "{human}");
+        assert!(human.contains("score="), "{human}");
+        assert!(human.contains("quiet_gap=10d"), "{human}");
+    });
+}
+
+/// An unreadable log names the realtime command to rerun, not `audit tail`.
+#[cfg(unix)]
+#[test]
+fn realtime_anomalies_open_failure_names_its_own_retry() {
+    let home = tempdir().unwrap();
+    let real = write_fixture(home.path(), &[LINE_STORE]);
+    let link = home.path().join("linked.log");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let error = open_log_for_follow(&link, "phantom audit anomalies --realtime")
+        .err()
+        .unwrap()
+        .to_string();
+
+    assert!(
+        error.contains("`phantom audit anomalies --realtime`"),
+        "{error}"
+    );
 }
