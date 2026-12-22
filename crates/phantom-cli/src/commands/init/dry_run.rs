@@ -233,3 +233,98 @@ fn planned_hook(project_dir: &Path) -> Result<Option<PathBuf>> {
         (plan.change() != HookChange::Unchanged).then(|| plan.path().to_path_buf())
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn an_explicit_dotenv_path_wins_and_a_relative_one_is_anchored_to_the_project() {
+        let project = tempdir().unwrap();
+        let project_path = project.path().canonicalize().unwrap();
+        std::fs::write(project_path.join(".env"), "A=1\n").unwrap();
+        std::fs::write(project_path.join(".env.staging"), "A=2\n").unwrap();
+
+        let by_name = locate_env(&project_path, ".env.staging").unwrap();
+        assert_eq!(by_name, project_path.join(".env.staging"));
+
+        // An unknown name falls back to the standard search order.
+        let fallback = locate_env(&project_path, ".env.missing").unwrap();
+        assert_eq!(fallback, project_path.join(".env"));
+    }
+
+    #[test]
+    fn a_project_without_a_dotenv_gets_a_next_step_not_a_bare_failure() {
+        let project = tempdir().unwrap();
+        let error = locate_env(project.path(), ".env").unwrap_err().to_string();
+        assert!(error.contains("No .env file found"), "{error}");
+        assert!(error.contains("phantom init --from"), "{error}");
+    }
+
+    #[test]
+    fn claude_files_are_planned_only_when_a_claude_directory_exists() {
+        let project = tempdir().unwrap();
+        let plan = planned_claude_files(project.path()).unwrap();
+        assert!(plan.create.is_empty() && plan.may_update.is_empty());
+
+        // A plain file named .claude is not a directory to configure.
+        std::fs::write(project.path().join(".claude"), "").unwrap();
+        let plan = planned_claude_files(project.path()).unwrap();
+        assert!(plan.create.is_empty() && plan.may_update.is_empty());
+    }
+
+    #[test]
+    fn existing_claude_files_may_update_and_missing_ones_are_created() {
+        let project = tempdir().unwrap();
+        std::fs::create_dir(project.path().join(".claude")).unwrap();
+        std::fs::write(project.path().join(".mcp.json"), "{}").unwrap();
+
+        let plan = planned_claude_files(project.path()).unwrap();
+        assert_eq!(plan.may_update, [project.path().join(".mcp.json")]);
+        assert_eq!(
+            plan.create,
+            [project.path().join(".claude").join("settings.local.json")]
+        );
+        // Planning must not write anything.
+        assert!(!project.path().join(".claude/settings.local.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_claude_directory_is_refused_with_the_fix() {
+        let project = tempdir().unwrap();
+        let elsewhere = tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), project.path().join(".claude")).unwrap();
+        let error = planned_claude_files(project.path())
+            .err()
+            .expect("symlink must be refused")
+            .to_string();
+        assert!(error.contains("is a symlink"), "{error}");
+        assert!(error.contains("phantom init --dry-run"), "{error}");
+    }
+
+    #[test]
+    fn the_planned_dotenv_rewrite_adds_an_example_file_only_when_none_exists() {
+        let project = tempdir().unwrap();
+        let env = project.path().join(".env");
+        let config = project.path().join(".phantom.toml");
+
+        let (files, may_update) = planned_files(project.path(), &env, &config, true).unwrap();
+        assert!(may_update.is_empty());
+        assert!(files.contains(&config));
+        assert!(files.contains(&env));
+        assert!(files.contains(&project.path().join(".env.example")));
+
+        std::fs::write(project.path().join(".env.example"), "A=\n").unwrap();
+        let (files, _) = planned_files(project.path(), &env, &config, true).unwrap();
+        assert!(!files.contains(&project.path().join(".env.example")));
+
+        // Without a dotenv rewrite neither the dotenv nor the example is touched.
+        let (files, _) = planned_files(project.path(), &env, &config, false).unwrap();
+        assert!(!files.contains(&env));
+        assert!(files.contains(&config));
+        // Nothing was created by planning.
+        assert!(!env.exists() && !config.exists());
+    }
+}

@@ -47,9 +47,10 @@ pub fn finish_auto_setup_claude_code(prepared: &PreparedClaudeSetup) {
     }
 }
 
-/// Detect deployment platforms and suggest sync configuration.
-pub fn detect_platforms(project_dir: &Path, cwd: &Path) {
-    let checks: Vec<(&str, &[&str])> = vec![
+/// Deployment platforms whose marker files exist in `project_dir` or `cwd`,
+/// in a fixed display order.
+fn detected_platforms(project_dir: &Path, cwd: &Path) -> Vec<&'static str> {
+    const CHECKS: &[(&str, &[&str])] = &[
         ("Vercel", &["vercel.json", ".vercel"]),
         ("EAS Build", &["eas.json"]),
         ("GitHub Actions", &[".github/workflows"]),
@@ -58,19 +59,20 @@ pub fn detect_platforms(project_dir: &Path, cwd: &Path) {
         ("Netlify", &["netlify.toml"]),
         ("Docker", &["Dockerfile"]),
     ];
+    CHECKS
+        .iter()
+        .filter(|(_, files)| {
+            files
+                .iter()
+                .any(|file| project_dir.join(file).exists() || cwd.join(file).exists())
+        })
+        .map(|(platform, _)| *platform)
+        .collect()
+}
 
-    let mut detected: Vec<&str> = Vec::new();
-
-    for (platform, files) in &checks {
-        for file in *files {
-            let exists = project_dir.join(file).exists() || cwd.join(file).exists();
-            if exists {
-                detected.push(platform);
-                break;
-            }
-        }
-    }
-
+/// Detect deployment platforms and suggest sync configuration.
+pub fn detect_platforms(project_dir: &Path, cwd: &Path) {
+    let detected = detected_platforms(project_dir, cwd);
     if !detected.is_empty() {
         println!("\n{} Detected deployment platform(s):", "->".blue().bold(),);
         for platform in &detected {
@@ -118,5 +120,35 @@ mod tests {
         .unwrap();
 
         assert!(prepared.is_none());
+    }
+
+    #[test]
+    fn platforms_are_detected_from_either_directory_in_display_order() {
+        let project = tempdir().unwrap();
+        let cwd = tempdir().unwrap();
+        assert!(detected_platforms(project.path(), cwd.path()).is_empty());
+
+        std::fs::write(project.path().join("Dockerfile"), "").unwrap();
+        std::fs::create_dir_all(project.path().join(".github/workflows")).unwrap();
+        std::fs::write(cwd.path().join("railway.toml"), "").unwrap();
+        std::fs::write(cwd.path().join("vercel.json"), "{}").unwrap();
+        // A near miss must not count.
+        std::fs::write(project.path().join("fly.json"), "").unwrap();
+
+        assert_eq!(
+            detected_platforms(project.path(), cwd.path()),
+            ["Vercel", "GitHub Actions", "Railway", "Docker"]
+        );
+    }
+
+    #[test]
+    fn a_platform_with_several_markers_is_listed_once() {
+        let project = tempdir().unwrap();
+        std::fs::write(project.path().join("railway.json"), "").unwrap();
+        std::fs::write(project.path().join("railway.toml"), "").unwrap();
+        assert_eq!(
+            detected_platforms(project.path(), project.path()),
+            ["Railway"]
+        );
     }
 }
