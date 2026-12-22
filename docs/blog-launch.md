@@ -72,7 +72,7 @@ When you run `phantom exec -- claude`, Phantom starts a local HTTP reverse proxy
 ```
 OPENAI_BASE_URL=http://127.0.0.1:PORT/openai
 ANTHROPIC_BASE_URL=http://127.0.0.1:PORT/anthropic
-STRIPE_API_BASE=http://127.0.0.1:PORT/stripe
+STRIPE_BASE_URL=http://127.0.0.1:PORT/stripe
 ```
 
 Here's the request lifecycle:
@@ -138,7 +138,7 @@ $ phantom sync --platform vercel
 # typed confirmation before it sends vault values to the platform.
 ```
 
-Phantom also ships an MCP server so Claude Code, Cursor, Windsurf, and Codex can manage secrets natively — listing, adding, rotating — without ever seeing a real value:
+Phantom also ships an MCP server so Claude Code, Cursor, Windsurf, Codex, and Gemini CLI can manage secrets natively — listing, adding, rotating — without ever seeing a real value:
 
 ```bash
 $ phantom setup --client claude
@@ -157,7 +157,7 @@ Phantom is a modular Rust workspace:
 ```
 phantom-core     Config, .env parsing, token generation (256-bit CSPRNG, phm_ prefix)
 phantom-vault    VaultBackend trait: OS keychain + encrypted file fallback
-phantom-proxy    HTTP reverse proxy (hyper), token replacement, TLS forwarding (reqwest)
+phantom-proxy    HTTP reverse proxy (hyper), route-owned key injection, TLS forwarding (reqwest)
 phantom-cli      clap-based CLI with agent readiness, proxy, sync, audit, teams
 phantom-mcp      MCP server (rmcp SDK), stdio transport, schema-verified catalog
 workspace/kernel Value-blind setup plus fail-closed governed-execution foundations
