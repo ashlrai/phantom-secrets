@@ -38,7 +38,7 @@ test('installer copies differ only by the reviewed changes', () => {
   if (pending.length) {
     failures.push(
       `${repositoryCopy} and ${webCopy} differ in unreviewed ways; re-review the copies ` +
-      `and update the approved differences (see docs/installer-copy-comparison.md):\n${installerDiff(3)}`,
+      `and update the approved differences (see docs/installer-copies.md):\n${installerDiff(3)}`,
     );
   }
   if (missing.length) {

@@ -40,7 +40,7 @@ test('installer copies are identical outside the reviewed differences', () => {
     assert.fail(
       `${repositoryCopy} and ${webCopy} diverge outside the reviewed differences; ` +
       're-review the copies and update lib/installer-copy-differences.mjs ' +
-      '(see docs/installer-copy-comparison.md):\n' + diffNormalized(repository, web),
+      '(see docs/installer-copies.md):\n' + diffNormalized(repository, web),
     );
   }
 });

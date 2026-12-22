@@ -469,12 +469,9 @@ jobs:
           node --test
           scripts/installer-copy-byte-consistency.test.mjs
           scripts/installer-copy-checker.test.mjs
-          scripts/installer-copy-comparison.test.mjs
           scripts/installer-copy-consistency.test.mjs
-          scripts/installer-copy-maintenance.test.mjs
+          scripts/installer-copy-docs.test.mjs
           scripts/installer-copy-parity.test.mjs
-          scripts/installer-copy-source-map.test.mjs
-          scripts/installer-copy-sync.test.mjs
           scripts/installer-custom-tmpdir.test.mjs
           scripts/installer-default-staging-root.test.mjs
           scripts/installer-download-failure.test.mjs

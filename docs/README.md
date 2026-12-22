@@ -29,7 +29,7 @@ Agents make most changes to this repo through normal pull requests and CI. They 
 | Understand, copy, and review the landing-page install commands | [Landing-page quickstart](quickstart.md) |
 | Find the Unix installer's staging directory, temporary paths, failure messages, and cleanup limits | [Installer staging and cleanup](installer-staging.md) |
 | Identify PATH update temporary files, steps, and cleanup | [Installer PATH update steps](installer-path-update-steps.md) |
-| Review both Unix installer copies after edits | [Installer copy maintenance](installer-copy-maintenance.md) |
+| Compare and review the two Unix installer copies after edits | [The two Unix installer copies](installer-copies.md) |
 | See a measured Linux install and the agent-CLI audit | [First run](FIRST-RUN.md) |
 | Compare install, exec, and memory with dotenvx and SOPS | [Benchmarks](BENCHMARKS.md) |
 | Delegate one bounded task to an AI coding client | [Safe delegation quickstart](delegation-quickstart.md) |
@@ -151,9 +151,7 @@ and the published site can be newer than the copies on `main`.
 - [Third-party evidence plan](third-party-evidence-plan.md)
 - [SEO and agent-discovery observation loop](seo-observation-loop.md)
 - [DeepWiki configuration](deepwiki.md) for the `.devin/wiki.json` outline
-- [Keeping the Unix installer copies in sync](installer-copy-sync.md)
-- [Unix installer copy comparison](installer-copy-comparison.md)
-- [Unix installer copy source map](installer-copy-source-map.md)
+- [The two Unix installer copies: difference, source map, and review steps](installer-copies.md)
 - [Unix installer platform detection](installer-platforms.md)
 - [Unix installer staging and cleanup](installer-staging.md)
 - [Unix installer PATH update steps](installer-path-update-steps.md)

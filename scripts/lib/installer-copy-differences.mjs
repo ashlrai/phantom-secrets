@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Shared inventory of the two checked-in Unix installer copies and their
-// reviewed differences; docs/installer-copy-comparison.md carries the prose
+// reviewed differences; docs/installer-copies.md carries the prose
 // record. Each entry pins one changed region exactly: `minus` lines exist
 // only in the repository copy and `plus` lines replace them in the web copy.
 // Any drift beyond this list — an added, removed, or reworded line — fails

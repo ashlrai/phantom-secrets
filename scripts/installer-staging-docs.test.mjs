@@ -61,7 +61,7 @@ test('the page covers the stage path, its siblings, and the failure diagnostics'
     'could not secure the staging directory',
     'could not create staging directories',
     '129, 130, and 143',
-    '](installer-copy-source-map.md)', '](installer-path-update-steps.md)',
+    '](installer-copies.md#source-map)', '](installer-path-update-steps.md)',
   ]) assert.ok(doc.includes(fragment), `page must cover ${fragment}`);
 });
 
