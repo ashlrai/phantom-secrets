@@ -190,9 +190,11 @@ pub fn read_only_refusal<'e>(
                     read_only.push(format!("'{name}'"));
                 }
             }
+            // The refusal lands in reports and sync output, so it stays
+            // fixed text naming the secret only, not the backend error.
             Err(_) => {
                 return Some(format!(
-                    "Refusing to {action}: could not read lifecycle metadata for '{name}'."
+                    "Refusing to {action}: could not read lifecycle metadata for '{name}'. Nothing was sent. Run `phantom doctor` to see why the vault metadata is unreadable (a locked keychain or a damaged metadata file), fix that, then retry."
                 ));
             }
         }
@@ -270,6 +272,42 @@ mod tests {
             "Refusing to push: 1 secret(s) are read-only under their lifecycle policy: 'DEMOTED_KEY'. Rotate it."
         );
         assert!(read_only_refusal(&vault, ["ACTIVE_KEY"], "push", "Rotate it.").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_metadata_refusal_names_the_next_step() {
+        struct Unreadable(FileVault);
+        impl VaultBackend for Unreadable {
+            fn store(&self, name: &str, value: &str) -> phantom_core::error::Result<()> {
+                self.0.store(name, value)
+            }
+            fn retrieve(&self, _: &str) -> phantom_core::error::Result<zeroize::Zeroizing<String>> {
+                unreachable!("the gate never reads a value")
+            }
+            fn delete(&self, name: &str) -> phantom_core::error::Result<()> {
+                self.0.delete(name)
+            }
+            fn list(&self) -> phantom_core::error::Result<Vec<String>> {
+                self.0.list()
+            }
+            fn backend_name(&self) -> &str {
+                "unreadable-metadata"
+            }
+            fn get_metadata(&self, _: &str) -> phantom_core::error::Result<Option<SecretMetadata>> {
+                Err(PhantomError::VaultError("backend detail".to_string()))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Unreadable(vault_with(&dir, &[("SOME_KEY", 1)]));
+        let refusal =
+            read_only_refusal(&vault, ["SOME_KEY"], "push", "Rotate it.").unwrap_or_default();
+        assert!(
+            refusal
+                .starts_with("Refusing to push: could not read lifecycle metadata for 'SOME_KEY'"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("`phantom doctor`"), "{refusal}");
+        assert!(!refusal.contains("backend detail"), "{refusal}");
     }
 
     #[test]

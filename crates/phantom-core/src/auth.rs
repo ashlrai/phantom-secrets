@@ -143,13 +143,23 @@ pub async fn get_user_info(api_base: &str, token: &str) -> Result<UserInfo> {
     crate::cloud_http::parse_json(&bytes, status, "Phantom Cloud account lookup")
 }
 
+/// An OS keychain refusal on a Phantom Cloud credential (sign-in token, cloud
+/// vault key, team keypair). These are not network failures, so they are not
+/// `AuthError`, whose next step is "check your network": the fix is to unlock
+/// the keychain from an interactive terminal.
+fn keychain_error(context: &str, error: impl std::fmt::Display) -> PhantomError {
+    PhantomError::VaultError(format!(
+        "{context}: {error}. Unlock the OS keychain and retry from a terminal (a background agent cannot answer a keychain prompt)"
+    ))
+}
+
 /// Store the access token in the OS keychain.
 pub fn store_token(token: &str) -> Result<()> {
     let entry = os_keychain_entry(KEYCHAIN_SERVICE, TOKEN_KEY)
-        .map_err(|e| PhantomError::AuthError(format!("Keychain error: {e}")))?;
+        .map_err(|e| keychain_error("Could not open the OS keychain to save your sign-in", e))?;
     entry
         .set_password(token)
-        .map_err(|e| PhantomError::AuthError(format!("Failed to store token: {e}")))?;
+        .map_err(|e| keychain_error("Could not save your sign-in to the OS keychain", e))?;
     Ok(())
 }
 
@@ -182,7 +192,7 @@ pub fn clear_token() -> Result<()> {
 /// it undecryptable.
 pub fn get_or_create_cloud_passphrase() -> Result<String> {
     let entry = os_keychain_entry(KEYCHAIN_SERVICE, CLOUD_VAULT_KEY_PREFIX)
-        .map_err(|e| PhantomError::AuthError(format!("Keychain error: {e}")))?;
+        .map_err(|e| keychain_error("Could not open the cloud vault key in the OS keychain", e))?;
     get_or_create_cloud_passphrase_in(&entry)
 }
 
@@ -191,20 +201,24 @@ fn get_or_create_cloud_passphrase_in(entry: &keyring_core::Entry) -> Result<Stri
         Ok(passphrase) => return Ok(passphrase),
         Err(keyring_core::Error::NoEntry) => {}
         Err(e) => {
-            return Err(PhantomError::AuthError(format!(
+            return Err(keychain_error(
                 "Could not read the cloud vault key from the OS keychain; no new key was \
                  created, because replacing it would make vaults already pushed with it \
-                 undecryptable. Unlock the keychain and retry: {e}"
-            )))
+                 undecryptable",
+                e,
+            ))
         }
     }
 
     // Generate new passphrase
     let passphrase = crate::digest::random_hex::<32>();
 
-    entry
-        .set_password(&passphrase)
-        .map_err(|e| PhantomError::AuthError(format!("Failed to store vault key: {e}")))?;
+    entry.set_password(&passphrase).map_err(|e| {
+        keychain_error(
+            "Could not save the new cloud vault key to the OS keychain",
+            e,
+        )
+    })?;
 
     Ok(passphrase)
 }
@@ -219,9 +233,9 @@ fn get_or_create_cloud_passphrase_in(entry: &keyring_core::Entry) -> Result<Stri
 /// encrypted to.
 pub fn get_or_create_team_keypair() -> Result<crate::team_crypto::MemberKeypair> {
     let pub_entry = os_keychain_entry(KEYCHAIN_SERVICE, TEAM_PUBKEY)
-        .map_err(|e| PhantomError::AuthError(format!("Keychain error: {e}")))?;
+        .map_err(|e| keychain_error("Could not open the team public key in the OS keychain", e))?;
     let sec_entry = os_keychain_entry(KEYCHAIN_SERVICE, TEAM_SECKEY)
-        .map_err(|e| PhantomError::AuthError(format!("Keychain error: {e}")))?;
+        .map_err(|e| keychain_error("Could not open the team private key in the OS keychain", e))?;
     get_or_create_team_keypair_in(&pub_entry, &sec_entry)
 }
 
@@ -230,11 +244,14 @@ fn get_or_create_team_keypair_in(
     sec_entry: &keyring_core::Entry,
 ) -> Result<crate::team_crypto::MemberKeypair> {
     let unreadable = |what: &str, e: keyring_core::Error| {
-        PhantomError::AuthError(format!(
-            "Could not read the team {what} from the OS keychain; no new keypair was \
-             created, because replacing it would make team vault keys already shared \
-             with you unrecoverable. Unlock the keychain and retry: {e}"
-        ))
+        keychain_error(
+            &format!(
+                "Could not read the team {what} from the OS keychain; no new keypair was \
+                 created, because replacing it would make team vault keys already shared \
+                 with you unrecoverable"
+            ),
+            e,
+        )
     };
     let public = match pub_entry.get_password() {
         Ok(value) => Some(value),
@@ -261,12 +278,18 @@ fn get_or_create_team_keypair_in(
     // and any vault key shares already encrypted to that pubkey become
     // permanently unrecoverable on this machine.
     let kp = crate::team_crypto::MemberKeypair::generate();
-    sec_entry
-        .set_password(&kp.secret_b64())
-        .map_err(|e| PhantomError::AuthError(format!("Failed to store team seckey: {e}")))?;
-    pub_entry
-        .set_password(&kp.public_b64())
-        .map_err(|e| PhantomError::AuthError(format!("Failed to store team pubkey: {e}")))?;
+    sec_entry.set_password(&kp.secret_b64()).map_err(|e| {
+        keychain_error(
+            "Could not save the new team private key to the OS keychain",
+            e,
+        )
+    })?;
+    pub_entry.set_password(&kp.public_b64()).map_err(|e| {
+        keychain_error(
+            "Could not save the new team public key to the OS keychain",
+            e,
+        )
+    })?;
     Ok(kp)
 }
 
@@ -279,10 +302,16 @@ fn get_or_create_team_keypair_in(
 /// should exercise the lower-level request helpers with an explicit URL and a
 /// test-only bearer instead of changing this production credential boundary.
 pub fn api_base_url() -> Result<String> {
+    api_base_url_given(std::env::var_os("PHANTOM_API_URL").is_some())
+}
+
+fn api_base_url_given(override_set: bool) -> Result<String> {
     const DEFAULT: &str = "https://phm.dev/api/v1";
-    if std::env::var_os("PHANTOM_API_URL").is_some() {
-        return Err(PhantomError::AuthError(
-            "PHANTOM_API_URL overrides are disabled because Phantom Cloud credentials may only be sent to https://phm.dev"
+    if override_set {
+        // `Other`, not `AuthError`: that variant's next step is "check your
+        // network", and the fix here is to unset the variable.
+        return Err(PhantomError::Other(
+            "PHANTOM_API_URL overrides are disabled because Phantom Cloud credentials may only be sent to https://phm.dev. Unset it (`unset PHANTOM_API_URL`, or `Remove-Item Env:PHANTOM_API_URL` in PowerShell) and rerun the command"
                 .to_string(),
         ));
     }
@@ -479,6 +508,45 @@ mod tests {
         );
         let after = entry.get_password().unwrap();
         assert!(original == after, "the stored cloud vault key was replaced");
+    }
+
+    #[test]
+    fn an_api_url_override_says_to_unset_it_not_to_check_the_network() {
+        let error = api_base_url_given(true).unwrap_err();
+        let message = error.to_string();
+        assert!(matches!(error, PhantomError::Other(_)), "{error:?}");
+        // docs/troubleshooting.md quotes this phrase as a heading.
+        assert!(
+            message.contains("PHANTOM_API_URL overrides are disabled"),
+            "{message}"
+        );
+        assert!(message.contains("`unset PHANTOM_API_URL`"), "{message}");
+        assert!(!message.contains("network"), "{message}");
+    }
+
+    #[test]
+    fn a_locked_keychain_says_unlock_it_not_check_the_network() {
+        let entry = mock_entry();
+        get_or_create_cloud_passphrase_in(&entry).unwrap();
+        fail_next_read(&entry);
+        let cloud = get_or_create_cloud_passphrase_in(&entry).unwrap_err();
+
+        let (pub_entry, sec_entry) = (mock_entry(), mock_entry());
+        get_or_create_team_keypair_in(&pub_entry, &sec_entry).unwrap();
+        fail_next_read(&sec_entry);
+        // `MemberKeypair` is not `Debug` (it holds a private key), so no unwrap_err.
+        let Err(team) = get_or_create_team_keypair_in(&pub_entry, &sec_entry) else {
+            panic!("a locked keychain must not yield a keypair");
+        };
+
+        for (error, what) in [(cloud, "cloud vault key"), (team, "team private key")] {
+            let message = error.to_string();
+            assert!(matches!(error, PhantomError::VaultError(_)), "{error:?}");
+            assert!(message.contains(what), "{message}");
+            assert!(message.contains("keychain locked"), "{message}");
+            assert!(message.contains("Unlock the OS keychain"), "{message}");
+            assert!(!message.contains("network"), "{message}");
+        }
     }
 
     #[test]

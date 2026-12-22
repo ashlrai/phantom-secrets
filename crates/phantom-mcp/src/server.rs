@@ -14,9 +14,10 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 use crate::tools::helpers::{
-    config_invalid_err, internal_err, invalid_params_err, json_object_result, mcp_effects_enabled,
-    not_initialized_err, report_result, require_approval_token, require_confirm, state_err,
-    text_result, vault_init_err, vault_read_err, NOT_INITIALIZED_NEXT_STEP,
+    cloud_err, config_invalid_err, internal_err, invalid_params_err, json_object_result,
+    mcp_effects_enabled, not_initialized_err, report_result, require_approval_token,
+    require_confirm, state_err, text_result, vault_init_err, vault_read_err,
+    NOT_INITIALIZED_NEXT_STEP,
 };
 use crate::tools::params::{
     AddSecretInteractiveParams, AddSecretParams, ApplyExpiryPolicyParams, ApprovalParams,
@@ -1954,7 +1955,7 @@ impl PhantomMcpServer {
 
         let passphrase = zeroize::Zeroizing::new(
             phantom_core::auth::get_or_create_cloud_passphrase()
-                .map_err(|e| internal_err(format!("Failed to access cloud key: {e}")))?,
+                .map_err(|e| cloud_err("Cloud vault key unavailable", e))?,
         );
 
         let encrypted = phantom_vault::crypto::encrypt(plaintext.as_bytes(), &passphrase)
@@ -1962,7 +1963,7 @@ impl PhantomMcpServer {
 
         let blob_b64 = BASE64.encode(&encrypted);
         let api_base = phantom_core::auth::api_base_url()
-            .map_err(|e| internal_err(format!("Invalid cloud API URL: {e}")))?;
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
 
         let new_version = phantom_core::cloud::push(
             &api_base,
@@ -1972,7 +1973,7 @@ impl PhantomMcpServer {
             version,
         )
         .await
-        .map_err(|e| internal_err(format!("Cloud push failed: {e}")))?;
+        .map_err(|e| cloud_err("Cloud push failed", e))?;
 
         let mut config = config;
         self.save_cloud_version(vault.as_ref(), &mut config, config_before, new_version)?;
@@ -2028,11 +2029,11 @@ impl PhantomMcpServer {
         require_exact_config_before_effect(&config_path, &config_before)?;
 
         let api_base = phantom_core::auth::api_base_url()
-            .map_err(|e| internal_err(format!("Invalid cloud API URL: {e}")))?;
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let pull_result =
             phantom_core::cloud::pull(&api_base, &token, config.portable_project_id())
                 .await
-                .map_err(|e| internal_err(format!("Cloud pull failed: {e}")))?;
+                .map_err(|e| cloud_err("Cloud pull failed", e))?;
 
         let pull_data = match pull_result {
             Some(data) => data,
@@ -2045,19 +2046,35 @@ impl PhantomMcpServer {
 
         let passphrase = zeroize::Zeroizing::new(
             phantom_core::auth::get_or_create_cloud_passphrase()
-                .map_err(|e| internal_err(format!("Failed to access cloud key: {e}")))?,
+                .map_err(|e| cloud_err("Cloud vault key unavailable", e))?,
         );
 
-        let encrypted = BASE64
-            .decode(&pull_data.encrypted_blob)
-            .map_err(|e| internal_err(format!("Invalid cloud data: {e}")))?;
+        let encrypted = BASE64.decode(&pull_data.encrypted_blob).map_err(|_| {
+            state_err(
+                "The cloud copy is not valid encrypted data; nothing was changed. Next step: \
+                     run phantom_cloud_push (or ask the user to run `phantom cloud push`) from \
+                     the machine that holds the good vault, then retry the pull.",
+            )
+        })?;
 
         // `decrypt` returns a Zeroizing buffer, scrubbed on drop.
-        let plaintext = phantom_vault::crypto::decrypt(&encrypted, &passphrase)
-            .map_err(|e| internal_err(format!("Decryption failed: {e}")))?;
+        let plaintext = phantom_vault::crypto::decrypt(&encrypted, &passphrase).map_err(|_| {
+            state_err(
+                "The cloud copy did not decrypt with this machine's cloud vault key, so \
+                     nothing was changed: it was pushed from a machine or account with a \
+                     different key, or it is damaged. Next step: ask the user to run \
+                     `phantom login` with the account that pushed it, or to push again from \
+                     the source machine, then retry.",
+            )
+        })?;
 
-        let secrets = SensitiveSecretMap::parse_json(&plaintext)
-            .map_err(|e| internal_err(format!("Invalid vault data: {e}")))?;
+        let secrets = SensitiveSecretMap::parse_json(&plaintext).map_err(|_| {
+            state_err(
+                "The cloud copy decrypted but is not a Phantom secret map, so nothing was \
+                     changed. Next step: push a fresh copy from the source machine \
+                     (phantom_cloud_push or `phantom cloud push`), then retry the pull.",
+            )
+        })?;
 
         // SensitiveSecretMap owns zeroizing values before TOML serialization,
         // so every early-return path below scrubs the parsed plaintext map.
@@ -3532,7 +3549,7 @@ impl PhantomMcpServer {
         )?;
         self.recheck_locus_binding(&locus_binding)?;
         let api_base = phantom_core::auth::api_base_url()
-            .map_err(|e| internal_err(format!("Invalid cloud API URL: {e}")))?;
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
 
         let status = match phantom_core::auth::load_token() {
             Some(token) => cloud_account_status_text(
@@ -3571,12 +3588,13 @@ impl PhantomMcpServer {
             &self.project_id(),
         )?;
         self.recheck_locus_binding(&locus_binding)?;
-        let token = phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?;
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let token = phantom_core::auth::require_token()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let teams = phantom_core::teams::list_teams(&api_base, &token)
             .await
-            .map_err(|e| internal_err(format!("Failed to list teams: {e}")))?;
+            .map_err(|e| cloud_err("Failed to list teams", e))?;
         if teams.is_empty() {
             return text_result("No teams yet. Create one with phantom_team_create.".to_string());
         }
@@ -3606,12 +3624,13 @@ impl PhantomMcpServer {
             &self.project_id(),
         )?;
         self.recheck_locus_binding(&locus_binding)?;
-        let token = phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?;
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let token = phantom_core::auth::require_token()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let team = phantom_core::teams::create_team(&api_base, &token, &params.name)
             .await
-            .map_err(|e| internal_err(format!("Failed to create team: {e}")))?;
+            .map_err(|e| cloud_err("Failed to create team", e))?;
         text_result(format!(
             "Created team \"{}\" (id: {}). You are the owner.",
             team.name, team.id
@@ -3637,12 +3656,13 @@ impl PhantomMcpServer {
             &self.project_id(),
         )?;
         self.recheck_locus_binding(&locus_binding)?;
-        let token = phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?;
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let token = phantom_core::auth::require_token()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let members = phantom_core::teams::list_members(&api_base, &token, &params.team_id)
             .await
-            .map_err(|e| internal_err(format!("Failed to list members: {e}")))?;
+            .map_err(|e| cloud_err("Failed to list members", e))?;
         if members.is_empty() {
             return text_result(
                 "No members yet. Invite someone with phantom_team_invite.".to_string(),
@@ -3680,9 +3700,10 @@ impl PhantomMcpServer {
         )?;
         self.recheck_locus_binding(&locus_binding)?;
         let role = params.role.as_str();
-        let token = phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?;
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let token = phantom_core::auth::require_token()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         phantom_core::teams::invite_member(
             &api_base,
             &token,
@@ -3691,7 +3712,7 @@ impl PhantomMcpServer {
             role,
         )
         .await
-        .map_err(|e| internal_err(format!("Failed to invite: {e}")))?;
+        .map_err(|e| cloud_err("Failed to invite", e))?;
         text_result(format!(
             "Invited @{} to team {} as {}.",
             params.github_login, params.team_id, role
@@ -3717,11 +3738,12 @@ impl PhantomMcpServer {
             &self.project_id(),
         )?;
         self.recheck_locus_binding(&locus_binding)?;
-        let token = phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?;
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let token = phantom_core::auth::require_token()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let kp = phantom_core::auth::get_or_create_team_keypair()
-            .map_err(|e| internal_err(format!("Failed to load team keypair: {e}")))?;
+            .map_err(|e| cloud_err("Team keypair unavailable", e))?;
         phantom_core::teams::register_team_key(
             &api_base,
             &token,
@@ -3729,7 +3751,7 @@ impl PhantomMcpServer {
             &kp.public_b64(),
         )
         .await
-        .map_err(|e| internal_err(format!("Failed to register key: {e}")))?;
+        .map_err(|e| cloud_err("Failed to register key", e))?;
         text_result(format!(
             "Public key registered for team id {}.",
             params.team_id
@@ -3829,12 +3851,13 @@ impl PhantomMcpServer {
         )?;
 
         let token = Zeroizing::new(
-            phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?,
+            phantom_core::auth::require_token()
+                .map_err(|e| cloud_err("Phantom Cloud request refused", e))?,
         );
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let kp = phantom_core::auth::get_or_create_team_keypair()
-            .map_err(|e| internal_err(format!("Failed to load team keypair: {e}")))?;
+            .map_err(|e| cloud_err("Team keypair unavailable", e))?;
         let mut secrets: BTreeMap<String, Zeroizing<String>> = BTreeMap::new();
         for name in &names {
             // The injection read re-checks the mode atomically with the
@@ -3854,7 +3877,7 @@ impl PhantomMcpServer {
             &kp,
         )
         .await
-        .map_err(|e| internal_err(e.to_string()))?;
+        .map_err(|e| cloud_err("Team vault push failed", e))?;
 
         let suffix = if outcome.skipped > 0 {
             format!(
@@ -5181,11 +5204,12 @@ impl PhantomMcpServer {
         )?;
         self.recheck_locus_binding(&locus_binding)?;
         require_exact_config_before_effect(&config_path, &config_before)?;
-        let token = phantom_core::auth::require_token().map_err(|e| internal_err(e.to_string()))?;
-        let api_base =
-            phantom_core::auth::api_base_url().map_err(|e| internal_err(e.to_string()))?;
+        let token = phantom_core::auth::require_token()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
+        let api_base = phantom_core::auth::api_base_url()
+            .map_err(|e| cloud_err("Phantom Cloud request refused", e))?;
         let kp = phantom_core::auth::get_or_create_team_keypair()
-            .map_err(|e| internal_err(format!("Failed to load team keypair: {e}")))?;
+            .map_err(|e| cloud_err("Team keypair unavailable", e))?;
 
         let (secrets, version) = phantom_core::teams_vault::pull_for_project(
             &api_base,
@@ -5196,7 +5220,7 @@ impl PhantomMcpServer {
         )
         .await
         .map(|(secrets, version)| (SensitiveSecretMap::new(secrets), version))
-        .map_err(|e| internal_err(e.to_string()))?;
+        .map_err(|e| cloud_err("Team vault pull failed", e))?;
 
         // Team pull has explicit overwrite semantics: every remote name
         // replaces its matching local name, while unrelated local names are

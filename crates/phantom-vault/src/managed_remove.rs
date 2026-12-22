@@ -35,10 +35,9 @@ impl ManagedRemovePlan {
         if phantom_core::fs::read_regular_file(&config_path)?.as_deref()
             != Some(config_before.as_slice())
         {
-            return Err(PhantomError::Other(
-                ".phantom.toml changed before removal planning; no secret value was read"
-                    .to_string(),
-            ));
+            return Err(PhantomError::Other(format!(
+                ".phantom.toml changed while the removal was being planned (another phantom command or an editor wrote it); nothing was removed and no secret value was read. Let that finish, then rerun `phantom remove {name}`"
+            )));
         }
         let mut config = PhantomConfig::load_from_bytes(&config_path, &config_before)?;
         let vault_names = vault.list()?;
@@ -233,7 +232,15 @@ mod tests {
             toml::to_string_pretty(&changed).unwrap().as_bytes(),
         )
         .unwrap();
-        assert!(ManagedRemovePlan::prepare(dir.path(), before, &vault, &name).is_err());
+        let error = ManagedRemovePlan::prepare(dir.path(), before, &vault, &name)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(error.contains("nothing was removed"), "{error}");
+        assert!(
+            error.contains(&format!("rerun `phantom remove {name}`")),
+            "{error}"
+        );
         assert_eq!(vault.retrieve(&name).unwrap().as_str(), "secret-value");
     }
 }
