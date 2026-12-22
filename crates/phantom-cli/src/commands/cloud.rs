@@ -99,8 +99,7 @@ fn push_after_consent(
     // passphrase is fetched, or anything is sent.
     gate_cloud_push(&config, vault.as_ref(), &secret_names)?;
 
-    phantom_core::audit::log_result("cloud.push", None)
-        .context("Failed to write audit event for cloud push")?;
+    phantom_core::audit::log_result("cloud.push", None).context(crate::util::AUDIT_REQUIRED_FIX)?;
 
     // Collect all secrets into a BTreeMap (sorted for deterministic encryption)
     let mut secrets = BTreeMap::new();
@@ -212,8 +211,7 @@ pub fn run_pull(force: bool) -> Result<()> {
 
     println!("{}  Pulling from Phantom Cloud...", "->".blue().bold());
 
-    phantom_core::audit::log_result("cloud.pull", None)
-        .context("Failed to write audit event for cloud pull")?;
+    phantom_core::audit::log_result("cloud.pull", None).context(crate::util::AUDIT_REQUIRED_FIX)?;
 
     let rt = crate::util::oneshot_runtime()?;
     let pull_result = rt.block_on(cloud::pull(&api_base, &token, config.portable_project_id()))?;
@@ -375,7 +373,7 @@ fn load_cloud_config_exact(project_dir: &Path) -> Result<(PathBuf, Vec<u8>, Phan
     let config =
         PhantomConfig::load_from_bytes(&path, &before).context(crate::util::LOAD_CONFIG_FIX)?;
     if !phantom_core::fs::file_unchanged(&path, Some(before.as_slice()))
-        .context("Failed to recheck .phantom.toml")?
+        .context(crate::util::CONFIG_READ_FIX)?
     {
         anyhow::bail!(
             ".phantom.toml changed during cloud preflight; no cloud effect was attempted"

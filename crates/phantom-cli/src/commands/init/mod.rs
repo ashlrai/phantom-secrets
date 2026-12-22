@@ -33,7 +33,7 @@ fn read_reviewed_project_file(
         .target(relative)
         .with_context(|| format!("Failed to retain {}", display_path.display()))?
         .read_regular()
-        .with_context(|| format!("Failed to safely inspect {}", display_path.display()))
+        .with_context(|| crate::util::inspect_file_fix(display_path))
 }
 
 fn commit_after_vault_provisioning(
@@ -378,7 +378,7 @@ pub fn run(env_path_arg: &str) -> Result<()> {
         "Managed dotenv cannot be used to generate a plaintext-safe example; fix the reported line, then rerun `phantom init`",
     )?;
     let example_before = phantom_core::fs::read_regular_file(&example_path)
-        .with_context(|| format!("Failed to safely inspect {}", example_path.display()))?;
+        .with_context(|| crate::util::inspect_file_fix(&example_path))?;
     // An existing .env.example belongs to the project, is often hand-written
     // and committed, and replacing it with a generated stub silently destroys
     // it. Only create one where none exists; the absent snapshot makes the

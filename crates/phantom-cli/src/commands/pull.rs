@@ -87,7 +87,7 @@ async fn run_async(
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
         .context("Failed to parse the exact .phantom.toml snapshot")?;
     let env_path = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
-        .context("Failed to resolve the managed dotenv for platform-pull preflight")?
+        .context(crate::util::DOTENV_RESOLVE_FIX)?
         .path;
     let env_before = crate::util::snapshot_regular_file(&env_path)?;
     parse_pull_dotenv(env_before.as_deref()).with_context(|| {
@@ -123,7 +123,7 @@ async fn run_async(
     let vault_names = local_pull_names(vault.as_ref(), config.local_project_id())?;
     let provider_edge =
         phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &vault_names)
-            .context("Failed to re-resolve the managed dotenv before provider access")?;
+            .context(crate::util::DOTENV_RESOLVE_FIX)?;
     if provider_edge.path != env_path {
         anyhow::bail!(
             "Managed dotenv resolution changed after approval; no provider credential or network endpoint was accessed. Check `dotenv_path` in .phantom.toml and that no other process is editing it, then rerun `phantom pull`"
@@ -288,7 +288,7 @@ async fn run_async(
 /// existing value would be skipped or overwritten unseen), so the pull is
 /// refused before the provider is contacted.
 fn local_pull_names(vault: &dyn VaultBackend, project_id: &str) -> Result<Vec<String>> {
-    let names = vault.list().context("Failed to list local vault names")?;
+    let names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     crate::util::require_complete_inventory(
         vault,
         project_id,
@@ -341,7 +341,7 @@ fn run_pull_confirmation(
         "Type this exact challenge to continue:\n{expected}"
     )?;
     let response = crate::challenge::read_challenge_response(input, diagnostic, "> ")
-        .context("Failed to read trusted-terminal pull confirmation")?;
+        .context(crate::util::CONFIRM_READ_FIX)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
             "Live pull confirmation did not match exactly. No provider credential, plaintext, or network endpoint was accessed. {}",

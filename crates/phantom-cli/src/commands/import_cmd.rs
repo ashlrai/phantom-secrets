@@ -140,6 +140,22 @@ struct ImportSource {
     bytes: Zeroizing<Vec<u8>>,
 }
 
+/// Headline for an import file that cannot be opened, read, or resolved: says
+/// what failed, that nothing was imported, and the check that fixes it.
+fn import_file_fix(action: &str, label: &str, path: &Path) -> String {
+    format!(
+        "Failed to {action} {label} {}; nothing was imported. Check the path with `ls -l <file>` and that you can read it, then retry",
+        path.display()
+    )
+}
+
+/// Headline for an export file the chosen parser rejected.
+fn import_parse_fix(source: &str, file: &str) -> String {
+    format!(
+        "Failed to parse {file} as a {source} export; nothing was imported. Check `--from` matches the file's format (see `phantom import --help`) and that the file is an unmodified export"
+    )
+}
+
 fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     // Open the authoritative handle first with no-follow semantics. Metadata
     // obtained before open cannot identify which bytes are ultimately read.
@@ -152,10 +168,7 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
                 path.display()
             )
         }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Failed to open {label}: {}", path.display()))
-        }
+        Err(error) => return Err(error).with_context(|| import_file_fix("open", label, path)),
     };
     // The refusal says "Encrypted backup" for either kind of source.
     if !fs::handle_is_plain_file(&file)? {
@@ -185,7 +198,7 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     file.by_ref()
         .take(MAX_ENCRYPTED_BACKUP_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("Failed to read {label}: {}", path.display()))?;
+        .with_context(|| import_file_fix("read", label, path))?;
     if bytes.len() as u64 > MAX_ENCRYPTED_BACKUP_BYTES {
         return Err(phantom_core::importers::too_large_error(
             label,
@@ -212,7 +225,7 @@ fn read_import_source(path: &Path, label: &str) -> Result<ImportSource> {
     }
     let canonical_path = path
         .canonicalize()
-        .with_context(|| format!("Failed to canonicalize {label}: {}", path.display()))?;
+        .with_context(|| import_file_fix("resolve", label, path))?;
     let digest = phantom_core::digest::sha256_hex(&bytes);
     Ok(ImportSource {
         requested_path: path.to_path_buf(),
@@ -268,8 +281,7 @@ pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
     export_cmd::require_attached_terminals("Competitor secret import")?;
     let project = load_import_project_exact()?;
     let source_snapshot = read_import_source(Path::new(file), "competitor import source")?;
-    let secrets = parse(&source_snapshot.bytes)
-        .with_context(|| format!("Failed to parse {source} export file: {file}"))?;
+    let secrets = parse(&source_snapshot.bytes).with_context(|| import_parse_fix(source, file))?;
 
     if secrets.is_empty() {
         println!(
@@ -286,7 +298,7 @@ pub fn run_from(source: &str, file: &str, force: bool) -> Result<()> {
         &project.config,
         &vault_names,
     )
-    .context("Failed to resolve the managed dotenv for import")?
+    .context(crate::util::DOTENV_RESOLVE_FIX)?
     .path;
 
     let existing = vault_names.iter().cloned().collect::<BTreeSet<_>>();
@@ -442,7 +454,7 @@ fn load_import_project_exact() -> Result<ImportProject> {
     let config_path = project_dir.join(".phantom.toml");
     let (config, config_before) = crate::util::load_project_config_exact(&project_dir)?;
     let managed = phantom_core::managed_dotenv::resolve_dotenv(&project_dir, &config, &[])
-        .context("Failed to resolve the managed dotenv before import")?;
+        .context(crate::util::DOTENV_RESOLVE_FIX)?;
     if let Some(dotenv) = managed.file.as_ref() {
         dotenv.validate_for_mutation().with_context(|| {
             crate::util::malformed_dotenv_message("import made no vault or project mutation")
@@ -472,9 +484,7 @@ fn open_import_destination(
     project: &ImportProject,
 ) -> Result<(Box<dyn phantom_vault::VaultBackend>, Vec<String>)> {
     let vault = crate::util::open_vault(&project.local_project_id)?;
-    let mut vault_names = vault
-        .list()
-        .context("Failed to list destination secret names")?;
+    let mut vault_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     vault_names.sort();
     vault_names.dedup();
     crate::util::require_complete_inventory(
@@ -489,7 +499,7 @@ fn open_import_destination(
 
 fn recheck_project(project: &ImportProject) -> Result<()> {
     if phantom_core::fs::read_regular_file(&project.config_path)
-        .context("Failed to safely recheck .phantom.toml")?
+        .context(crate::util::CONFIG_READ_FIX)?
         .as_deref()
         != Some(project.config_before.as_slice())
     {
@@ -627,9 +637,7 @@ fn verify_import_preflight(
 ) -> Result<()> {
     recheck_project(project)?;
     verify_import_source(source)?;
-    let mut current_names = vault
-        .list()
-        .context("Failed to recheck destination secret names")?;
+    let mut current_names = vault.list().context(crate::util::LIST_VAULT_FIX)?;
     current_names.sort();
     current_names.dedup();
     export_cmd::validate_consent_names(&current_names)?;
@@ -685,6 +693,30 @@ fn secret_mutation(
 
 #[cfg(test)]
 mod fail_closed_tests {
+    use std::path::Path as TestPath;
+
+    #[test]
+    fn import_file_failures_say_nothing_was_imported_and_how_to_fix() {
+        let open = import_file_fix("open", "competitor import source", TestPath::new("x.json"));
+        assert!(open.starts_with("Failed to open competitor import source x.json"));
+        assert!(open.contains("nothing was imported") && open.contains("`ls -l <file>`"));
+        let parse = import_parse_fix("doppler", "x.json");
+        assert!(parse.contains("as a doppler export") && parse.contains("`phantom import --help`"));
+    }
+
+    #[test]
+    fn missing_import_file_error_is_actionable() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = format!(
+            "{:#}",
+            read_import_source(&dir.path().join("missing.json"), "competitor import source")
+                .err()
+                .expect("a missing file must fail")
+        );
+        assert!(error.contains("nothing was imported"), "{error}");
+        assert!(error.contains("`ls -l <file>`"), "{error}");
+    }
+
     use super::*;
     use phantom_core::error::{PhantomError, Result as PhantomResult};
     use zeroize::Zeroizing;

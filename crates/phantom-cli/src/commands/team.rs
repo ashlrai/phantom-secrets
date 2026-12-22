@@ -600,7 +600,7 @@ fn load_team_project_exact() -> Result<(PathBuf, PathBuf, Vec<u8>, PhantomConfig
     let config = PhantomConfig::load_from_bytes(&config_path, &config_before)
         .context(crate::util::LOAD_CONFIG_FIX)?;
     if !phantom_core::fs::file_unchanged(&config_path, Some(config_before.as_slice()))
-        .context("Failed to recheck .phantom.toml")?
+        .context(crate::util::CONFIG_READ_FIX)?
     {
         anyhow::bail!(".phantom.toml changed during team preflight; no team effect was attempted. Wait for the other writer to finish, then rerun the same `phantom team` command");
     }

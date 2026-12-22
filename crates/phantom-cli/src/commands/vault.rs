@@ -116,7 +116,7 @@ fn confirm_exact<R: std::io::BufRead>(expected: &str, reader: &mut R) -> Result<
     let mut bounded = std::io::Read::take(reader, MAX_CONFIRMATION_BYTES as u64);
     bounded
         .read_line(&mut response)
-        .context("Failed to read Linux vault migration confirmation")?;
+        .context(crate::util::CONFIRM_READ_FIX)?;
     if response.trim_end_matches(['\r', '\n']) != expected {
         anyhow::bail!(
             "Linux vault migration confirmation did not match exactly. No vault value was read and no backend state changed. {}",
