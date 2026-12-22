@@ -260,23 +260,28 @@ fn pair_listed(pairs: &[u64; 1024], a: u8, b: u8) -> bool {
     (pairs[pair >> 6] >> (pair & 63)) & 1 == 1
 }
 
-#[inline]
-fn may_start(pairs: &[u64; 1024], input: &[u8], at: usize) -> bool {
-    matches!(input.get(at..at + 2), Some(&[a, b]) if pair_listed(pairs, a, b))
+/// Every position whose byte pair begins some prefix, in order. Both scanners
+/// walk this one list, so the input is swept once instead of once per scanner.
+fn candidate_starts(input: &[u8]) -> Vec<usize> {
+    let pairs = pair_starts();
+    input
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair_listed(pairs, pair[0], pair[1]))
+        .map(|(at, _)| at)
+        .collect()
 }
 
-fn matches(input: &[u8], code: bool) -> Vec<CredentialMatch> {
+fn matches(input: &[u8], code: bool, candidates: &[usize]) -> Vec<CredentialMatch> {
     let patterns = patterns_by_first_byte();
-    let pairs = pair_starts();
     let mut found = Vec::new();
-    let mut start = 0;
-    while start < input.len() {
-        if !may_start(pairs, input, start) {
-            start += 1;
+    // A match consumes its bytes, so later candidates inside it are skipped.
+    let mut floor = 0;
+    for &start in candidates {
+        if start < floor {
             continue;
         }
         if start > 0 && input[start - 1].is_ascii_alphanumeric() {
-            start += 1;
             continue;
         }
         let mut next = start + 1;
@@ -315,27 +320,24 @@ fn matches(input: &[u8], code: bool) -> Vec<CredentialMatch> {
             next = end;
             break;
         }
-        start = next;
+        floor = next;
     }
     found
 }
 
 /// Nonoverlapping byte spans to scrub from logs, including non-UTF-8 logs.
 pub fn credential_spans(input: &[u8]) -> Vec<Range<usize>> {
-    let mut spans: Vec<_> = matches(input, false)
+    let candidates = candidate_starts(input);
+    let mut spans: Vec<_> = matches(input, false, &candidates)
         .into_iter()
         .map(|found| found.span)
         .collect();
     // Logs and incident reports must also cover response-only shapes (including
     // sensitive Phantom mappings), without the code scanner's boundary filter.
-    // Every byte is still tested; the index only skips shapes whose first byte
-    // cannot start a match at that position.
+    // Every position is still tested; the index only skips shapes whose first
+    // byte cannot start a match at that position.
     let specs = response::specs_by_first_byte();
-    let pairs = pair_starts();
-    for (cursor, pair) in input.windows(2).enumerate() {
-        if !pair_listed(pairs, pair[0], pair[1]) {
-            continue;
-        }
+    for &cursor in &candidates {
         for spec in &specs[input[cursor] as usize] {
             if let Some(len) = spec.complete_prefix_len(&input[cursor..]) {
                 spans.push(cursor..cursor + len);
@@ -377,7 +379,7 @@ pub fn redact_text(input: &str) -> std::borrow::Cow<'_, str> {
 
 /// Nonoverlapping code-policy matches for the expanded LOG-REDACT catalog.
 pub fn code_credential_matches(input: &[u8]) -> Vec<CredentialMatch> {
-    matches(input, true)
+    matches(input, true, &candidate_starts(input))
 }
 
 /// The original staged-check catalog, preserving report order and coverage.
@@ -444,10 +446,12 @@ mod pair_tests {
             .chain(response::FORMAT_SPECS.iter().map(|spec| spec.prefix));
         for prefix in prefixes {
             assert!(prefix.len() >= 2, "{prefix:?}");
-            assert!(may_start(pairs, prefix, 0), "{prefix:?}");
+            assert!(pair_listed(pairs, prefix[0], prefix[1]), "{prefix:?}");
         }
-        assert!(!may_start(pairs, b"zz plain log text", 0));
-        assert!(!may_start(pairs, b"s", 0));
+        assert!(candidate_starts(b"zz plain log text").is_empty());
+        assert!(candidate_starts(b"s").is_empty());
+        // The final byte has no pair, so it never starts a match.
+        assert_eq!(candidate_starts(b"zz sk-"), vec![3]);
     }
 
     /// Naive per-byte reference for `staged_code_credential_matches`.
