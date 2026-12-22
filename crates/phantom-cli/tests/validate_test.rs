@@ -8,9 +8,9 @@ mod common;
 
 use phantom_core::clock::now_unix;
 use phantom_core::validator::{
-    default_validators, run_validation_pipeline, AnthropicValidator, GenericHttpValidator,
-    GitHubValidator, OpenAiValidator, SecretValidator, StripeValidator, ValidationEntry,
-    ValidationMetadata, ValidationReport, ValidationResult, ValidationStatus, DEFAULT_STALE_SECS,
+    default_validators, run_validation_pipeline, AnthropicValidator, GitHubValidator,
+    OpenAiValidator, SecretValidator, StripeValidator, ValidationEntry, ValidationMetadata,
+    ValidationReport, ValidationResult, ValidationStatus, DEFAULT_STALE_SECS,
 };
 
 fn entries_with_status(
@@ -245,31 +245,6 @@ fn anthropic_matches_standard_key_names() {
     assert!(v.matches("ANTHROPIC_TOKEN"));
     assert!(!v.matches("OPENAI_API_KEY"));
     assert!(!v.matches("STRIPE_SECRET_KEY"));
-}
-
-#[test]
-fn generic_http_validator_custom_pattern() {
-    let v = GenericHttpValidator::new(
-        "my-service",
-        vec!["MY_SERVICE".to_string()],
-        "https://example.com/check",
-    );
-    assert_eq!(v.name(), "my-service");
-    assert!(v.matches("MY_SERVICE_API_KEY"));
-    assert!(v.matches("my_service_token"));
-    assert!(!v.matches("OPENAI_API_KEY"));
-}
-
-#[test]
-fn generic_http_validator_multiple_patterns() {
-    let v = GenericHttpValidator::new(
-        "multi",
-        vec!["FOO".to_string(), "BAR".to_string()],
-        "https://example.com",
-    );
-    assert!(v.matches("FOO_KEY"));
-    assert!(v.matches("BAR_TOKEN"));
-    assert!(!v.matches("OPENAI_API_KEY"));
 }
 
 // ── Pipeline integration tests ────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 //! Drift Detection & Proactive Secret Revalidation
 //!
 //! Provides the [`SecretValidator`] trait and pluggable validator implementations
-//! for OpenAI, Stripe, GitHub, Anthropic, AWS, and generic HTTP-HEAD checkers.
+//! for OpenAI, Stripe, GitHub, Anthropic, AWS, and Google.
 //!
 //! # Metadata
 //!
@@ -584,71 +584,6 @@ impl SecretValidator for GoogleValidator {
     }
 }
 
-/// Generic HTTP HEAD/GET validator for any URL-based credential check.
-/// Useful for services without a dedicated validator.
-pub struct GenericHttpValidator {
-    /// Name of this validator instance.
-    pub name: String,
-    /// Key name patterns this validator applies to (substring match, uppercase).
-    pub key_patterns: Vec<String>,
-    /// URL to check (the secret value is sent as a Bearer token).
-    pub url: String,
-    /// HTTP header name to use (defaults to "Authorization").
-    pub header_name: String,
-    /// Header value format; `{secret}` is replaced with the actual value.
-    pub header_value_template: String,
-}
-
-impl GenericHttpValidator {
-    pub fn new(name: impl Into<String>, key_patterns: Vec<String>, url: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            key_patterns,
-            url: url.into(),
-            header_name: "Authorization".to_string(),
-            header_value_template: "Bearer {secret}".to_string(),
-        }
-    }
-}
-
-impl SecretValidator for GenericHttpValidator {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn matches(&self, key: &str) -> bool {
-        let upper = key.to_uppercase();
-        self.key_patterns
-            .iter()
-            .any(|p| upper.contains(&p.to_uppercase()))
-    }
-
-    fn validate(
-        &self,
-        _key: &str,
-        secret_value: &zeroize::Zeroizing<String>,
-        timeout: Duration,
-    ) -> ValidationResult {
-        let header_value = self
-            .header_value_template
-            .replace("{secret}", secret_value.as_str());
-
-        match http_check(&self.url, Some((&self.header_name, &header_value)), timeout) {
-            Ok(200..=299) => ValidationResult::Valid,
-            Ok(401) | Ok(403) => ValidationResult::Invalid {
-                reason: format!(
-                    "{} check returned auth failure — credential invalid",
-                    self.name
-                ),
-            },
-            Ok(status) => ValidationResult::Unreachable {
-                reason: format!("{} check returned status {status}", self.name),
-            },
-            Err(reason) => ValidationResult::Unreachable { reason },
-        }
-    }
-}
-
 // ── Pipeline ─────────────────────────────────────────────────────────────────
 
 /// A single entry in the validation compliance report.
@@ -1181,17 +1116,6 @@ mod tests {
             let nc = entries_with_status(&report, ValidationStatus::NotChecked);
             assert_eq!(nc[0].name, "UNKNOWN_SECRET");
         });
-    }
-
-    #[test]
-    fn generic_http_validator_custom_patterns() {
-        let v = GenericHttpValidator::new(
-            "custom",
-            vec!["MY_SERVICE".to_string()],
-            "https://example.com/check",
-        );
-        assert!(v.matches("MY_SERVICE_API_KEY"));
-        assert!(!v.matches("OPENAI_API_KEY"));
     }
 
     // ── Pipeline with mock responses ─────────────────────────────────────

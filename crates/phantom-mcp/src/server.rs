@@ -5292,7 +5292,7 @@ impl PhantomMcpServer {
     #[tool(
         description = "Run live credential health checks for all secrets in the vault. \
             Each secret is validated against its target API (OpenAI, Stripe, GitHub, \
-            Anthropic, AWS, or a generic HTTP check). Returns a JSON compliance report with: \
+            Anthropic, AWS, or Google). Returns a JSON compliance report with: \
             total, valid, invalid, unreachable, not_checked counts and per-secret entries \
             (name, validator, status, reason, checked_at). \
             A secret blocked by its lifecycle policy (overdue under enforced rotation, demoted \
