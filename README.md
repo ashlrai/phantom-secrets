@@ -8,6 +8,8 @@ Phantom Secrets replaces managed secrets in `.env` with `phm_` placeholders. Age
 
 [![GitHub stars](https://img.shields.io/github/stars/ashlrai/phantom-secrets?style=for-the-badge&logo=github&color=blue&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets)
 [![CI](https://img.shields.io/github/actions/workflow/status/ashlrai/phantom-secrets/ci.yml?style=for-the-badge&label=CI&logo=github&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/actions/workflows/ci.yml)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ashlrai-phantom-secrets-97e77e70/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ashlrai-phantom-secrets-97e77e70)
+
 <!-- fresh:begin readme-release-badges -->
 [![Verified GitHub release](https://img.shields.io/badge/verified_GitHub_release-v0.8.11-2f81f7?style=for-the-badge&labelColor=0b0b14)](https://github.com/ashlrai/phantom-secrets/releases/tag/v0.8.11)
 [![Source version](https://img.shields.io/badge/source_version-v0.8.28-f5a623?style=for-the-badge&labelColor=0b0b14)](CHANGELOG.md#0828---2026-12-19)
