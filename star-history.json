@@ -530,6 +530,49 @@
         "ashlrai/runbook-control-plane": 0,
         "ashlrai/seamlessloop": 0
       }
+    },
+    {
+      "date": "2026-12-24",
+      "total": 87,
+      "repos": {
+        "ashlrai/phantom-secrets": 20,
+        "ashlrai/phantom": 10,
+        "ashlrai/ashlr-md": 7,
+        "ashlrai/ashlr-plugin": 5,
+        "ashlrai/ashlrcode": 5,
+        "ashlrai/morphkit": 5,
+        "ashlrai/locus": 4,
+        "ashlrai/ashlr-stack": 3,
+        "ashlrai/lexicon": 3,
+        "ashlrai/webfetch": 3,
+        "ashlrai/ashlr-core-efficiency": 2,
+        "ashlrai/ashlr-pulse": 2,
+        "ashlrai/ashlr-workbench": 2,
+        "ashlrai/binshield": 2,
+        "ashlrai/creatures": 2,
+        "ashlrai/homebrew-phantom": 2,
+        "ashlrai/agent-social-bridge": 1,
+        "ashlrai/ashlr-ao": 1,
+        "ashlrai/codedreamer": 1,
+        "ashlrai/hook-rater": 1,
+        "ashlrai/idle": 1,
+        "ashlrai/measurably": 1,
+        "ashlrai/phantom-world": 1,
+        "ashlrai/solar": 1,
+        "ashlrai/spool": 1,
+        "ashlrai/wrkpad": 1,
+        "ashlrai/.github": 0,
+        "ashlrai/ashlr-mux": 0,
+        "ashlrai/fleet-canary": 0,
+        "ashlrai/homebrew-idle": 0,
+        "ashlrai/homebrew-tap": 0,
+        "ashlrai/homebrew-webfetch": 0,
+        "ashlrai/mechanistic-interpretability": 0,
+        "ashlrai/perch": 0,
+        "ashlrai/reelint": 0,
+        "ashlrai/runbook-control-plane": 0,
+        "ashlrai/seamlessloop": 0
+      }
     }
   ]
 }
