@@ -817,6 +817,7 @@ AshlrAI is an engineering firm. We build tools like Phantom Secrets to make our 
 - **Start here:** read [CONTRIBUTING.md](CONTRIBUTING.md). Your coding agent can follow [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 - **Pick an issue:** [`good first issue`](https://github.com/ashlrai/phantom-secrets/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/ashlrai/phantom-secrets/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 - **See the whole lineup:** [ashlr.ai/open-source](https://ashlr.ai/open-source).
+- **Related project:** [Spool](https://github.com/ashlrai/spool) is Ashlr's new engineering workbench.
 - **Talk with us:** join the [Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG).
 
 ### Contributors
